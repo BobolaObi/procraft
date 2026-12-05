@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- light, as the phone app starts; its own colours come with the captured screens -->
+    <style name="Theme.ProCraftPocket" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <color name="launcher_background">#FFFFFF</color>
+    <color name="launcher_mark">#2F6FDE</color>
+</resources>

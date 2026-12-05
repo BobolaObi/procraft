@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pocket_gallery">Gallery</string>
+    <string name="pocket_new_canvas">New canvas</string>
+</resources>

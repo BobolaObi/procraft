@@ -1,0 +1,172 @@
+package io.github.artcraftandroid.procraftpocket
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import io.github.artcraftandroid.procraft.canvas.NativeWindows
+import io.github.artcraftandroid.procraft.canvas.palmContact
+import io.github.artcraftandroid.procraft.canvas.penLean
+import io.github.artcraftandroid.procraft.canvas.pointerKindOf
+import io.github.artcraftandroid.procraft.canvas.tiltKnown
+import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.MobileException
+import io.github.artcraftandroid.procraft.core.PenSample
+import io.github.artcraftandroid.procraft.core.PointerKind
+import io.github.artcraftandroid.procraft.core.TouchCommand
+import io.github.artcraftandroid.procraft.core.TouchMove
+
+/**
+ * The canvas: [session] drawn into this view's surface, and every pen and finger touch handed to
+ * the core's shared touches (painting, the gestures), with the few answers Pocket acts on so far.
+ */
+@SuppressLint("ViewConstructor")
+class PocketCanvasView(context: Context, private val session: CanvasSession) : SurfaceView(context), SurfaceHolder.Callback {
+    private var attached = false
+    private var fitted = false
+
+    /** Pointers the screen took for palms: the shared touches never see them. */
+    private val palms = mutableSetOf<Int>()
+
+    private val touchTick = Runnable {
+        obey(session.touchTick(SystemClock.uptimeMillis().toDouble()))
+        scheduleTouchTick()
+    }
+
+    init {
+        holder.addCallback(this)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (attached) {
+            session.resizeWindow(width.toUInt(), height.toUInt())
+            return
+        }
+        val id = NativeWindows.acquire(holder.surface)
+        if (id == 0L) {
+            Log.e(TAG, "no native window for the surface")
+            return
+        }
+        try {
+            session.attachWindow(id.toULong(), width.toUInt(), height.toUInt())
+            session.setDisplayScale(resources.displayMetrics.density)
+            attached = true
+            if (!fitted) {
+                session.fitView()
+                fitted = true
+            }
+        } catch (e: MobileException) {
+            NativeWindows.release(id)
+            Log.e(TAG, "attaching the window", e)
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        detach()
+    }
+
+    /** Lets the session's window go for good (the view is leaving). */
+    fun finish() {
+        removeCallbacks(touchTick)
+        detach()
+    }
+
+    private fun detach() {
+        // returns once the render thread has stopped drawing into the surface
+        if (attached) session.detachWindow()
+        attached = false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val s = session
+        val out = when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = e.actionIndex
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) palms.clear()
+                // what the shared touches still hold of a pointer no longer down lost its lift
+                val lost = s.touchPointers((0 until e.pointerCount).map { e.getPointerId(it).toULong() })
+                val kind = pointerKindOf(e, i)
+                lost + if (isPalm(e, i, kind)) {
+                    palms += e.getPointerId(i)
+                    emptyList()
+                } else {
+                    if (kind == PointerKind.STYLUS || kind == PointerKind.STYLUS_ERASER) s.setPenTiltKnown(tiltKnown(e))
+                    s.touchDown(e.getPointerId(i).toULong(), kind, samples(e, i))
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val grown = (0 until e.pointerCount).filter { i -> e.getPointerId(i) !in palms && isPalm(e, i, pointerKindOf(e, i)) }
+                val back = grown.flatMap { i ->
+                    palms += e.getPointerId(i)
+                    s.touchCancelOne(e.getPointerId(i).toULong())
+                }
+                back + s.touchMoves(
+                    (0 until e.pointerCount).filter { i -> e.getPointerId(i) !in palms }.map { i -> TouchMove(e.getPointerId(i).toULong(), samples(e, i)) },
+                )
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val i = e.actionIndex
+                when {
+                    palms.remove(e.getPointerId(i)) -> emptyList()
+                    // the system took the pointer back: what it did is undone, not ended
+                    e.flags and MotionEvent.FLAG_CANCELED != 0 -> s.touchCancelOne(e.getPointerId(i).toULong())
+                    else -> s.touchUp(e.getPointerId(i).toULong(), samples(e, i))
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                palms.clear()
+                s.touchCancel()
+            }
+            else -> emptyList()
+        }
+        obey(out)
+        scheduleTouchTick()
+        return true
+    }
+
+    private fun isPalm(e: MotionEvent, i: Int, kind: PointerKind): Boolean =
+        palmContact(e.getToolType(i), kind, e.getTouchMajor(i), resources.displayMetrics.xdpi)
+
+    /** Does what the shared touches asked, of what Pocket has so far. */
+    private fun obey(out: List<TouchCommand>) {
+        for (c in out) {
+            when (c) {
+                TouchCommand.Undo -> session.undo()
+                TouchCommand.Redo -> session.redo()
+                else -> Unit
+            }
+        }
+    }
+
+    private fun scheduleTouchTick() {
+        removeCallbacks(touchTick)
+        val due = session.touchDeadline() ?: return
+        postDelayed(touchTick, (due - SystemClock.uptimeMillis()).toLong().coerceAtLeast(0L))
+    }
+
+    private fun samples(e: MotionEvent, i: Int): List<PenSample> {
+        val out = ArrayList<PenSample>(e.historySize + 1)
+        for (h in 0 until e.historySize) {
+            out += PenSample(
+                e.getHistoricalX(i, h),
+                e.getHistoricalY(i, h),
+                e.getHistoricalPressure(i, h),
+                penLean(e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h), e.getHistoricalOrientation(i, h)),
+                e.getHistoricalOrientation(i, h),
+                e.getHistoricalEventTime(h).toDouble(),
+            )
+        }
+        out += PenSample(e.getX(i), e.getY(i), e.getPressure(i), penLean(e.getAxisValue(MotionEvent.AXIS_TILT, i), e.getOrientation(i)), e.getOrientation(i), e.eventTime.toDouble())
+        return out
+    }
+
+    private companion object {
+        const val TAG = "ProCraftPocket"
+    }
+}

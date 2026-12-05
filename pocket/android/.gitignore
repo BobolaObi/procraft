@@ -1,0 +1,5 @@
+# each module's build output (anchored: build-logic's Java package is named build too)
+/*/build/
+/*/.cxx/
+.gradle/
+.kotlin/
