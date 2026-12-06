@@ -11,6 +11,7 @@ struct TransformUniform {
     r2: vec4<f32>,
     // (filter: 0 nearest, 1 bilinear, 2 bicubic, the copy's width, height, 1 with a selection)
     p: vec4<f32>,
+    tile: vec4<f32>,
 }
 
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -37,7 +38,7 @@ fn moving(i: vec2<i32>) -> f32 {
 fn texel(i: vec2<i32>) -> vec4<f32> {
     let size = vec2<i32>(i32(tu.p.y), i32(tu.p.z));
     if (i.x < 0 || i.y < 0 || i.x >= size.x || i.y >= size.y) {
-        return vec4<f32>(0.0);
+        return vec4<f32>(0.0); // off canvas
     }
     return textureLoad(src, i, 0) * moving(i);
 }
@@ -90,9 +91,8 @@ fn filtered(s: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(clamp(sum.rgb, vec3<f32>(0.0), vec3<f32>(a)), a);
 }
 
-@fragment
-fn fs_transform(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let h = vec3<f32>(pos.x, pos.y, 1.0);
+fn project_at(at: vec2<f32>) -> vec4<f32> {
+    let h = vec3<f32>(at, 1.0);
     let w = dot(tu.r2.xyz, h);
     if (w <= 1e-6) {
         return vec4<f32>(0.0);
@@ -100,19 +100,36 @@ fn fs_transform(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return filtered(vec2<f32>(dot(tu.r0.xyz, h), dot(tu.r1.xyz, h)) / w);
 }
 
+@fragment
+fn fs_transform(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return project_at(pos.xy);
+}
+
+@fragment
+fn fs_transform_tile(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return project_at(pos.xy + tu.tile.xy - vec2<f32>(0.0, tu.tile.w));
+}
+
 struct MeshOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) origin: vec2<f32>,
 }
 
-// a mesh corner: where it goes in the layer and where it came from in the copy (pixels)
-@vertex
-fn vs_mesh(@location(0) at: vec2<f32>, @location(1) origin: vec2<f32>) -> MeshOut {
-    let size = tu.p.yz;
+fn mesh_corner(p: vec2<f32>, origin: vec2<f32>) -> MeshOut {
     var out: MeshOut;
-    out.pos = vec4<f32>(at.x / size.x * 2.0 - 1.0, 1.0 - at.y / size.y * 2.0, 0.0, 1.0);
+    out.pos = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
     out.origin = origin;
     return out;
+}
+
+@vertex
+fn vs_mesh(@location(0) at: vec2<f32>, @location(1) origin: vec2<f32>) -> MeshOut {
+    return mesh_corner(at / tu.p.yz, origin);
+}
+
+@vertex
+fn vs_mesh_tile(@location(0) at: vec2<f32>, @location(1) origin: vec2<f32>) -> MeshOut {
+    return mesh_corner((at - tu.tile.xy) / tu.tile.z, origin);
 }
 
 @fragment

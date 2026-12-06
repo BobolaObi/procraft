@@ -191,7 +191,7 @@ fn mirror(from: &Path, to: &Path, top: bool) -> io::Result<()> {
 /// `project.rs`).
 fn linked(path: &Path) -> bool {
     let in_layers = path.parent().and_then(Path::file_name).is_some_and(|p| p == "layers");
-    in_layers && path.extension().is_some_and(|e| e == "png")
+    in_layers && path.extension().is_some_and(|e| e == "png" || e == "outside")
 }
 
 /// The files under `dir` (as paths from it, `at` the folder looked in so far), into `files`.

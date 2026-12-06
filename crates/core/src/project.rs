@@ -71,6 +71,7 @@ fn autosave_wait(every: std::time::Duration, took: std::time::Duration) -> std::
 const PACKAGE_PREVIEW_SIDE: u32 = 1024;
 const FORMAT: &str = "procraft-artwork";
 const VERSION: u32 = 1;
+const OUTSIDE_VERSION: u32 = 2;
 
 /// Whether the artwork in `dir` plays: a model, which turns, or Animation Assist or Page Assist on, from its file alone.
 #[uniffi::export]
@@ -145,6 +146,8 @@ struct ArtworkFile {
     version: u32,
     name: String,
     document: Document,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outside: Vec<(LayerId, u64)>,
     /// Read as kept, or its default if it can't be (as are the document's own settings).
     #[serde(default, deserialize_with = "procraft_engine::document::or_default")]
     info: ArtworkInfo,
@@ -559,6 +562,7 @@ impl crate::State {
             version: VERSION,
             name: self.name.clone(),
             document: self.doc.clone(),
+            outside: Vec::new(),
             info: self.info.clone(),
             turns: Some(self.turns).filter(|&t| t != 0),
             view: None,
@@ -1424,6 +1428,25 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             });
             stage(written, path, &mut staged)?;
         }
+        for layer in file.document.layers() {
+            if let Some(paint) = &layer.outside {
+                let Some(hash) = paint.hash(pixels_hash).map_err(|e| file_error("reading off-canvas paint", e))? else {
+                    continue;
+                };
+                let path = outside_path(dir, layer.id, hash);
+                if !path.is_file() {
+                    let bytes = paint.encode().map_err(|e| file_error("reading off-canvas paint", e))?;
+                    let written = stage_beside(&path, |p| {
+                        crate::storage::write(p, &bytes).map_err(|e| file_error("writing off-canvas paint", e))
+                    });
+                    stage(written, path, &mut staged)?;
+                }
+                file.outside.push((layer.id, hash));
+            }
+        }
+        if !file.outside.is_empty() {
+            file.version = OUTSIDE_VERSION;
+        }
         let doc = dir.join("artwork.json");
         stage(
             stage_beside(&doc, |p| {
@@ -1498,6 +1521,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             .chain(plugins)
             .chain(stores)
             .chain(thumbnails)
+            .chain(file.outside.iter().map(|&(id, hash)| outside_path(dir, id, hash)))
             .collect();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1591,7 +1615,7 @@ impl CanvasSession {
         let text = fs::read_to_string(dir.join("artwork.json")).map_err(|e| file_error("reading the artwork", e))?;
         let file: ArtworkFile = serde_json::from_str(&text).map_err(|e| file_error("reading the artwork", e))?;
         let history = file.history.as_deref().and_then(|save| history_file::read(&dir, save));
-        if file.format != FORMAT || file.version > VERSION {
+        if file.format != FORMAT || file.version > OUTSIDE_VERSION {
             return Err(MobileError::File {
                 reason: format!("not an artwork this version can open ({} {})", file.format, file.version),
             });
@@ -1599,6 +1623,19 @@ impl CanvasSession {
         // the quarter turn it is kept at (before its parts are taken)
         let turns = file.kept_turns();
         let mut doc = file.document.repaired();
+        let bounds = procraft_engine::geom::IRect::from_size(doc.width(), doc.height());
+        for (id, hash) in file.outside {
+            if doc.layer(id).is_none() {
+                continue;
+            }
+            let bytes =
+                fs::read(outside_path(&dir, id, hash)).map_err(|e| file_error("reading off-canvas paint", e))?;
+            let paint = (pixels_hash(&bytes) == hash)
+                .then(|| procraft_engine::outside::Paint::decode(&bytes, bounds, hash))
+                .flatten()
+                .ok_or_else(|| file_error("reading off-canvas paint", "the pixels are damaged"))?;
+            doc.set_outside(id, Some(Arc::new(paint)));
+        }
         // plugins' layers' data, as it is (an empty file: none yet). One whose file is gone or can't
         // be read takes no strokes, which would draw it again without what its pixels show, and
         // its file is left as it is
@@ -2709,6 +2746,10 @@ pub(crate) fn read_layer_thumbnail(path: &Path, max_side: u32) -> Option<crate::
     Some(crate::layers::ThumbnailImage { width, height, rgba })
 }
 
+fn outside_path(dir: &Path, id: LayerId, hash: u64) -> PathBuf {
+    dir.join("layers").join(format!("{}-{hash:016x}.outside", id.0))
+}
+
 fn layer_path(dir: &Path, id: LayerId) -> PathBuf {
     dir.join("layers").join(format!("{}.png", id.0))
 }
@@ -3484,6 +3525,7 @@ pub fn import_pages(
             plugin: None,
             filter: None,
             marks: Default::default(),
+            outside: None,
         });
     }
     let mut doc = Document::from_layers(w, h, layers, LayerId(1));

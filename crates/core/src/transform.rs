@@ -5,7 +5,7 @@ use procraft_engine::document::{Document, Layer, LayerId, LayerKind};
 use procraft_engine::geom::{Affine, Homography, IRect, Vec2};
 use procraft_engine::transform::{Guides, Handle, Transform, TransformMode, convex_hull};
 use procraft_engine::warp;
-use procraft_gpu::Resample;
+use procraft_gpu::{OutsideTransform, Resample};
 
 use crate::{CanvasSession, State};
 
@@ -362,7 +362,7 @@ impl State {
     /// Ends an open transform: `commit` keeps it as one undo step, otherwise the layer is put back.
     /// A plugin's layer's items are moved as items, by where the box's corners went, and the layer
     /// laid again exactly.
-    pub(crate) fn end_transform(&mut self, commit: bool) {
+    pub(crate) fn end_transform(&mut self, mut commit: bool) {
         self.snap_pending = None;
         if let Some((layer, ids, laid)) = self.transform_items.take()
             && let Some(t) = self.transform.take()
@@ -396,9 +396,30 @@ impl State {
             return;
         }
         let within = if commit && self.transform.is_some() { self.changed_since_begin() } else { None };
-        if self.transform.take().is_some()
+        if let Some(t) = self.transform.take()
             && let Some(canvas) = self.canvas.as_mut()
         {
+            if commit && let Some(gpu) = &self.gpu {
+                let mesh = t.warp().map(|mesh| warp::triangles(&mesh, t.source(), MESH_STEPS));
+                let mapping = if let Some(vertices) = &mesh {
+                    Some(OutsideTransform::Mesh(vertices))
+                } else if t.placed() != t.source() {
+                    Homography::quad_to_quad(t.placed(), t.source())
+                        .and_then(|back| Some(OutsideTransform::Projective { forward: back.inverse()?, back }))
+                } else {
+                    None
+                };
+                if let Some(mapping) = mapping
+                    && let Err(e) =
+                        canvas.keep_outside(gpu, &self.doc, mapping, self.interpolation.into(), self.transform_visible)
+                {
+                    log::error!("couldn't keep the transform's off-canvas paint: {e}");
+                    if let Some(hooks) = &self.hooks {
+                        hooks.say("The transform was cancelled because its off-canvas paint could not be kept.");
+                    }
+                    commit = false;
+                }
+            }
             if commit {
                 canvas.name_next_step(match self.transform_mode {
                     procraft_engine::transform::TransformMode::Freeform => "non-uniform transform",
@@ -600,17 +621,38 @@ impl CanvasSession {
         if let Some(pixels) = &taken_pixels {
             canvas.set_selection(gpu, Some(&pixels.data));
         }
-        let shape = Some(transform_area(canvas, gpu, &targets, takes, (width, height)))
-            .filter(|area| !area.is_empty())
-            .and_then(|area| Some((area, targets_shape(canvas, gpu, &targets, area, takes)?)));
-        let Some((area, ([x, y, w, h], hull))) = shape else {
+        let area = transform_area(canvas, gpu, &targets, takes, (width, height));
+        let outside = if takes.is_none() && st.transform_items.is_none() {
+            targets
+                .iter()
+                .filter_map(|&id| st.doc.layer(id)?.outside.as_ref())
+                .map(|p| p.bounds())
+                .reduce(IRect::union)
+                .unwrap_or(IRect::EMPTY)
+        } else {
+            IRect::EMPTY
+        };
+        let shape = (!area.is_empty()).then(|| targets_shape(canvas, gpu, &targets, area, takes)).flatten();
+        if shape.is_none() && outside.is_empty() {
             if taken_pixels.is_some() {
                 canvas.set_selection(gpu, st.selection.as_ref().filter(|m| !m.is_empty()).map(|m| m.data.as_slice()));
             }
             return None;
-        };
+        }
         let corner = Vec2::new(area.x0 as f32, area.y0 as f32);
-        let (x, y, hull) = (x + corner.x, y + corner.y, hull.into_iter().map(|p| p + corner).collect());
+        let (painted, mut hull) = shape.map_or((IRect::EMPTY, Vec::new()), |([x, y, w, h], hull)| {
+            let (x, y) = (x + corner.x, y + corner.y);
+            (
+                IRect::new(x as i32, y as i32, (x + w) as i32, (y + h) as i32),
+                hull.into_iter().map(|p| p + corner).collect(),
+            )
+        });
+        let whole = painted.union(outside);
+        if !outside.is_empty() {
+            let (x, y, right, bottom) = (outside.x0 as f32, outside.y0 as f32, outside.x1 as f32, outside.y1 as f32);
+            hull.extend([Vec2::new(x, y), Vec2::new(right, y), Vec2::new(right, bottom), Vec2::new(x, bottom)]);
+            hull = convex_hull(&hull);
+        }
         // the other layers shown are snapped onto by their bounds: found now with snapping on,
         // else when it comes on (each layer read on the GPU, most transforms needn't)
         let bounds =
@@ -619,7 +661,8 @@ impl CanvasSession {
         // each layer's mask moves with it (the box is the layers' own)
         let moved: Vec<LayerId> = targets.iter().flat_map(|&t| std::iter::once(t).chain(st.doc.mask_of(t))).collect();
         canvas.begin_transform_layers(&moved);
-        let mut t = Transform::new(x, y, w, h, hull);
+        let mut t = Transform::new(whole.x0 as f32, whole.y0 as f32, whole.width() as f32, whole.height() as f32, hull);
+        st.transform_visible = painted;
         t.set_snap_targets(&bounds);
         st.transform = Some(t);
         st.scene_flat_for_tool();
@@ -961,6 +1004,75 @@ mod handles {
         assert_eq!(s.transform_refusal(), "This layer is empty");
         s.select_invert();
         assert_eq!(s.transform_refusal(), "Nothing is selected on this layer");
+    }
+
+    #[test]
+    fn paint_moved_off_the_canvas_can_be_brought_back_after_opening() {
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+        let side = 64;
+        let s = CanvasSession::new(side, side);
+        let show = |s: &CanvasSession| {
+            let mut st = s.shared.lock();
+            st.window_size = (side, side);
+            st.view = Some(procraft_engine::view::View::fit((side, side), (side, side)));
+            st.gpu = Some(gpu.clone());
+            st.ensure_canvas();
+        };
+        let pixels = |s: &CanvasSession| {
+            let mut st = s.shared.lock();
+            st.flush();
+            st.canvas.as_ref().unwrap().read_layer(&gpu, st.doc.current()).unwrap()
+        };
+        let mov = |s: &CanvasSession, from: f32, to: f32| {
+            s.transform_grab(TransformHandle::Move, from, 22.0);
+            s.transform_drag(to, 22.0).unwrap();
+            s.transform_release().unwrap();
+            s.transform_end(true);
+        };
+        show(&s);
+        {
+            let mut st = s.shared.lock();
+            let id = st.doc.current();
+            st.canvas.as_mut().unwrap().put_layer_region(id, 18, 18, 8, 8, [220, 60, 10, 255].repeat(64));
+        }
+        let original = pixels(&s);
+        assert_eq!(original.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count(), 64);
+        s.transform_begin().unwrap();
+        mov(&s, 22.0, 63.0);
+        let partial = pixels(&s);
+        assert_eq!(partial.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count(), 40);
+        s.transform_begin().unwrap();
+        mov(&s, 63.0, 22.0);
+        assert!(pixels(&s) == original);
+        s.undo().unwrap();
+        assert!(pixels(&s) == partial);
+        s.redo().unwrap();
+        assert!(pixels(&s) == original);
+
+        s.transform_begin().unwrap();
+        mov(&s, 22.0, -9978.0);
+        assert!(pixels(&s).iter().all(|&v| v == 0));
+
+        let dir = std::env::temp_dir().join(format!("procraft-transform-outside-{}", std::process::id()));
+        let folder = dir.to_string_lossy().into_owned();
+        s.save(folder.clone()).unwrap();
+        let opened = CanvasSession::open(folder).unwrap();
+        show(&opened);
+        let outside = opened.transform_begin();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(outside.is_some(), "a layer with paint entirely outside must still be transformable");
+        mov(&opened, -9978.0, 22.0);
+        assert!(pixels(&opened) == original);
+
+        opened.transform_begin().unwrap();
+        opened.transform_set_kind(TransformKind::Warp).unwrap();
+        mov(&opened, 10.0, 86.0);
+        assert!(pixels(&opened).iter().all(|&v| v == 0));
+        opened.transform_set_kind(TransformKind::Freeform);
+        opened.transform_begin().unwrap();
+        mov(&opened, 98.0, 22.0);
+        assert!(pixels(&opened) == original);
+        assert_eq!(gpu.errors(), 0, "GPU validation errors");
     }
 
     #[test]

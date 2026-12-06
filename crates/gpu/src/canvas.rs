@@ -22,6 +22,7 @@ mod carry_check;
 pub(crate) mod filter_layers;
 mod fragments;
 pub(crate) mod history_file;
+mod outside;
 pub(crate) mod plugin_compute;
 pub(crate) mod plugin_filter;
 pub(crate) mod plugin_picture;
@@ -33,6 +34,9 @@ mod store;
 
 pub(crate) use carry_check::CarryCheck;
 pub use carry_check::CarryFault;
+pub use outside::OutsideTransform;
+#[cfg(all(test, not(target_vendor = "apple")))]
+pub(crate) use outside::outside_transform_source;
 pub use store::{LayerStore, STORE_LIT};
 
 const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -2202,6 +2206,7 @@ struct TransformUniform {
     r1: [f32; 4],
     r2: [f32; 4],
     p: [f32; 4],
+    tile: [f32; 4],
 }
 
 #[repr(C)]
@@ -3240,6 +3245,8 @@ struct Transforming {
     /// The copy's pyramid of blurs for a Gaussian blur painted on, made the first time it is
     /// wanted (the copy stays as it is while the edit is open).
     pyramid: OnceLock<Option<wgpu::TextureView>>,
+    retained: Option<Arc<procraft_engine::outside::Paint>>,
+    outside: OnceLock<Result<wgpu::BindGroup, GpuError>>,
 }
 
 /// What a slow frame's line calls a filter layer composited: its filter's name (`<plugin id>.<key>`).
@@ -3711,7 +3718,14 @@ impl Step {
 
     /// What its pixels kept compressed off the GPU take.
     fn packed_bytes(&self) -> u64 {
-        self.pixels.iter().map(Snapshot::packed_bytes).sum()
+        let outside = self
+            .doc
+            .iter()
+            .flat_map(|doc| doc.layers())
+            .filter_map(|l| l.outside.as_ref())
+            .map(|p| p.bytes())
+            .sum::<u64>();
+        self.pixels.iter().map(Snapshot::packed_bytes).sum::<u64>() + outside
     }
 }
 
@@ -3816,6 +3830,8 @@ pub(crate) struct Pipelines {
     mesh: wgpu::RenderPipeline,
     /// What a transform leaves where it was (with a selection).
     transform_static: wgpu::RenderPipeline,
+    outside: OnceLock<outside::Pipelines>,
+    outside_output: OnceLock<outside::OutputPipelines>,
     transform_layout: wgpu::BindGroupLayout,
     /// Where a layer is painted, across its rows and down its columns; and where it differs from
     /// another.
@@ -4354,6 +4370,7 @@ pub struct Canvas {
     transforming: Option<Transforming>,
     /// Other layers transformed along with it (layers picked together, the planes of their stores).
     transform_more: Vec<Transforming>,
+    outside_changed: Vec<(LayerId, Option<Arc<procraft_engine::outside::Paint>>)>,
     /// What layers keep for the brushes that paint into them (see [`LayerStore`]), and the planes
     /// numbered so far.
     stores: HashMap<LayerId, LayerStore>,
@@ -4810,6 +4827,7 @@ impl Canvas {
             trimmed: (0, None),
             transforming: None,
             transform_more: Vec::new(),
+            outside_changed: Vec::new(),
             stores: HashMap::new(),
             next_plane: 0,
             backdrop: None,
@@ -8488,7 +8506,16 @@ impl Canvas {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.table_view) },
             ],
         });
-        Some(Transforming { layer: id, before, bind, masked, before_bind, pyramid: OnceLock::new() })
+        Some(Transforming {
+            layer: id,
+            before,
+            bind,
+            masked,
+            before_bind,
+            pyramid: OnceLock::new(),
+            retained: None,
+            outside: OnceLock::new(),
+        })
     }
 
     /// The liquify field's bind group with the edit's copy: its bits where the field is kept in
@@ -9593,13 +9620,17 @@ impl Canvas {
                     }
                 }
                 Op::Clear(id, painted) => {
+                    let before_doc = doc.layer(id).and_then(|l| l.outside.as_ref()).map(|_| Box::new(doc.clone()));
+                    if before_doc.is_some() {
+                        doc.set_outside(id, None);
+                    }
                     let full = self.full();
                     let kept = painted.map_or(full, |r| r.intersect(full));
                     if let Some(snapshot) = self.snapshot(gpu, &mut encoder, id, kept) {
                         self.push_step(Step {
                             made: 0,
                             name: None,
-                            doc: None,
+                            doc: before_doc,
                             pixels: vec![snapshot],
                             selection: None,
                             flip: None,
@@ -9680,6 +9711,7 @@ impl Canvas {
                             r1: [0.0, 1.0, -y, 0.0],
                             r2: [0.0, 0.0, 1.0, 0.0],
                             p: [0.0, w as f32, h as f32, 0.0],
+                            tile: [0.0; 4],
                         });
                         if let Some(layer) = self.layers.get(&id) {
                             let mut pass = render_pass(&mut encoder, "laid over", &layer.view, wgpu::LoadOp::Load);
@@ -9724,6 +9756,7 @@ impl Canvas {
                             r1: [d, e, f, 0.0],
                             r2: [g, h, i, 0.0],
                             p: [filter, size.0 as f32, size.1 as f32, 0.0],
+                            tile: [0.0; 4],
                         });
                         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
                         let mut pass = render_pass(&mut encoder, "redrawn from", &layer.view, clear);
@@ -9835,12 +9868,14 @@ impl Canvas {
                 }
                 Op::TransformBegin(id) => {
                     self.transform_more.clear();
-                    if let Some(t) = self.copy_aside(gpu, &mut encoder, id) {
+                    if let Some(mut t) = self.copy_aside(gpu, &mut encoder, id) {
+                        t.retained = doc.layer(id).and_then(|l| l.outside.clone());
                         self.transforming = Some(t);
                     }
                 }
                 Op::TransformAlso(id) => {
-                    if let Some(t) = self.copy_aside(gpu, &mut encoder, id) {
+                    if let Some(mut t) = self.copy_aside(gpu, &mut encoder, id) {
+                        t.retained = doc.layer(id).and_then(|l| l.outside.clone());
                         self.transform_more.push(t);
                     }
                 }
@@ -9860,6 +9895,7 @@ impl Canvas {
                             r1: [d, e, f, 0.0],
                             r2: [g, h, i, 0.0],
                             p: [filter, self.width as f32, self.height as f32, if t.masked { 1.0 } else { 0.0 }],
+                            tile: [0.0; 4],
                         });
                         let mut pass = render_pass(
                             &mut encoder,
@@ -9873,7 +9909,12 @@ impl Canvas {
                             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
                             pass.draw(0..3, 0..1);
                         }
-                        pass.set_pipeline(&self.pipelines.transform);
+                        if let Some((pipes, bind)) = self.outside_source(gpu, t) {
+                            pass.set_pipeline(&pipes.transform);
+                            pass.set_bind_group(2, bind, &[]);
+                        } else {
+                            pass.set_pipeline(&self.pipelines.transform);
+                        }
                         pass.set_bind_group(0, &t.bind, &[]);
                         pass.set_bind_group(1, &self.uniform_bind, &[offset]);
                         pass.draw(0..3, 0..1);
@@ -9912,6 +9953,7 @@ impl Canvas {
                             r1: [0.0; 4],
                             r2: [0.0; 4],
                             p: [filter, self.width as f32, self.height as f32, if t.masked { 1.0 } else { 0.0 }],
+                            tile: [0.0; 4],
                         });
                         let mut pass = render_pass(
                             &mut encoder,
@@ -9926,7 +9968,12 @@ impl Canvas {
                             pass.draw(0..3, 0..1);
                         }
                         if count > 0 {
-                            pass.set_pipeline(&self.pipelines.mesh);
+                            if let Some((pipes, bind)) = self.outside_source(gpu, t) {
+                                pass.set_pipeline(&pipes.mesh);
+                                pass.set_bind_group(2, bind, &[]);
+                            } else {
+                                pass.set_pipeline(&self.pipelines.mesh);
+                            }
                             pass.set_bind_group(0, &t.bind, &[]);
                             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
                             pass.set_vertex_buffer(0, buffer.slice(..));
@@ -10047,6 +10094,17 @@ impl Canvas {
                 }
                 Op::LiquifyForget => self.kept_liquify = None,
                 Op::TransformEnd { commit, within } => {
+                    let outside = std::mem::take(&mut self.outside_changed);
+                    let before_doc = (commit && !outside.is_empty()).then(|| Box::new(doc.clone()));
+                    let mut stores = Vec::new();
+                    if commit {
+                        for (id, paint) in outside {
+                            if let Some(store) = self.stores.remove(&id) {
+                                stores.push((id, Some(store)));
+                            }
+                            doc.set_outside(id, paint);
+                        }
+                    }
                     self.liquify = None;
                     self.blur_textures.lock().unwrap_or_else(PoisonError::into_inner).clear();
                     let painted = self.pencil.take().map(|p| p.bounds.intersect(self.full()));
@@ -10095,11 +10153,11 @@ impl Canvas {
                             self.push_step(Step {
                                 made: 0,
                                 name: None,
-                                doc: None,
+                                doc: before_doc,
                                 pixels,
                                 selection: None,
                                 flip: None,
-                                stores: Vec::new(),
+                                stores,
                             });
                             history_changed = true;
                         } else {
@@ -16588,6 +16646,8 @@ impl Pipelines {
                 LAYER_FORMAT,
                 Some(PREMULTIPLIED_OVER),
             ),
+            outside: OnceLock::new(),
+            outside_output: OnceLock::new(),
             transform_static: sampled_pipeline(
                 device,
                 kept,
@@ -16618,38 +16678,7 @@ impl Pipelines {
             filter_layout: filter_pipeline_layout,
             liquify,
             liquify_bits,
-            mesh: crate::render_pipeline(
-                device,
-                &wgpu::RenderPipelineDescriptor {
-                    label: Some("warp"),
-                    layout: Some(&transform_pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &transform_module,
-                        entry_point: Some("vs_mesh"),
-                        compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: size_of::<[f32; 4]>() as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &MESH_ATTRIBUTES,
-                        })],
-                    },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &transform_module,
-                        entry_point: Some("fs_mesh"),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: LAYER_FORMAT,
-                            blend: Some(PREMULTIPLIED_OVER),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: kept,
-                },
-            ),
+            mesh: mesh_pipeline(device, kept, &transform_pipeline_layout, &transform_module, "vs_mesh"),
             thumb: sampled_pipeline(
                 device,
                 kept,
@@ -16910,6 +16939,47 @@ fn blended_pipeline(
             }),
             multiview_mask: None,
             cache,
+        },
+    )
+}
+
+fn mesh_pipeline(
+    device: &wgpu::Device,
+    kept: Option<&wgpu::PipelineCache>,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    vs: &str,
+) -> wgpu::RenderPipeline {
+    crate::render_pipeline(
+        device,
+        &wgpu::RenderPipelineDescriptor {
+            label: Some("warp"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<[f32; 4]>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &MESH_ATTRIBUTES,
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_mesh"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: LAYER_FORMAT,
+                    blend: Some(PREMULTIPLIED_OVER),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: kept,
         },
     )
 }

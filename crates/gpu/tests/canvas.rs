@@ -8829,3 +8829,60 @@ fn a_plain_grain_is_read_as_it_is_even_sharp() {
     let (_, sharp) = laid(Some((0..n * n).map(|i| if i % 2 == 0 { 255 } else { 128 }).collect()));
     assert!(sharp, "a grain with detail is still read sharp");
 }
+
+#[test]
+#[ignore = "timing comparison on the same GPU"]
+fn painting_and_transform_frame_times() {
+    use std::time::Instant;
+
+    let gpu = gpu().unwrap();
+    let _check = NoErrors(&gpu);
+    let adapter = gpu.adapter.get_info();
+    let mut doc = Document::new(4096, 4096);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let layer = doc.current();
+    let mut draw = |canvas: &mut Canvas| {
+        canvas.render_finished(&gpu, &mut doc);
+        gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let report = |name, mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "{name}: p50 {:.3} ms, p95 {:.3} ms ({} frames)",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times.len()
+        );
+    };
+    eprintln!("{} ({:?})", adapter.name, adapter.backend);
+    canvas.begin_stroke(layer, style(StrokeTool::Paint, 1.0));
+    let mut times = Vec::new();
+    for frame in 0..112 {
+        let stamps: Vec<_> =
+            (0..24).map(|n| dot(Vec2::new(120.0 + frame as f32 * 25.0 + n as f32, 800.0), 52.0)).collect();
+        let start = Instant::now();
+        canvas.add_stamps(&stamps);
+        draw(&mut canvas);
+        if frame >= 16 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    report("painting", times);
+    canvas.end_stroke();
+    draw(&mut canvas);
+
+    canvas.begin_transform(layer);
+    draw(&mut canvas);
+    let mut times = Vec::new();
+    for frame in 0..112 {
+        let start = Instant::now();
+        canvas.set_transform([1.0, 0.0, -(frame as f32), 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], Resample::Bilinear);
+        draw(&mut canvas);
+        if frame >= 16 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    canvas.end_transform(true);
+    draw(&mut canvas);
+    report("transform", times);
+}

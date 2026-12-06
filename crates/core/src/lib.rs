@@ -1056,6 +1056,7 @@ pub(crate) struct State {
     pub(crate) revision: u64,
     /// The open transform, how its handles act and how it resamples.
     transform: Option<procraft_engine::transform::Transform>,
+    transform_visible: procraft_engine::geom::IRect,
     /// A plugin's layer being transformed: the layer and the ids of the items moving, which are
     /// moved as items as it ends; and whether its pixels were as its items were last laid as it
     /// began (the transform puts them back so before they move).
@@ -3253,6 +3254,7 @@ impl CanvasSession {
             tracking_since: None,
             revision: 0,
             transform: None,
+            transform_visible: procraft_engine::geom::IRect::EMPTY,
             transform_items: None,
             transform_mode: procraft_engine::transform::TransformMode::Freeform,
             interpolation: transform::Interpolation::Bilinear,

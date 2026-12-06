@@ -440,6 +440,8 @@ pub struct Layer {
     /// and undone with it, gone with it, and kept as they are while their plugin is off or gone.
     #[serde(default, deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
     pub marks: BTreeMap<String, i64>,
+    #[serde(skip)]
+    pub outside: Option<std::sync::Arc<crate::outside::Paint>>,
 }
 
 /// What makes a layer a filter layer: the filter it runs over what is below it, as
@@ -557,6 +559,7 @@ impl Layer {
             plugin: None,
             filter: None,
             marks: BTreeMap::new(),
+            outside: None,
         }
     }
 
@@ -883,6 +886,9 @@ impl Document {
     /// it stays where it was on the picture.
     pub fn cropped(&self, crop: &crate::crop::Crop) -> Document {
         let mut d = self.resized(crop.width, crop.height);
+        for layer in &mut d.layers {
+            layer.outside = None;
+        }
         if let Some(to_new) = crop.to_old.inverse() {
             d.guide = self.guide.clone();
             d.guide.follow(to_new);
@@ -1065,6 +1071,12 @@ impl Document {
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
         self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn set_outside(&mut self, id: LayerId, paint: Option<std::sync::Arc<crate::outside::Paint>>) {
+        if let Some(layer) = self.layer_mut(id) {
+            layer.outside = paint;
+        }
     }
 
     fn layer_mut(&mut self, id: LayerId) -> Option<&mut Layer> {

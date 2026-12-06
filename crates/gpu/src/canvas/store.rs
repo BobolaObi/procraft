@@ -409,7 +409,13 @@ impl Canvas {
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Vec<(LayerId, [LayerId; 2])> {
-        let moving: Vec<LayerId> = self.transforming.iter().chain(&self.transform_more).map(|t| t.layer).collect();
+        let moving: Vec<LayerId> = self
+            .transforming
+            .iter()
+            .chain(&self.transform_more)
+            .filter(|t| t.retained.is_none() || t.masked)
+            .map(|t| t.layer)
+            .collect();
         let mut lit = Vec::new();
         for layer in &moving {
             let Some(store) = self.stores.get(layer).filter(|s| s.kind == STORE_LIT) else { continue };
