@@ -4,7 +4,7 @@
 //! - Leaving an artwork that couldn't be saved (the storage full, say): Stay, in Cancel's place
 //!   (as a tap beside the panel or Escape), or Leave Without Saving, red.
 //! - Opening an artwork whose opening ended the app last time: Open Anyway, or Share Log, which
-//!   shows the log to send on and asks again, or Cancel.
+//!   shares the logs as Help's does (that run's among them) and asks again, or Cancel.
 
 use crate::alert::{Alert, Answer, Asking};
 use crate::look::Look;
@@ -72,32 +72,23 @@ fn leave_asking(title: &str, said: &str) -> Asking {
 pub struct OpenAnyway<T> {
     alert: Alert,
     artwork: Option<T>,
-    /// The log of the run that ended while opening it, for Share Log.
-    log: Option<std::path::PathBuf>,
 }
 
 impl<T> Default for OpenAnyway<T> {
     fn default() -> Self {
-        OpenAnyway { alert: Alert::default(), artwork: None, log: None }
+        OpenAnyway { alert: Alert::default(), artwork: None }
     }
 }
 
 impl<T> OpenAnyway<T> {
-    /// Asks whether to open `artwork`, saying `said` (how that run ended, as its log tells); Share
-    /// Log shows `log`, that run's log.
-    pub fn ask(&mut self, artwork: T, said: String, log: std::path::PathBuf) {
+    /// Asks whether to open `artwork`, saying `said` (how that run ended, as its log tells).
+    pub fn ask(&mut self, artwork: T, said: String) {
         self.alert.ask(open_anyway_asking(said));
         self.artwork = Some(artwork);
-        self.log = Some(log);
-    }
-
-    /// The log Share Log shows: that of the run that ended while opening the artwork asked about.
-    pub fn log(&self) -> Option<&std::path::Path> {
-        self.log.as_deref()
     }
 
     /// Draws it while it shows; once answered, the artwork to open, or none (Cancel, a tap beside
-    /// it or Escape). Share Log shows the log to send on (`share_log`) and it asks again.
+    /// it or Escape). Share Log shares the logs to send on (`share_log`) and it asks again.
     pub fn show(&mut self, ctx: &egui::Context, look: &mut Look, share_log: impl FnOnce()) -> Option<Option<T>> {
         match self.alert.show(ctx, look)? {
             Answer::Action => Some(self.artwork.take()),
@@ -235,12 +226,12 @@ pub(crate) mod tests {
 
     /// Opening an artwork whose opening ended the app last time is asked in the app's own alert:
     /// Open Anyway, Share Log and Cancel, never Yes, No and Cancel (a Windows message box showed
-    /// those, saying nothing of which was which). Share Log shows the log and asks again.
+    /// those, saying nothing of which was which). Share Log shares the logs and asks again.
     #[test]
     fn opening_anyway_is_asked_with_its_own_buttons_and_share_log_asks_again() {
         let mut window = Window::new();
         let mut question = OpenAnyway::default();
-        question.ask("artwork-1".to_owned(), procraft_core::opening_ended_app_said(false), std::path::PathBuf::new());
+        question.ask("artwork-1".to_owned(), procraft_core::opening_ended_app_said(false));
         let buttons = ["Open Anyway", "Share Log", "Cancel", "Yes", "No"];
         let mut shared = 0;
         let shown = |window: &mut Window, events, question: &mut OpenAnyway<String>, shared: &mut i32| {
@@ -258,13 +249,13 @@ pub(crate) mod tests {
             }
             answered
         };
-        // Share Log: the log shown, still asking
+        // Share Log: the logs shared, still asking
         assert_eq!(tap(drawn[1].unwrap(), &mut question, &mut shared), None);
         assert_eq!(shared, 1);
         // Open Anyway: that artwork opens
         assert_eq!(tap(drawn[0].unwrap(), &mut question, &mut shared), Some(Some("artwork-1".to_owned())));
         // asked again and cancelled: none
-        question.ask("artwork-2".to_owned(), procraft_core::opening_ended_app_said(false), std::path::PathBuf::new());
+        question.ask("artwork-2".to_owned(), procraft_core::opening_ended_app_said(false));
         std::thread::sleep(std::time::Duration::from_millis(350));
         assert_eq!(tap(drawn[2].unwrap(), &mut question, &mut shared), Some(None));
         assert_eq!(shared, 1);

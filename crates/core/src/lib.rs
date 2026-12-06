@@ -250,7 +250,7 @@ pub use animation::{
     AnimationPlayback, AnimationSettings, FramePicture, FrameRate, PlayStep, animation_next_due, animation_next_step,
     export_fps_at, export_fps_fraction, export_fps_label, frame_rate,
 };
-pub use app_log::{build_commit, process_line};
+pub use app_log::{build_commit, process_line, write_log_to_share};
 pub use auto_bars::{BarsStep, auto_bars_step, bars_cover_canvas};
 pub use bars::{BarHang, BarLayout, BarPlace, BarSides, EdgeCollapse, HangSide, LayoutBar, WindowEdge, bar_layout_key};
 pub use big_pictures::{big_pictures_left, wait_for_big_pictures};

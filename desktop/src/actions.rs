@@ -92,6 +92,8 @@ pub enum Act {
     About,
     Licences,
     AdvancedSettings,
+    /// Both runs' logs written as one file and shown in the file manager, to send on.
+    ShareLog,
     /// The keyboard shortcuts' list.
     Shortcuts,
     /// A plugin file to pick and ask about.
@@ -264,6 +266,7 @@ const MODEL_TABS: [(&str, &icons::Icon); 6] = [
 
 /// What the rows show besides the settings: something to paste, and Animation or Page Assist,
 /// Reference, the drawing guide and the side bar on.
+#[derive(Default)]
 pub struct Showing {
     pub can_paste: bool,
     pub animation: bool,
@@ -483,6 +486,7 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
             vec![
                 Button("Keyboard shortcuts", None, Some(Act::Shortcuts)),
                 Button("Advanced settings", None, Some(Act::AdvancedSettings)),
+                Button("Share log", None, Some(Act::ShareLog)),
             ],
         ],
     }
@@ -2661,6 +2665,30 @@ mod tests {
             output.textures_delta.clear();
         }
         asked
+    }
+
+    /// Help ends with Share log, after Advanced settings in the second group, as on the tablet.
+    #[test]
+    fn help_offers_share_log_after_advanced_settings() {
+        let help = TABS.iter().position(|(name, _)| *name == "Help").unwrap();
+        let labels: Vec<Vec<(&str, bool)>> = groups(help, &Showing::default(), &Prefs::default())
+            .iter()
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| match row {
+                        Row::Button(label, _, act) => (*label, matches!(act, Some(Act::ShareLog))),
+                        _ => ("", false),
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                vec![("About ProCraft", false), ("Licences", false)],
+                vec![("Keyboard shortcuts", false), ("Advanced settings", false), ("Share log", true)],
+            ]
+        );
     }
 
     #[test]

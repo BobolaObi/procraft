@@ -207,7 +207,8 @@ fn without_offset(function: &str) -> &str {
 
 /// Writes the log to share into the file `to`: what the GPU start record says and the GPU each run
 /// drew with, then this run's log and the run before's, all from `dir` (the app's files folder);
-/// whether it was written.
+/// whether it was written. It is written whole (beside `to`, then put in its place), so that a
+/// write cut short never leaves half a log where one was.
 #[uniffi::export]
 pub fn write_log_to_share(dir: String, to: String) -> bool {
     // what waits to be told goes in first: the last actions, the odd strokes, the drawing's pace
@@ -217,7 +218,10 @@ pub fn write_log_to_share(dir: String, to: String) -> bool {
     if let Some(folder) = to.parent() {
         let _ = fs::create_dir_all(folder);
     }
-    crate::storage::write(to, text).map_err(|e| log::warn!("the log to share: {e}")).is_ok()
+    let written = crate::project::write_atomically(to, |p| {
+        crate::storage::write(p, &text).map_err(|e| crate::project::file_error("writing the log to share", e))
+    });
+    written.map_err(|e| log::warn!("the log to share: {e}")).is_ok()
 }
 
 /// The line a log begins with: the run (process) it is of. (The desktop app's log has one where

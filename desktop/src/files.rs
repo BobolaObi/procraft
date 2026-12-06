@@ -828,6 +828,45 @@ pub fn dialog() -> FileDialog {
     dialog
 }
 
+/// The name the log to share is saved under to begin with.
+const SHARED_LOG: &str = "procraft-log.txt";
+
+/// What is said when the log couldn't be made ready to share (the storage full, say).
+const LOG_NOT_READY: &str = "The log couldn't be made ready to share.";
+
+/// Share log, as the tablet's (Help's, and the one in the question about an artwork whose opening
+/// closed the app): this run's log and the run before's, with the GPU start record, saved as one
+/// text file where the person picks in the save dialog (`procraft-log.txt` in the Downloads folder
+/// to begin with), then shown in its folder to send on; said once if it couldn't be saved.
+pub fn share_log() {
+    let app = app_dir();
+    let home = if cfg!(windows) { std::env::var_os("USERPROFILE") } else { std::env::var_os("HOME") };
+    let picked = dialog()
+        .set_title("Share Log")
+        .set_directory(log_share_folder(&app, home.as_deref().map(Path::new)))
+        .set_file_name(SHARED_LOG)
+        .add_filter("Text", &["txt"])
+        .save_file();
+    let Some(to) = picked else { return };
+    if save_log_to_share(&app, &to) {
+        log::info!("the log to share saved");
+        reveal(&to);
+    } else {
+        say(LOG_NOT_READY);
+    }
+}
+
+/// Where the save dialog of the log to share begins: the Downloads folder in `home`, if there is
+/// one, else `app` (the app's folder, beside the logs).
+fn log_share_folder(app: &Path, home: Option<&Path>) -> PathBuf {
+    home.map(|home| home.join("Downloads")).filter(|d| d.is_dir()).unwrap_or_else(|| app.to_path_buf())
+}
+
+/// Saves the log to share from the logs in `app` (the app's folder) whole at `to`; whether it was.
+fn save_log_to_share(app: &Path, to: &Path) -> bool {
+    procraft_core::write_log_to_share(app.to_string_lossy().into_owned(), to.to_string_lossy().into_owned())
+}
+
 /// Shows the file at `path` in the system's file manager (its folder, on Linux), for the person to
 /// send it on.
 pub fn reveal(path: &Path) {
@@ -1389,6 +1428,71 @@ mod tests {
         assert_eq!(ways.map(|(program, _)| program), ["kdialog", "xmessage", "notify-send"]);
         for (_, args) in other_dialogs("No drawing", "no GPU") {
             assert!(args.iter().any(|a| a.contains("no GPU")), "{args:?}");
+        }
+    }
+
+    /// Share log saves both runs' logs and the GPU start record whole into one file, its dialog
+    /// beginning in the Downloads folder (beside the logs when there is none), and it says so when
+    /// it can't be saved.
+    #[test]
+    fn share_log_saves_both_logs_and_the_gpu_start_record_in_one_file() {
+        let app = folder("share-log-app");
+        std::fs::write(
+            app.join("procraft.log"),
+            "this run's line
+",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("procraft-previous.log"),
+            "the run before's line
+",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("gpu-start.txt"),
+            "3 drew
+",
+        )
+        .unwrap();
+        let home = folder("share-log-home");
+        // no Downloads folder: beside the logs; then the Downloads folder
+        assert_eq!(log_share_folder(&app, Some(&home)), app);
+        assert_eq!(log_share_folder(&app, None), app);
+        let downloads = home.join("Downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        assert_eq!(log_share_folder(&app, Some(&home)), downloads);
+        let to = downloads.join(SHARED_LOG);
+        assert!(save_log_to_share(&app, &to));
+        let text = std::fs::read_to_string(&to).unwrap();
+        for part in [
+            "GPU start record (gpu-start.txt): 3 drew",
+            "===== This run (procraft.log) =====
+this run's line
+",
+            "===== The run before (procraft-previous.log) =====
+the run before's line
+",
+        ] {
+            assert!(text.contains(part), "{part:?} not in {text}");
+        }
+        // saved whole: nothing left beside it
+        assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1);
+        // saved again over the last one
+        std::fs::write(
+            app.join("procraft.log"),
+            "a later line
+",
+        )
+        .unwrap();
+        assert!(save_log_to_share(&app, &to));
+        assert!(std::fs::read_to_string(&to).unwrap().contains("a later line"));
+        // a place it can't be saved (a file where its folder goes): not saved, to be said
+        let blocked = home.join("a file");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(!save_log_to_share(&app, &blocked.join(SHARED_LOG)));
+        for dir in [app, home] {
+            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 

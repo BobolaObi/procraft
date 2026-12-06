@@ -1339,9 +1339,7 @@ impl App {
             interface.export_card.show(ui.ctx(), &mut interface.look);
             interface.plugin_alert(ui.ctx());
             // an artwork whose opening ended the app last time opened only when asked to
-            let log = open_anyway.log().map(std::path::Path::to_path_buf).unwrap_or_else(startup::last_run_log);
-            let share_log = || files::reveal(&log);
-            opened_anyway = opened_anyway.take().or(open_anyway.show(ui.ctx(), &mut interface.look, share_log));
+            opened_anyway = opened_anyway.take().or(open_anyway.show(ui.ctx(), &mut interface.look, files::share_log));
             if reading == Some(true) {
                 opening_veil(ui.ctx());
             } else if getting_ready {
@@ -1652,10 +1650,9 @@ impl App {
         if procraft_core::opening_ended_app(dir.clone()) {
             log::warn!("the app ended while opening {dir} last time: asking before opening it again");
             // what is said follows how that run ended, as its log tells (a crash, or not known);
-            // Share Log shows that run's log
-            let run = procraft_core::opening_ended_run(dir.clone());
-            let (said, log) = (startup::opening_ended_said(run), startup::log_of_run(run));
-            self.open_anyway.ask((dir, shared_as), said, log);
+            // Share Log shares the logs, that run's among them, as Help's does
+            let said = startup::opening_ended_said(procraft_core::opening_ended_run(dir.clone()));
+            self.open_anyway.ask((dir, shared_as), said);
             return;
         }
         self.read_artwork_anyway(dir, shared_as);

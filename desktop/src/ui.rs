@@ -3454,6 +3454,10 @@ impl Interface {
                 self.open = None;
                 self.settings = true;
             }
+            Some(Act::ShareLog) => {
+                self.open = None;
+                crate::files::share_log();
+            }
             Some(Act::Flip { horizontal }) => session.flip_canvas(horizontal),
             Some(Act::AddText) => self.add_text(ctx, session),
             Some(act @ (Act::InsertFile | Act::InsertPhoto | Act::InsertPrivateFile | Act::InsertPrivatePhoto)) => {

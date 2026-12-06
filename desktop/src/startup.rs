@@ -92,20 +92,6 @@ static LAUNCHED: OnceLock<Instant> = OnceLock::new();
 /// [`backend_order`]): the start goes as if there were none.
 static FOR_ANOTHER_GPU: AtomicBool = AtomicBool::new(false);
 
-/// The log of the run before this one (the one a crash ended, after one), else this run's: what to
-/// send on when asked for it.
-pub fn last_run_log() -> PathBuf {
-    let dir = files::app_dir();
-    let before = dir.join(PREVIOUS_LOG);
-    if before.is_file() { before } else { dir.join(LOG) }
-}
-
-/// The log of run (process) `run`, if a log in the app's folder has its part, else the run
-/// before's (see [`last_run_log`]): what to send on about an artwork whose opening closed it.
-pub fn log_of_run(run: Option<u32>) -> PathBuf {
-    run.and_then(|run| procraft_core::log_of_run(&files::app_dir(), run)).unwrap_or_else(last_run_log)
-}
-
 /// What the question about an artwork whose opening closed the app says, by how run `run` (the
 /// one it closed) ended, as the logs in the app's folder tell: a crash, or not known.
 pub fn opening_ended_said(run: Option<u32>) -> String {
