@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.wrapContentHeight
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -102,32 +103,53 @@ private fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier
  * of a second until let go (the shared core times it: [buttonRepeats], [buttonTapped]).
  */
 private fun Modifier.repeating(enabled: Boolean, action: () -> Unit): Modifier = composed {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val act by rememberUpdatedState(action)
+    val on by rememberUpdatedState(enabled)
     pointerInput(enabled) {
         if (!enabled) return@pointerInput
-        awaitEachGesture {
-            awaitFirstDown().consume()
-            val start = System.nanoTime()
-            val held = { (System.nanoTime() - start) / 1e9 }
-            var done = 0u
-            val repeating = scope.launch {
-                while (true) {
-                    val due = io.github.artcraftandroid.procraft.core.buttonRepeats(held())
-                    while (done < due) {
-                        act()
-                        done++
-                    }
-                    delay(REPEAT_LOOK_MS)
+        // the repeats are the press's own, ended with it however it ends: let go, called off, or
+        // the button turned off (which starts this again). They ran on in the screen's scope once
+        // Undo held to the start of the history turned it off, undoing every stroke as it was laid.
+        coroutineScope {
+            awaitEachGesture {
+                awaitFirstDown().consume()
+                val start = System.nanoTime()
+                val held = { (System.nanoTime() - start) / 1e9 }
+                val repeating = launch { repeatWhileHeld(held, { on }, { act() }) }
+                val up = try {
+                    waitForUpOrCancellation()
+                } finally {
+                    repeating.cancel()
+                }
+                if (up != null && io.github.artcraftandroid.procraft.core.buttonTapped(held())) {
+                    up.consume()
+                    act()
                 }
             }
-            val up = waitForUpOrCancellation()
-            repeating.cancel()
-            if (up != null && io.github.artcraftandroid.procraft.core.buttonTapped(held())) {
-                up.consume()
-                act()
-            }
         }
+    }
+}
+
+/**
+ * A held button's repeats: [act] each time the next is due ([repeats] after the seconds [held]
+ * says), looked at every [lookMs], for as long as the button is [on]. Undo held down to the start
+ * of the history ends there, its button turned off.
+ */
+internal suspend fun repeatWhileHeld(
+    held: () -> Double,
+    on: () -> Boolean,
+    act: () -> Unit,
+    repeats: (Double) -> UInt = { io.github.artcraftandroid.procraft.core.buttonRepeats(it) },
+    lookMs: Long = REPEAT_LOOK_MS,
+) {
+    var done = 0u
+    while (on()) {
+        val due = repeats(held())
+        while (done < due && on()) {
+            act()
+            done++
+        }
+        delay(lookMs)
     }
 }
 
