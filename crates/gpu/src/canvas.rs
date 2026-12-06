@@ -21,6 +21,7 @@ use crate::{Gpu, GpuError};
 mod carry_check;
 pub(crate) mod filter_layers;
 mod fragments;
+pub(crate) mod history_file;
 pub(crate) mod plugin_compute;
 pub(crate) mod plugin_filter;
 pub(crate) mod plugin_picture;
@@ -3534,17 +3535,18 @@ struct Snapshot {
     layer: LayerId,
     rect: IRect,
     pixels: Held,
+    saved: Arc<std::sync::OnceLock<procraft_engine::canvas_history::Pixels>>,
 }
 
 enum Held {
     Texture(wgpu::Texture),
     /// See [`procraft_engine::applz4`].
-    Packed(Vec<u8>),
+    Packed(procraft_engine::canvas_history::Pixels),
 }
 
 impl Snapshot {
     fn on_gpu(layer: LayerId, rect: IRect, texture: wgpu::Texture) -> Snapshot {
-        Snapshot { layer, rect, pixels: Held::Texture(texture) }
+        Snapshot { layer, rect, pixels: Held::Texture(texture), saved: Arc::default() }
     }
 
     /// Its texture, if it is on the GPU.
@@ -3566,8 +3568,8 @@ impl Snapshot {
     /// What it takes compressed off the GPU.
     fn packed_bytes(&self) -> u64 {
         match &self.pixels {
-            Held::Texture(_) => 0,
-            Held::Packed(bytes) => bytes.len() as u64,
+            Held::Texture(_) => self.saved.get().map_or(0, |bytes| bytes.0.len() as u64),
+            Held::Packed(bytes) => bytes.0.len() as u64,
         }
     }
 }
@@ -7030,7 +7032,10 @@ impl Canvas {
             let Some(bytes) = bytes else { continue };
             let held = self.undo.iter_mut().flat_map(|s| s.pixels.iter_mut()).find(|s| s.texture() == Some(texture));
             if let Some(s) = held
-                && let Held::Texture(old) = std::mem::replace(&mut s.pixels, Held::Packed(bytes))
+                && let Held::Texture(old) = std::mem::replace(
+                    &mut s.pixels,
+                    Held::Packed(procraft_engine::canvas_history::Pixels(Arc::new(bytes))),
+                )
             {
                 gone.push(old);
             }
@@ -7069,7 +7074,7 @@ impl Canvas {
             let Held::Packed(bytes) = &s.pixels else { continue };
             let (w, h) = (s.rect.width(), s.rect.height());
             let size = w as usize * h as usize * 4;
-            let Some(rows) = procraft_engine::applz4::decode(bytes, size).filter(|r| r.len() == size) else {
+            let Some(rows) = bytes.unpack(size) else {
                 log::error!("an undo step's kept pixels are damaged");
                 continue;
             };
@@ -11737,7 +11742,7 @@ impl Canvas {
         let mut pixels = Vec::with_capacity(step.pixels.len());
         // what the history's textures hold changes: packing under way reads what they held
         self.history_generation = self.history_generation.wrapping_add(1);
-        for s in step.pixels {
+        for mut s in step.pixels {
             // (a step's pixels kept compressed are back on the GPU by now: see `Canvas::unpacked`)
             let Some(texture) = s.texture().cloned() else {
                 log::error!("an undo step's pixels couldn't be brought back");
@@ -11763,6 +11768,7 @@ impl Canvas {
                     size,
                 );
                 gpu.copy_texture_to_texture(encoder, copy_at(scratch, 0, 0), copy_at(&texture, 0, 0), size);
+                s.saved = Arc::default();
                 pixels.push(s);
             } else if let Some(layer) = self.layers.get(&s.layer) {
                 if let Some(current) = self.snapshot(gpu, encoder, s.layer, s.rect) {

@@ -767,6 +767,8 @@ pub(crate) struct State {
     /// the steps the canvas then put back had made (redo only while that hasn't changed).
     crop_undo: Option<(Box<Canvas>, Document)>,
     crop_redo: Option<(Box<Canvas>, Document, u64)>,
+    opened_crop: Option<project::history_file::CropHistory>,
+    opened_history: Option<Arc<project::history_file::ProjectHistory>>,
     /// The text layer being edited, the document as the edit began, and the width changes made
     /// inside it.
     text_edit: Option<text::TextEdit>,
@@ -1678,7 +1680,9 @@ impl State {
             Ok((c, hashes, unread)) => {
                 self.layers_unread(unread);
                 self.canvas = Some(c);
-                self.put_opened_stores(&hashes);
+                if !self.restore_opened_history(&hashes) {
+                    self.put_opened_stores(&hashes);
+                }
                 // what its filter layers run, as the plugins on offer them
                 self.give_layer_filters();
             }
@@ -2842,7 +2846,9 @@ impl Shared {
                 st.layers_unread(unread);
                 st.pending_pixels.clear();
                 st.canvas = Some(c);
-                st.put_opened_stores(&hashes);
+                if !st.restore_opened_history(&hashes) {
+                    st.put_opened_stores(&hashes);
+                }
             }
             Ok((stale, _, unread)) => {
                 // let go of before the next is made: two canvases at once took a 4 GB phone's GPU
@@ -3151,6 +3157,8 @@ impl CanvasSession {
             sound_hover: None,
             input: procraft_engine::stroke::InputSettings::default(),
             crop_redo: None,
+            opened_crop: None,
+            opened_history: None,
             library: shelf,
             libraries: brush_libraries::Libraries::default(),
             shipped,
@@ -4802,7 +4810,7 @@ impl CanvasSession {
                 || st.plugin_steps().is_some_and(|(undo, _)| undo)
                 || st.liquify_open()
                 || st.canvas_can_step(true)
-                || st.crop_undo.is_some()
+                || st.has_crop_undo()
                 || st.shape.is_some()
                 || st.adjust.touched()
                 || st.text_edit.as_ref().is_some_and(|e| e.has_step(true)),

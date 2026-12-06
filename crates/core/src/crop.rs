@@ -81,10 +81,13 @@ fn cropped(
 impl State {
     /// Whether redoing would put an undone crop back: only while nothing new was done since.
     pub(crate) fn crop_redo_ready(&self) -> bool {
-        match (&self.crop_redo, &self.canvas) {
-            (Some((_, _, steps)), Some(c)) => !c.can_redo() && c.steps_made() == *steps,
-            _ => false,
-        }
+        let steps =
+            self.crop_redo.as_ref().map(|(_, _, steps)| *steps).or_else(|| self.opened_crop.as_ref()?.redo_after);
+        self.canvas.as_ref().is_some_and(|c| !c.can_redo() && Some(c.steps_made()) == steps)
+    }
+
+    pub(crate) fn has_crop_undo(&self) -> bool {
+        self.crop_undo.is_some() || self.opened_crop.as_ref().is_some_and(|c| c.redo_after.is_none())
     }
 }
 
@@ -188,8 +191,9 @@ impl CanvasSession {
             st.crop_undo = Some((old_canvas, old_doc));
         }
         st.crop_redo = None;
+        st.opened_crop = None;
         st.selection = None;
-        // the version last saved kept by the next save: the crop's undo lasts only the run
+        // Keep the last save as a version too, even after this crop leaves the undo history.
         self.shared.previous_due.store(crate::previous::DUE_CROP, std::sync::atomic::Ordering::Relaxed);
         st.view = Some(st.fitted_view());
         st.reconfigure = true;
@@ -317,7 +321,7 @@ impl CanvasSession {
         {
             // nothing to swap (or an adjustment open, whose undo is its own): leave it all be
             let st = self.shared.lock();
-            if st.adjusting || (st.crop_undo.is_none() && st.crop_redo.is_none()) {
+            if st.adjusting || (!st.has_crop_undo() && st.crop_redo.is_none() && st.opened_crop.is_none()) {
                 return false;
             }
         }
@@ -329,7 +333,7 @@ impl CanvasSession {
         st.settle();
         st.flush();
         if undo {
-            if st.canvas.as_deref().is_none_or(Canvas::can_undo) {
+            if st.canvas.as_deref().is_none_or(Canvas::can_undo) || !st.load_opened_crop(true) {
                 return false;
             }
             let Some((canvas, doc)) = st.crop_undo.take() else { return false };
@@ -338,7 +342,7 @@ impl CanvasSession {
             let steps = st.canvas.as_deref().map_or(0, Canvas::steps_made);
             st.crop_redo = cropped.map(|c| (c, cropped_doc, steps));
         } else {
-            if !st.crop_redo_ready() {
+            if !st.crop_redo_ready() || !st.load_opened_crop(false) {
                 return false;
             }
             let Some((canvas, doc, _)) = st.crop_redo.take() else { return false };

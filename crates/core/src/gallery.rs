@@ -455,7 +455,7 @@ fn folders(at: &Path) -> Vec<PathBuf> {
 }
 
 /// A folder name no other has: 128 random bits written as a UUID.
-fn fresh_name() -> String {
+pub(crate) fn fresh_name() -> String {
     use std::hash::{BuildHasher, Hasher};
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let half = |k: u8| {
@@ -532,16 +532,24 @@ fn read_artwork(dir: &Path) -> Option<GalleryArtwork> {
         return None;
     }
     let file = dir.join(ARTWORK_FILE);
-    let json: serde_json::Value = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
-    let document = json.get("document")?;
-    let side = |k: &str| document.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
+    #[derive(serde::Deserialize)]
+    struct Header {
+        document: serde_json::Value,
+        #[serde(default)]
+        name: serde_json::Value,
+        #[serde(default)]
+        turns: serde_json::Value,
+    }
+    let input = std::io::BufReader::new(fs::File::open(&file).ok()?);
+    let json: Header = serde_json::from_reader(input).ok()?;
+    let side = |k: &str| json.document.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
     Some(GalleryArtwork {
         dir: dir.to_string_lossy().into_owned(),
-        name: json.get("name").and_then(serde_json::Value::as_str).unwrap_or(UNTITLED).to_owned(),
+        name: json.name.as_str().unwrap_or(UNTITLED).to_owned(),
         width: side("width"),
         height: side("height"),
         modified_ms: modified(&file),
-        turns: json.get("turns").and_then(serde_json::Value::as_u64).map_or(0, |t| (t % 4) as u32),
+        turns: json.turns.as_u64().map_or(0, |t| (t % 4) as u32),
     })
 }
 

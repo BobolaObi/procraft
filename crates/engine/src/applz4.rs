@@ -79,6 +79,10 @@ pub fn decode(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+pub(crate) fn decoded_size(data: &[u8], limit: usize) -> Option<usize> {
+    blocks(data, limit).map(|(_, size)| size)
+}
+
 /// A stream's blocks and how long they come out together; none if its framing is damaged or it
 /// would come out longer than `limit`.
 fn blocks(data: &[u8], limit: usize) -> Option<(Vec<Block<'_>>, usize)> {

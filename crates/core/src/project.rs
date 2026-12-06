@@ -22,6 +22,9 @@ use procraft_engine::formats::{self, PsdKind, PsdLayer};
 
 use crate::{CanvasSession, MobileError};
 
+pub(crate) mod history_file;
+use history_file::{Capture, ProjectHistory};
+
 /// The gallery thumbnail's longest side, pixels.
 pub const THUMBNAIL_SIDE: u32 = 512;
 /// A layer's thumbnail's longest side as kept with the artwork, pixels: the Layers panel shows it
@@ -72,9 +75,14 @@ const VERSION: u32 = 1;
 /// Whether the artwork in `dir` plays: a model, which turns, or Animation Assist or Page Assist on, from its file alone.
 #[uniffi::export]
 pub fn artwork_plays(dir: String) -> bool {
-    let text = fs::read_to_string(Path::new(&dir).join("artwork.json"));
-    let file = text.ok().and_then(|t| serde_json::from_str::<ArtworkFile>(&t).ok());
-    file.is_some_and(|f| f.document.animation.is_some() || f.model.is_some())
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        document: Document,
+        model: Option<crate::scene3d::SavedModel>,
+    }
+    let file = fs::File::open(Path::new(&dir).join("artwork.json"));
+    let settings = file.ok().and_then(|f| serde_json::from_reader::<_, Settings>(BufReader::new(f)).ok());
+    settings.is_some_and(|f| f.document.animation.is_some() || f.model.is_some())
 }
 
 /// The longest side Preview's picture of an artwork is ever made at, pixels: past a screen's, it
@@ -191,13 +199,24 @@ struct ArtworkFile {
     /// since it was last written there or brought in from there (interface 22).
     #[serde(default, deserialize_with = "procraft_engine::document::or_default")]
     pub(crate) changes: u64,
+    /// The save its undo history beside it ([`history_file::FILE`]) was written with.
+    #[serde(
+        default,
+        deserialize_with = "procraft_engine::document::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    history: Option<String>,
 }
 
 /// The count of saves that changed the artwork in `dir` ([`ArtworkFile::changes`]), as its file
 /// says; none without a file, or one from before it was counted.
 pub(crate) fn changes_in(dir: &Path) -> Option<u64> {
-    let json: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("artwork.json")).ok()?).ok()?;
-    json.get("changes")?.as_u64()
+    #[derive(serde::Deserialize)]
+    struct Changes {
+        changes: Option<u64>,
+    }
+    let file = std::io::BufReader::new(fs::File::open(dir.join("artwork.json")).ok()?);
+    serde_json::from_reader::<_, Changes>(file).ok()?.changes
 }
 
 /// A plugin's artwork's data in its folder.
@@ -298,6 +317,7 @@ pub(crate) struct SaveSnapshot {
     stores_kept: Vec<LayerId>,
     /// Stores still the files they were opened from (not shown yet), written as they are.
     store_files: Vec<(LayerId, Vec<u8>)>,
+    history: Option<Capture>,
 }
 
 #[cfg(test)]
@@ -474,7 +494,10 @@ impl crate::State {
     /// its step) at the next frame.
     pub(crate) fn edits(&self) -> u64 {
         let canvas = self.canvas.as_ref();
-        let steps = canvas.map_or(0, |c| c.steps_made().wrapping_add(c.strokes_ended()));
+        let steps = canvas.map_or_else(
+            || self.opened_history.as_deref().map_or(0, ProjectHistory::steps_made),
+            |c| c.steps_made().wrapping_add(c.strokes_ended()),
+        );
         self.revision.wrapping_add(steps)
     }
 
@@ -531,7 +554,7 @@ impl crate::State {
         let model = self.model_snapshot()?;
         // the gallery's turn, as the canvas is left
         self.turns = self.shown_turns();
-        let file = ArtworkFile {
+        let mut file = ArtworkFile {
             format: FORMAT.to_owned(),
             version: VERSION,
             name: self.name.clone(),
@@ -556,6 +579,7 @@ impl crate::State {
             plugin_values: self.plugin_values.clone(),
             // (counted as it is written: see `write_or_keep_changed`)
             changes: 0,
+            history: None,
         };
         let mut layers = Vec::new();
         let mut reading = Vec::new();
@@ -732,6 +756,10 @@ impl crate::State {
             .filter(|l| !self.layer_data_unread.contains(&l.id))
             .filter_map(|l| Some((l.id, l.plugin.as_ref()?.data.clone().unwrap_or_default())))
             .collect();
+        file.document = self.doc.clone();
+        // (the artwork is saved even when its undo history can't be)
+        let history =
+            self.capture_history().inspect_err(|e| log::warn!("saving without undo history: {e}")).ok().flatten();
         Ok(Some(SaveSnapshot {
             changed: changed_ids,
             file,
@@ -749,6 +777,7 @@ impl crate::State {
             stores,
             stores_kept,
             store_files,
+            history,
         }))
     }
 }
@@ -1173,7 +1202,7 @@ fn layer_read_bytes(width: u32, height: u32) -> usize {
 /// the thumbnail and the document.
 fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Result<(), MobileError> {
     let SaveSnapshot {
-        file,
+        mut file,
         mut layers,
         reading,
         files,
@@ -1188,6 +1217,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         stores,
         stores_kept,
         store_files,
+        history,
         ..
     } = snapshot;
     // what was still on its way back: those unchanged since the last save there are let go
@@ -1215,6 +1245,21 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         saved.more_pictures.clear();
         saved.layer_data.clear();
     }
+    let history = history.and_then(|history| {
+        let hashes = file
+            .document
+            .pixel_layer_ids()
+            .filter_map(|id| {
+                layers
+                    .iter()
+                    .find(|(layer, ..)| *layer == id)
+                    .map(|(_, hash, _)| *hash)
+                    .or_else(|| saved.layers.get(&id).copied())
+                    .map(|hash| (id, hash))
+            })
+            .collect();
+        history.finish(hashes).inspect_err(|e| log::warn!("saving without undo history: {e}")).ok()
+    });
     let (w, h) = (file.document.width(), file.document.height());
     // (what it writes beside isn't taken for a save cut short meanwhile)
     let _saving = SavingInto::begin(dir);
@@ -1230,6 +1275,20 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         cut_short::step();
         staged
     };
+    // the undo history before the artwork file that names it (one that can't be written leaves
+    // the artwork saved without it)
+    file.history = None;
+    if let Some(history) = &history {
+        let path = dir.join(history_file::FILE);
+        let save = crate::gallery::fresh_name();
+        match stage_beside(&path, |p| history_file::write(p, &save, history)) {
+            Ok(tmp) => {
+                staged.push((tmp, path));
+                file.history = Some(save);
+            }
+            Err(e) => log::warn!("saving without undo history: {e}"),
+        }
+    }
     // the layers whose stores are in the folder once this save is in place
     let mut stored = stores_kept;
     let written = (|| {
@@ -1365,11 +1424,14 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             });
             stage(written, path, &mut staged)?;
         }
-        let json = serde_json::to_string(&file).map_err(|e| file_error("writing the artwork", e))?;
         let doc = dir.join("artwork.json");
         stage(
             stage_beside(&doc, |p| {
-                crate::storage::write(p, json.as_bytes()).map_err(|e| file_error("writing the artwork", e))
+                use std::io::Write;
+                let file_out = crate::storage::create(p).map_err(|e| file_error("writing the artwork", e))?;
+                let mut out = std::io::BufWriter::new(file_out);
+                serde_json::to_writer(&mut out, &file).map_err(|e| file_error("writing the artwork", e))?;
+                out.flush().map_err(|e| file_error("writing the artwork", e))
             }),
             doc,
             &mut staged,
@@ -1394,6 +1456,10 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
     }
     for (id, data) in &layer_data {
         saved.layer_data.insert(*id, pixels_hash(data));
+    }
+    // an undo history no longer kept goes once the document without it is in place
+    if file.history.is_none() {
+        let _ = fs::remove_file(dir.join(history_file::FILE));
     }
     // a picture taken away goes once the document without it is in place
     saved.reference_picture = reference_picture.as_deref().map(|png| pixels_hash(png));
@@ -1524,6 +1590,7 @@ impl CanvasSession {
         let open_mark = crate::open_marks::Mark::new(&dir);
         let text = fs::read_to_string(dir.join("artwork.json")).map_err(|e| file_error("reading the artwork", e))?;
         let file: ArtworkFile = serde_json::from_str(&text).map_err(|e| file_error("reading the artwork", e))?;
+        let history = file.history.as_deref().and_then(|save| history_file::read(&dir, save));
         if file.format != FORMAT || file.version > VERSION {
             return Err(MobileError::File {
                 reason: format!("not an artwork this version can open ({} {})", file.format, file.version),
@@ -1588,7 +1655,8 @@ impl CanvasSession {
             })
             .collect();
         {
-            let edits = session.edits();
+            let steps = history.as_ref().map_or(0, ProjectHistory::steps_made);
+            let edits = session.edits().wrapping_add(steps);
             let mut saving = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
             saving.opened(&dir);
             saving.changed = Some((dir.clone(), changes, edits));
@@ -1602,6 +1670,7 @@ impl CanvasSession {
             st.open_mark = open_mark;
             st.pending_pixels = pngs;
             st.pending_stores = stores;
+            st.opened_history = history.map(Arc::new);
             st.opened_thumbnails = thumbnails;
             st.layer_data_unread.extend(data_unread);
             st.info = file.info;
@@ -1686,6 +1755,13 @@ impl CanvasSession {
         // as last saved (told, unless nothing changed since)
         if let Some(left) = self.leave_lost(Path::new(&dir)) {
             return left;
+        }
+        self.await_pour();
+        self.text_end(true);
+        {
+            let mut st = self.shared.lock();
+            st.finish_stroke();
+            st.settle();
         }
         let mut failed = None;
         for _ in 0..LEAVE_SAVES {
@@ -1936,6 +2012,7 @@ impl CanvasSession {
         } else {
             self.begin_export("package")
         };
+        // (the art alone: the undo history stays on this device)
         let made = self.write_package(&run, &path, seed, time_lapse, idle_only);
         run.end(made, |&written| if written { file_said(&path) } else { "nothing: the canvas was busy".to_owned() })
     }
@@ -3488,8 +3565,8 @@ pub fn package_time_lapse(path: String, dir: String) -> Result<Option<PackageTim
 /// saved; false if it brings none (or it can't be kept).
 #[uniffi::export]
 pub fn keep_package_thumbnail(path: String, dir: String) -> bool {
-    let Ok(bytes) = fs::read(&path) else { return false };
-    let Some(png) = procraft_engine::zip::ZipReader::new(&bytes).and_then(|zip| zip.read(PACKAGE_PREVIEW)) else {
+    let Some(png) = procraft_engine::zip::ZipReader::open(Path::new(&path)).and_then(|zip| zip.read(PACKAGE_PREVIEW))
+    else {
         return false;
     };
     let kept = write_atomically(&Path::new(&dir).join("thumbnail.png"), |p| {

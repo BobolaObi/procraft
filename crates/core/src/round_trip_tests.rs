@@ -343,6 +343,232 @@ fn undo_steps_kept_compressed_put_layers_back_exactly() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn saved_history_brings_back_the_pixels_of_deleted_and_merged_layers() {
+    let Some(gpu) = gpu() else { return };
+    let (w, h) = (32, 24);
+    let original = vec![[200, 30, 0, 255].repeat((w * h) as usize), [0, 10, 30, 128].repeat((w * h) as usize)];
+    for merge in [false, true] {
+        let dir = folder(if merge { "history-merged" } else { "history-deleted" });
+        let (s, ids) = artwork(&gpu, w, h, &original);
+        assert!(if merge { s.merge_down(ids[1]) } else { s.delete_layer(ids[1]) });
+        let after = layers_now(&s, &ids[..1]);
+        assert_eq!(s.layers().len(), 1);
+        assert_eq!(s.clone().save_to_leave(text(&dir)), crate::Leaving::Left);
+        drop(s);
+
+        let s = opened(&dir, &gpu, 0, false);
+        assert_eq!(layers_now(&s, &ids[..1]), after);
+        assert!(s.undo().is_some(), "bringing the missing layer back");
+        assert_eq!(layers_now(&s, &ids), original);
+        assert_eq!(s.clone().save_to_leave(text(&dir)), crate::Leaving::Left);
+        drop(s);
+
+        let s = opened(&dir, &gpu, 0, true);
+        assert!(s.redo().is_some(), "redo survived a second reopen");
+        assert_eq!(s.layers().len(), 1);
+        assert_eq!(layers_now(&s, &ids[..1]), after);
+        assert!(s.undo().is_some());
+        assert_eq!(layers_now(&s, &ids), original);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn saved_history_can_cross_a_crop_in_either_direction() {
+    let Some(gpu) = gpu() else { return };
+    let dir = folder("history-crop");
+    let (w, h) = (32, 24);
+    let original = vec![[200, 30, 0, 255].repeat((w * h) as usize)];
+    let painted = vec![[0, 200, 30, 255].repeat((w * h) as usize)];
+    let (s, ids) = artwork(&gpu, w, h, &original);
+    {
+        let mut st = s.shared.lock();
+        let canvas = st.canvas.as_mut().unwrap();
+        canvas.name_next_step("Paint the layer");
+        canvas.write_layer(LayerId(ids[0]), painted[0].clone());
+    }
+    assert!(s.crop_canvas(4.0, 2.0, 16.0, 12.0, 0.0, false, 0, 0));
+    let cropped = layers_now(&s, &ids);
+    assert_eq!(cropped[0].len(), 16 * 12 * 4);
+    s.save(text(&dir)).unwrap();
+    drop(s);
+
+    let s = opened(&dir, &gpu, 0, false);
+    assert_eq!(layers_now(&s, &ids), cropped);
+    assert_eq!(s.undo().as_deref(), Some("Crop canvas"));
+    assert_eq!(layers_now(&s, &ids), painted);
+    assert_eq!(s.undo().as_deref(), Some("Paint the layer"));
+    assert_eq!(layers_now(&s, &ids), original);
+    s.save(text(&dir)).unwrap();
+    drop(s);
+
+    let s = opened(&dir, &gpu, 0, true);
+    assert_eq!(s.redo().as_deref(), Some("Paint the layer"));
+    assert_eq!(layers_now(&s, &ids), painted);
+    assert_eq!(s.redo().as_deref(), Some("Crop canvas"));
+    assert_eq!(layers_now(&s, &ids), cropped);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saved_history_is_discarded_if_the_layer_files_are_from_another_save() {
+    let Some(gpu) = gpu() else { return };
+    let dir = folder("history-mismatch");
+    let (w, h) = (32, 24);
+    let initial = vec![[200, 30, 0, 255].repeat((w * h) as usize), [0, 10, 30, 128].repeat((w * h) as usize)];
+    let (s, ids) = artwork(&gpu, w, h, &initial);
+    assert!(s.delete_layer(ids[1]));
+    s.save(text(&dir)).unwrap();
+    drop(s);
+
+    let different = [0, 200, 30, 255].repeat((w * h) as usize);
+    let path = dir.join("layers").join(format!("{}.png", ids[0]));
+    crate::project::write_layer_file(&path, w, h, &different).unwrap();
+    let s = opened(&dir, &gpu, 0, true);
+    assert_eq!(layers_now(&s, &ids[..1]), vec![different]);
+    assert!(s.undo().is_none());
+    assert_eq!(s.layers().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saved_history_that_cant_be_used_leaves_the_art_opening() {
+    let Some(gpu) = gpu() else { return };
+    let (w, h) = (32, 24);
+    let initial = vec![[200, 30, 0, 255].repeat((w * h) as usize), [0, 10, 30, 128].repeat((w * h) as usize)];
+    for case in ["zeroed", "cut", "earlier", "missing"] {
+        let dir = folder(&format!("history-{case}"));
+        let (s, ids) = artwork(&gpu, w, h, &initial);
+        assert!(s.delete_layer(ids[1]));
+        s.save(text(&dir)).unwrap();
+        drop(s);
+        let history = dir.join(crate::project::history_file::FILE);
+        let doc = dir.join("artwork.json");
+        let bytes = std::fs::read(&history).unwrap();
+        match case {
+            // (as a restart while it was written leaves it)
+            "zeroed" => std::fs::write(&history, vec![0; bytes.len()]).unwrap(),
+            "cut" => std::fs::write(&history, &bytes[..bytes.len() / 2]).unwrap(),
+            // an earlier version's save keeps the file beside but drops what names it
+            "earlier" => {
+                let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&doc).unwrap()).unwrap();
+                assert!(json.as_object_mut().unwrap().remove("history").is_some());
+                std::fs::write(&doc, serde_json::to_vec(&json).unwrap()).unwrap();
+            }
+            _ => std::fs::remove_file(&history).unwrap(),
+        }
+        let s = opened(&dir, &gpu, 0, true);
+        assert_eq!(layers_now(&s, &ids[..1]), vec![initial[0].clone()], "{case}");
+        assert!(s.undo().is_none(), "{case}");
+        assert_eq!(s.layers().len(), 1, "{case}");
+        // the next save leaves no history it can't use behind
+        assert!(s.set_layer_visible(ids[0], false));
+        s.save(text(&dir)).unwrap();
+        drop(s);
+        let s = opened(&dir, &gpu, 0, true);
+        assert!(s.undo().is_some(), "{case}");
+        assert!(s.undo().is_none(), "{case}");
+        drop(s);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn saved_history_keeps_the_undo_limit_and_stays_out_of_the_artwork_file() {
+    let Some(gpu) = gpu() else { return };
+    let dir = folder("history-limit");
+    let (w, h) = (64, 48);
+    let initial = vec![[200, 30, 0, 255].repeat((w * h) as usize)];
+    let (s, ids) = artwork(&gpu, w, h, &initial);
+    for i in 0..130 {
+        assert!(s.set_layer_visible(ids[0], i % 2 == 1));
+    }
+    s.save(text(&dir)).unwrap();
+    drop(s);
+    let doc = std::fs::metadata(dir.join("artwork.json")).unwrap().len();
+    let history = std::fs::metadata(dir.join(crate::project::history_file::FILE)).unwrap().len();
+    println!("artwork file {doc} bytes, undo history {history} bytes");
+    // the gallery reads the artwork file of every artwork it shows: the history adds nothing to it
+    assert!(doc < 16 << 10, "{doc}");
+    let s = opened(&dir, &gpu, 0, true);
+    // a step after reopening clears what redo held, as always
+    assert!(s.undo().is_some());
+    assert!(s.set_layer_visible(ids[0], true));
+    assert!(s.redo().is_none());
+    let mut undone = 0;
+    while s.undo().is_some() {
+        undone += 1;
+    }
+    // (the canvas keeps 100 steps)
+    assert_eq!(undone, 100);
+    drop(s);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A shared artwork carries the art alone: the undo history stays beside it in the gallery, on
+/// this device. Its package holds no history, reads as packages always did, and opens with nothing
+/// to undo, saved in the gallery and opened again too; the artwork in the gallery still undoes.
+#[test]
+fn an_exported_artwork_carries_no_undo_history_and_opens_as_before() {
+    let Some(gpu) = gpu() else { return };
+    let dir = folder("history-package");
+    std::fs::create_dir(&dir).unwrap();
+    let (w, h) = (32, 24);
+    let original = vec![[200, 30, 0, 255].repeat((w * h) as usize), [0, 10, 30, 128].repeat((w * h) as usize)];
+    let (s, ids) = artwork(&gpu, w, h, &original);
+    assert!(s.delete_layer(ids[1]));
+    assert!(s.crop_canvas(4.0, 2.0, 16.0, 12.0, 0.0, false, 0, 0));
+    let cropped = layers_now(&s, &ids[..1]);
+    let gallery = dir.join("gallery");
+    s.save(text(&gallery)).unwrap();
+    let kept = std::fs::read(gallery.join(crate::project::history_file::FILE)).unwrap();
+    assert!(!kept.is_empty(), "the gallery keeps the undo history");
+    let package = dir.join("artwork.procraft");
+    s.export_package(text(&package), 12, None).unwrap();
+    drop(s);
+
+    // the art alone, as packages always were
+    let bytes = std::fs::read(&package).unwrap();
+    let zip = procraft_engine::zip::ZipReader::new(&bytes).unwrap();
+    let names: Vec<&str> = zip.names().collect();
+    assert!(names.contains(&"Document.archive"), "{names:?}");
+    assert!(
+        names.iter().all(|n| !n.starts_with("ProCraft/") && !n.to_ascii_lowercase().contains("history")),
+        "{names:?}"
+    );
+    assert!(!bytes.windows(kept.len()).any(|b| b == kept.as_slice()), "the history's bytes are in the package");
+    println!("package {} bytes, the undo history left on the device {} bytes", bytes.len(), kept.len());
+    drop(zip);
+    // the reader every version has opened packages with
+    let read = procraft_engine::native::read(&bytes).unwrap();
+    assert_eq!(read.pixels.len(), 1);
+    assert_eq!(read.pixels[0].1, cropped[0]);
+
+    // brought in: nothing to undo, nor once saved in the gallery and opened again
+    let s = CanvasSession::open_package(text(&package)).unwrap();
+    s.use_gpu(gpu.clone());
+    s.show_in(800, 800);
+    assert!(s.undo().is_none());
+    let imported = dir.join("imported");
+    s.save(text(&imported)).unwrap();
+    drop(s);
+    let s = opened(&imported, &gpu, 0, false);
+    let layers = s.layers();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers_now(&s, &[layers[0].id]), cropped);
+    assert!(s.undo().is_none());
+    drop(s);
+
+    // the artwork in the gallery keeps its history
+    let s = opened(&gallery, &gpu, 0, false);
+    assert_eq!(s.undo().as_deref(), Some("Crop canvas"));
+    assert!(s.undo().is_some());
+    assert_eq!(layers_now(&s, &ids), original);
+    drop(s);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The autosave's way (layers read ahead outside the hold, the rest after it) writes every layer
 /// exactly, parked or not.
 #[test]
