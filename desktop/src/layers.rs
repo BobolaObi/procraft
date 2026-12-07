@@ -3181,8 +3181,8 @@ mod tests {
         let (parent, order, group) = drag_by_a_closed_group(0.75, 42);
         assert_eq!(parent, None, "waiting in the gap: out of it ({order:?})");
         assert_eq!(order.iter().position(|id| *id == group), Some(0));
-        // held still over the group's row, as it shows: in it
-        let (parent, order, group) = drag_by_a_closed_group(0.25, 42);
+        // held still over the middle of the group's row, as it shows: in it
+        let (parent, order, group) = drag_by_a_closed_group(0.35, 42);
         assert_eq!(parent, Some(group), "held over its row: in it ({order:?})");
     }
 
@@ -3239,8 +3239,8 @@ mod tests {
         let (mut run, [d, c, ..]) = four_layers();
         let origin = run.row(d).center();
         run.button(origin, true);
-        // into c's upper half (the gap stays where d was), then held there
-        let over_c = pos2(origin.x, run.row(c).top() + 12.0);
+        // into c's upper half, past its top quarter (the gap stays where d was), then held there
+        let over_c = pos2(origin.x, run.row(c).top() + run.row(c).height() * 0.35);
         for k in 1..=10 {
             run.hold(origin + (over_c - origin) * (k as f32 / 10.0), 1);
         }

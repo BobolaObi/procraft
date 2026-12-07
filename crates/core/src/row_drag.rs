@@ -4,7 +4,8 @@
 //! above or below that row (by halves, as [`crate::layers`] places a drop), the gap moving there.
 //! Kept still over a row a moment ([`ROW_HOLD_SECONDS`]), they go onto it (into a group, or with a
 //! layer into a new group), the rows staying as they stand. In the gap nothing is held over, so
-//! waiting there never groups them.
+//! waiting there never groups them; nor does waiting a little past it, over the edge of the row
+//! beside it ([`ROW_HOLD_EDGE`]): only a row's middle takes a hold.
 //!
 //! The panels' own row positions say nothing of the gap (the dragged rows keep their place in the
 //! list while they are drawn under the pointer): placed by those, any pause anywhere was over some
@@ -20,6 +21,13 @@ use crate::layers::{DropRow, ROW_HOLD_SECONDS, RowDrop, ShownRow, place_drop};
 /// height from where it began: held is kept still, not dragged slowly across the row (a mouse
 /// drags slowly; a finger held still stays well within it).
 pub const ROW_HOLD_STILL: f32 = 0.125;
+
+/// A row is held over only while the dragged rows' middle is at least this part of the row's
+/// height in from its top and bottom (its middle half). Its edges, beside the gap where the rows
+/// land, are between rows: let go there the rows land in the gap however long they waited, so
+/// rows brought just past the gap and left there land under (or over) that row, not in a group
+/// with it.
+pub const ROW_HOLD_EDGE: f32 = 0.25;
 
 /// How far one of the panel's rows stands aside, down the screen (in the unit its rows are given
 /// in), to open the gap where dragged rows land.
@@ -106,8 +114,9 @@ impl Dragging {
         let room = own.map_or(0.0, |(t, b)| b - t + gap);
         let shown = self.shown(&laid, own, room);
         let under = shown.iter().find(|r| r.span.is_some_and(|(t, b)| y >= t && y < b)).copied();
-        // the row under the middle, kept still
-        self.over = match (under, self.over) {
+        // the row under the middle, kept still over its middle half
+        let middle = under.filter(|r| r.span.is_some_and(|(t, b)| in_hold_band(t, b, y)));
+        self.over = match (middle, self.over) {
             (Some(r), Some(o)) if o.id == r.id && (y - o.at).abs() <= o.still => Some(o),
             (Some(r), _) => {
                 let still = r.span.map_or(0.0, |(t, b)| (b - t) * ROW_HOLD_STILL);
@@ -115,7 +124,7 @@ impl Dragging {
             }
             (None, _) => None,
         };
-        let holdable = under.is_some_and(|r| r.holdable);
+        let holdable = middle.is_some_and(|r| r.holdable);
         let hold = f64::from(ROW_HOLD_SECONDS);
         self.held = self.over.filter(|o| holdable && now - o.since >= hold).map(|o| o.id);
         // held onto a row, the rows stay as they stand; in the gap, it stays where it is
@@ -168,6 +177,13 @@ impl Dragging {
             RowDrop::Stays | RowDrop::Onto { .. } => own,
         }
     }
+}
+
+/// Whether `y` is over the middle half of a row from `top` to `bottom`, where a hold counts
+/// ([`ROW_HOLD_EDGE`]).
+fn in_hold_band(top: f32, bottom: f32, y: f32) -> bool {
+    let edge = (bottom - top) * ROW_HOLD_EDGE;
+    y >= top + edge && y < bottom - edge
 }
 
 /// The line, among the rows as laid out, that dragged rows landing at `slot` go to: a row's top or
@@ -257,26 +273,92 @@ mod tests {
     }
 
     #[test]
-    fn a_row_kept_still_over_another_for_half_a_second_goes_onto_it_and_the_rows_stay_as_they_stand() {
+    fn a_row_kept_still_over_another_s_middle_for_half_a_second_goes_onto_it_and_the_rows_stay_as_they_stand() {
         let (drag, rows) = four();
         let at = |y: f32, t: f64| drag.moved(rows.clone(), 1.0, y, t);
-        // down into row 3's upper half, then kept there
+        // down into row 3's upper half, past its top quarter (157.25), then kept there
         assert_eq!(at(104.5, 0.0).place, Stays);
-        let now = at(150.0, 1.0);
+        let now = at(160.0, 1.0);
         assert_eq!((now.place, now.hold_in), (Above { target: 3 }, Some(ROW_HOLD_SECONDS)));
-        let now = at(152.0, 1.49);
+        let now = at(162.0, 1.49);
         assert_eq!(now.place, Above { target: 3 }, "not yet");
         assert!(now.hold_in.is_some_and(|s| (s - 0.01).abs() < 1e-4), "{:?}", now.hold_in);
-        let now = at(153.0, 1.5);
+        let now = at(163.0, 1.5);
         assert_eq!((now.place, now.aside.clone(), now.hold_in), (Onto { target: 3 }, Vec::new(), None));
         // a little more still holds it; more than an eighth of the row starts the hold again
-        assert_eq!(at(158.0, 1.6).place, Onto { target: 3 });
-        assert_eq!(at(150.0 + 69.0 * ROW_HOLD_STILL + 0.5, 1.7).place, Above { target: 3 });
-        assert_eq!(at(150.0 + 69.0 * ROW_HOLD_STILL + 0.5, 2.19).place, Above { target: 3 });
-        assert_eq!(at(150.0 + 69.0 * ROW_HOLD_STILL + 0.5, 2.2).place, Onto { target: 3 });
+        assert_eq!(at(168.0, 1.6).place, Onto { target: 3 });
+        let on = 160.0 + 69.0 * ROW_HOLD_STILL + 0.5;
+        assert_eq!(at(on, 1.7).place, Above { target: 3 });
+        assert_eq!(at(on, 2.19).place, Above { target: 3 });
+        assert_eq!(at(on, 2.2).place, Onto { target: 3 });
         // moved off it: by halves again
         let now = at(185.0, 2.3);
         assert_eq!((now.place, by(&now, 3)), (Above { target: 4 }, -70.0));
+    }
+
+    /// Rests at `y` from `t` for two seconds, asserting it lands at `place` all along with no hold
+    /// begun; returns the time after.
+    fn rest_without_hold(drag: &RowDragging, rows: &[ShownRow], y: f32, mut t: f64, place: RowDrop) -> f64 {
+        for k in 0..120 {
+            let now = drag.moved(rows.to_vec(), 1.0, y, t);
+            assert_eq!((now.place, now.hold_in), (place, None), "at {y}, frame {k}");
+            t += 1.0 / 60.0;
+        }
+        t
+    }
+
+    #[test]
+    fn a_row_left_just_past_the_gap_over_a_row_s_edge_lands_beside_it_and_only_the_middle_groups() {
+        let edge = 69.0 * ROW_HOLD_EDGE;
+        // row 2 down past row 3's middle: row 3 shows at 70..139, the gap under it at 140..209,
+        // row 4 at 210..279
+        let (drag, rows) = four();
+        assert_eq!(drag.moved(rows.clone(), 1.0, 104.5, 0.0).place, Stays);
+        assert_eq!(drag.moved(rows.clone(), 1.0, 180.0, 0.1).place, Above { target: 4 });
+        // back up out of the gap into row 3's lower quarter and left there: under row 3
+        let mut t = 0.2;
+        for y in [139.0 - 0.5, 139.0 - edge + 0.5] {
+            t = rest_without_hold(&drag, &rows, y, t, Above { target: 4 });
+        }
+        // in its middle half, held: onto it
+        let y = 139.0 - edge - 0.5;
+        let now = drag.moved(rows.clone(), 1.0, y, t);
+        assert_eq!((now.place, now.hold_in), (Above { target: 4 }, Some(ROW_HOLD_SECONDS)));
+        assert_eq!(drag.moved(rows.clone(), 1.0, y, t + 0.5).place, Onto { target: 3 });
+
+        // the same under the gap: row 4's top quarter keeps it above row 4, its middle groups
+        let (drag, rows) = four();
+        assert_eq!(drag.moved(rows.clone(), 1.0, 104.5, 0.0).place, Stays);
+        assert_eq!(drag.moved(rows.clone(), 1.0, 180.0, 0.1).place, Above { target: 4 });
+        let mut t = 0.2;
+        for y in [210.0 + 0.5, 210.0 + edge - 0.5] {
+            t = rest_without_hold(&drag, &rows, y, t, Above { target: 4 });
+        }
+        let y = 210.0 + edge + 0.5;
+        assert_eq!(drag.moved(rows.clone(), 1.0, y, t).hold_in, Some(ROW_HOLD_SECONDS));
+        assert_eq!(drag.moved(rows.clone(), 1.0, y, t + 0.5).place, Onto { target: 4 });
+    }
+
+    #[test]
+    fn a_layer_dragged_up_under_another_and_left_a_little_past_the_gap_goes_under_it_in_no_group() {
+        // top down t, u, x; x dragged up to go under t
+        let s = CanvasSession::new(64, 64);
+        let x = s.layers().first().map(|l| l.id).unwrap_or_default();
+        let u = s.add_layer();
+        let t = s.add_layer();
+        let rows = laid_out(&[(t, 69.0), (u, 69.0), (x, 69.0)]);
+        // t 0..69, u 70..139, x 140..209
+        let drag = s.drag_rows(Some(x));
+        assert_eq!(drag.moved(rows.clone(), 1.0, 174.5, 0.0).place, Stays);
+        // over u's upper half: above it, u going down into x's place, the gap at 70..139
+        let now = drag.moved(rows.clone(), 1.0, 100.0, 0.1);
+        assert_eq!((now.place, by(&now, u)), (Above { target: u }, 70.0));
+        // a little too far, over t's lower quarter, and left there two seconds
+        let end = rest_without_hold(&drag, &rows, 60.0, 0.2, Above { target: u });
+        assert_eq!(drag.moved(rows, 1.0, 60.0, end).place, Above { target: u });
+        assert!(s.drop_row(x, drag.place()));
+        let stack: Vec<(u64, Option<u64>)> = s.layers().into_iter().map(|l| (l.id, l.parent)).collect();
+        assert_eq!(stack, [(t, None), (x, None), (u, None)]);
     }
 
     #[test]
