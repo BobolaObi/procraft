@@ -1829,6 +1829,11 @@ private val ThumbRim get() = if (Pc.light) Color(0xFFBEBEBE) else Color(0xFF4242
 /** The thumbnails last decoded, by file: shown while one loads again. */
 private val ThumbnailsShown = android.util.LruCache<String, ImageBitmap>(64)
 
+/** [picture] shown as the thumbnail in file [path] until the file is read: an artwork's canvas as it was just left. */
+internal fun showThumbnailMeanwhile(path: String, picture: ImageBitmap) {
+    ThumbnailsShown.put(path, picture)
+}
+
 /**
  * An artwork's thumbnail, as large as fits in its cell's box, with a soft shadow; while selecting,
  * a circle at its top right ([chosen]: filled blue with a tick).

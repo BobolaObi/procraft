@@ -123,6 +123,16 @@ internal fun placeAfterSetMove(set: Int, from: Int, to: Int): Int = when (set) {
  * copy just after its original). A stroke no change names isn't held; nothing is drawn again.
  */
 /**
+ * Back in the gallery from an artwork: [list] lists it at once, the artwork just [saved] showing as saved (one new in a
+ * cell of its own), while [tidy] lets the artwork's canvas go and makes what it recorded a video. The list waited on
+ * those: most of a second after the gallery showed, and more after a long time-lapse.
+ */
+internal suspend fun backInGallery(saved: Boolean, list: suspend () -> Unit, tidy: suspend () -> Unit) = kotlinx.coroutines.coroutineScope {
+    if (saved) launch { list() }
+    tidy()
+}
+
+/**
  * Of the library's sample strokes [kept] (by row, each with the look it was drawn for), those to let go as another artwork
  * opens: those whose row's brush shows otherwise now ([now]: none for one a plugin's engine draws, or a place gone). The
  * rest show at once in its library, none asked of the core again.
@@ -4359,14 +4369,16 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             val shown = Artwork(d, "", info.width.toInt(), info.height.toInt(), 0, turns)
             thumbBoxAt[d.name]?.let { io.github.artcraftandroid.procraft.ui.fittedIn(it, shown.ratio) } ?: thumbAt[d.name]
         }
-        galleryZoom = cell?.let { c ->
-            val picture = s.canvasThumbnail(CLOSING_PICTURE_SIDE.toUInt())?.let { t ->
-                val bitmap = io.github.artcraftandroid.procraft.ui.CanvasSpace.tag(Bitmap.createBitmap(t.width.toInt(), t.height.toInt(), Bitmap.Config.ARGB_8888))
-                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(t.rgba))
-                bitmap.asImageBitmap()
-            }
-            GalleryZoom(c, canvasPlace(s, s.viewMatrix()), opening = false, picture = picture, turns = turns)
+        // the canvas as it is left: what the gallery zooms out of, and once saved the artwork's thumbnail until its file
+        // is read (unturned: a thumbnail is turned as it shows)
+        val meanwhile = saved && dir != null && turns == 0
+        val picture = if (cell == null && !meanwhile) null else s.canvasThumbnail(CLOSING_PICTURE_SIDE.toUInt())?.let { t ->
+            val bitmap = io.github.artcraftandroid.procraft.ui.CanvasSpace.tag(Bitmap.createBitmap(t.width.toInt(), t.height.toInt(), Bitmap.Config.ARGB_8888))
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(t.rgba))
+            bitmap.asImageBitmap()
         }
+        galleryZoom = cell?.let { c -> GalleryZoom(c, canvasPlace(s, s.viewMatrix()), opening = false, picture = picture, turns = turns) }
+        if (meanwhile && picture != null) io.github.artcraftandroid.procraft.ui.showThumbnailMeanwhile(File(dir, "thumbnail.png").path, picture)
         // a plugin's panel goes with the artwork it was open over
         closePluginPanel()
         val lapse = timeLapse
@@ -4379,18 +4391,30 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         closingSaves.incrementAndGet()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    // (saved: its autosave ended already; left without saving: it ends now)
-                    s.stopAutosave()
-                    // its memory free at once, not when the object is collected
-                    s.releaseCanvas()
-                    // the frames it recorded made into one more video, their pictures then gone, as
-                    // the artwork file keeps a time-lapse
-                    lapse?.let {
-                        if (saved) runCatching { it.forPackage() }
-                        it.close()
-                    }
-                }
+                backInGallery(
+                    saved,
+                    list = {
+                        val entries = withContext(Dispatchers.IO) { store.list(openStack?.dir ?: store.root) }
+                        if (screen == Screen.GALLERY) {
+                            galleryEntries = entries
+                            artworks = entries.filterIsInstance<Artwork>()
+                        }
+                    },
+                    tidy = {
+                        withContext(Dispatchers.IO) {
+                            // (saved: its autosave ended already; left without saving: it ends now)
+                            s.stopAutosave()
+                            // its memory free at once, not when the object is collected
+                            s.releaseCanvas()
+                            // the frames it recorded made into one more video, their pictures then gone, as
+                            // the artwork file keeps a time-lapse
+                            lapse?.let {
+                                if (saved) runCatching { it.forPackage() }
+                                it.close()
+                            }
+                        }
+                    },
+                )
             } finally {
                 closingSaves.decrementAndGet()
             }
