@@ -94,6 +94,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
@@ -121,6 +122,17 @@ internal fun placeAfterSetMove(set: Int, from: Int, to: Int): Int = when (set) {
  * original's place to its own): which stroke goes to which place, in the order they were kept (each
  * copy just after its original). A stroke no change names isn't held; nothing is drawn again.
  */
+/**
+ * Of the library's sample strokes [kept] (by row, each with the look it was drawn for), those to let go as another artwork
+ * opens: those whose row's brush shows otherwise now ([now]: none for one a plugin's engine draws, or a place gone). The
+ * rest show at once in its library, none asked of the core again.
+ */
+internal fun previewsLookingOtherwise(kept: Map<String, ULong?>, now: Map<String, ULong?>): Set<String> =
+    kept.filter { (key, look) -> look == null || now[key] != look }.keys
+
+/** How many of the library's sample strokes are asked of the core at once: those a set's first screen of rows shows fill in together. */
+internal const val PREVIEWS_AT_ONCE = 3
+
 internal fun previewsAfterDrop(order: List<String>, changes: List<Pair<String, String>>): List<Pair<String, String>> {
     val rank = order.withIndex().associate { it.value to it.index }
     return changes.filter { it.first in rank }.sortedBy { rank.getValue(it.first) }
@@ -2343,10 +2355,14 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         return previewBitmapsKept(memory.totalMem, memory.availMem)
     }
 
-    /** [bitmap] kept as brush [key]'s sample stroke, the oldest let go past the most kept. */
-    private fun keepPreview(key: String, bitmap: ImageBitmap, shaded: Boolean) {
+    /** Each kept sample stroke's look (the core's brushPreviewLook): the next artwork's library keeps those whose brush still looks so. */
+    private val previewLooks = HashMap<String, ULong?>()
+
+    /** [bitmap] kept as brush [key]'s sample stroke (drawn for [look]), the oldest let go past the most kept. */
+    private fun keepPreview(key: String, bitmap: ImageBitmap, shaded: Boolean, look: ULong?) {
         shadedNames[key] = shaded
         previews[key] = bitmap
+        previewLooks[key] = look
         previewOrder.remove(key)
         previewOrder.addLast(key)
         val most = previewsMost()
@@ -2354,6 +2370,36 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             val old = previewOrder.removeFirst()
             previews.remove(old)
             shadedNames.remove(old)
+            previewLooks.remove(old)
+        }
+    }
+
+    /**
+     * Another artwork opened on [s]: the library's sample strokes stay for the brushes that look as they did (a place may
+     * hold another brush now, brushes brought in meanwhile), the rest let go; those kept show at once, none drawn again.
+     * Each opening let them all go, and the library filled every row in again.
+     */
+    private fun keepPreviewsStillLooking(s: CanvasSession) {
+        // (those still being made were asked of the artwork before)
+        previewRound++
+        val kept = HashMap(previewLooks)
+        val pictures = HashMap(previews)
+        if (kept.isEmpty()) return letGoOfPreviews()
+        viewModelScope.launch {
+            val now = withContext(Dispatchers.Default) {
+                kept.keys.associateWith { key ->
+                    pickedPlace(key)?.let { (set, index) -> runCatching { s.brushPreviewLook(set, index) }.getOrNull() }
+                }
+            }
+            if (session !== s) return@launch
+            for (key in previewsLookingOtherwise(kept, now)) {
+                // (one made again meanwhile stays)
+                if (previews[key] !== pictures[key]) continue
+                previews.remove(key)
+                shadedNames.remove(key)
+                previewOrder.remove(key)
+                previewLooks.remove(key)
+            }
         }
     }
 
@@ -2362,6 +2408,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         previews.clear()
         shadedNames.clear()
         previewOrder.clear()
+        previewLooks.clear()
     }
 
     /**
@@ -4702,7 +4749,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         activeSince = android.os.SystemClock.elapsedRealtime()
         thumbnails.clear()
         thumbnailVersions.clear()
-        letGoOfPreviews()
+        keepPreviewsStillLooking(s)
         panel = Panel.NONE
         barsHidden = false
         restoreReference(s)
@@ -6956,7 +7003,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val key = { p: io.github.artcraftandroid.procraft.core.BrushPlace -> "${p.set}-${p.index}" }
         val kept = moved?.let { changes ->
             previewsAfterDrop(previewOrder.toList(), changes.map { key(it.was) to key(it.now) }).mapNotNull { (was, now) ->
-                previews[was]?.let { Triple(now, it, shadedNames[was] == true) }
+                previews[was]?.let { Triple(now, it, shadedNames[was] == true) to previewLooks[was] }
             }
         }
         // picks go by place, which may hold another brush now, and so do sample strokes being drawn
@@ -6969,7 +7016,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         recentBrushes = s.recentBrushes()
         readSliders()
         letGoOfPreviews()
-        kept?.forEach { (now, bitmap, shaded) -> keepPreview(now, bitmap, shaded) }
+        kept?.forEach { (made, look) -> keepPreview(made.first, made.second, made.third, look) }
         keepBrushLibrary(s)
     }
 
@@ -8022,8 +8069,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The sample strokes are drawn one at a time (the core draws them so), waited for here without holding a thread. */
-    private val previewTurn = Mutex()
+    /**
+     * The sample strokes asked of the core, [PREVIEWS_AT_ONCE] at a time (it draws those it must one at a time, and reads
+     * those kept or bundled side by side), waited for here without holding a thread. One at a time, a screen of rows
+     * took each one's turn and the main thread's twice over.
+     */
+    private val previewTurns = kotlinx.coroutines.sync.Semaphore(PREVIEWS_AT_ONCE)
 
     /**
      * A sample stroke from the core, or none if drawing it failed there (said in the log): a brush
@@ -8047,11 +8098,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (previews.containsKey(key)) return
         val s = session ?: return
         val round = previewRound
-        previewTurn.withLock {
+        previewTurns.withPermit {
             if (previews.containsKey(key) || round != previewRound) return
             // once begun it is drawn and kept, even if the row has gone meanwhile
             withContext(kotlinx.coroutines.NonCancellable) {
-                val made = withContext(Dispatchers.Default) {
+                // (on the threads made for waiting: one may wait its turn to be drawn in the core)
+                val made = withContext(Dispatchers.IO) {
                     // half the sample stroke's own canvas: the cell shows it across its width
                     val t = previewOf { s.brushPreview(b.set, b.index, 530u, 162u) } ?: return@withContext null
                     // whether the stroke runs under the name: the name's box (19.5 in, 14 to 26 down, about
@@ -8067,9 +8119,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                     val under = x1 > x0 && cover > 2L * (x1 - x0) * (y1 - y0)
                     val bitmap = io.github.artcraftandroid.procraft.ui.CanvasSpace.tag(Bitmap.createBitmap(t.width.toInt(), t.height.toInt(), Bitmap.Config.ARGB_8888))
                     bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(t.rgba))
-                    bitmap.asImageBitmap() to under
+                    val look = runCatching { s.brushPreviewLook(b.set, b.index) }.getOrNull()
+                    Triple(bitmap.asImageBitmap(), under, look)
                 }
-                if (made != null && round == previewRound) keepPreview(key, made.first, made.second)
+                if (made != null && round == previewRound) keepPreview(key, made.first, made.second, made.third)
             }
         }
     }

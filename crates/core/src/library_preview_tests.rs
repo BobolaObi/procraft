@@ -368,3 +368,95 @@ fn the_library_opens_as_it_closed_only_on_the_same_set_of_the_same_library() {
     assert_eq!(s.library_opens(0), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The pictures bundled with a release (the archive kept beside the code, its pictures as they
+/// are), made this build's: what the stock brushes' rows show with no stroke drawn.
+fn bundled_archive() -> Option<&'static procraft_engine::zip::ZipReader<'static>> {
+    use procraft_engine::zip::{Ready, ZipReader, ZipWriter};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/brushes/quick-look.zip");
+    let kept = std::fs::read(path).ok()?;
+    let kept = ZipReader::new(&kept)?;
+    let mut archive = ZipWriter::new();
+    archive.add("preview-key", env!("PROCRAFT_PREVIEW_KEY").as_bytes());
+    for name in kept.names().filter(|n| *n != "preview-key") {
+        archive.add_ready(name, Ready::of(&kept.read(name)?, false));
+    }
+    let bytes: &'static [u8] = Vec::leak(archive.finish());
+    Some(Box::leak(Box::new(drawn_previews::drawn_here(bytes)?)))
+}
+
+/// A set's rows as the library fills them in from the bundled pictures: one at a time, as the
+/// app asked for them, and three at a time. Each comes in a few ms, and three at a time take far
+/// less than one after another.
+#[test]
+fn a_set_s_rows_fill_in_from_the_bundled_pictures_quickly_and_quicker_three_at_a_time() {
+    let Some(archive) = bundled_archive() else {
+        eprintln!("skipped: no bundled pictures beside the code");
+        return;
+    };
+    drawn_previews::TEST_ARCHIVE.set(Some(archive));
+    let s = CanvasSession::new(64, 64);
+    // the first set of a dozen or more, as a screen of rows shows
+    let set = s.brush_library().into_iter().find(|set| set.brushes.len() >= 12).expect("a set of a dozen");
+    let at: Vec<(u32, u32)> = set.brushes.iter().take(12).map(|b| (b.set, b.index)).collect();
+    let one = |s: &CanvasSession, (set, index): (u32, u32)| {
+        let p = s.brush_preview(set, index, ROW.0, ROW.1).expect("a row's picture");
+        assert_eq!(p.rgba.len(), (ROW.0 * ROW.1 * 4) as usize);
+    };
+    // (once, so what is made once a run is made)
+    one(&s, at[0]);
+    // the fastest of three rounds of each, so other work on the machine weighs less
+    let (mut serial, mut three) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..3 {
+        let t = Instant::now();
+        for &place in &at {
+            one(&s, place);
+        }
+        serial = serial.min(t.elapsed().as_secs_f64() * 1000.0);
+        let t = Instant::now();
+        std::thread::scope(|scope| {
+            for part in at.chunks(at.len().div_ceil(3)) {
+                let s = &s;
+                scope.spawn(move || {
+                    drawn_previews::TEST_ARCHIVE.set(Some(archive));
+                    for &place in part {
+                        one(s, place);
+                    }
+                });
+            }
+        });
+        three = three.min(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    drawn_previews::TEST_ARCHIVE.set(None);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    println!(
+        "{} rows from the bundled pictures: one at a time {serial:.1} ms ({:.2} ms each), three at a time \
+         {three:.1} ms ({cores} cores)",
+        at.len(),
+        serial / at.len() as f64
+    );
+    assert!(serial / (at.len() as f64) < 25.0, "{serial:.1} ms for {}", at.len());
+    if cores >= 4 {
+        assert!(three < serial * 0.75, "three at a time {three:.1} ms, one at a time {serial:.1} ms");
+    }
+    assert_eq!(s.shared.lock().drawn_previews.missed, 0, "none drawn");
+    // the next artwork's library: the rows kept show again once each brush's look is told, the
+    // same in another session, each brush's its own
+    let next = CanvasSession::new(64, 64);
+    let t = Instant::now();
+    let looks: Vec<Option<u64>> = at.iter().map(|&(set, index)| next.brush_preview_look(set, index)).collect();
+    let told = t.elapsed().as_secs_f64() * 1000.0;
+    let before: Vec<Option<u64>> = at.iter().map(|&(set, index)| s.brush_preview_look(set, index)).collect();
+    assert_eq!(looks, before, "the same brushes look the same in another session");
+    assert!(looks.iter().all(Option::is_some));
+    let mut apart = looks.clone();
+    apart.sort_unstable();
+    apart.dedup();
+    assert_eq!(apart.len(), looks.len(), "each brush's look its own");
+    assert_eq!(next.brush_preview_look(9999, 0), None);
+    println!(
+        "the next artwork's library: {} rows kept, told in {told:.2} ms, against {serial:.1} ms to fill them in again",
+        at.len()
+    );
+    assert!(told < serial / 4.0, "told in {told:.2} ms, filled in in {serial:.1} ms");
+}

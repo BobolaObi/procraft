@@ -764,6 +764,23 @@ impl CanvasSession {
         self.sample_stroke(brush, width, height, true, Some((set, index)))
     }
 
+    /// What brush `index` of `set`'s row picture shows, as a number: its look (see
+    /// `drawn_previews::look_key`), the picture it came with and its name (which the row writes
+    /// over it). The same in every session of the run for a brush that shows the same, so the
+    /// library's pictures stay from one artwork to the next for the brushes that still show so.
+    /// None for one a plugin's engine draws (its picture is the plugins' of the moment) or a place
+    /// the library doesn't have.
+    pub fn brush_preview_look(&self, set: u32, index: u32) -> Option<u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let brush = self.shared.lock().library.get(set as usize)?.brushes.get(index as usize)?.clone();
+        if brush.engine.is_some() {
+            return None;
+        }
+        let mut hash = DefaultHasher::new();
+        (crate::drawn_previews::look_key(&brush), brush.thumbnail.as_deref(), &brush.name).hash(&mut hash);
+        Some(hash.finish())
+    }
+
     /// Brush `index` of `set`'s sample stroke for a file being written: the one the library drew,
     /// if it is kept, else drawn but not kept (a file of a whole library would push out every
     /// stroke the library keeps, as it has none of them yet, one by one).
