@@ -206,3 +206,84 @@ fn a_lasso_filled_by_color_fill_is_undone_every_time_as_the_frames_draw() {
     );
     assert!(missed.is_empty(), "undo left the fill in rounds {missed:?}: {rounds:?}");
 }
+
+/// A lasso closed with Color Fill on, the tool still open (its colour showing over the layer),
+/// then undone before the tool closes, `rounds` times (`frames`: the render loop drawing on a
+/// thread of its own as the app's does, else a frame drawn here after each call). Returns, for
+/// each round, how many pixels showed the preview and how many still showed otherwise than before
+/// once the undo took the selection away, and how many differ on the layer.
+fn preview_undone(frames: bool, rounds: usize) -> Option<Vec<(usize, usize, usize)>> {
+    let s = session(300, 300)?;
+    let running = frames.then(|| run_loop(&s, READY));
+    let frame = |s: &CanvasSession| {
+        if frames {
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            laid(s);
+        } else {
+            frame_of(s, 300);
+        }
+    };
+    // ink across the middle, then the colour the lassos fill with
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(0.3);
+    s.stroke_begin(PointerKind::Finger, vec![sample(20.0, 150.0, 0.0)]);
+    s.stroke_add((1..=20).map(|i| sample(20.0 + i as f32 * 13.0, 150.0, i as f64 * 16.0)).collect());
+    s.stroke_end(vec![sample(280.0, 150.0, 340.0)]);
+    s.set_color(1.0, 0.0, 0.0);
+    frame(&s);
+    let mut ms = 1000.0;
+    let mut out = Vec::new();
+    for round in 0..rounds {
+        open_tool(&s);
+        frame(&s);
+        let before = composite(&s);
+        let layer_before = layer_pixels(&s);
+        let (cx, cy) = (90.0 + (round % 3) as f32 * 60.0, 110.0 + (round % 2) as f32 * 80.0);
+        lasso(&s, cx, cy, 40.0, &mut ms);
+        frame(&s);
+        assert!(s.has_selection(), "round {round}: the lasso closed into a selection");
+        let shown = differing(&before, &composite(&s));
+        assert_eq!(at(&composite(&s), 300, cx as u32, cy as u32 - 10), [255, 0, 0, 255], "round {round}: shown filled");
+        // undone with the tool still open: the selection goes, and the colour with it
+        s.undo();
+        frame(&s);
+        assert!(!s.has_selection(), "round {round}: the undo took the selection away");
+        let left = differing(&before, &composite(&s));
+        let laid_on = differing(&layer_before, &layer_pixels(&s));
+        if left > 0 || laid_on > 0 {
+            eprintln!(
+                "round {round}: {shown} pixels showed the fill; after the undo {left} still show it, {laid_on} differ on the layer"
+            );
+        }
+        out.push((shown, left, laid_on));
+        // the path the undo opened again goes as the tool closes (another tool chosen)
+        let _ = s.close_selection_tool(false);
+        s.set_touch_selecting(None);
+        s.set_selection_display(SelectionDisplay::Stripes);
+        s.select_none();
+        frame(&s);
+    }
+    drop(running);
+    Some(out)
+}
+
+/// A lasso closed with Color Fill on and undone while the tool was still open left its colour
+/// showing over the drawing until each part of it was drawn again (undoing strokes showed holes
+/// in it). Ten rounds, frames drawn here: each undo leaves the canvas showing as it was.
+#[test]
+fn color_fill_shown_while_the_tool_is_open_goes_when_the_lasso_is_undone() {
+    let Some(rounds) = preview_undone(false, 10) else { return };
+    eprintln!("color fill shown, then undone with the tool open (frames drawn here): {rounds:?}");
+    assert!(rounds.iter().all(|r| r.0 > 1000), "each lasso showed filled: {rounds:?}");
+    assert!(rounds.iter().all(|r| r.1 == 0 && r.2 == 0), "the fill stayed shown after the undo: {rounds:?}");
+}
+
+/// As [`color_fill_shown_while_the_tool_is_open_goes_when_the_lasso_is_undone`], the render loop
+/// drawing the frames on a thread of its own as the app's does.
+#[test]
+fn color_fill_shown_while_the_tool_is_open_goes_when_the_lasso_is_undone_as_the_frames_draw() {
+    let Some(rounds) = preview_undone(true, 10) else { return };
+    eprintln!("color fill shown, then undone with the tool open (the render loop drawing): {rounds:?}");
+    assert!(rounds.iter().all(|r| r.0 > 1000), "each lasso showed filled: {rounds:?}");
+    assert!(rounds.iter().all(|r| r.1 == 0 && r.2 == 0), "the fill stayed shown after the undo: {rounds:?}");
+}

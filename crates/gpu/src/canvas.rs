@@ -11851,7 +11851,14 @@ impl Canvas {
             self.dirty = self.full();
         }
         let selection = step.selection.map(|before| {
-            let now = self.selection.take().map(|s| s.coverage);
+            let now = self.selection.take().map(|s| {
+                // a fill shown over what was selected goes with it (the selection put back below
+                // is made afresh, so only where it selects is composited again there)
+                if self.fill_preview.is_some() {
+                    self.dirty = self.dirty.union(s.bounds);
+                }
+                s.coverage
+            });
             self.put_selection(gpu, before.map(std::borrow::Cow::Owned));
             now
         });
