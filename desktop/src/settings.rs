@@ -1,7 +1,7 @@
 //! Help's Advanced settings: the app's own settings, apart from the canvas, on a page of their own
 //! over everything, as the Android app's (SettingsActivity.kt): an artwork opening as it was left,
-//! fitting the canvas inside the interface, no time-lapse for new artworks, simplified undos, the
-//! maximum speed distance, what an artwork dragged out becomes, the touch companion, colour names,
+//! fitting the canvas inside the interface, no time-lapse for new artworks, simplified undos, paint
+//! moved off the canvas kept, the maximum speed distance, what an artwork dragged out becomes, the touch companion, colour names,
 //! feedback sounds and tap assistance; and, on a computer of several GPUs, which to draw with.
 //! Kept with the Prefs tab's.
 
@@ -28,6 +28,7 @@ enum Setting {
     FitInside,
     NoTimeLapse,
     SimplifiedUndos,
+    KeepOffCanvas,
     TouchCompanion,
     ColourNames,
     FeedbackSounds,
@@ -41,6 +42,7 @@ impl Setting {
             Setting::FitInside => &mut p.fit_inside,
             Setting::NoTimeLapse => &mut p.no_time_lapse,
             Setting::SimplifiedUndos => &mut p.simplified_undos,
+            Setting::KeepOffCanvas => &mut p.keep_off_canvas,
             Setting::TouchCompanion => &mut p.touch_companion,
             Setting::ColourNames => &mut p.colour_names,
             Setting::FeedbackSounds => &mut p.feedback_sounds,
@@ -105,6 +107,11 @@ const GROUPS: [(&str, &[Row]); 5] = [
                 Setting::SimplifiedUndos,
                 "Simplified Undos",
                 "Strokes made in an adjustment undo together once it is left.",
+            ),
+            Row::Toggle(
+                Setting::KeepOffCanvas,
+                "Keep Paint Moved Off Canvas",
+                "Paint moved past the canvas's edge stays with its layer, to bring back later. Off, it is cut off.",
             ),
         ],
     ),

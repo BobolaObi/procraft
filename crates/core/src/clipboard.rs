@@ -381,11 +381,19 @@ impl CanvasSession {
         // the guide goes with the picture (undone with it)
         doc.guide.mirror(w, h, horizontal);
         let guide_moved = doc.guide != before.guide;
+        // paint kept off the canvas is cut off as the canvas turns over (undone with it)
+        let mut outside_dropped = false;
+        for id in &ids {
+            if doc.layer(*id).is_some_and(|l| l.outside.is_some()) {
+                doc.set_outside(*id, None);
+                outside_dropped = true;
+            }
+        }
         st.doc = doc;
         let Some(canvas) = st.canvas.as_mut() else { return };
         canvas.name_next_step(if horizontal { "flip canvas horizontally" } else { "flip canvas vertically" });
         // mirrored on the GPU, nothing read back
-        if rasterized || guide_moved {
+        if rasterized || guide_moved || outside_dropped {
             canvas.flip_layers_and_document(ids, horizontal, before);
         } else {
             canvas.flip_layers(ids, horizontal);

@@ -2917,10 +2917,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         applyFitInsets()
     }
 
-    /** The settings the canvas itself keeps: simplified undos, the speed distance, wide colour and orientation memory. */
+    /** The settings the canvas itself keeps: simplified undos, paint kept off the canvas, the speed distance, wide colour and orientation memory. */
     private fun applyAppSettings(s: CanvasSession) {
         s.setOrientationMemory(orientationMemory)
         s.setSimplifiedUndos(interfacePrefs.getBoolean(SIMPLIFIED_UNDOS, true))
+        s.setKeepOffCanvasPaint(interfacePrefs.getBoolean(KEEP_OFF_CANVAS, false))
         s.setSpeedDistance(interfacePrefs.getFloat(SPEED_DISTANCE, 1f))
         s.setWideColour(wideColorAllowed())
         refreshWideColor(s)
@@ -11269,6 +11270,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         const val FIT_INSIDE = "fit_inside"
         const val NO_TIME_LAPSE = "no_time_lapse"
         const val SIMPLIFIED_UNDOS = "simplified_undos"
+        const val KEEP_OFF_CANVAS = "keep_off_canvas"
 
         /** The picture of the canvas the gallery zooms out of, at most this many pixels on a side. */
         const val CLOSING_PICTURE_SIDE = 768

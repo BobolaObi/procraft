@@ -440,6 +440,8 @@ pub struct Layer {
     /// and undone with it, gone with it, and kept as they are while their plugin is off or gone.
     #[serde(default, deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
     pub marks: BTreeMap<String, i64>,
+    /// Paint a transform moved off the canvas, kept to come back as it is moved in again (with
+    /// the setting on; saved in a file of its own, never exported).
     #[serde(skip)]
     pub outside: Option<std::sync::Arc<crate::outside::Paint>>,
 }
@@ -878,6 +880,10 @@ impl Document {
         d.height = height.clamp(1, MAX_CANVAS_EDGE);
         d.guide.centre = [d.width as f32 / 2.0, d.height as f32 / 2.0];
         d.guide.vanishing.clear();
+        // (paint kept off the canvas is cut off with the rest outside the new canvas)
+        for layer in &mut d.layers {
+            layer.outside = None;
+        }
         d
     }
 
@@ -886,9 +892,6 @@ impl Document {
     /// it stays where it was on the picture.
     pub fn cropped(&self, crop: &crate::crop::Crop) -> Document {
         let mut d = self.resized(crop.width, crop.height);
-        for layer in &mut d.layers {
-            layer.outside = None;
-        }
         if let Some(to_new) = crop.to_old.inverse() {
             d.guide = self.guide.clone();
             d.guide.follow(to_new);
@@ -1073,6 +1076,7 @@ impl Document {
         self.layers.iter().find(|l| l.id == id)
     }
 
+    /// Sets layer `id`'s paint kept off the canvas (none: cut off).
     pub fn set_outside(&mut self, id: LayerId, paint: Option<std::sync::Arc<crate::outside::Paint>>) {
         if let Some(layer) = self.layer_mut(id) {
             layer.outside = paint;

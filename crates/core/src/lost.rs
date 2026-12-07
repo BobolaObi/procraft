@@ -330,6 +330,7 @@ fn carry_over(st: &mut State, old: &mut State) {
     swap(&mut st.interpolation, &mut old.interpolation);
     swap(&mut st.transform_guides, &mut old.transform_guides);
     swap(&mut st.simplified_undos, &mut old.simplified_undos);
+    swap(&mut st.keep_off_canvas, &mut old.keep_off_canvas);
     st.adjust = old.adjust.keeping_library();
     // the plugins, as the session last took them up
     swap(&mut st.hooks, &mut old.hooks);

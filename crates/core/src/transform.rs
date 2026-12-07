@@ -399,7 +399,11 @@ impl State {
         if let Some(t) = self.transform.take()
             && let Some(canvas) = self.canvas.as_mut()
         {
-            if commit && let Some(gpu) = &self.gpu {
+            let moved = t.warp().is_some() || t.placed() != t.source();
+            if commit && moved && !self.keep_off_canvas {
+                // cut off as it moves (the setting off): paint kept off the canvas before goes too
+                canvas.drop_outside();
+            } else if commit && let Some(gpu) = &self.gpu {
                 let mesh = t.warp().map(|mesh| warp::triangles(&mesh, t.source(), MESH_STEPS));
                 let mapping = if let Some(vertices) = &mesh {
                     Some(OutsideTransform::Mesh(vertices))
@@ -818,6 +822,12 @@ impl CanvasSession {
         st.transform_box()
     }
 
+    /// Whether paint a transform moves off the canvas is kept with its layer, to come back as it
+    /// is moved in again (saved with the artwork); off, it is cut off at the canvas's edge.
+    pub fn set_keep_off_canvas_paint(&self, on: bool) {
+        self.shared.lock().keep_off_canvas = on;
+    }
+
     /// How the transformed pixels are resampled; redrawn at once.
     pub fn transform_set_interpolation(&self, interpolation: Interpolation) {
         let mut guard = self.shared.lock();
@@ -1006,73 +1016,179 @@ mod handles {
         assert_eq!(s.transform_refusal(), "Nothing is selected on this layer");
     }
 
-    #[test]
-    fn paint_moved_off_the_canvas_can_be_brought_back_after_opening() {
-        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
-        let side = 64;
-        let s = CanvasSession::new(side, side);
-        let show = |s: &CanvasSession| {
+    /// A layer's 8 × 8 pixels at 18..26 on a 64 × 64 canvas with a GPU, shown; moved across by
+    /// `mov`, read by `pixels`, and the paint its layer keeps off the canvas.
+    struct OffCanvas {
+        gpu: procraft_gpu::Gpu,
+        side: u32,
+    }
+
+    impl OffCanvas {
+        fn new() -> Option<Self> {
+            Some(Self { gpu: procraft_gpu::Gpu::headless().ok()?, side: 64 })
+        }
+
+        fn show(&self, s: &CanvasSession) {
             let mut st = s.shared.lock();
-            st.window_size = (side, side);
-            st.view = Some(procraft_engine::view::View::fit((side, side), (side, side)));
-            st.gpu = Some(gpu.clone());
+            st.window_size = (self.side, self.side);
+            st.view = Some(procraft_engine::view::View::fit((self.side, self.side), (self.side, self.side)));
+            st.gpu = Some(self.gpu.clone());
             st.ensure_canvas();
-        };
-        let pixels = |s: &CanvasSession| {
+        }
+
+        fn painted(&self) -> std::sync::Arc<CanvasSession> {
+            let s = CanvasSession::new(self.side, self.side);
+            self.show(&s);
+            let mut st = s.shared.lock();
+            let id = st.doc.current();
+            st.canvas.as_mut().unwrap().put_layer_region(id, 18, 18, 8, 8, [220, 60, 10, 255].repeat(64));
+            drop(st);
+            s
+        }
+
+        fn pixels(&self, s: &CanvasSession) -> Vec<u8> {
             let mut st = s.shared.lock();
             st.flush();
-            st.canvas.as_ref().unwrap().read_layer(&gpu, st.doc.current()).unwrap()
-        };
-        let mov = |s: &CanvasSession, from: f32, to: f32| {
+            st.canvas.as_ref().unwrap().read_layer(&self.gpu, st.doc.current()).unwrap()
+        }
+
+        fn mov(&self, s: &CanvasSession, from: f32, to: f32) {
             s.transform_grab(TransformHandle::Move, from, 22.0);
             s.transform_drag(to, 22.0).unwrap();
             s.transform_release().unwrap();
             s.transform_end(true);
-        };
-        show(&s);
-        {
-            let mut st = s.shared.lock();
-            let id = st.doc.current();
-            st.canvas.as_mut().unwrap().put_layer_region(id, 18, 18, 8, 8, [220, 60, 10, 255].repeat(64));
         }
-        let original = pixels(&s);
-        assert_eq!(original.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count(), 64);
+
+        fn kept(s: &CanvasSession) -> bool {
+            let st = s.shared.lock();
+            st.doc.layer(st.doc.current()).unwrap().outside.is_some()
+        }
+    }
+
+    fn shown(pixels: &[u8]) -> usize {
+        pixels.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count()
+    }
+
+    /// The setting off (as it starts), paint moved off the canvas is cut off as ever: moved back,
+    /// only what stayed on comes back, and the artwork's files are as they were without it.
+    #[test]
+    fn paint_moved_off_the_canvas_is_cut_off_with_the_setting_off() {
+        let Some(t) = OffCanvas::new() else { return };
+        let s = t.painted();
+        assert_eq!(shown(&t.pixels(&s)), 64);
         s.transform_begin().unwrap();
-        mov(&s, 22.0, 63.0);
-        let partial = pixels(&s);
-        assert_eq!(partial.as_chunks::<4>().0.iter().filter(|p| p[3] != 0).count(), 40);
+        t.mov(&s, 22.0, 63.0);
+        assert_eq!(shown(&t.pixels(&s)), 40);
+        assert!(!OffCanvas::kept(&s));
         s.transform_begin().unwrap();
-        mov(&s, 63.0, 22.0);
-        assert!(pixels(&s) == original);
+        t.mov(&s, 63.0, 22.0);
+        assert_eq!(shown(&t.pixels(&s)), 40, "cut off, as without the setting");
+        let dir = std::env::temp_dir().join(format!("procraft-off-canvas-off-{}", std::process::id()));
+        s.save(dir.to_string_lossy().into_owned()).unwrap();
+        let json = std::fs::read_to_string(dir.join("artwork.json")).unwrap();
+        let outside_files = std::fs::read_dir(dir.join("layers"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "outside"))
+            .count();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!json.contains("\"outside\""), "{json}");
+        assert!(json.contains("\"version\":1"), "{json}");
+        assert_eq!(outside_files, 0);
+        assert_eq!(t.gpu.errors(), 0, "GPU validation errors");
+    }
+
+    /// The setting on, paint moved off the canvas comes back whole: moved part way and back, undone
+    /// and redone, all the way off and saved, opened and brought back, warped off and back; a flip
+    /// of the canvas cuts it off (undone with it). Its artwork stays one earlier versions open, and
+    /// one whose off-canvas file is damaged or gone opens without it.
+    #[test]
+    fn paint_moved_off_the_canvas_can_be_brought_back_after_opening() {
+        let Some(t) = OffCanvas::new() else { return };
+        let s = t.painted();
+        s.set_keep_off_canvas_paint(true);
+        let original = t.pixels(&s);
+        assert_eq!(shown(&original), 64);
+        s.transform_begin().unwrap();
+        t.mov(&s, 22.0, 63.0);
+        let partial = t.pixels(&s);
+        assert_eq!(shown(&partial), 40);
+        s.transform_begin().unwrap();
+        t.mov(&s, 63.0, 22.0);
+        assert!(t.pixels(&s) == original);
         s.undo().unwrap();
-        assert!(pixels(&s) == partial);
+        assert!(t.pixels(&s) == partial);
         s.redo().unwrap();
-        assert!(pixels(&s) == original);
+        assert!(t.pixels(&s) == original);
 
         s.transform_begin().unwrap();
-        mov(&s, 22.0, -9978.0);
-        assert!(pixels(&s).iter().all(|&v| v == 0));
+        t.mov(&s, 22.0, -9978.0);
+        assert!(t.pixels(&s).iter().all(|&v| v == 0));
+        assert!(OffCanvas::kept(&s));
+        s.flip_canvas(true);
+        assert!(!OffCanvas::kept(&s), "a flip of the canvas cuts it off");
+        s.undo().unwrap();
+        assert!(OffCanvas::kept(&s), "undone with it");
 
         let dir = std::env::temp_dir().join(format!("procraft-transform-outside-{}", std::process::id()));
         let folder = dir.to_string_lossy().into_owned();
         s.save(folder.clone()).unwrap();
-        let opened = CanvasSession::open(folder).unwrap();
-        show(&opened);
+        let opened = CanvasSession::open(folder.clone()).unwrap();
+        t.show(&opened);
+        opened.set_keep_off_canvas_paint(true);
         let outside = opened.transform_begin();
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(outside.is_some(), "a layer with paint entirely outside must still be transformable");
-        mov(&opened, -9978.0, 22.0);
-        assert!(pixels(&opened) == original);
+        t.mov(&opened, -9978.0, 22.0);
+        assert!(t.pixels(&opened) == original);
 
         opened.transform_begin().unwrap();
         opened.transform_set_kind(TransformKind::Warp).unwrap();
-        mov(&opened, 10.0, 86.0);
-        assert!(pixels(&opened).iter().all(|&v| v == 0));
+        t.mov(&opened, 10.0, 86.0);
+        assert!(t.pixels(&opened).iter().all(|&v| v == 0));
         opened.transform_set_kind(TransformKind::Freeform);
         opened.transform_begin().unwrap();
-        mov(&opened, 98.0, 22.0);
-        assert!(pixels(&opened) == original);
-        assert_eq!(gpu.errors(), 0, "GPU validation errors");
+        t.mov(&opened, 98.0, 22.0);
+        assert!(t.pixels(&opened) == original);
+
+        // saved part way off: still the format earlier versions open (the paint off the canvas
+        // named under a field they pass over, in a file of its own)
+        opened.transform_begin().unwrap();
+        t.mov(&opened, 22.0, 63.0);
+        assert!(t.pixels(&opened) == partial);
+        opened.save(folder.clone()).unwrap();
+        let json = std::fs::read_to_string(dir.join("artwork.json")).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(file["version"], 1);
+        assert_eq!(file["outside"].as_array().map(Vec::len), Some(1), "{json}");
+        let kept: Vec<_> = std::fs::read_dir(dir.join("layers"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "outside"))
+            .collect();
+        assert_eq!(kept.len(), 1, "the earlier save's file goes once no longer named");
+        // read as a reader that knows nothing of it does: the art as it shows
+        std::fs::write(dir.join("artwork.json"), json.replace("\"outside\"", "\"unknown_to_it\"")).unwrap();
+        let older = CanvasSession::open(folder.clone()).unwrap();
+        t.show(&older);
+        assert!(t.pixels(&older) == partial);
+        assert!(!OffCanvas::kept(&older));
+        // its off-canvas file damaged, then gone: the art opens without that paint
+        std::fs::write(dir.join("artwork.json"), &json).unwrap();
+        let mut damaged = std::fs::read(&kept[0]).unwrap();
+        let mid = damaged.len() / 2;
+        damaged[mid] ^= 0x5a;
+        std::fs::write(&kept[0], &damaged).unwrap();
+        let reopened = CanvasSession::open(folder.clone()).unwrap();
+        t.show(&reopened);
+        assert!(t.pixels(&reopened) == partial);
+        assert!(!OffCanvas::kept(&reopened));
+        std::fs::remove_file(&kept[0]).unwrap();
+        let reopened = CanvasSession::open(folder).unwrap();
+        t.show(&reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(t.pixels(&reopened) == partial);
+        assert_eq!(t.gpu.errors(), 0, "GPU validation errors");
     }
 
     #[test]

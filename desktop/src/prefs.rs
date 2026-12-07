@@ -93,6 +93,8 @@ pub struct Prefs {
     pub fit_inside: bool,
     pub no_time_lapse: bool,
     pub simplified_undos: bool,
+    /// Paint a transform moves off the canvas is kept with its layer (off: cut off).
+    pub keep_off_canvas: bool,
     pub speed_distance: f32,
     pub colour_names: bool,
     /// A floating bar of undo, redo, zoom, move and fit for one finger; a tap landing where the
@@ -153,6 +155,7 @@ impl Default for Prefs {
             fit_inside: false,
             no_time_lapse: false,
             simplified_undos: true,
+            keep_off_canvas: false,
             speed_distance: 1.0,
             colour_names: false,
             touch_companion: false,
@@ -227,6 +230,7 @@ impl Prefs {
                 "fit_inside" => p.fit_inside = on,
                 "no_time_lapse" => p.no_time_lapse = on,
                 "simplified_undos" => p.simplified_undos = on,
+                "keep_off_canvas" => p.keep_off_canvas = on,
                 "speed_distance" => p.speed_distance = number.map_or(1.0, |v| v.clamp(0.25, 1.0)),
                 "color_names" => p.colour_names = on,
                 "single_touch_companion" => p.touch_companion = on,
@@ -319,6 +323,7 @@ impl Prefs {
             format!("fit_inside {}", self.fit_inside),
             format!("no_time_lapse {}", self.no_time_lapse),
             format!("simplified_undos {}", self.simplified_undos),
+            format!("keep_off_canvas {}", self.keep_off_canvas),
             format!("speed_distance {}", self.speed_distance),
             format!("color_names {}", self.colour_names),
             format!("single_touch_companion {}", self.touch_companion),
@@ -363,6 +368,7 @@ impl Prefs {
         session.set_selection_visibility(self.selection_visibility);
         session.use_plugins(Arc::clone(&self.plugins));
         session.set_simplified_undos(self.simplified_undos);
+        session.set_keep_off_canvas_paint(self.keep_off_canvas);
         session.set_speed_distance(self.speed_distance);
         // the turn an artwork is kept at follows its canvas's (Canvas Orientation Memory), or stays
         session.set_orientation_memory(self.orientation_memory);

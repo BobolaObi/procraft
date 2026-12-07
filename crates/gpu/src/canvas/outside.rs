@@ -100,9 +100,13 @@ impl Pipelines {
         let limits = gpu.device.limits();
         let side = SIDE as u32;
         let count = paint.len() as u32;
-        let across = (limits.max_texture_dimension_2d.min(8192) / side).min(count).max(1);
-        let down = count.div_ceil(across).min(across);
-        let pages = count.div_ceil(across * down).max(1);
+        // in two pages at least: OpenGL ES makes a texture of one layer a plain 2D one, which an
+        // array's view of it then reads as nothing (each page holds half, so little goes unused)
+        let most = (limits.max_texture_dimension_2d.min(8192) / side).max(1);
+        let per_page = count.div_ceil(2).max(1);
+        let across = most.min(per_page);
+        let down = per_page.div_ceil(across).min(most);
+        let pages = count.div_ceil(across * down).max(2);
         if pages > limits.max_texture_array_layers {
             return Err(GpuError::Failed("too much off-canvas paint for this graphics device".into()));
         }
@@ -209,6 +213,18 @@ impl Canvas {
         self.outside_source_data(gpu, t).ok().flatten()
     }
 
+    /// A transform that cuts off what it moves past the canvas's edge: the paint its layers kept
+    /// off the canvas before goes with it as it ends (undone with it).
+    pub fn drop_outside(&mut self) {
+        self.outside_changed = self
+            .transforming
+            .iter()
+            .chain(&self.transform_more)
+            .filter(|t| t.retained.is_some() && !t.masked)
+            .map(|t| (t.layer, None))
+            .collect();
+    }
+
     /// The visible result has already been drawn. Only output tiles beyond the canvas are baked here.
     pub fn keep_outside(
         &mut self,
@@ -313,7 +329,10 @@ impl Canvas {
             std::thread::Builder::new()
                 .name("off-canvas paint".into())
                 .spawn(move || {
-                    let packed = collect_tiles(kept, canvas, receive);
+                    // (finished even if reading back fails outright: the layer's paint waits on it)
+                    let packed =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| collect_tiles(kept, canvas, receive)))
+                            .unwrap_or_else(|_| Err(GpuError::Failed("reading off-canvas paint back stopped".into())));
                     finish.finish(packed.map_err(|e| e.to_string()));
                 })
                 .map_err(|e| GpuError::Failed(e.to_string()))?;

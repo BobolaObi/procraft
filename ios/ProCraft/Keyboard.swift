@@ -26,6 +26,7 @@ enum SystemSettings {
     static var fitInside: Bool { flag("fitInside", false) }
     static var noTimeLapse: Bool { flag("noTimeLapse", false) }
     static var simplifiedUndos: Bool { flag("simplifiedUndos", true) }
+    static var keepOffCanvas: Bool { flag("keepOffCanvas", false) }
     static var singleTouchCompanion: Bool { flag("singleTouchCompanion", false) }
     static var colorNames: Bool { flag("colorNames", false) }
     static var feedbackSounds: Bool { flag("feedbackSounds", false) }
@@ -57,6 +58,7 @@ extension CanvasModel {
         }
         session.setOrientationMemory(on: SystemSettings.orientationMemory)
         session.setSimplifiedUndos(on: SystemSettings.simplifiedUndos)
+        session.setKeepOffCanvasPaint(on: SystemSettings.keepOffCanvas)
         session.setSpeedDistance(part: SystemSettings.speedDistance)
         applyFitInsets()
     }

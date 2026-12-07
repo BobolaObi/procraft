@@ -1,18 +1,29 @@
+//! Paint a transform moved off the canvas, kept with its layer in tiles compressed off the GPU, to
+//! come back as it is moved in again; and its file.
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::geom::IRect;
 
+/// A tile's side, in pixels.
 pub const SIDE: i32 = 128;
+/// A tile's RGBA bytes.
 pub const BYTES: usize = SIDE as usize * SIDE as usize * 4;
+/// The most tiles a layer keeps off the canvas (512 MiB as pixels): a transform that would keep
+/// more is refused.
 pub const MOST_TILES: usize = 8192;
+/// A tile's top left corner on the canvas's grid of tiles (multiples of [`SIDE`]).
 pub type At = (i32, i32);
 
+/// The tile at `at`.
 pub fn rect((x, y): At) -> IRect {
     IRect::new(x, y, x + SIDE, y + SIDE)
 }
 
+/// A tile's paint off the canvas (what of it is on the canvas cleared), compressed, and the bounds
+/// of what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
     bounds: IRect,
@@ -51,8 +62,11 @@ impl Tile {
     }
 }
 
+/// A layer's tiles off the canvas, by where they are.
 pub type Tiles = BTreeMap<At, Tile>;
 
+/// A layer's paint kept off the canvas: its tiles once read back from the GPU (on a thread of
+/// their own; waited on when wanted), the hash its file is named by, and the bytes it takes.
 #[derive(Debug)]
 pub struct Paint {
     tiles: OnceLock<Result<Tiles, String>>,
@@ -104,6 +118,8 @@ impl Paint {
         self.tiles().map(encode)
     }
 
+    /// The paint in a file written by [`Paint::encode`] (`hash` its hash) for a canvas `canvas`:
+    /// none if anything in it is out of place.
     pub fn decode(mut data: &[u8], canvas: IRect, hash: u64) -> Option<Self> {
         data = data.strip_prefix(b"PCO1")?;
         let mut tiles = BTreeMap::new();
@@ -161,4 +177,54 @@ fn encode(tiles: &Tiles) -> Vec<u8> {
         data.extend_from_slice(&tile.packed);
     }
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paint(at: At, colour: [u8; 4]) -> Paint {
+        let canvas = IRect::new(0, 0, 64, 64);
+        let tile = Tile::new(at, colour.repeat(BYTES / 4), canvas).unwrap();
+        let p = Paint::pending(1);
+        p.finish(Ok(Tiles::from([(at, tile)])));
+        p
+    }
+
+    /// Paint off the canvas comes back from its file as it was; a file damaged anyhow, cut short,
+    /// or naming paint on the canvas reads as none (never a panic).
+    #[test]
+    fn off_canvas_paint_reads_back_whole_and_damage_reads_as_none() {
+        let canvas = IRect::new(0, 0, 64, 64);
+        let p = paint((-SIDE, 0), [9, 8, 7, 255]);
+        let bytes = p.encode().unwrap();
+        let back = Paint::decode(&bytes, canvas, 1).unwrap();
+        assert_eq!(back.tiles().unwrap(), p.tiles().unwrap());
+        assert_eq!(back.bounds(), IRect::new(-SIDE, 0, 0, SIDE));
+        assert_eq!(back.tiles().unwrap()[&(-SIDE, 0)].pixels().unwrap(), [9, 8, 7, 255].repeat(BYTES / 4));
+        for cut in 0..bytes.len() {
+            if cut != 4 {
+                assert!(Paint::decode(&bytes[..cut], canvas, 1).is_none(), "cut at {cut}");
+            }
+        }
+        let mut seed = 7u32;
+        for _ in 0..2000 {
+            let mut damaged = bytes.clone();
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = seed as usize % damaged.len();
+            damaged[at] ^= (seed >> 24) as u8 | 1;
+            if let Some(d) = Paint::decode(&damaged, canvas, 1) {
+                for tile in d.tiles().unwrap().values() {
+                    let _ = tile.pixels();
+                }
+            }
+        }
+        // a tile wholly on the canvas is no paint off it
+        assert!(Paint::decode(&bytes, IRect::new(-SIDE, 0, 64, SIDE), 1).is_none());
+        // on the canvas, a tile keeps only what is off it
+        let half = Tile::new((0, 0), [1, 2, 3, 255].repeat(BYTES / 4), canvas).unwrap();
+        assert_eq!(half.bounds(), IRect::new(0, 0, SIDE, SIDE));
+        assert!(half.pixels().unwrap()[..4] == [0; 4]);
+        assert!(Tile::new((0, 0), [1, 2, 3, 255].repeat(BYTES / 4), IRect::new(0, 0, SIDE, SIDE)).is_none());
+    }
 }
