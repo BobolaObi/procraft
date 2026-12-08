@@ -7,7 +7,7 @@ Writes:
 - assets/app-icon/procraft-1024.png, procraft-512.png, procraft-256.png: the icon on its rounded
   tile (the desktop app's window and Linux menus use the 256 and 512 ones).
 - assets/app-icon/procraft-pocket-1024.png, procraft-pocket-512.png, procraft-pocket-256.png: ProCraft
-  Pocket's icon, the same brush on a dark cream tile (the README shows it small, under ProCraft's links).
+  Pocket's icon, the same brush in a black outline on a dark cream tile (the README shows it small, under ProCraft's links).
 - assets/app-icon/procraft.ico: the tile at every size Windows shows (the desktop app's .exe and
   its installer).
 - assets/app-icon/hicolor/<n>x<n>/apps/procraft.png: the tile at the sizes Linux desktops look up
@@ -128,9 +128,20 @@ def on_tile(picture, colour):
     return tile
 
 
-def pocket(picture):
-    """ProCraft Pocket's icon: the same brush on a dark cream tile."""
-    tile = on_tile(picture, CREAM)
+def outlined(turned, width):
+    """The brush's glow, a black line `width` pixels (of the 2048 drawing) round the brush, then the brush."""
+    grown = turned.split()[3].filter(ImageFilter.MaxFilter(width * 2 + 1))
+    line = Image.new('RGBA', turned.size, (0, 0, 0, 0))
+    line.putalpha(grown)
+    picture = glow(turned)
+    picture.alpha_composite(line)
+    picture.alpha_composite(turned)
+    return picture
+
+
+def pocket(turned):
+    """ProCraft Pocket's icon: the same brush in a black outline on a dark cream tile."""
+    tile = on_tile(outlined(turned, 15), CREAM)
     for size in (1024, 512, 256):
         save(tile, os.path.join(ROOT, 'assets', 'app-icon', f'procraft-pocket-{size}.png'), size)
 
@@ -143,7 +154,7 @@ def main():
     tile = on_tile(picture, INK)
     for size in (1024, 512, 256):
         save(tile, os.path.join(ROOT, 'assets', 'app-icon', f'procraft-{size}.png'), size)
-    pocket(picture)
+    pocket(turned)
     sizes = [(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
     tile.resize((256, 256), Image.LANCZOS).save(os.path.join(ROOT, 'assets', 'app-icon', 'procraft.ico'), sizes=sizes)
     for size in (16, 24, 32, 48, 64, 128, 256, 512):

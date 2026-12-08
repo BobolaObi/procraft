@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/app-icon/procraft-pocket-256.png" alt="ProCraft Pocket's app icon: the same paintbrush on a dark cream tile" width="56" align="absmiddle">&nbsp;&nbsp;
+  <img src="assets/app-icon/procraft-pocket-256.png" alt="ProCraft Pocket's app icon: the same paintbrush in a black outline on a dark cream tile" width="56" align="absmiddle">&nbsp;&nbsp;
   <b>ProCraft Pocket</b>
 </p>
 
