@@ -7,7 +7,7 @@ Writes:
 - assets/app-icon/procraft-1024.png, procraft-512.png, procraft-256.png: the icon on its rounded
   tile (the desktop app's window and Linux menus use the 256 and 512 ones).
 - assets/app-icon/procraft-pocket-1024.png, procraft-pocket-512.png, procraft-pocket-256.png: ProCraft
-  Pocket's icon, the same brush on a dark grey tile (the README shows it small, under ProCraft's links).
+  Pocket's icon, the same brush on a cream tile (the README shows it small, under ProCraft's links).
 - assets/app-icon/procraft.ico: the tile at every size Windows shows (the desktop app's .exe and
   its installer).
 - assets/app-icon/hicolor/<n>x<n>/apps/procraft.png: the tile at the sizes Linux desktops look up
@@ -28,7 +28,7 @@ RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')
 
 S = 2048  # the 512-unit tile, drawn at 4x
 INK = (11, 11, 12)
-GREY = (58, 58, 62)  # ProCraft Pocket's tile, a dark grey
+CREAM = (234, 222, 192)  # ProCraft Pocket's tile
 PAPER = (239, 233, 220)
 METAL = (196, 198, 206)
 METAL_LINE = (120, 122, 130)
@@ -129,8 +129,8 @@ def on_tile(picture, colour):
 
 
 def pocket(picture):
-    """ProCraft Pocket's icon: the same brush on a dark grey tile."""
-    tile = on_tile(picture, GREY)
+    """ProCraft Pocket's icon: the same brush on a cream tile."""
+    tile = on_tile(picture, CREAM)
     for size in (1024, 512, 256):
         save(tile, os.path.join(ROOT, 'assets', 'app-icon', f'procraft-pocket-{size}.png'), size)
 
