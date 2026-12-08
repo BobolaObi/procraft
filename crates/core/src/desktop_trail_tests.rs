@@ -514,7 +514,7 @@ fn desktop_trail_bench() {
     }
 
     if let Some(c) = s.shared.lock().canvas.as_mut() {
-        // (`TRAIL_AS_GL`: the least shares held to the GPU's rate as on OpenGL (ES), on any GPU;
+        // (`TRAIL_AS_GL`: paced as on OpenGL (ES), on any GPU;
         // `TRAIL_NO_KEPT_UP`: renders by the last sighting's rate alone, as they were)
         if std::env::var_os("TRAIL_AS_GL").is_some() {
             c.pace_as_on_gl(true);
@@ -526,6 +526,31 @@ fn desktop_trail_bench() {
     // (`TRAIL_DWELL`: the pen slow and fast by turns, see `slow_and_fast`)
     let dwell = std::env::var_os("TRAIL_DWELL").is_some();
     let warp = move |t: f64| if dwell { slow_and_fast(t) } else { t };
+    // (`TRAIL_BEFORE`: the first stroke, left out, drawn with that brush `TRAIL_BEFORE_SIZE` px across
+    // instead, as a heavy brush comes after a lighter one)
+    let before = std::env::var("TRAIL_BEFORE").ok();
+    let before_size: f32 = env("TRAIL_BEFORE_SIZE", "200").parse().unwrap_or(200.0);
+    let choose = |name: &str, diameter: f32| {
+        let found = {
+            let st = s.shared.lock();
+            st.library.iter().enumerate().find_map(|(i, set)| {
+                let j = set.brushes.iter().position(|b| b.name == name)?;
+                Some((i as u32, j as u32))
+            })
+        };
+        let (set, index) = found.unwrap_or_else(|| panic!("no brush {name}"));
+        assert!(s.select_brush(set, index));
+        crate::big_pictures::wait_for_big_pictures(Duration::from_secs(60));
+        let brush = s.shared.lock().brush(ToolKind::Paint).clone();
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if brush.diameter(mid) < diameter { lo = mid } else { hi = mid }
+        }
+        if diameter > 0.0 {
+            s.set_brush_size(hi);
+        }
+    };
     let mut all: Vec<[Vec<f64>; 6]> = Vec::new();
     let mut caught_all = Vec::new();
     let mut paced_all = (0usize, 0usize, 0usize);
@@ -537,6 +562,13 @@ fn desktop_trail_bench() {
     // (a first stroke left out: the GPU's pipelines and the stroke's textures made as it goes)
     let warm = usize::from(env("TRAIL_WARMUP", "1") == "1");
     for stroke in 0..strokes + warm {
+        if let Some(name) = before.as_deref() {
+            match stroke {
+                0 => choose(name, before_size),
+                1 => choose(&brush_name, diameter),
+                _ => {}
+            }
+        }
         let samples = (stroke_ms / 1000.0 * rate) as usize;
         let path: Vec<(f32, f32)> = (0..=samples)
             .map(|k| {
@@ -712,6 +744,16 @@ fn desktop_trail_bench() {
             last_tip.1.saturating_sub(first_tip.1),
             last_tip.0.saturating_sub(first_tip.0)
         );
+        if let Some(c) = s.shared.lock().canvas.as_mut() {
+            let (in_place, dry) = c.take_piece_most();
+            println!(
+                "  {label} stroke {stroke}: the biggest submission {:.2}M work in place and {:.2}M besides; the last \
+                 frame {}",
+                in_place as f64 / 1e6,
+                dry as f64 / 1e6,
+                c.last_render()
+            );
+        }
         if std::env::var_os("TRAIL_FRAMES").is_some() {
             for (n, f) in frames.iter().enumerate() {
                 println!(

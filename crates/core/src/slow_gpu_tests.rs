@@ -283,3 +283,179 @@ fn on_a_gpu_as_slow_as_a_mali_on_opengl_es_no_frame_takes_seconds() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// How fast a tester's desktop (a processor's built-in GPU on DirectX 12) got through a heavy wet
+/// dual brush's stamps, work a millisecond, by its log; and a lighter brush's, a twentieth the cost.
+const BUILT_IN_RATE: f64 = 105_000.0;
+const LIGHT_RATE: f64 = 20.0 * BUILT_IN_RATE;
+
+/// The most of that GPU's time one submission of a stroke's stamps may take, ms: a driver can't put
+/// aside a piece of work it has begun, and takes the device from an app whose piece runs too long.
+const SUBMISSION_MOST_MS: f64 = 100.0;
+
+/// The most of it a frame may give a stroke's stamps as a heavy brush comes after a lighter one: the
+/// least share of each kind, laid whatever the GPU's rate (64 and 16 million work: 760 ms at this
+/// rate), and a piece.
+const SWITCH_FRAME_MOST_MS: f64 = 900.0;
+
+/// A tester's desktop lost its graphics device painting with heavy wet dual brushes (the app
+/// closed). A small wet dual brush is drawn on a GPU modelled twenty times as fast as that one, then
+/// the same brush 120 px across on one as slow as it (a brush whose work costs twenty times as
+/// much), 200 of a fast scribble's samples come by each frame, the frames never waiting for the GPU.
+/// The heavy brush's first frames went by the lighter one's rate until the first was seen done (on
+/// OpenGL alone was it lowered meanwhile), and its stamps were sent in pieces of up to 64 million
+/// work whatever the GPU's rate: 610 ms of that GPU each, several one after another. Now no
+/// submission holds more of a stroke's stamps than that GPU gets through in
+/// [`SUBMISSION_MOST_MS`], and no frame after the brush changed lays more than
+/// [`SWITCH_FRAME_MOST_MS`] of it; the stroke is all laid in the end. Printed: the rates seen with
+/// the lighter brush, the biggest submission and the frame laying the most with the heavy one.
+#[test]
+fn a_heavy_brush_after_a_light_one_on_a_slow_built_in_gpu_is_sent_in_short_pieces() {
+    let gpu = match Gpu::headless() {
+        Ok(gpu) => gpu,
+        Err(e) => {
+            eprintln!("skipped: {e}");
+            return;
+        }
+    };
+    if gpu.is_gl() {
+        eprintln!("skipped: on OpenGL paint laid in place is cut as ever");
+        return;
+    }
+    let device = gpu.device.clone();
+    let s = CanvasSession::new(CANVAS.0, CANVAS.1);
+    {
+        let mut st = s.shared.lock();
+        st.window_size = SCREEN;
+        st.view = Some(View::fit(CANVAS, SCREEN));
+        st.gpu = Some(gpu);
+        st.ensure_canvas();
+        // (no tips shown ahead of the stroke: only what the stroke itself lays is counted)
+        st.canvas.as_mut().expect("a canvas").set_tips_ahead(false);
+    }
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screen"),
+        size: wgpu::Extent3d { width: SCREEN.0, height: SCREEN.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let began = Instant::now();
+    // a frame, a while after the last and never waiting for the GPU: what it laid, and whether more
+    // is to come
+    let frame = |s: &CanvasSession| -> (procraft_gpu::RenderNote, bool) {
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        let mut st = s.shared.lock();
+        st.needs_frame = true;
+        st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, SCREEN, Profile::Srgb, began);
+        let c = st.canvas.as_deref();
+        let more = c.is_some_and(|c| c.lays_over_frames() || c.catching_up());
+        (c.map(procraft_gpu::Canvas::last_render).unwrap_or_default(), more)
+    };
+    let (w, h) = (CANVAS.0 as f32, CANVAS.1 as f32);
+    // a stroke of `samples` pen samples zigzagging across the canvas, `at_once` of them a frame, then
+    // frames until it is all laid: what each frame laid, and whether all of it was
+    let stroke = |s: &CanvasSession, samples: usize, at_once: usize| -> (Vec<procraft_gpu::RenderNote>, bool) {
+        let screen = |p: (f32, f32)| {
+            let st = s.shared.lock();
+            let view = st.view.expect("a view");
+            let at = view.to_screen().apply(procraft_engine::geom::Vec2::new(p.0, p.1));
+            (at.x, at.y)
+        };
+        let pen = |p: (f32, f32), k: usize| PenSample {
+            x: p.0,
+            y: p.1,
+            pressure: 0.7,
+            tilt: 0.0,
+            orientation: 0.0,
+            time_ms: k as f64 * 4.0,
+            roll: 0.0,
+        };
+        let (mut x, mut y, mut dx, mut dy) = (w * 0.2, h * 0.3, 9.0f32, 6.0f32);
+        let mut notes = Vec::new();
+        s.stroke_begin(PointerKind::Stylus, vec![pen(screen((x, y)), 0)]);
+        let mut batch = Vec::new();
+        for k in 1..samples {
+            (x, y) = (x + dx, y + dy);
+            if x < w * 0.1 || x > w * 0.9 {
+                dx = -dx;
+            }
+            if y < h * 0.1 || y > h * 0.9 {
+                dy = -dy;
+            }
+            batch.push(pen(screen((x, y)), k));
+            if k % at_once == 0 {
+                s.stroke_add(std::mem::take(&mut batch));
+                notes.push(frame(s).0);
+            }
+        }
+        s.stroke_end(batch);
+        let mut laid = false;
+        for _ in 0..20_000 {
+            let (note, more) = frame(s);
+            notes.push(note);
+            if !more {
+                laid = true;
+                break;
+            }
+        }
+        (notes, laid)
+    };
+    let model =
+        |rate: f64| procraft_gpu::SlowModel { in_place_rate: rate, dry_rate: rate, render_ms: 4.0, queue_ms: None };
+    let dual_wet = |b: &Brush| b.secondary.is_some() && b.mixes_wet();
+    // the lighter brush, and frames until the GPU is seen done with it (its rates known)
+    procraft_gpu::model_slow(&device, Some(model(LIGHT_RATE)));
+    let name = choose(&s, dual_wet, 19.0, |_| {}).expect("a dual wet brush");
+    s.set_color(0.2, 0.1, 0.5);
+    let (light_notes, light_laid) = stroke(&s, 480, 240);
+    let mut light = procraft_gpu::RenderNote::default();
+    for _ in 0..500 {
+        light = frame(&s).0;
+        if light.in_place_rate.is_some() && light.dry_rate.is_some() {
+            break;
+        }
+    }
+    let light_piece = s.shared.lock().canvas.as_mut().map(|c| c.take_piece_most()).unwrap_or_default();
+    let light_frame = light_notes.iter().map(|n| n.in_place + n.dry).max().unwrap_or(0);
+    println!(
+        "the lighter brush: its biggest submission {:.0} ms of its GPU, the frame laying the most {:.0} ms",
+        (light_piece.0 + light_piece.1) as f64 / LIGHT_RATE,
+        light_frame as f64 / LIGHT_RATE
+    );
+    // the heavy one
+    procraft_gpu::model_slow(&device, Some(model(BUILT_IN_RATE)));
+    choose(&s, dual_wet, 120.0, |_| {}).expect("a dual wet brush");
+    s.set_color(0.6, 0.2, 0.1);
+    let (notes, laid) = stroke(&s, 600, 200);
+    let (in_place, dry) = s.shared.lock().canvas.as_mut().map(|c| c.take_piece_most()).unwrap_or_default();
+    procraft_gpu::model_slow(&device, None);
+    let ms = |work: u64| work as f64 / BUILT_IN_RATE;
+    let submission_ms = ms(in_place + dry);
+    let worst = notes.iter().copied().max_by_key(|n| n.in_place + n.dry).unwrap_or_default();
+    let frame_ms = ms(worst.in_place + worst.dry);
+    let all: u64 = notes.iter().map(|n| n.in_place + n.dry).sum();
+    println!(
+        "{name}: the lighter brush left the GPU seen at {:.0}k a ms in place, {:.0}k; the heavy one's biggest \
+         submission {:.1}M work in place and {:.1}M besides, {submission_ms:.0} ms of the slow GPU; the frame \
+         laying the most {frame_ms:.0} ms of it ({worst}); {} frames, {:.0} ms of it in all",
+        light.in_place_rate.unwrap_or(0.0) / 1e3,
+        light.dry_rate.unwrap_or(0.0) / 1e3,
+        in_place as f64 / 1e6,
+        dry as f64 / 1e6,
+        notes.len(),
+        ms(all)
+    );
+    assert!(light_laid && laid, "not all laid");
+    assert!(
+        submission_ms <= SUBMISSION_MOST_MS,
+        "a submission held {submission_ms:.0} ms of the slow GPU's work ({in_place} in place, {dry} besides)"
+    );
+    assert!(frame_ms <= SWITCH_FRAME_MOST_MS, "a frame laid {frame_ms:.0} ms of the slow GPU's work ({worst})");
+    let gpu = s.shared.lock().gpu.clone();
+    assert_eq!(gpu.map_or(0, |g| g.errors()), 0, "GPU validation errors");
+}

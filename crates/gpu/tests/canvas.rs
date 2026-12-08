@@ -8908,3 +8908,74 @@ fn painting_and_transform_frame_times() {
     draw(&mut canvas);
     report("transform", times);
 }
+
+/// On a GPU seen to be slow, a stroke's stamps go in pieces of no more than it gets through in a
+/// short while (a desktop's built-in GPU lost its device to 640 ms pieces of a heavy wet dual
+/// brush's work): cut so, paint laid in place (dry and wet), stamps in a stroke's textures and
+/// smudges come out bit for bit as sent whole, in many more pieces. (On OpenGL they go as ever.)
+#[test]
+fn a_slow_gpus_stamps_are_cut_into_short_pieces_and_come_out_alike() {
+    let Some(gpu) = gpu() else { return };
+    if gpu.is_gl() {
+        return;
+    }
+    let _check = NoErrors(&gpu);
+    let stamps = |n: usize| -> Vec<Stamp> {
+        (0..n)
+            .map(|i| {
+                let t = i as f32;
+                Stamp {
+                    time_ms: i as f64 * 2.0,
+                    distance: t * 1.6,
+                    ..Stamp::round(Vec2::new(60.0 + t * 1.6, 120.0 + 40.0 * (t * 0.05).sin()), 120.0, 0.5)
+                }
+            })
+            .collect()
+    };
+    let wet = StrokeStyle {
+        wet_pull: Some(0.9),
+        dilution: 0.6,
+        load: 0.3,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.8, 0.3, 0.1], 1.0)
+    };
+    let in_place = StrokeStyle {
+        rendering: Rendering::Gradual,
+        laid_in_place: true,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.2, 0.4, 0.8], 0.6)
+    };
+    let styles = [
+        ("paint", StrokeStyle::new(StrokeTool::Paint, [0.1, 0.4, 0.9], 0.7)),
+        ("paint laid in place", in_place),
+        ("smudge", StrokeStyle::new(StrokeTool::Smudge, [0.0; 3], 1.0)),
+        ("wet paint", wet),
+    ];
+    for (name, stroke) in styles {
+        // (`rate`: the GPU taken to get through this much work a ms, of each kind)
+        let laid = |rate: Option<f64>| {
+            let mut doc = Document::new(800, 240);
+            let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+            canvas.begin_stroke(doc.current(), StrokeStyle::new(StrokeTool::Paint, [0.5, 0.6, 0.2], 1.0));
+            canvas.add_stamps(
+                &(0..40).map(|i| Stamp::round(Vec2::new(i as f32 * 20.0, 120.0), 80.0, 1.0)).collect::<Vec<_>>(),
+            );
+            canvas.end_stroke();
+            canvas.render(&gpu, &mut doc, None);
+            canvas.set_in_place_rate(rate);
+            canvas.set_dry_paced(true, rate);
+            let before = canvas.pieces_sent();
+            canvas.begin_stroke(doc.current(), stroke);
+            canvas.add_stamps(&stamps(300));
+            canvas.render(&gpu, &mut doc, None);
+            canvas.replace_stamps(&stamps(420));
+            canvas.end_stroke();
+            canvas.render(&gpu, &mut doc, None);
+            (canvas.read_layer(&gpu, doc.current()).unwrap(), canvas.pieces_sent() - before)
+        };
+        let (whole, sent_whole) = laid(None);
+        // (a millionth of the work a ms: every piece the least one)
+        let (cut, sent_cut) = laid(Some(1.0));
+        assert!(sent_cut >= sent_whole + 4, "{name}: {sent_cut} pieces, {sent_whole} sent whole");
+        assert!(whole.chunks(4).filter(|p| p[3] > 0).count() > 4000, "{name}: laid");
+        assert!(whole == cut, "{name}: laid differently in short pieces");
+    }
+}
