@@ -3891,6 +3891,67 @@ fn smudge_windows_drawn_back_come_out_as_copied_back() {
     }
 }
 
+/// A wet stroke's window parts copied back from offsets not placed go through a buffer the window
+/// keeps (see the gpu crate's `placed.rs`), let go with the window as the stroke ends. Kept by the
+/// device instead, the one made as a library drew its brushes' sample strokes stayed after all
+/// else they made was let go, holding on to a block of 64 MB of the GPU's memory (the core's
+/// `hundreds_of_brushes_...` test). Where the backend tells what wgpu's allocator holds (Direct3D
+/// 12): one such buffer while the stroke is open, none once it has ended, nor with the canvas gone.
+#[test]
+fn a_wet_strokes_placed_copies_go_through_a_buffer_let_go_with_the_stroke() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let placed = |gpu: &Gpu| {
+        let report = gpu.device.generate_allocator_report()?;
+        Some(report.allocations.iter().filter(|a| a.name == "placed copy").count())
+    };
+    let Some(before) = placed(&gpu) else {
+        return eprintln!("skipped: the backend tells nothing of what its allocator holds");
+    };
+    let wet = StrokeStyle {
+        wet_pull: Some(0.6),
+        dilution: 0.4,
+        load: 0.5,
+        rendering: Rendering::Gradual,
+        wet_edges: 0.5,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.1, 0.3, 0.8], 1.0)
+    };
+    let mut doc = Document::new(160, 96);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    // (parts copied back, not drawn; in windows on any GPU)
+    canvas.set_windows_drawn_back(false);
+    canvas.set_wet_textures(false);
+    let layer = doc.current();
+    canvas.fill_layer(layer, [164, 92, 72]);
+    canvas.begin_stroke(layer, wet);
+    let stamps: Vec<Stamp> = (0..36)
+        .map(|i| Stamp {
+            time_ms: f64::from(i) * 9.0,
+            distance: i as f32 * 3.0,
+            ..Stamp::round(Vec2::new(24.0 + i as f32 * 3.0, 48.0 + (i as f32 * 0.4).sin() * 14.0), 14.0, 0.7)
+        })
+        .collect();
+    for lot in stamps.chunks(5) {
+        canvas.add_stamps(lot);
+        canvas.render(&gpu, &mut doc, None);
+    }
+    let _ = gpu.wait();
+    let open = placed(&gpu).unwrap_or(0);
+    canvas.end_stroke();
+    canvas.render(&gpu, &mut doc, None);
+    let _ = gpu.wait();
+    let ended = placed(&gpu).unwrap_or(0);
+    drop(canvas);
+    let _ = gpu.wait();
+    let gone = placed(&gpu).unwrap_or(0);
+    println!(
+        "buffers placed copies go through: {before} before the stroke, {open} with it open, {ended} once it \
+         ended, {gone} with the canvas gone"
+    );
+    assert_eq!(open, before + 1, "the stroke's parts went through {} buffers", open - before.min(open));
+    assert_eq!((ended, gone), (before, before), "buffers placed copies went through kept after the stroke");
+}
+
 #[test]
 fn wet_edges_pool_paint_laid_in_place() {
     let Some(gpu) = gpu() else { return };

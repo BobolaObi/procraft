@@ -23966,7 +23966,9 @@ fn panel_pictures_and_strokes_come_out_alike_where_copies_start_at_multiples_of_
         (pictures, under, gpu.placed_copies_staged() - staged)
     });
     let [(direct, under, _), (placed, placed_under, staged)] = runs;
-    assert!(staged > 0, "no copy started where it isn't placed");
+    // (none: every copy is asked for where it is placed, on any backend)
+    assert_eq!(staged, 0, "copies started where they aren't placed");
+    assert_eq!(gpu.unplaced_copies_asked(), 0, "copies asked for where they aren't placed");
     // alike but for a level or two at a few channels: while other programs work the GPU hard, the
     // same work can come out a level apart in a few channels from one run to the next (measured over
     // 20 runs and 18 rounds of the previews: at most 22 of a preview's 343,440 channels and 43 of the

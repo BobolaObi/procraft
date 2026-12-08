@@ -8,6 +8,12 @@
 //! memory held, and copies that back whole: the rest of each row but the last with it, so what
 //! else the buffer held between the copy's rows is written over. A copy from a buffer to such an
 //! offset goes through a buffer of its own too, which holds just what it copies.
+//!
+//! wgpu's Direct3D 12 layer makes that buffer as it records the copy, and stops the app where
+//! the GPU's memory is full (an old GPU's, with a heavy brush). So the canvas asks for every copy
+//! at a placed offset on every backend: one from a buffer that starts elsewhere (a wet stroke's
+//! window part) goes through a buffer the window keeps for them, made as the first wants it and let
+//! go with the window (see [`Through`]). Any other is counted ([`Gpu::unplaced_copies_asked`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -26,6 +32,25 @@ pub(crate) struct Placed {
     /// driver that writes whole rows makes them (see [`Gpu::emulate_whole_row_copies`]).
     rows: AtomicBool,
     staged: AtomicU64,
+    /// Copies asked for at an offset not placed (see [`unplaced`]), on any backend.
+    unplaced: AtomicU64,
+}
+
+/// The buffer copies from a buffer at offsets not placed go through (see the module's note), kept
+/// by what makes them (a wet stroke's window) and let go with it: made as the first wants it, and
+/// made again bigger as one wants more. Kept by the device instead, one made as a library drew its
+/// brushes' sample strokes stayed after all else they made was let go, and held on to a block of
+/// the GPU's memory wgpu's allocator had made for them (64 MB).
+#[derive(Default)]
+pub(crate) struct Through(std::sync::Mutex<Option<wgpu::Buffer>>);
+
+/// Whether a copy of `size` laid out as `layout` asks for a part of its buffer at an offset not a
+/// multiple of [`PLACEMENT`]: its first image's, or (a copy of several layers, which is made a
+/// layer at a time) a later one's.
+fn unplaced(layout: wgpu::TexelCopyBufferLayout, size: wgpu::Extent3d) -> bool {
+    let row = u64::from(layout.bytes_per_row.unwrap_or(0));
+    let image = row * u64::from(layout.rows_per_image.unwrap_or(size.height));
+    !layout.offset.is_multiple_of(PLACEMENT) || (size.depth_or_array_layers > 1 && !image.is_multiple_of(PLACEMENT))
 }
 
 /// Bytes a copy of `size` from or into a buffer laid out as `layout` spans in it, from its first
@@ -65,6 +90,50 @@ impl Gpu {
         self.placed.staged.load(Ordering::Relaxed)
     }
 
+    /// How many copies between a texture and a buffer were asked for at an offset Direct3D 12
+    /// without unrestricted copy pitches doesn't place (see the module's note), on any backend.
+    #[doc(hidden)]
+    pub fn unplaced_copies_asked(&self) -> u64 {
+        self.placed.unplaced.load(Ordering::Relaxed)
+    }
+
+    /// Counts a copy asked for at an offset not placed (see [`unplaced`]), and tells the log the
+    /// first one.
+    fn asked(&self, layout: wgpu::TexelCopyBufferLayout, size: wgpu::Extent3d, way: &str) {
+        if unplaced(layout, size) && self.placed.unplaced.fetch_add(1, Ordering::Relaxed) == 0 {
+            log::warn!(
+                "a copy {way} a buffer at {} ({:?} bytes a row, {:?}) isn't placed at a multiple of {PLACEMENT} bytes",
+                layout.offset,
+                layout.bytes_per_row,
+                size
+            );
+        }
+    }
+
+    /// A buffer of at least `bytes` a copy from a buffer at an offset not placed goes through (see
+    /// the module's note): the one `through` keeps (made, or made bigger, if it holds none that
+    /// size), else one of its own. Made by the app, never as a copy is recorded: a GPU whose memory
+    /// is full refuses it with an error, logged, rather than stopping the app.
+    fn scratch(&self, through: Option<&Through>, bytes: u64) -> wgpu::Buffer {
+        let made = |size: u64| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("placed copy"),
+                size,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let Some(through) = through else { return made(bytes) };
+        let mut kept = through.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(buffer) = kept.as_ref().filter(|b| b.size() >= bytes) {
+            return buffer.clone();
+        }
+        let most = self.device.limits().max_buffer_size;
+        let buffer = made(bytes.next_power_of_two().max(1 << 16).min(most).max(bytes));
+        *kept = Some(buffer.clone());
+        buffer
+    }
+
     /// Whether a copy with `layout` goes through a buffer of its own (see
     /// [`Gpu::emulate_placed_copies`]): one from or into a buffer at an offset not placed, a
     /// whole number of 4-byte words long (as a copy between buffers is).
@@ -85,6 +154,7 @@ impl Gpu {
         size: wgpu::Extent3d,
     ) {
         let layout = into.layout;
+        self.asked(layout, size, "into");
         let block = from.texture.format().block_copy_size(Some(from.aspect)).unwrap_or(4);
         let bytes = spans(layout, size, block);
         // (rows with room between them, as a driver writing them whole writes over)
@@ -103,9 +173,10 @@ impl Gpu {
         encoder.copy_buffer_to_buffer(&staged, 0, into.buffer, layout.offset, bytes);
     }
 
-    /// `encoder.copy_buffer_to_texture`, made as Direct3D 12 without unrestricted copy pitches
-    /// makes it where a test asks (see [`Gpu::emulate_placed_copies`]), and as the driver of a GPU
-    /// whose new textures start stale (see [`Gpu::emulate_stale_textures`]).
+    /// `encoder.copy_buffer_to_texture`, from a placed offset on every backend (one from a buffer
+    /// at an offset not placed goes through a buffer of its own: see the module's note), and as the
+    /// driver of a GPU whose new textures start stale makes it (see
+    /// [`Gpu::emulate_stale_textures`]).
     pub(crate) fn copy_buffer_to_texture(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -113,36 +184,48 @@ impl Gpu {
         into: wgpu::TexelCopyTextureInfo<'_>,
         size: wgpu::Extent3d,
     ) {
+        self.copy_buffer_to_texture_through(encoder, from, into, size, None);
+    }
+
+    /// [`Gpu::copy_buffer_to_texture`], a copy from a buffer at an offset not placed going through
+    /// the buffer `through` keeps, where given (see [`Through`]).
+    pub(crate) fn copy_buffer_to_texture_through(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        from: wgpu::TexelCopyBufferInfo<'_>,
+        into: wgpu::TexelCopyTextureInfo<'_>,
+        size: wgpu::Extent3d,
+        through: Option<&Through>,
+    ) {
         if let Some((stale, copied)) = self.stale_after_buffer_copy(&into, size) {
-            self.copy_buffer_to_texture_placed(encoder, from, copied.as_image_copy(), size);
+            self.copy_buffer_to_texture_placed(encoder, from, copied.as_image_copy(), size, through);
             self.copy_as_the_driver(encoder, &copied, into, size, &stale);
             return;
         }
-        self.copy_buffer_to_texture_placed(encoder, from, into, size);
+        self.copy_buffer_to_texture_placed(encoder, from, into, size, through);
     }
 
-    /// [`Gpu::copy_buffer_to_texture`] as Direct3D 12 without unrestricted copy pitches makes it,
-    /// whatever the texture held before.
+    /// [`Gpu::copy_buffer_to_texture_through`] from a placed offset, whatever the texture held
+    /// before.
     fn copy_buffer_to_texture_placed(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         from: wgpu::TexelCopyBufferInfo<'_>,
         into: wgpu::TexelCopyTextureInfo<'_>,
         size: wgpu::Extent3d,
+        through: Option<&Through>,
     ) {
         let layout = from.layout;
         let block = into.texture.format().block_copy_size(Some(into.aspect)).unwrap_or(4);
         let bytes = spans(layout, size, block);
-        if !self.staged(layout, bytes) {
+        let words = |n: u64| n.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        // (placed, or one a copy between buffers can't move)
+        if !unplaced(layout, size) || !words(bytes) || !words(layout.offset) {
+            self.asked(layout, size, "from");
             encoder.copy_buffer_to_texture(from, into, size);
             return;
         }
-        let staged = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("placed copy"),
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let staged = self.scratch(through, bytes);
         encoder.copy_buffer_to_buffer(from.buffer, layout.offset, &staged, 0, bytes);
         let at_start = wgpu::TexelCopyBufferLayout { offset: 0, ..layout };
         encoder.copy_buffer_to_texture(wgpu::TexelCopyBufferInfo { buffer: &staged, layout: at_start }, into, size);
@@ -164,5 +247,23 @@ mod tests {
         assert_eq!(spans(layout(Some(256), Some(1)), size(1, 1, 1), 4), 4);
         assert_eq!(spans(layout(None, None), size(7, 1, 1), 8), 56);
         assert_eq!(spans(layout(Some(512), Some(4)), size(16, 2, 3), 4), 2 * 4 * 512 + 512 + 64);
+    }
+
+    /// A copy is placed where its offset, and with several layers each layer's, is a multiple of
+    /// 512 bytes; rows 256 bytes apart are placed as long as the layers start placed.
+    #[test]
+    fn a_copy_is_placed_where_each_layer_of_it_starts_at_a_multiple_of_512_bytes() {
+        let layout = |offset, row, rows| wgpu::TexelCopyBufferLayout {
+            offset,
+            bytes_per_row: Some(row),
+            rows_per_image: Some(rows),
+        };
+        let size = |height, layers| wgpu::Extent3d { width: 1, height, depth_or_array_layers: layers };
+        assert!(!unplaced(layout(0, 256, 1), size(1, 1)));
+        assert!(!unplaced(layout(1024, 256, 3), size(3, 1)));
+        assert!(unplaced(layout(256, 256, 1), size(1, 1)));
+        assert!(unplaced(layout(768, 512, 1), size(1, 1)));
+        assert!(!unplaced(layout(512, 256, 2), size(2, 3)));
+        assert!(unplaced(layout(0, 256, 3), size(3, 2)));
     }
 }

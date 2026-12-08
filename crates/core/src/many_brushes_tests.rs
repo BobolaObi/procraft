@@ -81,6 +81,25 @@ fn reserved(gpu: &Gpu) -> u64 {
     gpu.device.generate_allocator_report().map_or(0, |r| r.total_reserved_bytes)
 }
 
+/// The blocks of the GPU's memory its allocator holds now, MB, each with the names of what it holds
+/// (at most a few, and how many in all): what kept the memory, for a failure's message.
+fn blocks_held(gpu: &Gpu) -> String {
+    let Some(report) = gpu.device.generate_allocator_report() else { return "not told".to_owned() };
+    let blocks: Vec<String> = report
+        .blocks
+        .iter()
+        .map(|block| {
+            let held = report.allocations.get(block.allocations.clone()).unwrap_or_default();
+            let mut names: Vec<&str> = held.iter().map(|a| a.name.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            names.truncate(4);
+            format!("{} MB ({} of {})", block.size >> 20, held.len(), names.join(", "))
+        })
+        .collect();
+    blocks.join("; ")
+}
+
 /// What drawing the sample strokes of many brushes of their own came to (see
 /// [`previews_of_many_brushes`]).
 struct PreviewRun {
@@ -90,6 +109,8 @@ struct PreviewRun {
     first_peak: u64,
     peak: u64,
     after: u64,
+    /// The blocks of the GPU's memory held after the library closed (see [`blocks_held`]).
+    held: String,
     /// The longest a stroke took to draw, and the longest one piece of a stroke's work took on the
     /// GPU (where the strokes' canvas is kept between them), ms.
     longest_stroke: u128,
@@ -158,9 +179,10 @@ fn previews_of_many_brushes(gpu: &Gpu, count: usize, side: usize, free: Option<u
     stop.store(true, Ordering::Relaxed);
     sampler.join().unwrap();
     let after = mb(reserved(gpu));
+    let held = blocks_held(gpu);
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
-    PreviewRun { drawn, first_peak, peak: mb(at_end), after, longest_stroke, longest_piece, full_kept, total }
+    PreviewRun { drawn, first_peak, peak: mb(at_end), after, held, longest_stroke, longest_piece, full_kept, total }
 }
 
 /// A phone's "graphics stopped" (an Adreno 610, as many brushes brought in drew their sample
@@ -202,8 +224,9 @@ fn hundreds_of_brushes_brought_in_draw_their_strokes_in_bounded_memory_and_time(
         assert!(run.drawn * 10 >= count * 9, "{name}: {} of {count} drawn", run.drawn);
         assert!(run.peak <= run.first_peak + 16, "{name}: grew from {} MB to {} MB", run.first_peak, run.peak);
         assert!(run.peak <= 200, "{name}: {} MB", run.peak);
-        // (what the GPU's allocator keeps of the blocks it made, for the next)
-        assert!(run.after <= 16, "{name}: {} MB kept after the library closed", run.after);
+        // (what the GPU's allocator keeps of the blocks it made, for the next; a buffer kept for good
+        // on the device, made as the strokes were drawn, held on to a block of 64 MB of them)
+        assert!(run.after <= 16, "{name}: {} MB kept after the library closed: {}", run.after, run.held);
         assert_eq!(run.full_kept, 0, "{name}: a brush's own images kept for the next brush's stroke");
         assert!(run.longest_piece < 2000, "{name}: a piece of a stroke took {} ms on the GPU", run.longest_piece);
     }

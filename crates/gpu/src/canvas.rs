@@ -15542,8 +15542,10 @@ impl Canvas {
         if ids.is_empty() {
             return PendingAlphas { paint, ids, parked, read: None };
         }
-        // one pixel of each layer, each in its own 256-byte row of a buffer
-        let size = 256 * ids.len() as u64;
+        // one pixel of each layer, each in its own row of a buffer, the rows as far apart as a copy
+        // can start anywhere (see `crate::placed`)
+        let row = crate::placed::PLACEMENT;
+        let size = row * ids.len() as u64;
         let buffer = gpu.readback_buffer(size);
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("layer pixels") });
@@ -15555,8 +15557,8 @@ impl Canvas {
                 wgpu::TexelCopyBufferInfo {
                     buffer: &buffer,
                     layout: wgpu::TexelCopyBufferLayout {
-                        offset: 256 * i as u64,
-                        bytes_per_row: Some(256),
+                        offset: row * i as u64,
+                        bytes_per_row: u32::try_from(row).ok(),
                         rows_per_image: Some(1),
                     },
                 },
@@ -15576,7 +15578,7 @@ impl Canvas {
             size,
             kept: gpu.readbacks.clone(),
             row: 4,
-            padded: 256,
+            padded: row as usize,
             mapped: rx,
         };
         PendingAlphas { paint, ids, parked, read: Some(read) }

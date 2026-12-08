@@ -1878,3 +1878,34 @@ fn the_gpu_memory_set_aside_stays_near_what_is_used() {
     assert!(between >= before);
     assert_eq!(gpu.errors(), 0);
 }
+
+/// Each layer's pixel under a touch is read into its own row of a buffer, every row starting at a
+/// multiple of 512 bytes: Direct3D 12 without unrestricted copy pitches copies to any other offset
+/// through a buffer wgpu makes as it records the copy, which stopped the app on an old GPU whose
+/// memory was full. No other copy between a texture and a buffer here is asked for elsewhere.
+#[test]
+fn the_layers_under_a_touch_are_read_where_copies_start_at_multiples_of_512_bytes() {
+    let Some((gpu, mut doc, mut canvas)) = setup() else { return };
+    let mut ids = vec![doc.current()];
+    for _ in 0..4 {
+        ids.push(doc.add_layer());
+    }
+    // each layer painted at (4, 4), a fainter one each time; the last also at (12, 12)
+    for (i, id) in ids.iter().enumerate() {
+        doc.set_current(*id);
+        let level = 255 - 40 * i as u8;
+        paint(&mut canvas, &doc, *id, [level, 0, 0], Vec2::new(4.0, 4.0), 2.0, StrokeTool::Paint);
+    }
+    paint(&mut canvas, &doc, ids[4], [0, 0, 255], Vec2::new(12.0, 12.0), 2.0, StrokeTool::Paint);
+    let at = canvas.alphas_at(&gpu, &mut doc, 4, 4).unwrap();
+    assert_eq!(at.len(), 5, "{at:?}");
+    assert!(at.iter().all(|&(_, a)| a == 255), "every layer covered at (4, 4): {at:?}");
+    let at = canvas.alphas_at(&gpu, &mut doc, 12, 12).unwrap();
+    let covered: Vec<LayerId> = at.iter().filter(|&&(_, a)| a > 0).map(|&(id, _)| id).collect();
+    assert_eq!(covered, vec![ids[4]], "only the top layer at (12, 12): {at:?}");
+    for (id, _) in &at {
+        let _ = layer_at(&gpu, &mut doc, &mut canvas, *id, 12, 12);
+    }
+    assert_eq!(gpu.unplaced_copies_asked(), 0, "copies asked for where they aren't placed");
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+}

@@ -112,6 +112,8 @@ pub(super) struct Window {
     before_view: wgpu::TextureView,
     /// Bytes the work buffer holds (each of the amount's halves as many).
     bytes: u64,
+    /// What its parts copied back from offsets not placed go through (see `crate::placed`).
+    placed: crate::placed::Through,
 }
 
 pub(super) struct WetPipelines {
@@ -1299,6 +1301,7 @@ impl Canvas {
                     before_view: before.create_view(&wgpu::TextureViewDescriptor::default()),
                     before,
                     bytes,
+                    placed: crate::placed::Through::default(),
                 }
             });
             let tile = |label| texture(gpu, label, side, side, LAYER_FORMAT);
@@ -1505,11 +1508,12 @@ impl Canvas {
                 drawn += 1;
                 return;
             }
-            gpu.copy_buffer_to_texture(
+            gpu.copy_buffer_to_texture_through(
                 encoder,
                 in_buffer(buffer, start, row, size.1),
                 copy_at(into, at[0], at[1]),
                 extent(size.0, size.1),
+                Some(&window.placed),
             );
         };
         if work {

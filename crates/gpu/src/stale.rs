@@ -1723,6 +1723,7 @@ mod tests {
             "encoder.copy_texture_to_texture(",
             "queue.write_texture(",
             "encoder.copy_buffer_to_texture(",
+            "encoder.copy_texture_to_buffer(",
         ];
         let mut found = Vec::new();
         for path in files {
@@ -1744,7 +1745,7 @@ mod tests {",
                     continue;
                 }
                 for pattern in raw {
-                    let placed_own = name == "placed.rs" && pattern == "encoder.copy_buffer_to_texture(";
+                    let placed_own = name == "placed.rs" && pattern.starts_with("encoder.copy_");
                     // (the queue that keeps the GPU within its submissions hands the write on)
                     let sent_own = name == "sent.rs" && pattern == "queue.write_texture(";
                     if line.contains(pattern) && !placed_own && !sent_own {
