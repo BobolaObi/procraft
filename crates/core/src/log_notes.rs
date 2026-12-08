@@ -44,12 +44,79 @@ fn resident_mb() -> Option<u64> {
 
 /// The line telling the app's memory grown to `resident` MB, of which the canvas holds `canvas` MB
 /// in its textures and work buffers and `history` MB in its undo history on the GPU, while drawing
-/// with `painting`.
-pub(crate) fn memory_line(resident: u64, canvas: u64, history: u64, painting: &str) -> String {
+/// with `painting`; and what the other canvases open hold (`others`, see [`others_said`]).
+pub(crate) fn memory_line(resident: u64, canvas: u64, history: u64, others: &str, painting: &str) -> String {
     format!(
         "the app holds {resident} MB resident: the canvas {canvas} MB in its textures and work buffers, {history} MB \
-         in its undo history; {painting}"
+         in its undo history{others}; {painting}"
     )
+}
+
+/// What a session's canvas held when its frames last looked (see [`FrameNotes::note`]): the
+/// session's (its notes' address), its canvas's size and layers, and what it held in its textures
+/// and work buffers and its undo history (MB).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Holding {
+    pub(crate) key: usize,
+    pub(crate) size: (u32, u32),
+    pub(crate) layers: usize,
+    pub(crate) held_mb: u64,
+    pub(crate) history_mb: u64,
+}
+
+/// What each session's canvas held when its frames last looked. The brush studio's drawing pad is
+/// a canvas of its own beside the artwork's: a line telling the pad's 25 MB alone hid the 729 MB of
+/// the artwork open under it (discord), so a line telling one canvas's adds the others'.
+static HELD_BY: std::sync::Mutex<Vec<Holding>> = std::sync::Mutex::new(Vec::new());
+
+/// Notes what `held`'s session's canvas holds now, in place of what it held before.
+pub(crate) fn note_holding(all: &mut Vec<Holding>, held: Holding) {
+    match all.iter_mut().find(|h| h.key == held.key) {
+        Some(h) => *h = held,
+        None => all.push(held),
+    }
+}
+
+/// What the canvases open beside `key`'s hold together, for a line telling its own (`; 729 MB more
+/// in another canvas open (3475×3072)`); nothing with none.
+pub(crate) fn others_said(all: &[Holding], key: usize) -> String {
+    let others: Vec<&Holding> = all.iter().filter(|h| h.key != key && h.held_mb + h.history_mb > 0).collect();
+    if others.is_empty() {
+        return String::new();
+    }
+    let mb: u64 = others.iter().map(|h| h.held_mb + h.history_mb).sum();
+    let sizes: Vec<String> = others.iter().map(|h| format!("{}×{}", h.size.0, h.size.1)).collect();
+    let which = match others.len() {
+        1 => "another canvas open".to_owned(),
+        n => format!("{n} other canvases open"),
+    };
+    format!("; {mb} MB more in {which} ({})", sizes.join(", "))
+}
+
+/// The canvases open that hold something, the biggest first.
+fn open_canvases(all: &[Holding]) -> Vec<Holding> {
+    let mut open: Vec<Holding> = all.iter().copied().filter(|h| h.held_mb + h.history_mb > 0).collect();
+    open.sort_by_key(|h| std::cmp::Reverse(h.held_mb + h.history_mb));
+    open
+}
+
+/// A session's canvas looked at holding `held` MB, the canvas known by `canvas` (its address): the
+/// peak it has held since it was made, and whether that is a new one to tell (past the last told
+/// by [`GPU_PEAK_STEP_MB`]). Each session keeps its own: the pad's canvas made beside an artwork
+/// counted the peak from its own 25 MB, and the artwork's next look, holding 729 MB as before, was
+/// told as a new peak, as if the pad held it (discord). A canvas made anew counts from its first
+/// look, untold (its making told what it holds).
+pub(crate) fn peak_after(peak: Option<(usize, u64)>, canvas: usize, held: u64) -> (Option<(usize, u64)>, bool) {
+    match peak {
+        Some((at, most)) if at == canvas => {
+            if held >= most.saturating_add(GPU_PEAK_STEP_MB) {
+                (Some((canvas, held)), true)
+            } else {
+                (Some((at, most.max(held))), false)
+            }
+        }
+        _ => (Some((canvas, held)), false),
+    }
 }
 
 /// The line telling an artwork's canvas made in `ms` milliseconds: `size` pixels at `dpi` dots per
@@ -260,6 +327,17 @@ struct Notes {
     memory_told: u64,
     /// When what wgpu's allocator holds on the GPU was last told (see [`GPU_MEMORY_EVERY`]).
     gpu_memory_told: Option<Instant>,
+    /// The canvas the peak below is of (its address), and the most it has held since it was made
+    /// (MB), as told (see [`peak_after`]).
+    peak: Option<(usize, u64)>,
+}
+
+impl Drop for FrameNotes {
+    /// Its session gone, what its canvas held goes from what the lines add up.
+    fn drop(&mut self) {
+        let key = std::ptr::from_ref::<FrameNotes>(self) as usize;
+        HELD_BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|h| h.key != key);
+    }
 }
 
 impl FrameNotes {
@@ -283,20 +361,29 @@ impl FrameNotes {
             // [`log_memory_warning`])
             let canvas = st.canvas.as_deref();
             let held = canvas.map_or(0, |c| c.texture_bytes().saturating_add(c.work_buffer_bytes()) >> 20);
+            let history = canvas.map_or(0, |c| c.history_bytes() >> 20);
             CANVAS_HELD_MB.store(held, Ordering::Relaxed);
-            HISTORY_MB.store(canvas.map_or(0, |c| c.history_bytes() >> 20), Ordering::Relaxed);
-            // a new peak of what the canvas holds on the GPU, a step at a time
-            let peak = GPU_PEAK_MB.load(Ordering::Relaxed);
-            if held >= peak.saturating_add(GPU_PEAK_STEP_MB) {
+            HISTORY_MB.store(history, Ordering::Relaxed);
+            // beside what the other sessions' canvases hold
+            let key = std::ptr::from_ref::<FrameNotes>(self) as usize;
+            let size = canvas.map_or((0, 0), procraft_gpu::Canvas::size);
+            let layers = painting.layers.1;
+            let others = {
+                let mut all = HELD_BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                note_holding(&mut all, Holding { key, size, layers, held_mb: held, history_mb: history });
+                others_said(&all, key)
+            };
+            // a new peak of what this canvas holds on the GPU, a step at a time
+            let at = canvas.map_or(0, |c| std::ptr::from_ref::<procraft_gpu::Canvas>(c) as usize);
+            let (peak, tell) = peak_after(notes.peak, at, held);
+            notes.peak = peak;
+            if tell {
                 GPU_PEAK_MB.store(held, Ordering::Relaxed);
                 log::info!("{}", gpu_peak_line(held, GPU_BUDGET_MB.load(Ordering::Relaxed)));
             }
             if let Some(mb) = notes.resident.filter(|&mb| mb >= notes.memory_told.saturating_add(MEMORY_STEP_MB)) {
                 notes.memory_told = mb / MEMORY_STEP_MB * MEMORY_STEP_MB;
-                let canvas = st.canvas.as_deref();
-                let held = canvas.map_or(0, |c| c.texture_bytes().saturating_add(c.work_buffer_bytes()) >> 20);
-                let history = canvas.map_or(0, |c| c.history_bytes() >> 20);
-                log::warn!("{}", memory_line(mb, held, history, &painting.to_string()));
+                log::warn!("{}", memory_line(mb, held, history, &others, &painting.to_string()));
             }
             // what wgpu's allocator holds on the GPU, every few minutes (where the backend says)
             let gpu = st.gpu.as_ref().filter(|_| gpu_memory_due(notes.gpu_memory_told, now));
@@ -483,8 +570,9 @@ static MEMORY_WARNINGS: std::sync::Mutex<MemoryWarnings> =
 
 /// What the app holds as a warning of memory comes: what the system says is there for it and
 /// what it holds resident (MB, where told), the canvas sessions alive, the canvas made last and
-/// what that holds (MB: its textures and work buffers, its undo history).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// what that holds (MB: its textures and work buffers, its undo history); and the canvases open as
+/// their frames last looked (see [`HELD_BY`]), told in its place once any has looked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Held {
     pub(crate) available: Option<u64>,
     pub(crate) resident: Option<u64>,
@@ -492,6 +580,7 @@ pub(crate) struct Held {
     pub(crate) canvas: Option<(u32, u32, usize)>,
     pub(crate) canvas_mb: u64,
     pub(crate) history_mb: u64,
+    pub(crate) open: Vec<Holding>,
 }
 
 /// The line telling the system's warning of memory `what`, with what the app holds, and `held`
@@ -505,6 +594,28 @@ pub(crate) fn memory_warning_line(what: &str, app: &Held, held: u32) -> String {
         line += &format!("; the app holds {mb} MB resident");
     }
     line += &format!("; {} canvas sessions alive", app.sessions);
+    // each canvas open, as its frames last looked: the last made alone (the brush studio's drawing
+    // pad) was told in place of the artwork's under it (discord)
+    let holds = |c: &Holding| {
+        let ((w, h), layers, textures, history) = (c.size, c.layers, c.held_mb, c.history_mb);
+        format!(
+            "{w}×{h} px with {layers} layers, holding {textures} MB in its textures and work buffers and {history} MB \
+             in its undo history"
+        )
+    };
+    match app.open.as_slice() {
+        [] => {}
+        [one] => {
+            line += &format!(", the canvas open {}", holds(one));
+            return held_back(line, held);
+        }
+        open => {
+            let each: Vec<String> = open.iter().map(holds).collect();
+            let all: u64 = open.iter().map(|h| h.held_mb + h.history_mb).sum();
+            line += &format!(", {} canvases open: {}; {all} MB together", open.len(), each.join("; "));
+            return held_back(line, held);
+        }
+    }
     match app.canvas {
         Some((w, h, layers)) => {
             line += &format!(
@@ -515,6 +626,11 @@ pub(crate) fn memory_warning_line(what: &str, app: &Held, held: u32) -> String {
         }
         None => line += ", no artwork open",
     }
+    held_back(line, held)
+}
+
+/// `line`, with the `held` warnings held back since the last told.
+fn held_back(mut line: String, held: u32) -> String {
     if held > 0 {
         line += &format!(" ({held} more warnings since the last line)");
     }
@@ -536,6 +652,7 @@ pub fn log_memory_warning(what: String, available_mb: u64) {
         canvas: *CANVAS_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         canvas_mb: CANVAS_HELD_MB.load(Ordering::Relaxed),
         history_mb: HISTORY_MB.load(Ordering::Relaxed),
+        open: open_canvases(&HELD_BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner)),
     };
     log::warn!(target: "memory", "{}", memory_warning_line(&what, &app, held));
     tell_what_waits("as the system warns of memory");
@@ -917,7 +1034,7 @@ mod tests {
         );
         assert_eq!(slow_note("brush x", 345, false, None, None), "; brush x; 345 new stamps");
         assert_eq!(
-            memory_line(3072, 274, 14, "brush x"),
+            memory_line(3072, 274, 14, "", "brush x"),
             "the app holds 3072 MB resident: the canvas 274 MB in its textures and work buffers, 14 MB in its undo \
              history; brush x"
         );
@@ -1104,6 +1221,7 @@ mod warning_and_pace_tests {
             canvas: Some((3000, 2000, 14)),
             canvas_mb: 274,
             history_mb: 96,
+            open: Vec::new(),
         };
         assert_eq!(
             memory_warning_line("trim level 15 (running critical)", &app, 3),
@@ -1143,6 +1261,81 @@ mod warning_and_pace_tests {
             gpu_peak_line(1300, 1536),
             "the canvas holds 1300 MB on the GPU in its textures and work buffers, its most so far (the layers' budget 1536 MB)"
         );
+    }
+
+    /// Discord (a 4 GB tablet's log, 12-08): the brush studio's drawing pad (1054×900, 25 MB) made
+    /// beside an artwork open (3475×3072, 729 MB). The pad's lines told only its own 25 MB (the app
+    /// at 1434 MB resident), and the artwork's next look was told as a new peak ("the canvas holds
+    /// 729 MB ... its most so far") as if the pad held it, the peak being one for all sessions.
+    /// Now each line adds the other canvases', and each canvas counts its own peak.
+    #[test]
+    fn a_drawing_pad_beside_an_artwork_tells_both_and_neither_s_peak_is_the_other_s() {
+        let artwork = Holding { key: 1, size: (3475, 3072), layers: 6, held_mb: 729, history_mb: 8 };
+        let pad = Holding { key: 2, size: (1054, 900), layers: 0, held_mb: 25, history_mb: 0 };
+        let mut all = Vec::new();
+        note_holding(&mut all, artwork);
+        note_holding(&mut all, pad);
+        // looked at again, a session's holding is replaced, not added
+        note_holding(&mut all, Holding { held_mb: 26, ..pad });
+        assert_eq!(all.len(), 2);
+        assert_eq!(others_said(&all, 2), "; 737 MB more in another canvas open (3475×3072)");
+        assert_eq!(
+            memory_line(1434, 26, 0, &others_said(&all, 2), "brush x"),
+            "the app holds 1434 MB resident: the canvas 26 MB in its textures and work buffers, 0 MB in its undo \
+             history; 737 MB more in another canvas open (3475×3072); brush x"
+        );
+        assert_eq!(others_said(&all, 1), "; 26 MB more in another canvas open (1054×900)");
+        // alone (a canvas let go holds nothing): nothing more said
+        assert_eq!(others_said(&[artwork, Holding { held_mb: 0, ..pad }], 1), "");
+        // a warning tells each canvas open, the biggest first, not the last made alone (the
+        // pad's, told as "the last canvas made 1054×900 px with 0 layers, holding 25 MB")
+        let warned = Held {
+            available: Some(898),
+            resident: Some(1367),
+            sessions: 2,
+            canvas: Some((1054, 900, 0)),
+            canvas_mb: 26,
+            open: open_canvases(&all),
+            ..Held::default()
+        };
+        assert_eq!(
+            memory_warning_line("trim level 5 (running moderate)", &warned, 2),
+            "the system warns of memory: trim level 5 (running moderate); 898 MB available; the app holds 1367 MB \
+             resident; 2 canvas sessions alive, 2 canvases open: 3475×3072 px with 6 layers, holding 729 MB in its \
+             textures and work buffers and 8 MB in its undo history; 1054×900 px with 0 layers, holding 26 MB in its \
+             textures and work buffers and 0 MB in its undo history; 763 MB together (2 more warnings since the last \
+             line)"
+        );
+        // the pad's session gone, the artwork alone
+        all.retain(|h| h.key != 2);
+        let alone = Held { open: open_canvases(&all), ..warned };
+        assert_eq!(
+            memory_warning_line("trim level 5 (running moderate)", &alone, 0),
+            "the system warns of memory: trim level 5 (running moderate); 898 MB available; the app holds 1367 MB \
+             resident; 2 canvas sessions alive, the canvas open 3475×3072 px with 6 layers, holding 729 MB in its \
+             textures and work buffers and 8 MB in its undo history"
+        );
+        // the peaks: the artwork's first look (460 MB) counts from there, untold; 729 MB is told
+        let (peak, told) = peak_after(None, 0xa, 460);
+        assert!(!told);
+        let (peak, told) = peak_after(peak, 0xa, 729);
+        assert!(told);
+        // the pad's canvas, made and drawn on in its own session, counts from its own 25 MB
+        let (pad_peak, told) = peak_after(None, 0xb, 25);
+        assert!(!told);
+        let (pad_peak, told) = peak_after(pad_peak, 0xb, 40);
+        assert!(!told, "15 MB more is no new step");
+        // the artwork's next looks, holding what it did, tell nothing (they told 729 MB six times)
+        let mut artwork_peak = peak;
+        for held in [729, 735, 740, 723] {
+            let (p, told) = peak_after(artwork_peak, 0xa, held);
+            assert!(!told, "{held} MB told as a new peak");
+            artwork_peak = p;
+        }
+        assert_eq!(artwork_peak, Some((0xa, 740)));
+        // a canvas made anew in the pad's session counts from its own first look
+        let (_, told) = peak_after(pad_peak, 0xc, 300);
+        assert!(!told);
     }
 
     /// The spread of times tells its median, the time 95% are within and the longest, to the
