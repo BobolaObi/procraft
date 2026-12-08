@@ -28,7 +28,7 @@ RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')
 
 S = 2048  # the 512-unit tile, drawn at 4x
 INK = (11, 11, 12)
-CREAM = (212, 194, 154)  # ProCraft Pocket's tile, a dark cream
+CREAM = (202, 182, 138)  # ProCraft Pocket's tile, a dark cream
 PAPER = (239, 233, 220)
 METAL = (196, 198, 206)
 METAL_LINE = (120, 122, 130)
