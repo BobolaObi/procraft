@@ -226,6 +226,9 @@ pub(crate) struct Shape {
     /// A version 2 plugin whose manifest carries a card (controls, actions, filters…, as version 1's
     /// do): its settings are those controls, kept by the app as version 1's are.
     pub card: bool,
+    /// The domains a version 2 plugin's requests may reach once the person lets it use the network
+    /// (its manifest's `network`; none: any).
+    pub network: Vec<String>,
 }
 
 /// One of the features of a plugin made of several (interface 16): a switch at the top of its list,
@@ -1660,6 +1663,7 @@ fn shape_of(
         brushes_from,
         digest: String::new(),
         card: false,
+        network: Vec::new(),
     };
     shape.features = features_of(controls, &shape, actions.len())?;
     Ok((shape, menu_under))

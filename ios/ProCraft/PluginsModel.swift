@@ -2,6 +2,8 @@ import AVFoundation
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
 
 /// How big the interface shows, as a plugin says (1: as measured). SwiftUI has no density to turn,
 /// so each screen is laid out in a window smaller or larger by this and scaled to fill the real one
@@ -98,6 +100,14 @@ final class PluginsModel {
     var texturing: TextureAsk?
     /// The panel a plugin's action showed, while it is open.
     private(set) var panel: PluginPanel?
+    /// The panel a plugin draws itself, while it shows (`DrawnPanelView` paints its picture).
+    private(set) var drawn: DrawnPanel?
+    /// Its pictures' images, decoded once, by plugin and path (nil: none, or it doesn't decode).
+    @ObservationIgnored private var drawnImages: [String: UIImage?] = [:]
+    /// The panel of a plugin's own page, while it shows (`WebPanelView` shows it in a WKWebView).
+    private(set) var web: WebPanel?
+    /// The web view the web panel's page shows in, while it is there (set by it).
+    @ObservationIgnored weak var webPanelPage: WKWebView?
     @ObservationIgnored private var offered: Data?
     @ObservationIgnored private var kept: [String: String]
     /// What the artwork open does about a change.
@@ -231,6 +241,8 @@ final class PluginsModel {
     /// the cards keep them.
     func followRun() {
         panel = store.panel()
+        readDrawn()
+        readWeb()
         keepControls(store.takeControlsSet())
         read()
     }
@@ -238,6 +250,80 @@ final class PluginsModel {
     func closePanel() {
         store.closePanel()
         panel = nil
+        readDrawn()
+        readWeb()
+    }
+
+    /// The web panel read again, and what its plugin posted to its loaded page handed to it.
+    private func readWeb() {
+        web = store.webPanel()
+        let scripts = store.takeWebScripts()
+        for script in scripts {
+            webPanelPage?.evaluateJavaScript(script)
+        }
+    }
+
+    /// How the web panel's page's request for `url` is answered.
+    func webPanelRequest(_ url: String) -> WebAnswer {
+        store.webPanelRequest(url: url)
+    }
+
+    /// Whether the web panel's page may go to `url`: only its own pages.
+    func webPanelNavigates(_ url: String) -> Bool {
+        store.webPanelNavigates(url: url)
+    }
+
+    /// The web panel's page started loading: its plugin's posts wait for it.
+    func webPanelLoading() {
+        store.webPanelLoading()
+    }
+
+    /// The web panel's page loaded: the scripts handing it what waited, to run now.
+    func webPanelLoaded() -> [String] {
+        store.webPanelLoaded()
+    }
+
+    /// The web panel's page posted `text`: told to its plugin.
+    func webPanelMessage(_ text: String) {
+        _ = store.webPanelMessage(text: text)
+    }
+
+    private func readDrawn() {
+        drawn = store.drawnPanel()
+        if drawn == nil {
+            drawnImages = [:]
+        }
+    }
+
+    /// A touch on the drawn panel at `at`, in its points: told to its plugin (a finger here has no
+    /// pressure to tell).
+    func touchDrawn(_ pointer: DrawnPointer, at: CGPoint) {
+        _ = store.drawnPanelPointer(pointer: pointer, x: Float(at.x), y: Float(at.y), pressure: nil)
+    }
+
+    /// The size the drawn panel shows at, in points: its plugin draws for it.
+    func sizeDrawn(_ size: CGSize) {
+        store.drawnPanelSize(width: Float(size.width), height: Float(size.height))
+    }
+
+    /// The images `panel`'s picture draws, by path, each decoded once and kept.
+    func drawnImages(for panel: DrawnPanel) -> [String: UIImage] {
+        var images: [String: UIImage] = [:]
+        for op in panel.ops {
+            guard case let .image(asset, _) = op, images[asset] == nil else { continue }
+            let key = panel.plugin + "/" + asset
+            let image: UIImage?
+            if let kept = drawnImages[key] {
+                image = kept
+            } else {
+                image = store.drawnPanelImage(asset: asset).flatMap { UIImage(data: $0) }
+                drawnImages[key] = .some(image)
+            }
+            if let image {
+                images[asset] = image
+            }
+        }
+        return images
     }
 
     /// A choice picked from a plugin's menu by its `key`: the controls it set kept as the cards keep
@@ -304,6 +390,23 @@ final class PluginsModel {
         if store.clearFile(key: key) {
             changed()
         }
+    }
+
+    /// A version 2 plugin asked for a folder (`files.pick_folder`): the document picker shown for
+    /// folders; the one picked, kept as a bookmark, is granted to the plugin, shown on its card and
+    /// told it; nothing picked (Cancel, a picker that couldn't show) is told too.
+    func askFolder(plugin: String, request: UInt64) {
+        let store = self.store
+        FilePicker.present(types: [UTType.folder], multiple: false, copies: false, onPicked: { [weak self] urls in
+            guard let url = urls.first, let kept = SystemFolders.kept(url) else {
+                store.folderPicked(plugin: plugin, request: request, location: nil, name: "")
+                return
+            }
+            store.folderPicked(plugin: plugin, request: request, location: kept.location, name: kept.name)
+            self?.changed()
+        }, onCancelled: {
+            store.folderPicked(plugin: plugin, request: request, location: nil, name: "")
+        })
     }
 
     /// A folder picked at `url` with the document picker for a plugin's folder control `key`: kept

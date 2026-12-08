@@ -191,8 +191,8 @@ fun BoxScope.TextEditor(vm: CanvasViewModel) {
                 val tapped = !moved && lastAt - down.uptimeMillis <= EditTapMs
                 when {
                     most == 1 -> vm.endText(true)
-                    most == 2 && tapped -> vm.undo()
-                    most >= 3 && tapped -> vm.redo()
+                    most == 2 && tapped -> vm.undoByPerson()
+                    most >= 3 && tapped -> vm.redoByPerson()
                 }
                 return@awaitEachGesture
             }

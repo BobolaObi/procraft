@@ -2,6 +2,10 @@
 //! interface its code is built against and the apps it runs in. What an app reads beyond these (a
 //! card of controls and actions, settings rows) it reads from the manifest's text itself; fields a
 //! later app adds are passed over.
+//!
+//! A text field may come with an app's own words: `descriptions` (an object by app id) gives the
+//! apps it names their own description, over `description`; a card's fields likewise
+//! ([`words_for`]: a control's `labels` over its `label`). One file then reads right in every app.
 
 use std::collections::BTreeMap;
 
@@ -33,6 +37,9 @@ pub struct Manifest {
     /// Its settings as `ui.settings` takes them (rows of switch, slider and colour): what its card
     /// shows before it first runs.
     pub settings: Vec<serde_json::Value>,
+    /// The domains its network requests may reach once the person lets it (`network`; none: any),
+    /// see [`crate::network`].
+    pub network: Vec<String>,
     /// Its files, as checked.
     pub files: Vec<Listed>,
     /// What its file holds ([`content_digest`]): the app's own plugins are known by it alone.
@@ -51,6 +58,8 @@ struct Raw {
     author: String,
     description: String,
     #[serde(default)]
+    descriptions: Option<BTreeMap<String, String>>,
+    #[serde(default)]
     author_url: Option<String>,
     #[serde(default)]
     repo: Option<String>,
@@ -60,6 +69,8 @@ struct Raw {
     apps: Option<BTreeMap<String, String>>,
     #[serde(default)]
     settings: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    network: Option<Vec<String>>,
 }
 
 /// The most apps a manifest names, and settings rows it carries.
@@ -81,6 +92,12 @@ pub fn read(text: &[u8], files: Vec<Listed>, app: &App) -> Result<Manifest, Refu
     if !named(&raw.name, 60) || !named(&raw.author, 60) || !named(&raw.description, 200) {
         return Err(Refusal::Described);
     }
+    // this app's own words, where it has them, over the description for all
+    let own = raw.descriptions.unwrap_or_default();
+    if own.len() > MOST_APPS || own.iter().any(|(id, text)| !valid_app_id(id) || !named(text, 200)) {
+        return Err(Refusal::Described);
+    }
+    let description = own.get(app.id).cloned().unwrap_or(raw.description);
     let addresses = [&raw.author_url, &raw.funding_url];
     if addresses.iter().any(|url| url.as_deref().is_some_and(|url| !web_address(url))) {
         return Err(Refusal::Described);
@@ -91,6 +108,10 @@ pub fn read(text: &[u8], files: Vec<Listed>, app: &App) -> Result<Manifest, Refu
     let apps = raw.apps.unwrap_or_default();
     let apps_hold = apps.len() <= MOST_APPS && apps.iter().all(|(id, v)| valid_app_id(id) && valid_version(v));
     if !apps_hold || raw.settings.as_ref().is_some_and(|rows| rows.len() > MOST_SETTINGS) {
+        return Err(Refusal::Described);
+    }
+    let network = raw.network.unwrap_or_default();
+    if network.len() > crate::network::MOST_DOMAINS || !network.iter().all(|d| crate::network::valid_domain(d)) {
         return Err(Refusal::Described);
     }
     // what it needs: an interface this app has, and an app at least this one (the one its apps
@@ -116,15 +137,25 @@ pub fn read(text: &[u8], files: Vec<Listed>, app: &App) -> Result<Manifest, Refu
         min_app_version: raw.min_app_version,
         api: raw.api,
         author: raw.author,
-        description: raw.description,
+        description,
         author_url: raw.author_url,
         repo: raw.repo,
         funding_url: raw.funding_url,
         apps,
         settings: raw.settings.unwrap_or_default(),
+        network,
         files,
         digest,
     })
+}
+
+/// What `v` (a manifest, or an object in it such as a control on its card) says in its text field
+/// `field` in app `app`: its own words, in the field's plural (an object by app id: `labels` for
+/// `label`), where it has them; else `field`'s. None if neither is text.
+pub fn words_for<'a>(v: &'a serde_json::Value, field: &str, app: &str) -> Option<&'a str> {
+    let own =
+        v.get(format!("{field}s").as_str()).and_then(|by_app| by_app.get(app)).and_then(serde_json::Value::as_str);
+    own.or_else(|| v.get(field)?.as_str())
 }
 
 #[cfg(test)]
@@ -175,7 +206,7 @@ pub(crate) mod tests {
         assert_eq!((m.api, m.author.as_str(), m.min_app_version.as_deref()), (1, "Jane Doe", Some("0.0.1")));
         assert_eq!(m.author_url.as_deref(), Some("https://example.com/jane"));
         assert_eq!(m.repo.as_deref(), Some("jane/craft-grid-tools"));
-        assert!(m.apps.is_empty() && m.settings.is_empty());
+        assert!(m.apps.is_empty() && m.settings.is_empty() && m.network.is_empty());
         assert_eq!(m.digest, content_digest(manifest_json().to_string().as_bytes(), Some(&[])));
     }
 
@@ -191,6 +222,20 @@ pub(crate) mod tests {
         for field in ["authorUrl", "repo"] {
             assert!(without(field).is_ok(), "{field}");
         }
+    }
+
+    #[test]
+    fn the_domains_a_manifest_names_for_the_network_are_host_names() {
+        let mut m = manifest_json();
+        m["network"] = json!(["api.example.com", "*.example.org"]);
+        assert_eq!(read_json(&m).unwrap().network, ["api.example.com", "*.example.org"]);
+        for bad in [json!(["https://api.example.com"]), json!(["Example.com"]), json!("api.example.com"), json!([1])] {
+            m["network"] = bad.clone();
+            assert_eq!(read_json(&m).err(), Some(Refusal::Described), "{bad}");
+        }
+        let many: Vec<String> = (0..=crate::network::MOST_DOMAINS).map(|i| format!("d{i}.test")).collect();
+        m["network"] = json!(many);
+        assert_eq!(read_json(&m).err(), Some(Refusal::Described));
     }
 
     #[test]
@@ -227,6 +272,37 @@ pub(crate) mod tests {
         assert_eq!(read(text.as_bytes(), Vec::new(), &app()).unwrap_err(), Refusal::Described);
         assert_eq!(read(b"not json", Vec::new(), &app()).unwrap_err(), Refusal::Described);
         assert_eq!(read(&vec![b' '; MOST_MANIFEST + 1], Vec::new(), &app()).unwrap_err(), Refusal::TooBig);
+    }
+
+    #[test]
+    fn an_app_reads_its_own_description_where_the_manifest_gives_one() {
+        let mut m = manifest_json();
+        m["descriptions"] =
+            json!({ "procraft": "Grid layers for artworks.", "tooncraft": "Grid layers for projects." });
+        assert_eq!(read_json(&m).unwrap().description, "Grid layers for artworks.");
+        let toon = App::new("tooncraft", "ToonCraft", "0.0.1");
+        assert_eq!(read(m.to_string().as_bytes(), Vec::new(), &toon).unwrap().description, "Grid layers for projects.");
+        // an app it names none for reads the description for all
+        m["descriptions"] = json!({ "tooncraft": "Grid layers for projects." });
+        assert_eq!(read_json(&m).unwrap().description, "Adds grid layers, and a panel to set their spacing.");
+        // each held to what the description is
+        let wrong =
+            [json!({ "tooncraft": "x".repeat(201) }), json!({ "tooncraft": " " }), json!({ "Toon Craft": "Hi" })];
+        for value in wrong.into_iter().chain([json!(["Hi"])]) {
+            assert_eq!(with("descriptions", value.clone()).unwrap_err(), Refusal::Described, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_cards_words_are_the_apps_own_where_it_has_them() {
+        let control = json!({ "label": "Keep artworks", "labels": { "tooncraft": "Keep projects" } });
+        assert_eq!(words_for(&control, "label", "tooncraft"), Some("Keep projects"));
+        assert_eq!(words_for(&control, "label", "procraft"), Some("Keep artworks"));
+        assert_eq!(
+            words_for(&json!({ "label": "Keep", "labels": { "tooncraft": 3 } }), "label", "tooncraft"),
+            Some("Keep")
+        );
+        assert_eq!(words_for(&json!({ "labels": "Keep" }), "label", "tooncraft"), None);
     }
 
     #[test]

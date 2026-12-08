@@ -22,6 +22,7 @@ mod copy_paste;
 mod crop;
 mod curve;
 mod custom_canvas;
+mod drawn;
 mod edit_layout;
 mod export_card;
 mod files;
@@ -81,6 +82,7 @@ mod transform_numeric;
 mod trash;
 mod ui;
 mod video;
+mod web_view;
 mod window_watch;
 mod zoom;
 
@@ -654,6 +656,7 @@ impl ApplicationHandler for App {
         };
         // the file dialogs open over it
         files::dialogs_over(&window);
+        web_view::attach(&window);
         // a pen's lean, which winit's touches leave out (on Wayland the whole pen)
         pen::watch(&window, self.wake.clone());
         // an X11 window manager may hold each touch back and hand it on whole

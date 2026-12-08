@@ -77,6 +77,8 @@ impl State {
 
     /// Shows the selection on the canvas (or none when nothing is selected).
     pub(crate) fn show_selection(&mut self) {
+        // (version 2 plugins listening are told it changed, with the next frame)
+        self.selection_version += 1;
         let mask = self.selection.as_ref().filter(|m| !m.is_empty());
         if let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref()) {
             canvas.set_selection(gpu, mask.map(|m| m.data.as_slice()));

@@ -129,6 +129,7 @@ mod psd_fit_tests;
 mod scroll;
 /// A picker plugin's picture compiled: whose it is, its code, the keys it reads its controls by.
 pub(crate) type PickerProgram = (String, Arc<str>, Option<Arc<[String]>>, Arc<procraft_gpu::PictureProgram>);
+mod app_api;
 #[cfg(test)]
 #[path = "desktop_trail_tests.rs"]
 mod desktop_trail_bench;
@@ -152,6 +153,7 @@ mod plugin_migrate_tests;
 mod plugin_panel;
 mod plugin_run;
 mod plugin_v2;
+mod plugin_work;
 mod plugins;
 mod pour;
 mod presets;
@@ -350,12 +352,12 @@ pub use plugin_filter::PluginFilterShown;
 pub use plugin_panel::{PanelBrush, PanelPoint, PanelRow, PluginPanel};
 pub use plugin_run::set_memory_available;
 pub use plugins::{
-    FULL_ACCESS_WARNING, InterfacePart, NoticeKind, PluginAction, PluginChoice, PluginControl, PluginFeature,
-    PluginFileKind, PluginFolder, PluginHeader, PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPicture,
-    PluginPlace, PluginPlatform, PluginPressed, PluginRequest, PluginResponse, PluginSlider, PluginSource,
-    PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SliderLook, plugin_file_most_bytes, plugin_slider_along,
-    plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown,
-    plugin_slider_whole,
+    DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING, InterfacePart, NoticeKind,
+    PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader, PluginInfo,
+    PluginMenuPlace, PluginOffer, PluginPart, PluginPicture, PluginPlace, PluginPlatform, PluginPressed, PluginRequest,
+    PluginResponse, PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SliderLook,
+    WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes, plugin_slider_along, plugin_slider_at,
+    plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
 };
 pub use presets::{
     CanvasPreset, P3, SRGB, custom_canvas_kept, custom_canvas_start, per_inch, preset_height, preset_label,
@@ -920,6 +922,18 @@ pub(crate) struct State {
     /// The [`State::revision`] version 2 plugins were last told the layers changed at
     /// (`layer.change`): told again, at most once a frame, when it moves on.
     pub(crate) v2_told_revision: u64,
+    /// What version 2 plugins listening were last told, each told again at most once a frame as
+    /// it changes: the layer painting goes to (`layer.select`) and the view settled on (zoom, turn
+    /// in degrees, and where the canvas's corner shows: `view.change`), kept while there are
+    /// plugins; and, only while a plugin listens (the first frame one does takes them in), the
+    /// layers there were at a revision (`layer.delete`, for those gone) and the selection at a
+    /// revision and a [`State::selection_version`] (`selection.change`).
+    pub(crate) v2_told_current: u64,
+    pub(crate) v2_told_layers: Option<(u64, Vec<u64>)>,
+    pub(crate) v2_told_selection: Option<(u64, u64, Option<procraft_engine::selection::Mask>)>,
+    pub(crate) v2_told_view: Option<[f32; 4]>,
+    /// Counts the selections shown ([`State::show_selection`]): the selection changed.
+    pub(crate) selection_version: u64,
     /// The brush a plugin's brush studio edits (set, index), while it is open; and whether a plugin
     /// changed a brush, or gave the library a set, since the app last asked.
     pub(crate) engine_studio: Option<(usize, usize)>,
@@ -2183,6 +2197,76 @@ const LIFT_WAITS: u8 = 1;
 /// A frame took the stroke's end: the app is to be told ([`TouchCommand::StrokeEnded`]).
 const LIFT_ENDED: u8 = 2;
 
+/// The artwork as it is now taken as told to version 2 plugins (what a plugin changed tells no
+/// plugin, so none sets another off).
+pub(crate) fn told_as_is(st: &mut State) {
+    st.v2_told_revision = st.revision;
+    st.v2_told_current = st.doc.current().0;
+    if st.v2_told_layers.is_some() {
+        st.v2_told_layers = Some((st.revision, st.doc.layer_ids().map(|id| id.0).collect()));
+    }
+    if st.v2_told_selection.is_some() {
+        st.v2_told_selection = Some((st.revision, st.selection_version, st.selection.clone()));
+    }
+    st.v2_told_view = view_told(st);
+}
+
+/// The view as `view.change` tells it: the one it settles on (zoom, turn in degrees, and where the
+/// canvas's corner shows).
+fn view_told(st: &State) -> Option<[f32; 4]> {
+    let view = st.view_motion.as_ref().map(|m| m.to).or(st.view)?;
+    let corner = view.to_screen().apply(Vec2::new(0.0, 0.0));
+    Some([view.zoom(), view.rotation().to_degrees(), corner.x, corner.y])
+}
+
+/// What version 2 plugins listening are told as a frame is asked for, each at most once a frame and
+/// only as it changes: the layer painting goes to (`layer.select`), the layers gone since the
+/// layers last changed (`layer.delete`), the selection (`selection.change`) and the view
+/// (`view.change`). What costs more than a look (the layers' list, the selection) is kept only
+/// while a plugin listens.
+fn tell_v2_frame(st: &mut State, hooks: &Arc<hooks::Hooks>) {
+    use plugin_host::PluginEvent as Event;
+    let current = st.doc.current().0;
+    if std::mem::replace(&mut st.v2_told_current, current) != current && hooks.v2_listens(Event::LayerSelect) {
+        hooks.post_v2(Event::LayerSelect, &serde_json::json!({ "id": current }));
+    }
+    if !hooks.v2_listens(Event::LayerDelete) {
+        st.v2_told_layers = None;
+    } else if st.v2_told_layers.as_ref().is_none_or(|(at, _)| *at != st.revision) {
+        let ids: Vec<u64> = st.doc.layer_ids().map(|id| id.0).collect();
+        let gone: Vec<u64> = match &st.v2_told_layers {
+            Some((_, before)) => before.iter().copied().filter(|id| !ids.contains(id)).collect(),
+            None => Vec::new(),
+        };
+        st.v2_told_layers = Some((st.revision, ids));
+        for id in gone {
+            hooks.post_v2(Event::LayerDelete, &serde_json::json!({ "id": id }));
+        }
+    }
+    // (a selection is kept by an undo step, or shown as it is made: the one told kept to tell a
+    // change from none, only while a plugin listens)
+    if !hooks.v2_listens(Event::SelectionChange) {
+        st.v2_told_selection = None;
+    } else {
+        let at = (st.revision, st.selection_version);
+        if st.v2_told_selection.as_ref().is_none_or(|(revision, version, _)| (*revision, *version) != at) {
+            let changed = st.v2_told_selection.as_ref().is_some_and(|(_, _, told)| *told != st.selection);
+            st.v2_told_selection = Some((at.0, at.1, st.selection.clone()));
+            if changed {
+                let empty = st.selection.as_ref().is_none_or(|m| m.is_empty());
+                hooks.post_v2(Event::SelectionChange, &serde_json::json!({ "empty": empty }));
+            }
+        }
+    }
+    if let Some(seen) = view_told(st)
+        && st.v2_told_view.replace(seen).is_some_and(|told| told != seen)
+        && hooks.v2_listens(Event::ViewChange)
+    {
+        let [zoom, rotation, x, y] = seen;
+        hooks.post_v2(Event::ViewChange, &serde_json::json!({ "zoom": zoom, "rotation": rotation, "x": x, "y": y }));
+    }
+}
+
 impl Shared {
     #[track_caller]
     pub(crate) fn lock(&self) -> parking_lot::MutexGuard<'_, State> {
@@ -2697,6 +2781,11 @@ impl Shared {
                 hooks.post_v2(event, &serde_json::json!({ "revision": st.revision }));
             }
         }
+        if st.plugin_stepping == 0
+            && let Some(hooks) = st.hooks.clone()
+        {
+            tell_v2_frame(st, &hooks);
+        }
         if st.holding_frames {
             st.frame_held = true;
             return;
@@ -3021,6 +3110,7 @@ impl CanvasSession {
         // the round pen to paint, the soft airbrush to erase, the round brush to smudge
         let [paint_brush, erase_brush, smudge_brush] =
             [(1, 0), (3, 0), (2, 0)].map(|origin| brush_library::place_of(&shelf, origin));
+        let painted_on = doc.current().0;
         let state = State {
             doc,
             view: None,
@@ -3115,6 +3205,11 @@ impl CanvasSession {
             library_kept: None,
             plugin_stepping: 0,
             v2_told_revision: 0,
+            v2_told_current: painted_on,
+            v2_told_layers: None,
+            v2_told_selection: None,
+            v2_told_view: None,
+            selection_version: 0,
             engine_studio: None,
             brushes_changed: false,
             pad_sample: false,
@@ -3377,6 +3472,16 @@ impl CanvasSession {
         let n = samples.len();
         self.stroke_begin_held(&mut guard, pointer, samples);
         self.shared.watch_lag(&guard, n, arrived);
+        // version 2 plugins subscribed are told, once the canvas is let go
+        let told = guard.v2_listener(true, plugin_host::PluginEvent::StrokeStart);
+        let tool = guard.tool;
+        drop(guard);
+        if let Some(hooks) = told {
+            hooks.post_v2(
+                plugin_host::PluginEvent::StrokeStart,
+                &serde_json::json!({ "tool": plugin_api::tool_name(tool) }),
+            );
+        }
     }
 
     /// More input for the stroke (including the samples batched in between). While the session's
@@ -4408,12 +4513,10 @@ impl CanvasSession {
         let told = st.v2_listener(changed, plugin_host::PluginEvent::ToolChange);
         drop(st);
         if let Some(hooks) = told {
-            let name = match tool {
-                ToolKind::Paint => "paint",
-                ToolKind::Erase => "erase",
-                ToolKind::Smudge => "smudge",
-            };
-            hooks.post_v2(plugin_host::PluginEvent::ToolChange, &serde_json::json!({ "tool": name }));
+            hooks.post_v2(
+                plugin_host::PluginEvent::ToolChange,
+                &serde_json::json!({ "tool": plugin_api::tool_name(tool) }),
+            );
         }
     }
 

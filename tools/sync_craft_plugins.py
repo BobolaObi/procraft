@@ -34,6 +34,19 @@ def files(folder):
     return sorted(found)
 
 
+def tracked(shared, name):
+    """The files git keeps of the crate `name` in the shared repository, by the rules `files` follows:
+    what it ignores (a Cargo.lock a build left) isn't copied."""
+    listed = subprocess.run(['git', 'ls-files', '-z', '--', name], cwd=shared, capture_output=True,
+                            check=True).stdout.decode('utf-8').split('\0')
+    found = []
+    for path in listed:
+        parts = path.split('/')[1:]
+        if parts and not any(p.startswith('.') or p == 'target' for p in parts) and parts[-1] != VENDORED:
+            found.append('/'.join(parts))
+    return sorted(found)
+
+
 def digest(folder):
     """Each file's path, size and bytes, in order of path (line ends as LF): as the test works it out."""
     sha = hashlib.sha256()
@@ -54,7 +67,7 @@ def main():
         source, target = os.path.join(shared, name), os.path.join(ROOT, here)
         for path in files(target):
             os.remove(os.path.join(target, path))
-        for path in files(source):
+        for path in tracked(shared, name):
             os.makedirs(os.path.dirname(os.path.join(target, path)), exist_ok=True)
             with open(os.path.join(source, path), 'rb') as f:
                 data = f.read().replace(b'\r\n', b'\n')

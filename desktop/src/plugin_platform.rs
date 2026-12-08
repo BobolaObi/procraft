@@ -1,7 +1,9 @@
 //! What plugins ask of the desktop app (crates/core plugins/v2.rs): the window drawn again when
 //! one changed something the interface shows, from a plugin's thread (a version 2 plugin's, or the
-//! one a plugin's code compiled on, the plugin now on). Requests and pickers come with the plugin
-//! list (docs/plugins/v2.md, step 2): until then they answer that the desktop can't.
+//! one a plugin's code compiled on, the plugin now on), and the folder picker, shown on the
+//! interface's thread as it next draws ([`take_folder_asks`]). Requests and the file picker come
+//! with the plugin list (docs/plugins/v2.md, step 2): until then they answer that the desktop
+//! can't.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -17,6 +19,12 @@ static WINDOW: OnceLock<Mutex<EventLoopProxy<()>>> = OnceLock::new();
 /// Whether a plugin woke the app since the window last drew for it.
 static WOKEN: AtomicBool = AtomicBool::new(false);
 
+/// The folders plugins asked for, each its plugin and request, waiting for the interface's thread.
+static FOLDER_ASKS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+/// The most folder asks kept waiting: a plugin asking on and on doesn't open a picker for each.
+const MOST_ASKS: usize = 8;
+
 /// A plugin's wake comes to the window through `wake`: egui's own repaint asked from another thread
 /// doesn't wake a window waiting for events, so what the plugin changed (the library's strokes in
 /// its colour, say) would show only at the next input.
@@ -27,6 +35,12 @@ pub fn wake_window_with(wake: EventLoopProxy<()>) {
 /// Whether a plugin woke the app since this was last asked: the window is then drawn again.
 pub fn take_woken() -> bool {
     WOKEN.swap(false, Ordering::AcqRel)
+}
+
+/// The folders plugins asked for since this was last asked, in order: for the interface to show
+/// the folder picker for each, and to hand back what was picked (`Plugins::folder_picked`).
+pub fn take_folder_asks() -> Vec<(String, u64)> {
+    std::mem::take(&mut *FOLDER_ASKS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 impl PluginPlatform for DesktopPlatform {
@@ -50,6 +64,18 @@ impl PluginPlatform for DesktopPlatform {
     fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
         false
     }
+
+    fn pick_folder(&self, plugin: String, request: u64) -> bool {
+        let mut asks = FOLDER_ASKS.lock().unwrap_or_else(|e| e.into_inner());
+        if asks.len() >= MOST_ASKS {
+            return false;
+        }
+        asks.push((plugin, request));
+        drop(asks);
+        // the picker opens as the window next draws, which a wait for events would hold back
+        self.wake();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -60,5 +86,20 @@ mod tests {
     fn a_plugin_waking_the_app_has_the_window_drawn_again() {
         DesktopPlatform(egui::Context::default()).wake();
         assert!(take_woken());
+    }
+
+    #[test]
+    fn folder_asks_wait_for_the_interface_in_order_and_only_so_many() {
+        let platform = DesktopPlatform(egui::Context::default());
+        let _ = take_folder_asks();
+        assert!(platform.pick_folder("jane.sync".into(), 1));
+        assert!(platform.pick_folder("jane.other".into(), 2));
+        assert_eq!(take_folder_asks(), [("jane.sync".to_owned(), 1), ("jane.other".to_owned(), 2)]);
+        assert!(take_folder_asks().is_empty());
+        for n in 0..MOST_ASKS as u64 {
+            assert!(platform.pick_folder("jane.sync".into(), n));
+        }
+        assert!(!platform.pick_folder("jane.sync".into(), 99), "past the most kept waiting");
+        assert_eq!(take_folder_asks().len(), MOST_ASKS);
     }
 }

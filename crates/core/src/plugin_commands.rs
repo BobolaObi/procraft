@@ -394,9 +394,10 @@ impl CanvasSession {
         {
             canvas.collapse_steps();
         }
-        // what a plugin changed tells no plugin (version 2's `layer.change`), so none sets another off
+        // what a plugin changed tells no plugin (version 2's `layer.change` and the rest), so none
+        // sets another off
         if st.plugin_stepping == 0 {
-            st.v2_told_revision = st.revision;
+            crate::told_as_is(st);
         }
         self.shared.frame(st);
     }

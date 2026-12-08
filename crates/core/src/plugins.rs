@@ -18,6 +18,7 @@ use crate::plugin_run::{Hook, Running, Stop};
 
 #[cfg(test)]
 mod doors_tests;
+mod drawn;
 #[cfg(test)]
 mod import_path_tests;
 #[cfg(test)]
@@ -29,8 +30,12 @@ mod v2;
 mod v2_tests;
 #[cfg(test)]
 mod wasm_cost_tests;
+mod web;
 use craft_plugin_host::trust::Shipped;
+pub use drawn::{DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect};
+pub(crate) use v2::HostPlatform;
 pub use v2::{FULL_ACCESS_WARNING, PluginHeader, PluginPlatform, PluginRequest, PluginResponse, SafeModeOffer};
+pub use web::{WEB_PANEL_SCHEME, WebAnswer, WebPanel};
 
 /// A setting the app used to have and a plugin now brings: what it was kept under, as it started
 /// (a switch off is 0), and its name. Its value stays there for the plugin, whose control says so.
@@ -1083,6 +1088,11 @@ pub struct Plugins {
     me: std::sync::Weak<Plugins>,
     /// The app's commands version 2 plugins ran, for the app to do on its next turn.
     commands_queue: Mutex<Vec<crate::commands::AppCommand>>,
+    /// The plugins stepping in on the app's commands (`commands.wrap`, `commands.replace`).
+    dispatcher: craft_plugin_host::dispatch::Dispatcher,
+    /// The commands a person ran that plugins replaced, by the call waiting on each: done if it
+    /// goes ahead.
+    instead: Mutex<HashMap<u64, crate::commands::AppCommand>>,
     /// The app's way to do what only it can for plugins.
     platform: Mutex<Option<v2::Platform>>,
     /// The version 2 plugin whose panel shows, if one does.
@@ -1240,6 +1250,8 @@ impl Plugins {
             controls_set: Mutex::new(Vec::new()),
             me: me.clone(),
             commands_queue: Mutex::new(Vec::new()),
+            dispatcher: craft_plugin_host::dispatch::Dispatcher::default(),
+            instead: Mutex::new(HashMap::new()),
             platform: Mutex::new(None),
             v2_panel: Mutex::new(None),
             restricted: std::sync::atomic::AtomicBool::new(restricted),
@@ -1375,10 +1387,12 @@ impl Plugins {
             *panel = None;
         }
         drop(panel);
-        // a version 2 plugin's thread asked to end, and its panel gone
+        // a version 2 plugin's thread asked to end, and its panel gone; the commands it stepped in
+        // on the app's again
         if let Some(host) = self.hooks.v2_host(id) {
             self.hooks.take_off_v2(id);
             self.release_panel(&host);
+            self.dispatcher_gone(id);
         }
         self.note_live();
     }
@@ -2502,6 +2516,14 @@ impl Plugins {
 
     /// Sets the switch kept under `key`; false if there is none.
     pub fn set_switch(&self, key: String, on: bool) -> bool {
+        // a version 2 plugin's job: turned off, cancelled
+        if crate::plugin_work::job_of_key(&key).is_some() {
+            return crate::plugin_work::job_switched(&key, on);
+        }
+        // a version 2 plugin's Network switch: kept with it, and it told
+        if v2::network_of_key(&key).is_some() {
+            return self.set_network(&key, on).is_some();
+        }
         // a version 2 plugin's setting: kept with it, and it told
         if let Some(host) = self.v2_setting_host(&key) {
             return crate::plugin_api::set_setting(&host, &key, serde_json::Value::Bool(on)).is_some();
@@ -2639,8 +2661,12 @@ impl Plugins {
     }
 
     /// The file control kept under `key` lets its file go, or the folder control its folder (what
-    /// is in the folder stays as it is). False if there is no such control.
+    /// is in the folder stays as it is), or a folder granted to a plugin is taken back. False if
+    /// there is no such control.
     pub fn clear_file(&self, key: String) -> bool {
+        if v2::granted_of(&key).is_some() {
+            return self.revoke_folder(&key);
+        }
         let mut list = self.listed();
         let Some((plugin, at)) = list.control_mut(&key) else { return false };
         let id = plugin.id.clone();
@@ -2674,9 +2700,13 @@ impl Plugins {
 
     /// The folder control kept under `key` takes the folder at `location`, as the app's folder access
     /// reads it (see [`Plugins::use_folder_access`]), shown as `name` (interface 22): kept with its
-    /// plugin, and what was noted of another folder forgotten. False if there is no such control, the
-    /// plugins can't be kept, or `location` is nothing.
+    /// plugin, and what was noted of another folder forgotten. A folder granted to a plugin, picked
+    /// again, is reached by its handle there. False if there is no such control, the plugins can't
+    /// be kept, or `location` is nothing.
     pub fn set_folder(&self, key: String, location: String, name: String) -> bool {
+        if v2::granted_of(&key).is_some() {
+            return self.regrant_folder(&key, &location, &name);
+        }
         let Some(store) = self.store.as_deref() else { return false };
         if location.trim().is_empty() || location.contains('\0') {
             return false;

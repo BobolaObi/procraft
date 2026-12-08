@@ -21,6 +21,7 @@ use crate::{Gpu, GpuError};
 mod carry_check;
 pub(crate) mod filter_layers;
 mod fragments;
+pub(crate) mod plugin_compute;
 pub(crate) mod plugin_filter;
 pub(crate) mod plugin_picture;
 mod provisional;

@@ -14,8 +14,13 @@
 //!   (procraft.version in android/gradle.properties, as the desktop app reads it too), or a
 //!   nightly's whole name (PROCRAFT_APP_VERSION, <version>-nightly.<date>.<n>): version 2 plugins
 //!   say the oldest app they run on, and are held to it.
+//!
+//! And `$OUT_DIR/app_api.rs`: the generated part of plugins' app API (see `build_app_api.rs`).
 
 use std::path::{Path, PathBuf};
+
+#[path = "build_app_api.rs"]
+mod app_api;
 
 /// The files whose code or tables the pictures are drawn by.
 const DRAWING: [&str; 4] =
@@ -78,6 +83,10 @@ fn main() {
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
     println!("cargo:rustc-env=PROCRAFT_VERSION={version}");
     println!("cargo:rustc-env=PROCRAFT_COMMIT={}", commit());
+    // (src is looked at above already: a change there runs this again)
+    if let Some(out) = std::env::var_os("OUT_DIR") {
+        app_api::write(Path::new("src"), &PathBuf::from(out).join("app_api.rs"));
+    }
 }
 
 /// The commit the build is made from (see PROCRAFT_COMMIT above).

@@ -326,6 +326,18 @@ struct CanvasScreen: View {
                             .padding(.trailing, 12)
                             .frame(width: screen.size.width, height: screen.size.height, alignment: .topTrailing)
                     }
+                } else if let drawn = PluginsModel.shared.drawn {
+                    // a panel a plugin draws itself, where its panels of rows float
+                    DrawnPanelView(model: model, panel: drawn, screen: screen.size)
+                        .padding(.top, Pc.barShown + 12)
+                        .padding(.trailing, 12)
+                        .frame(width: screen.size.width, height: screen.size.height, alignment: .topTrailing)
+                } else if let web = PluginsModel.shared.web {
+                    // a panel of a plugin's own page, where its panels of rows float
+                    WebPanelView(model: model, panel: web, screen: screen.size)
+                        .padding(.top, Pc.barShown + 12)
+                        .padding(.trailing, 12)
+                        .frame(width: screen.size.width, height: screen.size.height, alignment: .topTrailing)
                 }
                 ColorDropDot(drop: model.drop)
                 // its Cancel: the card goes at once, and the export stops
@@ -985,12 +997,12 @@ final class CanvasViewController: UIViewController, UIPencilInteractionDelegate 
         for command in commands {
             switch command {
             case .undo:
-                model.undo()
+                model.undoByPerson()
             case .redo:
-                model.redo()
+                model.redoByPerson()
             case let .run(action, x, y):
                 // a Pencil gesture set to a QuickMenu action: done as its button would
-                model.runQuickAction(action, at: CGPoint(x: CGFloat(x) / model.pixels, y: CGFloat(y) / model.pixels))
+                model.runQuickByPerson(action, at: CGPoint(x: CGFloat(x) / model.pixels, y: CGFloat(y) / model.pixels))
             case let .runPlugin(key, x, y):
                 model.runPluginAction(key, x: x, y: y)
             case .clearLayer:

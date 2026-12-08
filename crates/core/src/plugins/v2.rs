@@ -17,6 +17,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -33,12 +34,20 @@ pub trait PluginPlatform: Send + Sync {
     /// for the app to do): the app reads it again on its own thread, soon.
     fn wake(&self);
     /// An HTTP request a plugin made, done whole, waiting for the answer (on a thread of its own).
-    /// A request that couldn't be made answers status 0 and why.
+    /// A request that couldn't be made answers status 0 and why. It follows no redirect: a
+    /// redirect comes back as it was answered, and the core follows it only to an address the
+    /// plugin may reach.
     fn fetch(&self, request: PluginRequest) -> PluginResponse;
     /// The system's file picker shown for plugin `plugin`'s request `request`, taking files of the
     /// `accept` types (MIME types; none: any); false if this app can't show one. The file comes
     /// back through [`Plugins::file_picked`].
     fn pick_file(&self, plugin: String, request: u64, accept: Vec<String>) -> bool;
+    /// The system's folder picker shown for plugin `plugin`'s request `request`
+    /// (`files.pick_folder`); false if this app can't show one. The folder picked (a document
+    /// tree's address on Android, a bookmark on the iPad, a path on the desktop, as the app's
+    /// [`crate::folders::FolderAccess`] reaches it), or none if it was cancelled, comes back
+    /// through [`Plugins::folder_picked`], always, once.
+    fn pick_folder(&self, plugin: String, request: u64) -> bool;
 }
 
 /// A header of a request or an answer.
@@ -79,10 +88,10 @@ pub struct SafeModeOffer {
 pub(crate) use craft_plugin_host::trust::RESTRICTED_NOTE;
 
 /// What turning Restricted mode off asks first.
-pub const FULL_ACCESS_WARNING: &str = "Plugins can do anything ProCraft can do, including reading and changing your artworks and using the internet. Only turn on plugins from people you trust.";
+pub const FULL_ACCESS_WARNING: &str = "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.";
 
 /// What the import screen says a version 2 plugin can do.
-pub(crate) const FULL_ACCESS_SENTENCE: &str = "This plugin can do anything ProCraft can do, including reading and changing your artworks, reading and writing its own files and using the internet. Only turn it on if you trust who made it.";
+pub(crate) const FULL_ACCESS_SENTENCE: &str = "This plugin can do anything ProCraft can do, including reading and changing your artworks and reading and writing its own files, and it can use the internet once you let it. Only turn it on if you trust who made it.";
 
 /// What it adds to the import screen while Restricted mode is on.
 const RESTRICTED_OFFER: &str = " Restricted mode is on: turn it off on the Plugins page to use this plugin.";
@@ -94,6 +103,69 @@ impl std::fmt::Debug for Platform {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Platform")
     }
+}
+
+/// The app's platform as the shared host asks it.
+pub(crate) struct HostPlatform(pub(crate) Arc<dyn PluginPlatform>);
+
+impl craft_plugin_host::app::PluginPlatform for HostPlatform {
+    fn wake(&self) {
+        self.0.wake();
+    }
+
+    fn fetch(&self, request: craft_plugin_host::app::Request) -> craft_plugin_host::app::Response {
+        let headers = request.headers.into_iter().map(|(name, value)| PluginHeader { name, value }).collect();
+        let request = PluginRequest { method: request.method, url: request.url, headers, body: request.body };
+        let answer = self.0.fetch(request);
+        craft_plugin_host::app::Response {
+            status: answer.status,
+            headers: answer.headers.into_iter().map(|h| (h.name, h.value)).collect(),
+            body: answer.body,
+            error: answer.error,
+        }
+    }
+
+    fn pick_file(&self, plugin: &str, request: u64, accept: &[String]) -> bool {
+        self.0.pick_file(plugin.to_owned(), request, accept.to_vec())
+    }
+
+    fn pick_folder(&self, plugin: &str, request: u64) -> bool {
+        self.0.pick_folder(plugin.to_owned(), request)
+    }
+
+    fn say(&self, _words: &str) {}
+}
+
+/// What a folder granted to a plugin (`files.pick_folder`) is labelled on its card.
+pub(crate) const GRANTED_FOLDER: &str = "Folder access";
+
+/// The key plugin `id`'s Network switch shows by on its card: no control's (a control's key has no
+/// `/`).
+fn network_key(id: &str) -> String {
+    format!("{id}/network")
+}
+
+/// The plugin whose Network switch's key on a card `key` is.
+pub(crate) fn network_of_key(key: &str) -> Option<&str> {
+    key.strip_suffix("/network").filter(|id| !id.is_empty() && !id.contains('/'))
+}
+
+/// The key a folder granted to plugin `id` under `handle` shows by on its card: no control's (a
+/// control's key has no `/`).
+fn granted_key(id: &str, handle: &str) -> String {
+    format!("{id}/folders/{handle}")
+}
+
+/// The plugin and handle of a granted folder's key on a card.
+pub(crate) fn granted_of(key: &str) -> Option<(&str, &str)> {
+    let (id, handle) = key.split_once("/folders/")?;
+    (!id.is_empty() && !handle.is_empty() && !handle.contains('/')).then_some((id, handle))
+}
+
+/// A folder's name as a card shows it: no control characters, at most 80, "Folder" for none.
+pub(crate) fn folder_label(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    if name.trim().is_empty() { "Folder".to_owned() } else { name.trim().to_owned() }
 }
 
 /// Safe mode's state, Restricted mode as written down, and the plugins noted running.
@@ -394,6 +466,93 @@ impl Plugins {
         self.folders.access()
     }
 
+    /// The folders granted to version 2 plugin `id` (`files.pick_folder`), as rows of its card: each
+    /// its name, Clear taking it back, a tap picking it again ([`Plugins::regrant_folder`]).
+    fn granted_rows(&self, id: &str) -> Vec<super::PluginControl> {
+        let Some(store) = self.store.as_deref() else { return Vec::new() };
+        let grants = craft_plugin_host::folders::Grants::read(store, id);
+        let rows = grants.all().map(|(handle, grant)| super::PluginControl::Folder {
+            control: super::PluginFolder {
+                key: granted_key(id, handle),
+                label: GRANTED_FOLDER.to_owned(),
+                chosen: Some(grant.label.clone()),
+                location: Some(grant.location.clone()),
+            },
+        });
+        rows.collect()
+    }
+
+    /// A folder granted to a plugin, by its key on the card, taken back (with what the plugin noted
+    /// of it); false if it isn't one.
+    pub(crate) fn revoke_folder(&self, key: &str) -> bool {
+        let (Some((id, handle)), Some(store)) = (granted_of(key), self.store.as_deref()) else { return false };
+        let revoked = craft_plugin_host::folders::revoke(&crate::plugin_api::AppStorage, store, id, handle);
+        if revoked {
+            self.hooks.bump();
+        }
+        revoked
+    }
+
+    /// A folder granted to a plugin, by its key on the card, picked again at `location` (shown as
+    /// `name`): the plugin's handle reaches it. False if it isn't one, or it couldn't be kept.
+    pub(crate) fn regrant_folder(&self, key: &str, location: &str, name: &str) -> bool {
+        let (Some((id, handle)), Some(store)) = (granted_of(key), self.store.as_deref()) else { return false };
+        if location.trim().is_empty() || location.contains('\0') {
+            return false;
+        }
+        let storage = &crate::plugin_api::AppStorage;
+        let kept = craft_plugin_host::folders::regrant(storage, store, id, handle, location, &folder_label(name));
+        if kept {
+            self.folders.chosen_again();
+            self.hooks.bump();
+        }
+        kept
+    }
+
+    /// Version 2 plugin `id`'s name and the domains its manifest lets its requests reach (none:
+    /// any); none if it isn't one.
+    pub(crate) fn network_of(&self, id: &str) -> Option<(String, Vec<String>)> {
+        let list = self.listed();
+        let plugin = list.files.iter().find(|p| p.id == id && p.api > 0)?;
+        Some((plugin.name.clone(), list.shapes.get(id)?.network.clone()))
+    }
+
+    /// Version 2 plugin `name` made its first request before the person chose whether it may use
+    /// the network: said, and its card (now showing its Network switch) shown again.
+    pub(crate) fn network_asked(&self, name: &str) {
+        self.say(&format!("{name} asks to use the internet. To let it, turn on Network on its card in Plugins."));
+        self.hooks.bump();
+    }
+
+    /// The person turned the Network switch on a version 2 plugin's card (by its key) on or off:
+    /// kept, and the plugin told if it runs. None if `key` isn't one, or it couldn't be kept.
+    pub(crate) fn set_network(&self, key: &str, on: bool) -> Option<bool> {
+        let id = network_of_key(key)?;
+        let store = self.store.as_deref()?;
+        self.network_of(id)?;
+        let told = craft_plugin_host::network::set(&crate::plugin_api::AppStorage, store, id, on).ok()?;
+        if let Some(host) = self.hooks.v2_host(id) {
+            host.post(told);
+        }
+        self.hooks.bump();
+        Some(on)
+    }
+
+    /// Plugin `id`'s Network switch, once it asked to use the network or its manifest names
+    /// `domains` for it: as its card shows it, beside the folders granted to it.
+    fn network_row(&self, id: &str, domains: &[String]) -> Option<super::PluginControl> {
+        let store = self.store.as_deref()?;
+        let grant = craft_plugin_host::network::Grant::read(store, id);
+        (grant.asked || !domains.is_empty()).then(|| super::PluginControl::Switch {
+            control: super::PluginSwitch {
+                key: network_key(id),
+                label: craft_plugin_host::network::label(domains),
+                on: grant.allowed,
+                starts: false,
+            },
+        })
+    }
+
     /// Version 2 plugin `id`'s doors told its setting at `at` is `value` now.
     pub(crate) fn tell_doors(&self, id: &str, at: usize, value: f32) {
         self.hooks.control(id, at, value);
@@ -492,13 +651,14 @@ impl Plugins {
 
     /// Each version 2 plugin's card, as its plugin has it now: its settings, and its menu items.
     pub(crate) fn overlay_v2(&self, shown: &mut [PluginInfo]) {
-        let cards: std::collections::HashSet<String> = {
+        let (cards, domains): (std::collections::HashSet<String>, std::collections::HashMap<String, Vec<String>>) = {
             let list = self.listed();
-            list.shapes.iter().filter(|(_, shape)| shape.card).map(|(id, _)| id.clone()).collect()
+            let cards = list.shapes.iter().filter(|(_, shape)| shape.card).map(|(id, _)| id.clone()).collect();
+            (cards, list.shapes.iter().map(|(id, shape)| (id.clone(), shape.network.clone())).collect())
         };
         for plugin in shown.iter_mut().filter(|p| p.api > 0) {
             // a card's controls and actions are its manifest's, as version 1's; menu items it adds
-            // as it runs come after
+            // as it runs come after; the folders granted to it, then its Network switch, last
             let card = cards.contains(&plugin.id);
             match self.hooks.v2_host(&plugin.id).filter(|_| plugin.on) {
                 Some(host) => {
@@ -519,6 +679,11 @@ impl Plugins {
                     plugin.actions.clear();
                 }
             }
+            let granted = self.granted_rows(&plugin.id);
+            plugin.controls.extend(granted);
+            plugin.controls.extend(crate::plugin_work::job_rows(&plugin.id));
+            let network = domains.get(&plugin.id).map_or(&[][..], Vec::as_slice);
+            plugin.controls.extend(self.network_row(&plugin.id, network));
         }
     }
 
@@ -557,6 +722,69 @@ impl Plugins {
         true
     }
 
+    // ---- the dispatcher (`craft_plugin_host::dispatch`)
+
+    /// `commands.wrap`, `commands.replace`, `commands.unwrap`, `commands.pass` or `commands.wrapped`
+    /// of plugin `id`.
+    pub(crate) fn dispatch_call(&self, id: &str, method: &str, args: &Value) -> craft_plugin_host::app::Answer {
+        self.dispatcher.call(id, method, args, &crate::commands::is_app_command)
+    }
+
+    /// How long a plugin replacing a command has to answer (sooner in a test's app).
+    fn instead_budget(&self) -> Duration {
+        let budget = craft_plugin_host::dispatch::INSTEAD_BUDGET;
+        #[cfg(test)]
+        let budget = budget.mul_f64(self.timer_scale());
+        budget
+    }
+
+    /// Each message to its plugin, if it runs.
+    fn post_dispatched(&self, messages: Vec<(String, Value)>) {
+        for (id, message) in messages {
+            if let Some(host) = self.hooks.v2_host(&id) {
+                host.post(message);
+            }
+        }
+    }
+
+    /// The commands a person ran that plugins replaced, going ahead after all: queued for the app's
+    /// next turn (done as plugins' commands are, without asking plugins again), the app woken.
+    fn go_ahead(&self, settled: Vec<craft_plugin_host::dispatch::Waiting>) {
+        if settled.is_empty() {
+            return;
+        }
+        let commands: Vec<AppCommand> = {
+            let mut waiting = self.instead.lock().unwrap_or_else(|e| e.into_inner());
+            settled.iter().filter_map(|w| waiting.remove(&w.call)).collect()
+        };
+        for command in commands {
+            self.queue_command(command);
+        }
+        self.wake();
+    }
+
+    /// Plugin `id` finished message `text` (`ok`: to its end): a command it replaced, if that was
+    /// its `instead`, taken (done with) or going ahead.
+    pub(crate) fn settle_instead(&self, id: &str, text: &str, ok: bool) {
+        if !self.dispatcher.waits_on(id) {
+            return;
+        }
+        if let Some((waiting, ahead)) = self.dispatcher.settled(id, text, ok) {
+            if ahead {
+                self.go_ahead(vec![waiting]);
+            } else {
+                self.instead.lock().unwrap_or_else(|e| e.into_inner()).remove(&waiting.call);
+            }
+        }
+    }
+
+    /// Plugin `id` stopped: the commands it stepped in on the app's again, and those waiting on it
+    /// going ahead.
+    pub(crate) fn dispatcher_gone(&self, id: &str) {
+        let left = self.dispatcher.gone(id);
+        self.go_ahead(left);
+    }
+
     /// The menu items in `place` of the version 2 plugins running.
     pub(crate) fn v2_actions_in(&self, place: PluginPlace) -> Vec<crate::plugins::PluginAction> {
         let hosts = self.hooks.v2_hosts();
@@ -585,9 +813,9 @@ impl Plugins {
         *self.open_panel() = None;
         let was = self.v2_panel_slot().replace(Arc::clone(host));
         if let Some(was) = was.filter(|was| !Arc::ptr_eq(was, host)) {
-            let closed = was.registry().panel.take();
+            let closed = was.registry().close_panel();
             if let Some(closed) = closed {
-                was.post(json!({ "type": "panel_closed", "panel": closed.id }));
+                was.post(json!({ "type": "panel_closed", "panel": closed }));
             }
         }
     }
@@ -598,6 +826,11 @@ impl Plugins {
         if slot.as_ref().is_some_and(|h| Arc::ptr_eq(h, host)) {
             *slot = None;
         }
+    }
+
+    /// The plugin whose panel shows, if a version 2 plugin's does.
+    pub(crate) fn v2_panel_host(&self) -> Option<Arc<HostShared>> {
+        self.v2_panel_slot().clone()
     }
 
     /// The version 2 panel showing, if one is.
@@ -631,9 +864,9 @@ impl Plugins {
     /// The version 2 panel showing closed by the person: its plugin told.
     pub(crate) fn close_v2_panel(&self) {
         let Some(host) = self.v2_panel_slot().take() else { return };
-        let closed = host.registry().panel.take();
+        let closed = host.registry().close_panel();
         if let Some(closed) = closed {
-            host.post(json!({ "type": "panel_closed", "panel": closed.id }));
+            host.post(json!({ "type": "panel_closed", "panel": closed }));
         }
     }
 
@@ -672,6 +905,10 @@ impl Plugins {
 
     /// Version 2 plugin `host` ended by itself (`stop` says why; none: asked to).
     fn v2_ended(&self, host: &Arc<HostShared>, stop: Option<Stop>) {
+        // (not a copy of it started since: the commands that one steps in on stay)
+        if self.hooks.v2_host(&host.id).is_none_or(|running| Arc::ptr_eq(&running, host)) {
+            self.dispatcher_gone(&host.id);
+        }
         self.hooks.v2_ended(host, stop);
         self.release_panel(host);
         self.note_live();
@@ -728,6 +965,48 @@ impl Plugins {
         if name.contains(':') { self.run_plugin_command(&name, args) } else { self.run_app_command(&name, &args) }
     }
 
+    /// A command a person ran (a QuickMenu button, a key, a gesture), before the app does it: the
+    /// plugins stepping in on it told (`commands.wrap`, `commands.replace`). True: the app does its
+    /// own now, and tells [`Plugins::command_done`] after; false: a plugin replaced it, and the
+    /// app's own comes back through [`Plugins::take_commands`] if the plugin lets it go ahead, fails
+    /// on it or takes too long.
+    pub fn dispatch(&self, command: AppCommand) -> bool {
+        if !self.dispatcher.any() {
+            return true;
+        }
+        let Some((name, args)) = crate::commands::named(&command) else { return true };
+        let dispatch = self.dispatcher.dispatch(name, &args);
+        if let Some(call) = dispatch.call {
+            self.instead.lock().unwrap_or_else(|e| e.into_inner()).insert(call, command);
+            // one that doesn't answer in time lets the app's own go ahead
+            let (me, budget) = (self.me.clone(), self.instead_budget());
+            let waits = std::thread::Builder::new().name("plugin command".into()).spawn(move || {
+                std::thread::sleep(budget);
+                if let Some(plugins) = me.upgrade() {
+                    let late = plugins.dispatcher.overdue(budget);
+                    plugins.go_ahead(late);
+                }
+            });
+            if waits.is_err() {
+                self.go_ahead(self.dispatcher.overdue(Duration::ZERO));
+            }
+        }
+        self.post_dispatched(dispatch.messages);
+        dispatch.run_own
+    }
+
+    /// The app did its own of `command`, one a person ran ([`Plugins::dispatch`]): the plugins
+    /// wrapping it told.
+    pub fn command_done(&self, command: AppCommand) {
+        if !self.dispatcher.any() {
+            return;
+        }
+        if let Some((name, args)) = crate::commands::named(&command) {
+            let after = self.dispatcher.done(name, &args);
+            self.post_dispatched(after);
+        }
+    }
+
     /// The app's commands plugins ran since this was last asked, in order, for the app to do as its
     /// QuickMenu's buttons and its keyboard's shortcuts do them.
     pub fn take_commands(&self) -> Vec<AppCommand> {
@@ -760,6 +1039,25 @@ impl Plugins {
             }
         }
         host.post(json!({ "type": "picked", "request": request, "files": files }));
+    }
+
+    /// The folder picked for plugin `plugin`'s request `request` (`files.pick_folder`) at
+    /// `location`, shown as `name`, or none if the picker was cancelled: granted to the plugin and
+    /// kept with it (a row on its card takes it back), and the plugin told its handle, as a
+    /// `folder_picked` message. Nothing for a plugin that stopped meanwhile.
+    pub fn folder_picked(&self, plugin: String, request: u64, location: Option<String>, name: String) {
+        let Some(host) = self.hooks.v2_host(&plugin) else { return };
+        let location = location.filter(|l| !l.trim().is_empty() && !l.contains('\0'));
+        let label = folder_label(&name);
+        let told = match self.store.as_deref() {
+            Some(store) => {
+                let picked = location.as_deref().map(|l| (l, label.as_str()));
+                craft_plugin_host::folders::picked(&crate::plugin_api::AppStorage, store, &plugin, request, picked)
+            }
+            None => json!({ "type": "folder_picked", "request": request, "folder": null }),
+        };
+        host.post(told);
+        self.hooks.bump();
     }
 
     /// Whether Restricted mode is on: plugins from outside the app don't run.

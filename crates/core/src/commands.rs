@@ -204,6 +204,63 @@ pub(crate) fn is_app_command(name: &str) -> bool {
     entry(name).is_some()
 }
 
+/// The name of the app's command `command` is (the first listed that does it), and its arguments
+/// as a plugin would give them (a point left out: it is the window's); none for one no name does.
+pub(crate) fn named(command: &AppCommand) -> Option<(&'static str, Value)> {
+    use serde_json::json;
+    let (route, args) = match *command {
+        AppCommand::Quick { action, .. } => {
+            let e = COMMANDS.iter().find(|e| matches!(e.route, Route::Quick(a) | Route::QuickAt(a) if a == action))?;
+            return Some((e.name, json!({})));
+        }
+        AppCommand::Key { shortcut } => match shortcut {
+            KeyShortcut::BrushSize { by } => (Route::BrushSize, json!({ "by": by })),
+            KeyShortcut::Nudge { dx, dy } => (Route::Nudge, json!({ "dx": dx, "dy": dy })),
+            KeyShortcut::ZoomView { by } => (Route::Zoom, json!({ "by": by })),
+            KeyShortcut::TurnView { by } => (Route::Turn, json!({ "degrees": by.to_degrees() })),
+            KeyShortcut::PanView { dx, dy } => (Route::Pan, json!({ "dx": dx, "dy": dy })),
+            _ => {
+                // a key that does what a QuickMenu button does is that button's command
+                let as_quick = key_as_quick(shortcut);
+                let e = COMMANDS.iter().find(|e| match e.route {
+                    Route::Key(k) => k == shortcut,
+                    Route::Quick(a) | Route::QuickAt(a) => Some(a) == as_quick,
+                    _ => false,
+                })?;
+                return Some((e.name, json!({})));
+            }
+        },
+    };
+    let kind = std::mem::discriminant(&route);
+    COMMANDS.iter().find(|e| std::mem::discriminant(&e.route) == kind).map(|e| (e.name, args))
+}
+
+/// The QuickMenu action keyboard shortcut `shortcut` does too, if it has one.
+fn key_as_quick(shortcut: KeyShortcut) -> Option<QuickAction> {
+    Some(match shortcut {
+        KeyShortcut::Undo => QuickAction::Undo,
+        KeyShortcut::Redo => QuickAction::Redo,
+        KeyShortcut::CopyLayer => QuickAction::Copy,
+        KeyShortcut::CutLayer => QuickAction::Cut,
+        KeyShortcut::Paste => QuickAction::Paste,
+        KeyShortcut::Paint => QuickAction::Paint,
+        KeyShortcut::Erase => QuickAction::Erase,
+        KeyShortcut::Eyedropper => QuickAction::Eyedropper,
+        KeyShortcut::Selection => QuickAction::Selection,
+        KeyShortcut::Transform => QuickAction::Transform,
+        KeyShortcut::HueSaturationBrightness => QuickAction::Hsb,
+        KeyShortcut::Colours => QuickAction::Colors,
+        KeyShortcut::Layers => QuickAction::Layers,
+        KeyShortcut::DuplicateLayer => QuickAction::DuplicateLayer,
+        KeyShortcut::Interface => QuickAction::Interface,
+        KeyShortcut::ClearLayer => QuickAction::ClearLayer,
+        KeyShortcut::CopyCanvas => QuickAction::CopyCanvas,
+        KeyShortcut::ColourBalance => QuickAction::ColorBalance,
+        KeyShortcut::PerspectiveGuide => QuickAction::GuidePerspective,
+        _ => return None,
+    })
+}
+
 /// Why a command couldn't be run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CommandRefused {
@@ -327,6 +384,58 @@ mod tests {
         for e in COMMANDS {
             assert!(shipped.iter().any(|s| s == e.name), "{} is missing from commands-1.txt", e.name);
         }
+    }
+
+    #[test]
+    fn a_command_the_app_does_is_named_as_plugins_run_it() {
+        let middle = (400.0, 300.0);
+        for e in COMMANDS {
+            let args = match e.route {
+                Route::BrushSize | Route::Zoom => json!({ "by": 0.5 }),
+                Route::Turn => json!({ "degrees": 90.0 }),
+                Route::Nudge | Route::Pan => json!({ "dx": 1.0, "dy": -1.0 }),
+                _ => json!({}),
+            };
+            let command = resolve(e.name, &args, &none, middle).unwrap();
+            let (name, named_args) = named(&command).unwrap();
+            // the same command, if by its first name (a turn by about the same degrees)
+            if matches!(e.route, Route::Turn) {
+                assert!((named_args["degrees"].as_f64().unwrap() - 90.0).abs() < 1e-3);
+            } else {
+                assert_eq!(resolve(name, &named_args, &none, middle).unwrap(), command, "{}", e.name);
+            }
+        }
+        // every key is a command: its own, or the QuickMenu button's it does too
+        let keys = [
+            KeyShortcut::Undo,
+            KeyShortcut::Redo,
+            KeyShortcut::CopyLayer,
+            KeyShortcut::CutLayer,
+            KeyShortcut::Paste,
+            KeyShortcut::Paint,
+            KeyShortcut::Erase,
+            KeyShortcut::Eyedropper,
+            KeyShortcut::Selection,
+            KeyShortcut::Transform,
+            KeyShortcut::HueSaturationBrightness,
+            KeyShortcut::Colours,
+            KeyShortcut::Actions,
+            KeyShortcut::Layers,
+            KeyShortcut::SwapColours,
+            KeyShortcut::Deselect,
+            KeyShortcut::DuplicateLayer,
+            KeyShortcut::Interface,
+            KeyShortcut::ClearLayer,
+            KeyShortcut::CopyCanvas,
+            KeyShortcut::ColourBalance,
+            KeyShortcut::PerspectiveGuide,
+            KeyShortcut::QuickMenu,
+            KeyShortcut::GreyView,
+        ];
+        for shortcut in keys {
+            assert!(named(&AppCommand::Key { shortcut }).is_some(), "{shortcut:?}");
+        }
+        assert_eq!(named(&AppCommand::Key { shortcut: KeyShortcut::Undo }).map(|n| n.0), Some("edit.undo"));
     }
 
     #[test]

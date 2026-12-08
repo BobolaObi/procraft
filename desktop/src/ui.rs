@@ -174,6 +174,10 @@ pub struct Interface {
     actions_panel: Actions,
     /// A plugin's panel's slider being moved: its row, and where it is.
     plugin_panel_held: Option<(usize, f32)>,
+    /// A panel a plugin draws itself: its images and the touch on it.
+    drawn: crate::drawn::Drawn,
+    /// A plugin's web panel's page, while one shows.
+    web_view: crate::web_view::WebView,
     /// A plugin's texture control's Textures sheet, while open (interface 15).
     textures: Option<crate::textures::Textures>,
     /// The list of filter layers the Layers panel's + opened, while open (interface 17).
@@ -335,6 +339,8 @@ impl Interface {
             layer_choice: None,
             actions_panel: Actions::default(),
             plugin_panel_held: None,
+            drawn: crate::drawn::Drawn::default(),
+            web_view: crate::web_view::WebView::default(),
             textures: None,
             filter_list: None,
             space_to_panel: false,
@@ -968,10 +974,10 @@ impl Interface {
             self.prefs.keep();
         }
         for _ in 0..taps.undo {
-            self.undo(session);
+            self.undo_by_person(session);
         }
         for _ in 0..taps.redo {
-            self.redo(session);
+            self.redo_by_person(session);
         }
         // the modify button tapped does what Tap □ is set to (opens or closes the eyedropper at
         // first); held, touches do what □ + Touch and □ + Pen are set to (unless one did, its tap
@@ -1572,8 +1578,8 @@ impl Interface {
         for command in std::mem::take(&mut input.commands) {
             stroke_ended |= command == TouchCommand::StrokeEnded;
             match command {
-                TouchCommand::Undo => self.undo(session),
-                TouchCommand::Redo => self.redo(session),
+                TouchCommand::Undo => self.undo_by_person(session),
+                TouchCommand::Redo => self.redo_by_person(session),
                 TouchCommand::ClearLayer => self.clear_layer(session),
                 TouchCommand::ToggleBars => self.toggle_bars(session),
                 TouchCommand::Fit => session.settle_to_fit(),
@@ -1679,7 +1685,7 @@ impl Interface {
                 }
                 // a pen button set to a QuickMenu action in Pen buttons
                 TouchCommand::Run { action, x, y } => {
-                    self.run_quick(ctx, session, action, egui::pos2(x, y) / ctx.pixels_per_point());
+                    self.run_quick_by_person(ctx, session, action, egui::pos2(x, y) / ctx.pixels_per_point());
                 }
                 // one set to a plugin's action, run where the pen is
                 TouchCommand::RunPlugin { key, x, y } => self.run_plugin_action_at(ctx, session, key, Some((x, y))),
@@ -1839,13 +1845,49 @@ impl Interface {
     /// The QuickMenu, while it shows: what a button does is done.
     fn quick_menu(&mut self, ctx: &egui::Context, session: &CanvasSession) {
         match self.quick_menu.show(ctx, &mut self.look, session, &mut self.keep_brushes) {
-            Some(crate::quick_menu::Ran::Action(action, at)) => self.run_quick(ctx, session, action, at),
+            Some(crate::quick_menu::Ran::Action(action, at)) => self.run_quick_by_person(ctx, session, action, at),
             // a button set to a brush gives it to the current tool
             Some(crate::quick_menu::Ran::Brush(b)) if session.select_brush(b.set, b.index) => {
                 self.keep_brushes = true;
                 self.library.library_changed();
             }
             _ => {}
+        }
+    }
+
+    /// Does `action` as a person asked for it (a QuickMenu button, a pen's button) at `at`: through
+    /// the plugins stepping in on the app's commands (one replaced comes back with the plugins'
+    /// commands if it goes ahead after all).
+    fn run_quick_by_person(
+        &mut self,
+        ctx: &egui::Context,
+        session: &CanvasSession,
+        action: QuickAction,
+        at: egui::Pos2,
+    ) {
+        let command = procraft_core::AppCommand::Quick { action, x: at.x, y: at.y };
+        if self.prefs.plugins.dispatch(command.clone()) {
+            self.run_quick(ctx, session, action, at);
+            self.prefs.plugins.command_done(command);
+        }
+    }
+
+    /// Undo as a person asked for it (a two-finger tap, a button): through the plugins stepping in
+    /// on the app's commands, as Undo's QuickMenu button.
+    fn undo_by_person(&mut self, session: &CanvasSession) {
+        let command = procraft_core::AppCommand::Quick { action: QuickAction::Undo, x: 0.0, y: 0.0 };
+        if self.prefs.plugins.dispatch(command.clone()) {
+            self.undo(session);
+            self.prefs.plugins.command_done(command);
+        }
+    }
+
+    /// Redo as a person asked for it (a three-finger tap, a button), as Undo is.
+    fn redo_by_person(&mut self, session: &CanvasSession) {
+        let command = procraft_core::AppCommand::Quick { action: QuickAction::Redo, x: 0.0, y: 0.0 };
+        if self.prefs.plugins.dispatch(command.clone()) {
+            self.redo(session);
+            self.prefs.plugins.command_done(command);
         }
     }
 
@@ -2253,8 +2295,18 @@ impl Interface {
     fn plugin_panel(&mut self, ctx: &egui::Context, session: &Arc<CanvasSession>, backdrops: &mut Vec<f32>) {
         let Some(panel) = self.prefs.plugins.panel() else {
             self.plugin_panel_held = None;
+            // a panel a plugin draws itself, where its panels of rows float
+            let plugins = Arc::clone(&self.prefs.plugins);
+            // a panel of a plugin's page in the system's web view (a card saying it needs one where
+            // none starts)
+            let web = crate::drawn::web_card(ctx, &mut self.look, &plugins, backdrops, &mut self.web_view);
+            if self.drawn.show(ctx, &mut self.look, &plugins, backdrops) || web {
+                plugins.close_panel();
+            }
             return;
         };
+        // a panel of rows in its place: a web panel's view goes
+        self.web_view.hide();
         // its brushes' sample strokes, as the library draws them
         let brushes: Vec<((u32, u32), String)> = panel
             .rows
@@ -2692,6 +2744,7 @@ impl Interface {
             self.prefs.plugins.set_foreground(true);
         }
         self.safe_mode_alert(ctx);
+        self.plugin_folder_asks();
         if let Some(said) = self.prefs.plugins.take_moved_notice() {
             self.plugin_alert.tell("Now a plugin", &said, None);
         }
@@ -2700,6 +2753,18 @@ impl Interface {
         match self.prefs.plugins.install(bytes) {
             Some(why) => self.plugin_alert.tell("Can't import this plugin", &why, None),
             None => self.prefs.keep(),
+        }
+    }
+
+    /// The folders version 2 plugins asked for (`files.pick_folder`): the folder picker shown for
+    /// each, titled with the plugin's name, and what was picked (or nothing) handed back to it.
+    fn plugin_folder_asks(&mut self) {
+        for (plugin, request) in crate::plugin_platform::take_folder_asks() {
+            let name = self.prefs.plugins.plugins().into_iter().find(|p| p.id == plugin).map(|p| p.name);
+            let title = name.map_or_else(|| "Choose a Folder".to_owned(), |n| format!("Choose a Folder for {n}"));
+            let (location, label) =
+                crate::files::pick_plugin_folder(&title).map_or((None, String::new()), |(l, n)| (Some(l), n));
+            self.prefs.plugins.folder_picked(plugin, request, location, label);
         }
     }
 
@@ -4023,7 +4088,11 @@ impl Interface {
             self.transform.on || self.selection.nudges(),
         );
         let Some(shortcut) = shortcut else { return self.plugin_press(ctx, session, press) };
-        self.key_shortcut(ctx, session, info, shortcut);
+        let command = procraft_core::AppCommand::Key { shortcut };
+        if self.prefs.plugins.dispatch(command.clone()) {
+            self.key_shortcut(ctx, session, info, shortcut);
+            self.prefs.plugins.command_done(command);
+        }
         true
     }
 

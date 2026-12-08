@@ -43,11 +43,17 @@ recommends:
   - ffmpeg
   - poppler-utils
   - pipewire-bin | pulseaudio-utils | alsa-utils
+  # a plugin's web panel (the app's web view library loads it while it runs; without it the panel
+  # says it needs a web view)
+  - libwebkit2gtk-4.1-0
 
 contents:
   - src: ${STAGE}/usr/bin/procraft
     dst: /usr/bin/procraft
     file_info: { mode: 0755 }
+  - src: ${STAGE}/usr/lib/procraft/libprocraft_web_view.so
+    dst: /usr/lib/procraft/libprocraft_web_view.so
+    file_info: { mode: 0644 }
   - src: ${STAGE}/usr/share/
     dst: /usr/share/
     type: tree

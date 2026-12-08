@@ -28,10 +28,196 @@
 //! procraft_plugin::export!(Hello);
 //! ```
 //!
+//! ## Drawn and web panels
+//!
+//! Past a panel of rows ([`ui::Panel`]), a plugin can draw a panel itself ([`ui::DrawnPanel`]),
+//! painted by the app's own painter, or show a page of its own in the platform's web view
+//! ([`ui::WebPanel`]). A drawn panel answers [`Plugin::draw`] with a [`ui::Picture`], and touches on
+//! it come to [`Plugin::pointer`]:
+//!
+//! ```no_run
+//! use procraft_plugin::Plugin;
+//! use procraft_plugin::serde_json::Value;
+//! use procraft_plugin::ui::{self, Align, Colour, Paint, Picture, Pointer, Touch};
+//!
+//! #[derive(Default)]
+//! struct Level {
+//!     level: f32,
+//!     width: f32,
+//! }
+//!
+//! impl Plugin for Level {
+//!     fn command(&mut self, name: &str, _args: Value) {
+//!         if name == "level" {
+//!             let _ = ui::DrawnPanel::new("level", 240.0, 48.0).title("Level").show();
+//!         }
+//!     }
+//!
+//!     fn draw(&mut self, _panel: &str, width: f32, height: f32) -> Option<Picture> {
+//!         self.width = width;
+//!         let words = format!("{:.0}%", self.level * 100.0);
+//!         let picture = Picture::new()
+//!             .round_rect([0.0, 0.0, width, height], 8.0, Paint::fill(Colour::rgb(0x2c2c2e)))
+//!             .round_rect([0.0, 0.0, width * self.level, height], 8.0, Paint::fill(Colour::rgb(0x0a84ff)))
+//!             .text([width / 2.0, height / 2.0 + 5.0], &words, 15.0, Colour::rgb(0xffffff), Align::Middle);
+//!         Some(picture)
+//!     }
+//!
+//!     fn pointer(&mut self, panel: &str, touch: Touch) {
+//!         if touch.pointer != Pointer::Cancel && self.width > 0.0 {
+//!             self.level = (touch.x / self.width).clamp(0.0, 1.0);
+//!             let _ = ui::redraw(panel);
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! A web panel's page is one of the plugin's `assets/`, and nothing outside them reaches it (the
+//! internet only once the person lets the plugin, to the domains its manifest names). Page and
+//! plugin talk in JSON: the page's `craft.post(data)` comes to [`Plugin::web`], and
+//! [`ui::web_post`] reaches the page as a `message` event:
+//!
+//! ```html
+//! <!-- assets/mixer.html -->
+//! <input id="level" type="range" min="0" max="100">
+//! <script>
+//!   const level = document.getElementById("level");
+//!   level.oninput = () => craft.post({ level: Number(level.value) });
+//!   window.addEventListener("message", (event) => { level.value = event.data.level; });
+//! </script>
+//! ```
+//!
+//! ```no_run
+//! use procraft_plugin::serde_json::{Value, json};
+//! use procraft_plugin::{Plugin, ui};
+//!
+//! #[derive(Default)]
+//! struct Mixer {
+//!     level: u64,
+//! }
+//!
+//! impl Plugin for Mixer {
+//!     fn command(&mut self, name: &str, _args: Value) {
+//!         if name == "mixer" {
+//!             let _ = ui::WebPanel::new("mixer", "mixer.html", 320.0, 120.0).title("Mixer").show();
+//!             // (kept until the page has loaded)
+//!             let _ = ui::web_post("mixer", &json!({ "level": self.level }));
+//!         }
+//!     }
+//!
+//!     fn web(&mut self, _panel: &str, data: Value) {
+//!         if let Some(level) = data["level"].as_u64() {
+//!             self.level = level.min(100);
+//!         }
+//!     }
+//! }
+//! ```
+//!
 //! **Updates don't break plugins.** A plugin built with this crate keeps working on every later
 //! ProCraft: the interface it imports (`procraft@1`) is kept for good, its methods, events and
 //! command names are only ever added to, renamed ones keep their old names, and deprecated ones go
 //! on working. A newer app's replies may carry fields this crate doesn't know; they are passed over.
+//!
+//! ## Jobs and GPU compute
+//!
+//! Long work goes to a **job**: [`jobs::start`] hands it to a worker, a fresh copy of the plugin
+//! on a thread of its own, which runs [`Plugin::job`] and answers with a [`Message::Job`] (so a
+//! slow job never holds up the plugin's own messages, let alone the interface). Work over many
+//! pixels or numbers goes to the **GPU**: [`gpu::Compute`] runs a WGSL `fn work(i: u32)` once
+//! for each item over buffers and layers. Both have limits the app enforces: a job's two minutes
+//! and memory, a GPU run's buffer sizes and each item's loop budget.
+//!
+//! ```no_run
+//! use procraft_plugin::serde_json::{self, Value};
+//! use procraft_plugin::{gpu, jobs, ui, Plugin, Result};
+//!
+//! #[derive(Default)]
+//! struct Primes;
+//!
+//! impl Plugin for Primes {
+//!     fn start(&mut self) -> Result<()> {
+//!         procraft_plugin::commands::register("count", "Count primes")?;
+//!         procraft_plugin::commands::register("invert", "Invert the layer on the GPU")?;
+//!         Ok(())
+//!     }
+//!
+//!     fn command(&mut self, name: &str, _args: Value) {
+//!         match name {
+//!             "count" => {
+//!                 let _ = jobs::start("count", &serde_json::json!({ "below": 10_000_000 }));
+//!             }
+//!             "invert" => {
+//!                 let Ok(Some(layer)) = procraft_plugin::layers::current() else { return };
+//!                 // each pixel a word, RGBA from its lowest byte: the colour flipped, alpha kept
+//!                 let code = "fn work(i: u32) { let p = load(0u, i); store(0u, i, (~p & 0xffffffu) | (p & 0xff000000u)); }";
+//!                 let size = procraft_plugin::document::info().map(|d| d.width * d.height).unwrap_or(0);
+//!                 let run = gpu::Compute::new(code, size).layer("pixels", layer.id).write_layer("pixels", layer.id);
+//!                 if let Err(e) = run.run() {
+//!                     let _ = ui::notice(&format!("Couldn't invert: {}", e.message));
+//!                 }
+//!             }
+//!             _ => {}
+//!         }
+//!     }
+//!
+//!     // on the worker: no interface, no artwork, only its input
+//!     fn job(&mut self, _name: &str, input: Value) -> Result<Value> {
+//!         let below = input["below"].as_u64().unwrap_or(0);
+//!         let mut sieve = vec![true; below as usize];
+//!         let mut count = 0;
+//!         for n in 2..below as usize {
+//!             if n % 100_000 == 0 {
+//!                 jobs::progress(n as f32 / below as f32);
+//!             }
+//!             if sieve[n] {
+//!                 count += 1;
+//!                 (n * n..below as usize).step_by(n).for_each(|m| sieve[m] = false);
+//!             }
+//!         }
+//!         Ok(serde_json::json!(count))
+//!     }
+//!
+//!     fn job_done(&mut self, _job: u64, _name: &str, result: Result<Value>) {
+//!         let words = match result {
+//!             Ok(count) => format!("{count} primes"),
+//!             Err(e) => format!("Counting stopped: {}", e.message),
+//!         };
+//!         let _ = ui::notice(&words);
+//!     }
+//! }
+//!
+//! procraft_plugin::export!(Primes);
+//! ```
+//!
+//! ## Stepping in on the app's commands
+//!
+//! [`commands::wrap`] tells the plugin [`Message::Before`] and [`Message::After`] around one of
+//! the app's commands however it is run (a button, a key, a gesture); [`commands::replace`] takes
+//! it over ([`Message::Instead`], with [`commands::pass`] to let the app's own go ahead). The app's
+//! own methods are there by name too ([`app::api`], [`app::method`]), generated from what its
+//! screens call: unlike the rest of this crate, they may change with the app.
+//!
+//! ```no_run
+//! use procraft_plugin::serde_json::Value;
+//! use procraft_plugin::{commands, Plugin, Result};
+//!
+//! #[derive(Default)]
+//! struct Careful;
+//!
+//! impl Plugin for Careful {
+//!     fn start(&mut self) -> Result<()> {
+//!         commands::replace("layer.clear")
+//!     }
+//!
+//!     fn instead(&mut self, _command: &str, _args: Value, call: u64) {
+//!         // keep a copy first, then let the app clear it as it would have
+//!         let _ = commands::run("layer.duplicate", Value::Null);
+//!         let _ = commands::pass(call);
+//!     }
+//! }
+//!
+//! procraft_plugin::export!(Careful);
+//! ```
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -118,7 +304,12 @@ fn raw_call(method: &str, args: &[u8]) -> Result<(bool, Vec<u8>)> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn raw_call(_method: &str, _args: &[u8]) -> Result<(bool, Vec<u8>)> {
+fn raw_call(method: &str, args: &[u8]) -> Result<(bool, Vec<u8>)> {
+    #[cfg(test)]
+    tests::CALLS
+        .with(|c| c.borrow_mut().push((method.to_owned(), serde_json::from_slice(args).unwrap_or(Value::Null))));
+    #[cfg(not(test))]
+    let _ = (method, args);
     Err(Error::local("unsupported", "a plugin runs as WebAssembly inside ProCraft"))
 }
 
@@ -192,6 +383,19 @@ pub mod app {
     /// Lets go of the app's value `key`: the app's usual comes back.
     pub fn release(key: &str) -> Result<()> {
         call("app.release", &json!({ "key": key })).map(|_| ())
+    }
+
+    /// The app's own methods, generated from what its screens call (`app.api`): `{ "tier",
+    /// "methods": [{ "name", "args", "answer", "doc" }], "left_out" }`. Unlike every other call
+    /// here, they **may change with the app**: check this first.
+    pub fn api() -> Result<Value> {
+        call("app.api", &Value::Null)
+    }
+
+    /// One of them by its name in [`api`] (`canvas.<method>`, `plugins.<method>`), its arguments
+    /// by name: `app::method("canvas.set_layer_name", &json!({ "id": 3, "name": "Sky" }))`.
+    pub fn method(name: &str, args: &Value) -> Result<Value> {
+        call(&format!("app.{name}"), args)
     }
 }
 
@@ -315,6 +519,43 @@ pub mod commands {
         let reply = call("commands.register", &json!({ "name": name, "label": label }))?;
         Ok(reply.get("name").and_then(Value::as_str).unwrap_or(name).to_owned())
     }
+
+    /// Steps in on one of the app's commands however it is run (a button, a key, a gesture, a
+    /// menu): told [`crate::Message::Before`] as it starts and [`crate::Message::After`] once done.
+    /// The app doesn't wait for either.
+    pub fn wrap(name: &str) -> Result<()> {
+        call("commands.wrap", &json!({ "name": name })).map(|_| ())
+    }
+
+    /// Takes one of the app's commands over: the app's own isn't done, and this plugin is told
+    /// [`crate::Message::Instead`]. It lets the app's own go ahead with [`pass`]; one that doesn't
+    /// answer within the app's time (two seconds), fails or stops lets it go ahead too. One plugin
+    /// replaces a command at a time: the first to ask.
+    pub fn replace(name: &str) -> Result<()> {
+        call("commands.replace", &json!({ "name": name })).map(|_| ())
+    }
+
+    /// Takes back [`wrap`] or [`replace`].
+    pub fn unwrap(name: &str) -> Result<()> {
+        call("commands.unwrap", &json!({ "name": name })).map(|_| ())
+    }
+
+    /// Lets the app's own command go ahead after all, for the `call` of an `instead` message.
+    pub fn pass(call_number: u64) -> Result<()> {
+        call("commands.pass", &json!({ "call": call_number })).map(|_| ())
+    }
+
+    /// What this plugin steps in on.
+    #[derive(Clone, Debug, serde::Deserialize)]
+    pub struct Wrapped {
+        pub name: String,
+        /// Taken over, not only wrapped.
+        pub replace: bool,
+    }
+
+    pub fn wrapped() -> Result<Vec<Wrapped>> {
+        call_as("commands.wrapped", &Value::Null)
+    }
 }
 
 /// The artwork open.
@@ -339,7 +580,7 @@ pub mod document {
         call_as("document.info", &Value::Null)
     }
 
-    /// What [`export`] wrote: where (`name`, `size`, and `modified` in a granted folder), what the
+    /// What [`export()`] wrote: where (`name`, `size`, and `modified` in a granted folder), what the
     /// document held as it was written (its revision, read before), and the extension Share gives
     /// such a file.
     #[derive(Clone, Debug, Default, serde::Deserialize)]
@@ -524,6 +765,7 @@ pub mod pixels {
 
     /// `w` × `h` pixels of `layer` from (`x`, `y`): the rectangle must be on the canvas.
     pub fn read(layer: LayerId, x: i32, y: i32, w: u32, h: u32) -> Result<Vec<u8>> {
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
         let mut pixels = vec![0_u8; w as usize * h as usize * 4];
         #[cfg(target_arch = "wasm32")]
         // SAFETY: the app writes `w` × `h` × 4 bytes, the buffer's size.
@@ -584,6 +826,7 @@ pub mod selection {
 
     /// A rectangle of the selection, a byte a pixel (0 out, 255 in).
     pub fn read_mask(x: i32, y: i32, w: u32, h: u32) -> Result<Vec<u8>> {
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
         let mut mask = vec![0_u8; w as usize * h as usize];
         #[cfg(target_arch = "wasm32")]
         // SAFETY: the app writes `w` × `h` bytes, the buffer's size.
@@ -661,7 +904,7 @@ pub mod brush {
     }
 }
 
-/// What the plugin shows: menu items, panels, notices, settings.
+/// What the plugin shows: menu items, panels (of rows, drawn, or a web page), notices, settings.
 pub mod ui {
     use super::*;
 
@@ -737,6 +980,7 @@ pub mod ui {
             self.row(json!({ "type": "text", "text": text }))
         }
 
+        #[allow(clippy::too_many_arguments)]
         pub fn slider(self, key: &str, label: &str, least: f32, most: f32, step: f32, value: f32, unit: &str) -> Panel {
             self.row(json!({ "type": "slider", "key": key, "label": label, "least": least, "most": most,
                 "step": step, "value": value, "unit": unit }))
@@ -771,8 +1015,260 @@ pub mod ui {
         }
     }
 
+    /// Closes its panel: of rows, drawn or a web page.
     pub fn close_panel() -> Result<()> {
         call("ui.close_panel", &Value::Null).map(|_| ())
+    }
+
+    /// A panel the plugin draws itself (a graph, a curve to drag, a preview), in place of a panel
+    /// of rows, under a bar with its title and Done. Its size is in points, 40 to 2000 each way.
+    ///
+    /// The app asks for its picture as it shows, when its size changes and after [`redraw`]: the
+    /// plugin is called on [`crate::Plugin::draw`] and answers with a [`Picture`]. Touches on it
+    /// come to [`crate::Plugin::pointer`], in its points.
+    #[derive(Clone, Debug)]
+    pub struct DrawnPanel {
+        id: String,
+        title: Option<String>,
+        size: [f32; 2],
+    }
+
+    impl DrawnPanel {
+        /// `id`: lowercase letters, digits, `-` and `_`, at most 64.
+        pub fn new(id: &str, width: f32, height: f32) -> DrawnPanel {
+            DrawnPanel { id: id.to_owned(), title: None, size: [width, height] }
+        }
+
+        /// The words on its bar (at most 60 characters).
+        pub fn title(mut self, title: &str) -> DrawnPanel {
+            self.title = Some(title.to_owned());
+            self
+        }
+
+        pub fn show(&self) -> Result<()> {
+            call("ui.draw_panel", &json!({ "id": self.id, "title": self.title, "size": self.size })).map(|_| ())
+        }
+    }
+
+    /// Asks for a new picture of drawn panel `panel` (what it shows changed): a
+    /// [`crate::Plugin::draw`] follows.
+    pub fn redraw(panel: &str) -> Result<()> {
+        call("ui.redraw", &json!({ "panel": panel })).map(|_| ())
+    }
+
+    /// Answers a `draw` message for drawn panel `panel` with its picture (once per message).
+    /// [`crate::Plugin::draw`]'s default handling calls it with the picture returned; this is for a
+    /// plugin handling [`crate::Message::Draw`] itself.
+    pub fn draw(panel: &str, picture: &Picture) -> Result<()> {
+        call("ui.draw", &json!({ "panel": panel, "ops": picture.ops })).map(|_| ())
+    }
+
+    /// A colour to draw with, as `0xRRGGBBAA`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Colour(u32);
+
+    impl Colour {
+        /// `0xRRGGBB`, opaque.
+        pub const fn rgb(rgb: u32) -> Colour {
+            Colour(((rgb & 0x00ff_ffff) << 8) | 0xff)
+        }
+
+        /// `0xRRGGBBAA`.
+        pub const fn rgba(rgba: u32) -> Colour {
+            Colour(rgba)
+        }
+
+        /// The same colour, `alpha` (0 to 1) opaque.
+        pub fn with_alpha(self, alpha: f32) -> Colour {
+            let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+            Colour((self.0 & 0xffff_ff00) | alpha)
+        }
+
+        /// As the app reads it: `#rrggbb`, or `#rrggbbaa` when it isn't opaque.
+        pub fn hex(self) -> String {
+            if self.0 & 0xff == 0xff { format!("#{:06x}", self.0 >> 8) } else { format!("#{:08x}", self.0) }
+        }
+    }
+
+    /// How a shape is painted: filled, outlined, or both.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Paint {
+        fill: Option<Colour>,
+        stroke: Option<Colour>,
+        width: f32,
+    }
+
+    impl Paint {
+        pub fn fill(colour: Colour) -> Paint {
+            Paint { fill: Some(colour), stroke: None, width: 1.0 }
+        }
+
+        /// An outline `width` points wide (more than 0, at most 100).
+        pub fn stroke(colour: Colour, width: f32) -> Paint {
+            Paint { fill: None, stroke: Some(colour), width }
+        }
+
+        /// The fill outlined too.
+        pub fn and_stroke(mut self, colour: Colour, width: f32) -> Paint {
+            self.stroke = Some(colour);
+            self.width = width;
+            self
+        }
+
+        fn add_to(self, op: &mut Value) {
+            if let Some(fill) = self.fill {
+                op["fill"] = json!(fill.hex());
+            }
+            if let Some(stroke) = self.stroke {
+                op["stroke"] = json!(stroke.hex());
+                op["width"] = json!(self.width);
+            }
+        }
+    }
+
+    /// Where text sits about its point.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Align {
+        Start,
+        Middle,
+        End,
+    }
+
+    /// A drawn panel's picture: what it draws, in order, in the panel's points from its top left.
+    /// At most 4096 ops, 65536 points in all its paths and 16384 characters of text.
+    #[derive(Clone, Debug, Default)]
+    pub struct Picture {
+        ops: Vec<Value>,
+    }
+
+    impl Picture {
+        pub fn new() -> Picture {
+            Picture::default()
+        }
+
+        fn op(mut self, op: Value) -> Picture {
+            self.ops.push(op);
+            self
+        }
+
+        fn painted(self, mut op: Value, paint: Paint) -> Picture {
+            paint.add_to(&mut op);
+            self.op(op)
+        }
+
+        /// A rectangle, `[x, y, width, height]`.
+        pub fn rect(self, rect: [f32; 4], paint: Paint) -> Picture {
+            self.painted(json!({ "op": "rect", "rect": rect }), paint)
+        }
+
+        /// A rectangle with its corners rounded by `radius`.
+        pub fn round_rect(self, rect: [f32; 4], radius: f32, paint: Paint) -> Picture {
+            self.painted(json!({ "op": "round_rect", "rect": rect, "radius": radius }), paint)
+        }
+
+        pub fn line(self, from: [f32; 2], to: [f32; 2], colour: Colour, width: f32) -> Picture {
+            self.op(json!({ "op": "line", "from": from, "to": to, "stroke": colour.hex(), "width": width }))
+        }
+
+        /// Straight lines through `points` (at least two), closed back to the first if `closed`.
+        pub fn path(self, points: &[[f32; 2]], closed: bool, paint: Paint) -> Picture {
+            self.painted(json!({ "op": "path", "points": points, "closed": closed }), paint)
+        }
+
+        /// `text` on its baseline at `at`, `size` points high (1 to 200).
+        pub fn text(self, at: [f32; 2], text: &str, size: f32, colour: Colour, align: Align) -> Picture {
+            let align = match align {
+                Align::Start => "start",
+                Align::Middle => "middle",
+                Align::End => "end",
+            };
+            self.op(json!({ "op": "text", "at": at, "text": text, "size": size, "fill": colour.hex(), "align": align }))
+        }
+
+        /// One of its package's `assets/` (a path as [`crate::files::asset`] takes it), drawn into
+        /// `rect`.
+        pub fn image(self, asset: &str, rect: [f32; 4]) -> Picture {
+            self.op(json!({ "op": "image", "asset": asset, "rect": rect }))
+        }
+
+        /// What follows is drawn only inside `rect`, until [`Picture::unclip`] or the next clip.
+        pub fn clip(self, rect: [f32; 4]) -> Picture {
+            self.op(json!({ "op": "clip", "rect": rect }))
+        }
+
+        pub fn unclip(self) -> Picture {
+            self.op(json!({ "op": "unclip" }))
+        }
+
+        /// How many ops it has.
+        pub fn len(&self) -> usize {
+            self.ops.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.ops.is_empty()
+        }
+    }
+
+    /// What a touch on a drawn panel does.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Pointer {
+        Down,
+        Move,
+        Up,
+        /// The touch went to something else (a gesture took it, the panel closed).
+        Cancel,
+    }
+
+    /// A touch on a drawn panel, in its points, with the pen's pressure (0 to 1) if it has one.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Touch {
+        pub pointer: Pointer,
+        pub x: f32,
+        pub y: f32,
+        pub pressure: Option<f32>,
+    }
+
+    /// A panel of the plugin's own web page (`html`: a page in its package's `assets/`, ending
+    /// `.html` or `.htm`), shown in the platform's web view in place of any other panel it showed,
+    /// under a bar with its title and Done. Its size is in points, 40 to 2000 each way.
+    ///
+    /// The page and all it loads come from its `assets/` only. The page's `craft.post(data)` comes to
+    /// [`crate::Plugin::web`]; [`web_post`] hands the page data as a `message` event. Shown again
+    /// with the same id, the page keeps what it was posted. `not_found` if its assets hold no such
+    /// page.
+    #[derive(Clone, Debug)]
+    pub struct WebPanel {
+        id: String,
+        title: Option<String>,
+        html: String,
+        size: [f32; 2],
+    }
+
+    impl WebPanel {
+        /// `id`: lowercase letters, digits, `-` and `_`, at most 64.
+        pub fn new(id: &str, html: &str, width: f32, height: f32) -> WebPanel {
+            WebPanel { id: id.to_owned(), title: None, html: html.to_owned(), size: [width, height] }
+        }
+
+        /// The words on its bar (at most 60 characters).
+        pub fn title(mut self, title: &str) -> WebPanel {
+            self.title = Some(title.to_owned());
+            self
+        }
+
+        pub fn show(&self) -> Result<()> {
+            let args = json!({ "id": self.id, "title": self.title, "html": self.html, "size": self.size });
+            call("ui.web_panel", &args).map(|_| ())
+        }
+    }
+
+    /// Hands `data` (as JSON, at most 256 KB) to web panel `panel`'s page, as a `message` event whose
+    /// `data` it is. Posts before the page has loaded wait for it (at most 64, the oldest going
+    /// first).
+    pub fn web_post<T: serde::Serialize + ?Sized>(panel: &str, data: &T) -> Result<()> {
+        let data = serde_json::to_value(data).map_err(|e| Error::local("bad_arguments", e.to_string()))?;
+        call("ui.web_post", &json!({ "panel": panel, "data": data })).map(|_| ())
     }
 
     /// One of the plugin's settings, shown on its card and kept by the app.
@@ -845,6 +1341,152 @@ pub mod events {
 }
 
 /// What the plugin keeps between starts: any JSON value by key, 1 MiB in all.
+/// Background jobs: long work on a worker of its own, so neither the interface nor this plugin's
+/// own messages wait for it. A job runs [`crate::Plugin::job`] on a fresh copy of the plugin (no
+/// [`crate::Plugin::start`]), reaches nothing of the app's (hand it what it needs as its input),
+/// and ends with a [`crate::Message::Job`] here. Two of a plugin's run at once, the rest wait;
+/// each has two minutes, and the person can cancel it on the plugin's card.
+pub mod jobs {
+    use super::*;
+
+    /// Starts job `name` (lowercase letters, digits, `-` and `_`) with `input`: its number.
+    pub fn start(name: &str, input: &Value) -> Result<u64> {
+        let reply = call("jobs.start", &json!({ "name": name, "input": input }))?;
+        reply.get("job").and_then(Value::as_u64).ok_or_else(|| Error::local("bad_reply", "no job number"))
+    }
+
+    /// Cancels one: whether there was such a job.
+    pub fn cancel(job: u64) -> Result<bool> {
+        let reply = call("jobs.cancel", &json!({ "job": job }))?;
+        Ok(reply.get("cancelled").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    #[derive(Clone, Debug, serde::Deserialize)]
+    pub struct Job {
+        pub job: u64,
+        pub name: String,
+        /// Running, or waiting its turn.
+        pub running: bool,
+        /// How far it said it is, 0 to 1.
+        pub done: f32,
+        pub cancelling: bool,
+    }
+
+    /// This plugin's jobs, in the order they were started.
+    pub fn list() -> Result<Vec<Job>> {
+        call_as("jobs.list", &Value::Null)
+    }
+
+    /// Inside a job: how far it is, 0 to 1 (told to the plugin at most ten times a second).
+    pub fn progress(done: f32) {
+        let _ = call("jobs.progress", &json!({ "done": done }));
+    }
+
+    /// Inside a job: whether it was cancelled. It is stopped anyway; a long loop may look, to end
+    /// tidily sooner.
+    pub fn cancelled() -> bool {
+        call("jobs.cancelled", &Value::Null)
+            .ok()
+            .and_then(|v| v.get("cancelled").and_then(Value::as_bool))
+            .unwrap_or(false)
+    }
+}
+
+/// GPU compute: WGSL run on the app's GPU over buffers of words and the artwork's layers.
+///
+/// The code is a function `fn work(i: u32)`, run once for each item, given `load(buffer, at) ->
+/// u32`, `store(buffer, at, word)` (buffers by their place in the list), `items()`,
+/// `canvas_size() -> vec2<u32>` and the values as `v.<key>`. It declares functions, constants and
+/// types, nothing else; its loops pay from a budget each item has, so no run can hang the GPU.
+/// A layer's buffer holds its pixels, a word each (RGBA from the lowest byte), rows from the top.
+pub mod gpu {
+    use super::*;
+
+    /// A run, built up and then [`Compute::run`].
+    #[derive(Clone, Debug, Default)]
+    pub struct Compute {
+        code: String,
+        items: u32,
+        buffers: Vec<Value>,
+        outputs: Vec<Value>,
+        values: serde_json::Map<String, Value>,
+    }
+
+    /// What a run gave back.
+    #[derive(Clone, Debug, Default)]
+    pub struct Computed {
+        /// Each buffer read back, by its name.
+        pub outputs: std::collections::BTreeMap<String, Vec<u8>>,
+        /// The layers written, one step undo takes back with the rest of the message's changes.
+        pub written: Vec<u64>,
+    }
+
+    impl Compute {
+        /// `code` run for `items` items (at most 2^26).
+        pub fn new(code: &str, items: u32) -> Compute {
+            Compute { code: code.to_owned(), items, ..Compute::default() }
+        }
+
+        /// A buffer of these bytes (whole words).
+        pub fn data(mut self, name: &str, bytes: &[u8]) -> Compute {
+            self.buffers.push(json!({ "name": name, "data": base64::encode(bytes) }));
+            self
+        }
+
+        /// A buffer of a layer's pixels.
+        pub fn layer(mut self, name: &str, layer: u64) -> Compute {
+            self.buffers.push(json!({ "name": name, "layer": layer }));
+            self
+        }
+
+        /// A buffer of `size` bytes of zeros.
+        pub fn zeros(mut self, name: &str, size: usize) -> Compute {
+            self.buffers.push(json!({ "name": name, "size": size }));
+            self
+        }
+
+        /// Buffer `name` read back after the run.
+        pub fn read(mut self, name: &str) -> Compute {
+            self.outputs.push(json!({ "buffer": name }));
+            self
+        }
+
+        /// Buffer `name` (a layer's size) written to `layer` after the run.
+        pub fn write_layer(mut self, name: &str, layer: u64) -> Compute {
+            self.outputs.push(json!({ "buffer": name, "layer": layer }));
+            self
+        }
+
+        /// A value the code reads as `v.<key>`.
+        pub fn value(mut self, key: &str, value: f32) -> Compute {
+            self.values.insert(key.to_owned(), json!(value));
+            self
+        }
+
+        /// Runs it. The plugin's message waits for the GPU (it is the plugin's own thread, never
+        /// the interface's).
+        pub fn run(&self) -> Result<Computed> {
+            let reply = call(
+                "gpu.compute",
+                &json!({ "code": self.code, "items": self.items, "buffers": self.buffers,
+                    "outputs": self.outputs, "values": self.values }),
+            )?;
+            let mut computed = Computed::default();
+            if let Some(read) = reply.get("outputs").and_then(Value::as_object) {
+                for (name, text) in read {
+                    let bytes = text.as_str().and_then(base64::decode);
+                    let bytes = bytes.ok_or_else(|| Error::local("bad_reply", "an output wasn't base64"))?;
+                    computed.outputs.insert(name.clone(), bytes);
+                }
+            }
+            if let Some(written) = reply.get("written").and_then(Value::as_array) {
+                computed.written = written.iter().filter_map(Value::as_u64).collect();
+            }
+            Ok(computed)
+        }
+    }
+}
+
 pub mod storage {
     use super::*;
 
@@ -934,6 +1576,13 @@ pub mod files {
         pub folder: String,
         #[serde(default)]
         pub label: String,
+    }
+
+    /// Asks the person to pick a folder for it. Picked, it is granted to it, and comes back as
+    /// [`crate::Message::FolderPicked`] with this request's number and the folder's handle.
+    pub fn pick_folder() -> Result<u64> {
+        let reply = call("files.pick_folder", &Value::Null)?;
+        Ok(reply.get("request").and_then(Value::as_u64).unwrap_or(0))
     }
 
     /// The folders granted to it.
@@ -1079,9 +1728,26 @@ pub enum Message {
         key: Option<String>,
         value: f64,
     },
-    /// Its panel was closed by the person.
+    /// Its panel (of rows, drawn or a web page) was closed by the person.
     PanelClosed {
         panel: String,
+    },
+    /// Its drawn panel's picture is asked for, at its size now in points: answer with [`ui::draw`].
+    Draw {
+        panel: String,
+        width: f32,
+        height: f32,
+    },
+    /// A touch on its drawn panel.
+    Pointer {
+        panel: String,
+        touch: ui::Touch,
+    },
+    /// Its web panel's page posted `data` (`craft.post(data)`; text that isn't JSON comes as that
+    /// text).
+    Web {
+        panel: String,
+        data: Value,
     },
     /// One of its settings was changed on its card.
     Setting {
@@ -1104,7 +1770,44 @@ pub enum Message {
         request: u64,
         files: Vec<Picked>,
     },
+    /// The folder picked for a request ([`files::pick_folder`]), granted to it, by its handle, and
+    /// what it is called (none: cancelled).
+    FolderPicked {
+        request: u64,
+        folder: Option<String>,
+        label: String,
+    },
     /// A message this crate doesn't know yet, from a newer app.
+    /// A job of this plugin's ended: its result, or why not (`cancelled`, `too_slow`, `crashed`,
+    /// `memory`, or the job's own error).
+    Job {
+        job: u64,
+        name: String,
+        result: Result<Value>,
+    },
+    /// A job of this plugin's said how far it is, 0 to 1.
+    JobProgress {
+        job: u64,
+        name: String,
+        done: f32,
+    },
+    /// One of the app's commands this plugin wraps is starting.
+    Before {
+        command: String,
+        args: Value,
+    },
+    /// One of the app's commands this plugin wraps was done.
+    After {
+        command: String,
+        args: Value,
+    },
+    /// One of the app's commands this plugin replaces was run: [`commands::pass`] with `call`
+    /// lets the app's own go ahead.
+    Instead {
+        command: String,
+        args: Value,
+        call: u64,
+    },
     Other(Value),
 }
 
@@ -1114,6 +1817,7 @@ impl Message {
         let value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
         let s = |name: &str| value.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let n = |name: &str| value.get(name).and_then(Value::as_u64).unwrap_or(0);
+        let f = |name: &str| value.get(name).and_then(Value::as_f64).unwrap_or(0.0) as f32;
         match value.get("type").and_then(Value::as_str) {
             Some("command") => {
                 // the plugin's own name, without its id
@@ -1136,6 +1840,20 @@ impl Message {
                 value: value.get("value").and_then(Value::as_f64).unwrap_or(0.0),
             },
             Some("panel_closed") => Message::PanelClosed { panel: s("panel") },
+            Some("draw") => Message::Draw { panel: s("panel"), width: f("width"), height: f("height") },
+            Some("pointer") => {
+                let pointer = match value.get("pointer").and_then(Value::as_str) {
+                    Some("down") => ui::Pointer::Down,
+                    Some("move") => ui::Pointer::Move,
+                    Some("up") => ui::Pointer::Up,
+                    Some("cancel") => ui::Pointer::Cancel,
+                    // a touch of a newer app's
+                    _ => return Message::Other(value),
+                };
+                let pressure = value.get("pressure").and_then(Value::as_f64).map(|p| p as f32);
+                Message::Pointer { panel: s("panel"), touch: ui::Touch { pointer, x: f("x"), y: f("y"), pressure } }
+            }
+            Some("web") => Message::Web { panel: s("panel"), data: value.get("data").cloned().unwrap_or(Value::Null) },
             Some("setting") => {
                 Message::Setting { key: s("key"), value: value.get("value").cloned().unwrap_or(Value::Null) }
             }
@@ -1147,9 +1865,34 @@ impl Message {
                 body: base64::decode(&s("body")).unwrap_or_default(),
                 error: value.get("error").and_then(Value::as_str).map(str::to_owned),
             },
+            Some("folder_picked") => Message::FolderPicked {
+                request: n("request"),
+                folder: value.get("folder").and_then(Value::as_str).map(str::to_owned),
+                label: s("label"),
+            },
             Some("picked") => Message::Picked {
                 request: n("request"),
                 files: value.get("files").cloned().and_then(|f| serde_json::from_value(f).ok()).unwrap_or_default(),
+            },
+            Some("job") => Message::Job {
+                job: n("job"),
+                name: s("name"),
+                result: match value.get("error").and_then(Value::as_str) {
+                    Some(code) => Err(Error { code: code.to_owned(), message: s("message") }),
+                    None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
+                },
+            },
+            Some("job_progress") => Message::JobProgress { job: n("job"), name: s("name"), done: f("done") },
+            Some("before") => {
+                Message::Before { command: s("command"), args: value.get("args").cloned().unwrap_or(Value::Null) }
+            }
+            Some("after") => {
+                Message::After { command: s("command"), args: value.get("args").cloned().unwrap_or(Value::Null) }
+            }
+            Some("instead") => Message::Instead {
+                command: s("command"),
+                args: value.get("args").cloned().unwrap_or(Value::Null),
+                call: n("call"),
             },
             _ => Message::Other(value),
         }
@@ -1174,8 +1917,22 @@ pub trait Plugin {
             Message::Event { event, fields } => self.event(&event, fields),
             Message::Panel { panel, key, value, .. } => self.panel(&panel, key.as_deref(), value),
             Message::PanelClosed { panel } => self.panel_closed(&panel),
+            Message::Draw { panel, width, height } => {
+                if let Some(picture) = self.draw(&panel, width, height)
+                    && let Err(e) = ui::draw(&panel, &picture)
+                {
+                    log(LogLevel::Error, &format!("panel {panel}'s picture: {e}"));
+                }
+            }
+            Message::Pointer { panel, touch } => self.pointer(&panel, touch),
+            Message::Web { panel, data } => self.web(&panel, data),
             Message::Setting { key, value } => self.setting(&key, value),
             Message::Timer { timer } => self.timer(timer),
+            Message::Job { job, name, result } => self.job_done(job, &name, result),
+            Message::JobProgress { job, name, done } => self.job_progress(job, &name, done),
+            Message::Before { command, args } => self.before(&command, args),
+            Message::After { command, args } => self.after(&command, args),
+            Message::Instead { command, args, call } => self.instead(&command, args, call),
             other => self.other(other),
         }
     }
@@ -1185,9 +1942,39 @@ pub trait Plugin {
     fn event(&mut self, _event: &str, _fields: Value) {}
     fn panel(&mut self, _panel: &str, _key: Option<&str>, _value: f64) {}
     fn panel_closed(&mut self, _panel: &str) {}
+    /// Its drawn panel's picture, at `width` by `height` points: as it shows, when its size changes
+    /// and after [`ui::redraw`]. None leaves the picture as it was.
+    fn draw(&mut self, _panel: &str, _width: f32, _height: f32) -> Option<ui::Picture> {
+        None
+    }
+    /// A touch on its drawn panel.
+    fn pointer(&mut self, _panel: &str, _touch: ui::Touch) {}
+    /// What its web panel's page posted.
+    fn web(&mut self, _panel: &str, _data: Value) {}
     fn setting(&mut self, _key: &str, _value: Value) {}
     fn timer(&mut self, _timer: u64) {}
     /// Answers to requests, picked files, and messages from a newer app.
+    /// A job's work, on a worker: a fresh copy of the plugin made with `Default` (its
+    /// [`Plugin::start`] not run), `input` what [`jobs::start`] was given. What it answers comes
+    /// back as [`Message::Job`].
+    fn job(&mut self, _name: &str, _input: Value) -> Result<Value> {
+        Err(Error::local("unsupported", "this plugin runs no jobs"))
+    }
+    /// A job ended ([`Message::Job`]).
+    fn job_done(&mut self, _job: u64, _name: &str, _result: Result<Value>) {}
+    /// A job said how far it is ([`Message::JobProgress`]).
+    fn job_progress(&mut self, _job: u64, _name: &str, _done: f32) {}
+    /// A command this plugin wraps is starting ([`commands::wrap`]).
+    fn before(&mut self, _command: &str, _args: Value) {}
+    /// A command this plugin wraps was done.
+    fn after(&mut self, _command: &str, _args: Value) {}
+    /// A command this plugin replaces was run ([`commands::replace`]). By default the app's own
+    /// goes ahead.
+    fn instead(&mut self, _command: &str, _args: Value, call: u64) {
+        if let Err(e) = commands::pass(call) {
+            log(LogLevel::Error, &format!("letting the app's own command go ahead: {e}"));
+        }
+    }
     fn other(&mut self, _message: Message) {}
 }
 
@@ -1210,6 +1997,24 @@ pub mod exported {
     }
 
     /// The message written there, as text.
+    /// A job, on a worker: `{ "job", "name", "input" }` handed to a fresh `P`'s
+    /// [`crate::Plugin::job`], its answer told back. 0 once answered.
+    pub fn job<P: crate::Plugin + Default>(at: i32, len: i32) -> i32 {
+        let Some(text) = take(at, len) else { return 1 };
+        let asked: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let name = asked.get("name").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        let input = asked.get("input").cloned().unwrap_or_default();
+        let mut plugin = P::default();
+        let answer = match crate::Plugin::job(&mut plugin, &name, input) {
+            Ok(result) => serde_json::json!({ "result": result }),
+            Err(e) => serde_json::json!({ "error": e.code, "message": e.message }),
+        };
+        match crate::call("jobs.answer", &answer) {
+            Ok(_) => 0,
+            Err(_) => 1,
+        }
+    }
+
     pub fn take(at: i32, len: i32) -> Option<String> {
         BUFFER.with(|b| {
             let bytes = std::mem::take(&mut *b.borrow_mut());
@@ -1273,6 +2078,11 @@ macro_rules! __exports {
         }
 
         #[unsafe(no_mangle)]
+        pub extern "C" fn craft_job(at: i32, len: i32) -> i32 {
+            $crate::exported::job::<$plugin>(at, len)
+        }
+
+        #[unsafe(no_mangle)]
         pub extern "C" fn craft_stop() {
             $state.with(|p| {
                 if let Some(plugin) = p.borrow_mut().as_mut() {
@@ -1323,6 +2133,11 @@ macro_rules! __exports {
         }
 
         #[unsafe(no_mangle)]
+        pub extern "C" fn procraft_job(at: i32, len: i32) -> i32 {
+            $crate::exported::job::<$plugin>(at, len)
+        }
+
+        #[unsafe(no_mangle)]
         pub extern "C" fn procraft_stop() {
             $state.with(|p| {
                 if let Some(plugin) = p.borrow_mut().as_mut() {
@@ -1337,6 +2152,234 @@ macro_rules! __exports {
 mod tests {
     use super::*;
 
+    std::thread_local! {
+        /// Each call made off the app on this thread: its method and arguments.
+        pub(crate) static CALLS: std::cell::RefCell<Vec<(String, Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The calls made since the last time asked.
+    fn calls() -> Vec<(String, Value)> {
+        CALLS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+    }
+
+    fn called(method: &str, args: Value) -> (String, Value) {
+        (method.to_owned(), args)
+    }
+
+    #[test]
+    fn jobs_gpu_runs_and_the_dispatcher_s_messages_read_as_the_app_sends_them() {
+        let _ = calls();
+        // as the host's jobs::ended and the dispatcher make them
+        let done = Message::parse(r#"{"type":"job","job":3,"name":"count","result":664579}"#);
+        assert!(
+            matches!(done, Message::Job { job: 3, ref name, result: Ok(ref r) } if name == "count" && *r == 664579)
+        );
+        let cut = Message::parse(
+            r#"{"type":"job","job":4,"name":"count","error":"cancelled","message":"the job was cancelled"}"#,
+        );
+        assert!(matches!(cut, Message::Job { result: Err(ref e), .. } if e.code == "cancelled"));
+        let far = Message::parse(r#"{"type":"job_progress","job":4,"name":"count","done":0.25}"#);
+        assert!(matches!(far, Message::JobProgress { job: 4, done, .. } if done == 0.25));
+        let before = Message::parse(r#"{"type":"before","command":"layer.clear","args":{"id":2}}"#);
+        assert!(
+            matches!(before, Message::Before { ref command, ref args } if command == "layer.clear" && args["id"] == 2)
+        );
+        let instead = Message::parse(r#"{"type":"instead","command":"layer.clear","args":null,"call":9}"#);
+        assert!(matches!(instead, Message::Instead { call: 9, .. }));
+        // a plugin that doesn't answer `instead` lets the app's own go ahead
+        #[derive(Default)]
+        struct Quiet;
+        impl Plugin for Quiet {}
+        Quiet.message(instead);
+        assert_eq!(calls(), vec![called("commands.pass", json!({ "call": 9 }))]);
+        // off the app every call fails, but each is made as the app reads it
+        let _ = jobs::start("count", &json!({ "below": 10 }));
+        let _ = jobs::cancel(3);
+        let _ = commands::wrap("layer.clear");
+        let _ = app::method("canvas.set_layer_name", &json!({ "id": 3, "name": "Sky" }));
+        let run =
+            gpu::Compute::new("fn work(i: u32) {}", 8).layer("src", 2).zeros("out", 32).read("out").value("k", 0.5);
+        let _ = run.data("raw", &[1, 2, 3, 4]).write_layer("src", 2).run();
+        assert_eq!(
+            calls(),
+            vec![
+                called("jobs.start", json!({ "name": "count", "input": { "below": 10 } })),
+                called("jobs.cancel", json!({ "job": 3 })),
+                called("commands.wrap", json!({ "name": "layer.clear" })),
+                called("app.canvas.set_layer_name", json!({ "id": 3, "name": "Sky" })),
+                called(
+                    "gpu.compute",
+                    json!({ "code": "fn work(i: u32) {}", "items": 8, "values": { "k": 0.5 },
+                        "buffers": [{ "name": "src", "layer": 2 }, { "name": "out", "size": 32 },
+                            { "name": "raw", "data": "AQIDBA==" }],
+                        "outputs": [{ "buffer": "out" }, { "buffer": "src", "layer": 2 }] })
+                ),
+            ]
+        );
+        // a job's default answers that it runs none
+        assert_eq!(Quiet.job("x", Value::Null).unwrap_err().code, "unsupported");
+    }
+
+    #[test]
+    fn drawn_and_web_panel_messages_read_as_the_app_sends_them() {
+        // as the host's draw::draw_message, draw::pointer_message and web::web_message make them
+        let draw = Message::parse(r#"{"type":"draw","panel":"curve","width":200.0,"height":100.5}"#);
+        assert!(
+            matches!(draw, Message::Draw { ref panel, width, height } if panel == "curve" && width == 200.0 && height == 100.5)
+        );
+        let down =
+            Message::parse(r#"{"type":"pointer","panel":"curve","pointer":"down","x":12.5,"y":40,"pressure":0.25}"#);
+        let touch = ui::Touch { pointer: ui::Pointer::Down, x: 12.5, y: 40.0, pressure: Some(0.25) };
+        assert!(matches!(down, Message::Pointer { ref panel, touch: t } if panel == "curve" && t == touch));
+        for (kind, pointer) in [("move", ui::Pointer::Move), ("up", ui::Pointer::Up), ("cancel", ui::Pointer::Cancel)] {
+            let text = format!(r#"{{"type":"pointer","panel":"p","pointer":"{kind}","x":1,"y":2}}"#);
+            let touch = ui::Touch { pointer, x: 1.0, y: 2.0, pressure: None };
+            assert!(matches!(Message::parse(&text), Message::Pointer { touch: t, .. } if t == touch), "{kind}");
+        }
+        let newer = Message::parse(r#"{"type":"pointer","panel":"p","pointer":"hover","x":1,"y":2}"#);
+        assert!(matches!(newer, Message::Other(ref v) if v["pointer"] == "hover"), "a touch of a newer app's is kept");
+        let web = Message::parse(r#"{"type":"web","panel":"mixer","data":{"level":3}}"#);
+        assert!(matches!(web, Message::Web { ref panel, ref data } if panel == "mixer" && data["level"] == 3));
+        let text = Message::parse(r#"{"type":"web","panel":"mixer","data":"not json"}"#);
+        assert!(matches!(text, Message::Web { ref data, .. } if data == "not json"));
+        let none = Message::parse(r#"{"type":"web","panel":"mixer"}"#);
+        assert!(matches!(none, Message::Web { data: Value::Null, .. }));
+    }
+
+    #[test]
+    fn a_picture_is_the_display_list_the_app_reads() {
+        use ui::{Align, Colour, Paint, Picture};
+        // the host's documented example (its draw module), op for op
+        let picture = Picture::new()
+            .rect([0.0, 0.0, 200.0, 100.0], Paint::fill(Colour::rgb(0x202020)))
+            .round_rect([10.0, 10.0, 80.0, 30.0], 6.0, Paint::stroke(Colour::rgba(0xffff_ff80), 1.0))
+            .line([0.0, 50.0], [200.0, 50.0], Colour::rgb(0xff3b30), 2.0)
+            .path(&[[0.0, 0.0], [10.0, 20.0], [30.0, 5.0]], true, Paint::fill(Colour::rgba(0x34c7_5940)))
+            .text([10.0, 90.0], "Hello", 13.0, Colour::rgb(0xffffff), Align::Start)
+            .image("knob.png", [150.0, 10.0, 40.0, 40.0])
+            .clip([0.0, 0.0, 100.0, 100.0])
+            .unclip();
+        assert_eq!(picture.len(), 8);
+        calls();
+        let _ = ui::draw("curve", &picture);
+        let ops = json!([
+            { "op": "rect", "rect": [0.0, 0.0, 200.0, 100.0], "fill": "#202020" },
+            { "op": "round_rect", "rect": [10.0, 10.0, 80.0, 30.0], "radius": 6.0, "stroke": "#ffffff80", "width": 1.0 },
+            { "op": "line", "from": [0.0, 50.0], "to": [200.0, 50.0], "stroke": "#ff3b30", "width": 2.0 },
+            { "op": "path", "points": [[0.0, 0.0], [10.0, 20.0], [30.0, 5.0]], "closed": true, "fill": "#34c75940" },
+            { "op": "text", "at": [10.0, 90.0], "text": "Hello", "size": 13.0, "fill": "#ffffff", "align": "start" },
+            { "op": "image", "asset": "knob.png", "rect": [150.0, 10.0, 40.0, 40.0] },
+            { "op": "clip", "rect": [0.0, 0.0, 100.0, 100.0] },
+            { "op": "unclip" }
+        ]);
+        assert_eq!(calls(), vec![called("ui.draw", json!({ "panel": "curve", "ops": ops }))]);
+        // a fill outlined too, and the other aligns
+        let both = Picture::new()
+            .round_rect(
+                [0.0, 0.0, 40.0, 40.0],
+                4.0,
+                Paint::fill(Colour::rgb(0x112233)).and_stroke(Colour::rgb(0x445566), 3.0),
+            )
+            .text([0.0, 0.0], "a", 10.0, Colour::rgb(0), Align::Middle)
+            .text([0.0, 0.0], "b", 10.0, Colour::rgb(0), Align::End);
+        let _ = ui::draw("p", &both);
+        let ops = &calls()[0].1["ops"];
+        assert_eq!(ops[0]["fill"], "#112233");
+        assert_eq!((ops[0]["stroke"].as_str(), ops[0]["width"].as_f64()), (Some("#445566"), Some(3.0)));
+        assert_eq!((ops[1]["align"].as_str(), ops[2]["align"].as_str()), (Some("middle"), Some("end")));
+        assert!(Picture::new().is_empty());
+    }
+
+    #[test]
+    fn colours_read_as_the_app_takes_them() {
+        use ui::Colour;
+        assert_eq!(Colour::rgb(0x202020).hex(), "#202020");
+        assert_eq!(Colour::rgb(0x0100_0000 | 0xff3b30).hex(), "#ff3b30", "only 24 bits");
+        assert_eq!(Colour::rgba(0xffff_ff80).hex(), "#ffffff80");
+        assert_eq!(Colour::rgba(0x1234_56ff).hex(), "#123456", "opaque: six digits");
+        assert_eq!(Colour::rgba(0x0000_0000).hex(), "#00000000");
+        assert_eq!(Colour::rgb(0xff3b30).with_alpha(0.5).hex(), "#ff3b3080");
+        assert_eq!(Colour::rgb(0xff3b30).with_alpha(2.0), Colour::rgb(0xff3b30));
+        assert_eq!(Colour::rgb(0xff3b30).with_alpha(-1.0).hex(), "#ff3b3000");
+    }
+
+    #[test]
+    fn panels_ask_as_the_app_reads_them() {
+        #[derive(serde::Serialize)]
+        struct Level {
+            level: u8,
+        }
+        calls();
+        let _ = ui::DrawnPanel::new("curve", 200.0, 100.0).title("Curve").show();
+        let _ = ui::DrawnPanel::new("dial", 120.0, 120.0).show();
+        let _ = ui::redraw("curve");
+        let _ = ui::WebPanel::new("mixer", "mixer.html", 320.0, 240.0).title("Mixer").show();
+        let _ = ui::web_post("mixer", &json!({ "level": 3 }));
+        let _ = ui::web_post("mixer", &Level { level: 4 });
+        let _ = ui::web_post("mixer", "words");
+        let _ = ui::close_panel();
+        assert_eq!(
+            calls(),
+            vec![
+                called("ui.draw_panel", json!({ "id": "curve", "title": "Curve", "size": [200.0, 100.0] })),
+                called("ui.draw_panel", json!({ "id": "dial", "title": null, "size": [120.0, 120.0] })),
+                called("ui.redraw", json!({ "panel": "curve" })),
+                called(
+                    "ui.web_panel",
+                    json!({ "id": "mixer", "title": "Mixer", "html": "mixer.html", "size": [320.0, 240.0] })
+                ),
+                called("ui.web_post", json!({ "panel": "mixer", "data": { "level": 3 } })),
+                called("ui.web_post", json!({ "panel": "mixer", "data": { "level": 4 } })),
+                called("ui.web_post", json!({ "panel": "mixer", "data": "words" })),
+                called("ui.close_panel", Value::Null),
+            ]
+        );
+    }
+
+    #[derive(Default)]
+    struct Curve {
+        asked: Vec<String>,
+        touches: Vec<ui::Touch>,
+        posted: Vec<Value>,
+    }
+
+    impl Plugin for Curve {
+        fn draw(&mut self, panel: &str, width: f32, height: f32) -> Option<ui::Picture> {
+            self.asked.push(panel.to_owned());
+            let picture =
+                ui::Picture::new().rect([0.0, 0.0, width, height], ui::Paint::fill(ui::Colour::rgb(0x202020)));
+            (panel == "curve").then_some(picture)
+        }
+
+        fn pointer(&mut self, _panel: &str, touch: ui::Touch) {
+            self.touches.push(touch);
+        }
+
+        fn web(&mut self, _panel: &str, data: Value) {
+            self.posted.push(data);
+        }
+    }
+
+    #[test]
+    fn the_default_handling_answers_a_draw_with_its_picture_and_hands_on_touches_and_posts() {
+        calls();
+        let mut plugin = Curve::default();
+        plugin.message(Message::parse(r#"{"type":"draw","panel":"curve","width":200,"height":100}"#));
+        plugin.message(Message::parse(r#"{"type":"draw","panel":"other","width":50,"height":50}"#));
+        plugin.message(Message::parse(r#"{"type":"pointer","panel":"curve","pointer":"move","x":3,"y":4}"#));
+        plugin.message(Message::parse(r#"{"type":"web","panel":"mixer","data":[1,2]}"#));
+        assert_eq!(plugin.asked, ["curve", "other"]);
+        let ops = json!([{ "op": "rect", "rect": [0.0, 0.0, 200.0, 100.0], "fill": "#202020" }]);
+        assert_eq!(calls(), vec![called("ui.draw", json!({ "panel": "curve", "ops": ops }))], "none drawn: no answer");
+        assert_eq!(plugin.touches, [ui::Touch { pointer: ui::Pointer::Move, x: 3.0, y: 4.0, pressure: None }]);
+        assert_eq!(plugin.posted, [json!([1, 2])]);
+        // a plugin that draws nothing answers nothing
+        struct Plain;
+        impl Plugin for Plain {}
+        Plain.message(Message::parse(r#"{"type":"draw","panel":"curve","width":200,"height":100}"#));
+        assert!(calls().is_empty());
+    }
+
     #[test]
     fn messages_read_as_what_they_are_and_unknown_ones_are_kept() {
         let command = Message::parse(r#"{"type":"command","command":"jane.grid:add","args":{"n":2}}"#);
@@ -1349,6 +2392,12 @@ mod tests {
         assert!(
             matches!(panel, Message::Panel { row: 1, ref key, value, .. } if key.as_deref() == Some("size") && value == 8.0)
         );
+        let picked = Message::parse(r#"{"type":"folder_picked","request":4,"folder":"f1","label":"Sync"}"#);
+        assert!(
+            matches!(picked, Message::FolderPicked { request: 4, ref folder, .. } if folder.as_deref() == Some("f1"))
+        );
+        let cancelled = Message::parse(r#"{"type":"folder_picked","request":5,"folder":null}"#);
+        assert!(matches!(cancelled, Message::FolderPicked { request: 5, folder: None, .. }));
         let http = Message::parse(r#"{"type":"http","request":3,"status":200,"headers":{},"body":"aGk="}"#);
         assert!(matches!(http, Message::Http { request: 3, status: 200, ref body, .. } if body == b"hi"));
         assert!(matches!(Message::parse(r#"{"type":"from-the-future"}"#), Message::Other(_)));

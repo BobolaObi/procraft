@@ -116,6 +116,8 @@ objc2-core-video = { version = "0.3", default-features = false, features = [
 
 # An artwork dragged out of the gallery, handed to the system as a file
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# A plugin's web panel in the system's web view: WebView2 on Windows, WKWebView on a Mac
+wry = { version = "0.53", default-features = false, features = ["protocol", "os-webview"] }
 drag = "2.1"
 
 # Animated MP4 and HEVC through the system's own encoders (Media Foundation); Feedback Sounds'
@@ -166,6 +168,14 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 rustix = { version = "1", default-features = false, features = ["std", "event"] }
+# A plugin's web panel in WebKitGTK 4.1, through the app's own library (web-view/), loaded while
+# it runs and only where WebKitGTK is installed: never linked, so the app starts without it (the
+# panel then shows a card saying it needs a web view)
+libloading = "0.8"
+
+# the web view library's loader, tested on every system
+[dev-dependencies]
+libloading = "0.8"
 
 [build-dependencies]
 winresource = "0.1"

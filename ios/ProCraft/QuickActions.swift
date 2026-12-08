@@ -152,7 +152,35 @@ extension CanvasModel {
             return
         }
         guard let menu = QuickMenus.shared.menu, menu.slots.indices.contains(i) else { return }
-        runQuickAction(menu.slots[i], at: at)
+        runQuickByPerson(menu.slots[i], at: at)
+    }
+
+    /// Does `a` as a person asked for it (a QuickMenu button, a Pencil gesture) at window point
+    /// `at`: through the plugins stepping in on the app's commands.
+    func runQuickByPerson(_ a: QuickAction, at: CGPoint) {
+        throughPlugins(.quick(action: a, x: Float(at.x), y: Float(at.y))) { runQuickAction(a, at: at) }
+    }
+
+    /// Undo as a person asked for it (a two-finger tap, a button): through the plugins stepping in
+    /// on the app's commands, as Undo's QuickMenu button.
+    func undoByPerson() {
+        throughPlugins(.quick(action: .undo, x: 0, y: 0)) { undo() }
+    }
+
+    /// Redo as a person asked for it (a three-finger tap, a button): through the plugins stepping in
+    /// on the app's commands, as Redo's QuickMenu button.
+    func redoByPerson() {
+        throughPlugins(.quick(action: .redo, x: 0, y: 0)) { redo() }
+    }
+
+    /// A command a person ran (`run` does it): the plugins stepping in on it told, and the app's own
+    /// done unless one replaced it (then it comes back with the plugins' commands if it goes ahead
+    /// after all).
+    func throughPlugins(_ command: AppCommand, _ run: () -> Void) {
+        let store = PluginsModel.shared.store
+        guard store.dispatch(command: command) else { return }
+        run()
+        store.commandDone(command: command)
     }
 
     /// Does `a`, a QuickMenu button opened at window point `at`. What has no screen on the iPad yet

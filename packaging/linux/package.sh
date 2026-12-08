@@ -3,13 +3,14 @@
 #
 #   procraft-<version>-linux-<arch>.AppImage   any distro with glibc as new as the build host's
 #   procraft-<version>-linux-<arch>.deb        Debian, Ubuntu, Mint, Pop!_OS, ...
-#   procraft-<version>-linux-<arch>.tar.gz     the plain tree (bin/, share/)
+#   procraft-<version>-linux-<arch>.tar.gz     the plain tree (bin/, lib/, share/)
 #
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb tar"]
 #
 # VERSION is the release's (default: procraft.version in android/gradle.properties). Needs cargo,
-# nfpm for the .deb (https://nfpm.goreleaser.com) and appimagetool for the AppImage (downloaded
-# into the target folder if missing). Build on an old distro (CI: Ubuntu 22.04) so the binary
+# WebKitGTK's headers for the web view library (libwebkit2gtk-4.1-dev; the app loads it only where
+# WebKitGTK is installed), nfpm for the .deb (https://nfpm.goreleaser.com) and appimagetool for the
+# AppImage (downloaded into the target folder if missing). Build on an old distro (CI: Ubuntu 22.04) so the binary
 # runs on newer ones. Modelled on SolidCraft's packaging (tangency-labs/solidcraft).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -38,7 +39,8 @@ has() { case " $FORMATS " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 echo "==> ProCraft $VERSION for Linux $ARCH ($FORMATS)"
 
 if [ "$SKIP_BUILD" = 0 ]; then
-  (cd "$ROOT" && cargo build --release --locked -p procraft-desktop)
+  pkg-config --exists webkit2gtk-4.1 || { echo "error: WebKitGTK's headers missing (libwebkit2gtk-4.1-dev)" >&2; exit 1; }
+  (cd "$ROOT" && cargo build --release --locked -p procraft-desktop -p procraft-web-view)
 fi
 
 # ---- the tree every format holds -----------------------------------------------------------------
@@ -47,6 +49,9 @@ STAGE="$WORK/root"
 rm -rf "$WORK"
 install -Dm755 "$TARGET_DIR/release/procraft" "$STAGE/usr/bin/procraft"
 strip "$STAGE/usr/bin/procraft" 2>/dev/null || true
+# a plugin's web panel, loaded from ../lib/procraft/ beside the app where WebKitGTK is installed
+install -Dm644 "$TARGET_DIR/release/libprocraft_web_view.so" "$STAGE/usr/lib/procraft/libprocraft_web_view.so"
+strip --strip-unneeded "$STAGE/usr/lib/procraft/libprocraft_web_view.so" 2>/dev/null || true
 install -Dm644 "$HERE/procraft.desktop" "$STAGE/usr/share/applications/procraft.desktop"
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$ROOT/assets/app-icon/hicolor" "$STAGE/usr/share/icons/"

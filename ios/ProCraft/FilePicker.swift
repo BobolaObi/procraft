@@ -38,29 +38,34 @@ enum FilePicker {
     private static let tries = 8
     private static let retryAfter = 0.25
 
-    static func present(types: [UTType], multiple: Bool, copies: Bool, onPicked: @escaping ([URL]) -> Void, attempt: Int = 0) {
+    /// `onCancelled`, if given, is told whenever nothing comes of the ask: Cancel, a picker that
+    /// couldn't be shown, or one already showing.
+    static func present(types: [UTType], multiple: Bool, copies: Bool, onPicked: @escaping ([URL]) -> Void, onCancelled: (() -> Void)? = nil, attempt: Int = 0) {
         // one at a time: a second ask while one shows (or is on its way) is the same ask; a picker
         // put away any way at all is let go by what showed it
         if showing?.picker != nil {
+            onCancelled?()
             return
         }
         guard let top = topController() else {
             AppLog.error("import", "the file picker couldn't be shown: no window to show it over")
+            onCancelled?()
             return
         }
         if top.isBeingPresented || top.isBeingDismissed {
             guard attempt < tries else {
                 AppLog.error("import", "the file picker couldn't be shown: \(type(of: top)) was still moving")
+                onCancelled?()
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + retryAfter) {
-                FilePicker.present(types: types, multiple: multiple, copies: copies, onPicked: onPicked, attempt: attempt + 1)
+                FilePicker.present(types: types, multiple: multiple, copies: copies, onPicked: onPicked, onCancelled: onCancelled, attempt: attempt + 1)
             }
             return
         }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: copies)
         picker.allowsMultipleSelection = multiple
-        let delegate = PickerDelegate(picker: picker, onPicked: onPicked)
+        let delegate = PickerDelegate(picker: picker, onPicked: onPicked, onCancelled: onCancelled)
         picker.delegate = delegate
         showing = delegate
         let named = types.map { $0.identifier }.joined(separator: ", ")
@@ -73,6 +78,7 @@ enum FilePicker {
             guard let delegate, FilePicker.showing === delegate, delegate.picker?.presentingViewController == nil else { return }
             AppLog.error("import", "the file picker didn't show over \(over)")
             FilePicker.ended(delegate)
+            delegate.cancelled()
         }
     }
 
@@ -102,10 +108,20 @@ enum FilePicker {
 private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
     weak var picker: UIDocumentPickerViewController?
     private let onPicked: ([URL]) -> Void
+    /// Told once if nothing comes of it.
+    private var onCancelled: (() -> Void)?
 
-    init(picker: UIDocumentPickerViewController, onPicked: @escaping ([URL]) -> Void) {
+    init(picker: UIDocumentPickerViewController, onPicked: @escaping ([URL]) -> Void, onCancelled: (() -> Void)?) {
         self.picker = picker
         self.onPicked = onPicked
+        self.onCancelled = onCancelled
+    }
+
+    /// Nothing came of it: told, once.
+    func cancelled() {
+        let told = onCancelled
+        onCancelled = nil
+        told?()
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -118,13 +134,16 @@ private final class PickerDelegate: NSObject, UIDocumentPickerDelegate {
         FilePicker.ended(self)
         if urls.isEmpty {
             ImportProblem.tell("The file picker gave no file.")
+            cancelled()
             return
         }
+        onCancelled = nil
         onPicked(urls)
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         FilePicker.ended(self)
+        cancelled()
     }
 }
 

@@ -718,6 +718,16 @@ impl CanvasSession {
         if let Some(hooks) = st.hooks.clone() {
             crate::plugin_brushes::look_of(&hooks, st.brush(st.tool), false);
         }
+        // version 2 plugins subscribed are told, once the canvas is let go
+        let event = crate::plugin_host::PluginEvent::BrushChange;
+        let told = st.v2_listener((set, index) != before, event).map(|hooks| {
+            let name = st.library.get(set).and_then(|s| s.brushes.get(index)).map(|b| b.name.clone());
+            (hooks, name, st.tool)
+        });
+        drop(st);
+        if let Some((hooks, name, tool)) = told {
+            hooks.post_v2(event, &serde_json::json!({ "name": name, "tool": crate::plugin_api::tool_name(tool) }));
+        }
         true
     }
 

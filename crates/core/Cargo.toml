@@ -60,6 +60,11 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 
+# the exported methods read from the source, for plugins' app API (build_app_api.rs)
+[build-dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+
 [dev-dependencies]
 # hostile modules, written out in the tests
 wat = "1"

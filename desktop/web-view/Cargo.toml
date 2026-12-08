@@ -1,0 +1,26 @@
+[package]
+name = "procraft-web-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "A plugin's web panel on Linux (WebKitGTK through wry), in a library the desktop app loads only where WebKitGTK is installed"
+
+[lib]
+name = "procraft_web_view"
+# the library the app loads (libprocraft_web_view.so); the rlib only so its test finds it built
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+# WebKitGTK 4.1 to build it (libwebkit2gtk-4.1-dev); the app runs without it
+[target.'cfg(target_os = "linux")'.dependencies]
+wry = { version = "0.53", default-features = false, features = ["protocol", "os-webview", "x11"] }
+gtk = "0.18"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libloading = "0.8"
+# the test's own X11 window, a page opened in it
+x11-dl = "2.21"

@@ -2718,6 +2718,10 @@ mod tests {
         fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
             false
         }
+
+        fn pick_folder(&self, _plugin: String, _request: u64) -> bool {
+            false
+        }
     }
 
     #[test]

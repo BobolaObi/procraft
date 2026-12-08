@@ -81,9 +81,9 @@ fun BoxScope.TouchCompanion(vm: CanvasViewModel) {
                 Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(CompanionGrab))
             }
             Row(Modifier.padding(start = 8.dp)) {
-                CompanionButton(PcIcons.Undo, "Undo", false, 30.dp) { vm.undo() }
+                CompanionButton(PcIcons.Undo, "Undo", false, 30.dp) { vm.undoByPerson() }
                 Spacer(Modifier.width(CompanionButtonGap))
-                CompanionButton(PcIcons.Redo, "Redo", false, 30.dp) { vm.redo() }
+                CompanionButton(PcIcons.Redo, "Redo", false, 30.dp) { vm.redoByPerson() }
                 Spacer(Modifier.width(CompanionButtonGap))
                 CompanionButton(PcIcons.Zoom, "Zoom", vm.companionMode == CanvasViewModel.CompanionMode.ZOOM, 22.dp) {
                     vm.toggleCompanionMode(CanvasViewModel.CompanionMode.ZOOM)

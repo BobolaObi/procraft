@@ -142,7 +142,7 @@ extension CanvasModel {
         guard let shortcut = plugins.store.keyShortcut(key: name, command: command, shift: shift, alt: alt, transforming: nudges) else {
             return pluginPress(press)
         }
-        runKeyShortcut(shortcut)
+        throughPlugins(.key(shortcut: shortcut)) { runKeyShortcut(shortcut) }
         return true
     }
 
@@ -399,8 +399,8 @@ struct TouchCompanion: View {
                         .onEnded { _ in from = nil }
                 )
             HStack(spacing: 4) {
-                button(PcIcons.undo, "Undo", size: 30) { model.undo() }
-                button(PcIcons.redo, "Redo", size: 30) { model.redo() }
+                button(PcIcons.undo, "Undo", size: 30) { model.undoByPerson() }
+                button(PcIcons.redo, "Redo", size: 30) { model.redoByPerson() }
                 button(PcIcons.zoom, "Zoom", on: model.companionMode == .zoom, size: 22) { model.toggleCompanionMode(.zoom) }
                 button(PcIcons.moveCanvas, "Move", on: model.companionMode == .move, size: 22) { model.toggleCompanionMode(.move) }
                 button(PcIcons.fitCanvas, "Fit Canvas", size: 22) { model.settleToFit() }

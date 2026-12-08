@@ -718,7 +718,46 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         // version 2 plugins run on threads of their own: woken here to read what they changed
-        plugins.usePlatform(AndroidPluginPlatform { viewModelScope.launch { afterPlugins() } })
+        plugins.usePlatform(AndroidPluginPlatform(wakeUp = { viewModelScope.launch { afterPlugins() } }, askFolder = ::askPluginFolder))
+    }
+
+    /** Opens the system's folder picker for a plugin's ask (MainActivity's), true if it opened; null while there is no activity. */
+    var openPluginFolderPicker: (() -> Boolean)? = null
+
+    /** The plugin and request the folder picker shows for, until it answers. */
+    private var pluginFolderAsk: Pair<String, ULong>? = null
+
+    /** A version 2 plugin asked for a folder (files.pick_folder), from its thread: the system's folder picker shown, one at a time (an ask while it shows is answered as cancelled); what is picked, or nothing, always comes back to the plugin. */
+    private fun askPluginFolder(plugin: String, request: ULong): Boolean {
+        viewModelScope.launch {
+            if (pluginFolderAsk != null) {
+                plugins.folderPicked(plugin, request, null, "")
+                return@launch
+            }
+            pluginFolderAsk = plugin to request
+            if (openPluginFolderPicker?.invoke() != true) pluginFolderPicked(null)
+        }
+        return true
+    }
+
+    /** The folder picked with the system's picker at [tree] for the plugin that asked (null: cancelled): its permission kept, then granted to the plugin, shown on its card and told it. */
+    fun pluginFolderPicked(tree: android.net.Uri?) {
+        val (plugin, request) = pluginFolderAsk ?: return
+        pluginFolderAsk = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                val kept = tree != null && runCatching { app.contentResolver.takePersistableUriPermission(tree, SystemFolders.KEPT) }
+                    .onFailure { AppLog.e(TAG, "keeping a folder's permission for a plugin", it) }
+                    .isSuccess
+                if (kept && tree != null) {
+                    plugins.folderPicked(plugin, request, tree.toString(), SystemFolders.shownName(app, tree) ?: "Folder")
+                } else {
+                    plugins.folderPicked(plugin, request, null, "")
+                }
+            }
+            pluginsChanged()
+        }
     }
 
     /** Restricted mode (Prefs › Plugins): while it's on, plugins from outside the app don't run. */
@@ -760,6 +799,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** What version 2 plugins changed off this thread, read again: their panel, their cards, what they said, and the app's commands they ran, done as the QuickMenu and keyboard do them. */
     private fun afterPlugins() {
         pluginPanel = plugins.panel()
+        readDrawnPanel()
+        readWebPanel()
         keepPluginControls(plugins.takeControlsSet())
         session?.let { s ->
             followPluginBrush(s)
@@ -1092,7 +1133,68 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun closePluginPanel() {
         plugins.closePanel()
         pluginPanel = null
+        readDrawnPanel()
+        readWebPanel()
     }
+
+    /** The panel of a plugin's own page, while it shows ([io.github.artcraftandroid.procraft.ui.WebPanelView] shows it in a WebView). */
+    var webPanel by mutableStateOf<io.github.artcraftandroid.procraft.core.WebPanel?>(null)
+        private set
+
+    /** Runs scripts in the web panel's page, while its WebView is there (set by it). */
+    var webPanelRuns: ((List<String>) -> Unit)? = null
+
+    /** The web panel read again, and what its plugin posted to its loaded page handed to it. */
+    private fun readWebPanel() {
+        webPanel = plugins.webPanel()
+        val scripts = plugins.takeWebScripts()
+        if (scripts.isNotEmpty()) webPanelRuns?.invoke(scripts)
+    }
+
+    /** How the web panel's page's request for [url] is answered (any thread). */
+    fun webPanelRequest(url: String) = plugins.webPanelRequest(url)
+
+    /** Whether the web panel's page may go to [url]: only its own pages. */
+    fun webPanelNavigates(url: String) = plugins.webPanelNavigates(url)
+
+    /** The web panel's page started loading: its plugin's posts wait for it. */
+    fun webPanelLoading() = plugins.webPanelLoading()
+
+    /** The web panel's page loaded: the scripts handing it what waited, to run now. */
+    fun webPanelLoaded(): List<String> = plugins.webPanelLoaded()
+
+    /** The web panel's page posted [text] (any thread): told to its plugin. */
+    fun webPanelMessage(text: String) {
+        plugins.webPanelMessage(text)
+    }
+
+    /** The panel a plugin draws itself, while it shows ([io.github.artcraftandroid.procraft.ui.DrawnPanelView] paints its picture). */
+    var drawnPanel by mutableStateOf<io.github.artcraftandroid.procraft.core.DrawnPanel?>(null)
+        private set
+
+    /** Its pictures' images, decoded once, by plugin and path (null: none, or it doesn't decode). */
+    private val drawnImages = HashMap<String, androidx.compose.ui.graphics.ImageBitmap?>()
+
+    private fun readDrawnPanel() {
+        drawnPanel = plugins.drawnPanel()
+        if (drawnPanel == null) drawnImages.clear()
+    }
+
+    /** A touch on the drawn panel, at ([x], [y]) in its points, with a pen's [pressure]: told to its plugin. */
+    fun touchDrawnPanel(pointer: io.github.artcraftandroid.procraft.core.DrawnPointer, x: Float, y: Float, pressure: Float?) {
+        plugins.drawnPanelPointer(pointer, x, y, pressure)
+    }
+
+    /** The size the drawn panel is laid out at, in points: its plugin draws for it. */
+    fun sizeDrawnPanel(width: Float, height: Float) = plugins.drawnPanelSize(width, height)
+
+    /** Image [asset] of plugin [plugin], whose drawn panel shows, decoded once and kept. */
+    fun drawnPanelImage(plugin: String, asset: String): androidx.compose.ui.graphics.ImageBitmap? =
+        drawnImages.getOrPut("$plugin/$asset") {
+            plugins.drawnPanelImage(asset)?.let { bytes ->
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+        }
 
     /** The colour and the brush as a plugin's action or panel left them (it may set either). */
     private fun followPluginBrush(s: CanvasSession) {
@@ -4948,7 +5050,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             chooseBrush(it)
             return
         }
-        quickMenuSlots.getOrNull(i)?.let { runQuickAction(it, at) }
+        quickMenuSlots.getOrNull(i)?.let { runQuickByPerson(it, at) }
     }
 
     /** Adds a menu ("QuickMenu N", every button No Action) and shows it; the active one stays until a menu is chosen. Returns its index. */
@@ -5047,7 +5149,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val nudges = transforming || takenBox.isNotEmpty()
         val shortcut = plugins.keyShortcut(name, command, shift, alt, nudges) ?: return pluginPress(press, repeat)
         if (repeat && !movesView(shortcut)) return false
-        runKeyShortcut(shortcut)
+        throughPlugins(io.github.artcraftandroid.procraft.core.AppCommand.Key(shortcut)) { runKeyShortcut(shortcut) }
         return true
     }
 
@@ -5137,6 +5239,23 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (screen != Screen.CANVAS || session == null) return false
         if (down) modifyPressed() else modifyReleased(true)
         return true
+    }
+
+    /** Does [a] as a person asked for it (a QuickMenu button, a pen's button) at window point [at]: through the plugins stepping in on the app's commands. */
+    fun runQuickByPerson(a: QuickAction, at: Offset) =
+        throughPlugins(io.github.artcraftandroid.procraft.core.AppCommand.Quick(a, at.x, at.y)) { runQuickAction(a, at) }
+
+    /** Undo as a person asked for it (a two-finger tap, a button): through the plugins stepping in on the app's commands, as Undo's QuickMenu button. */
+    fun undoByPerson() = throughPlugins(io.github.artcraftandroid.procraft.core.AppCommand.Quick(QuickAction.UNDO, 0f, 0f)) { undo() }
+
+    /** Redo as a person asked for it (a three-finger tap, a button): through the plugins stepping in on the app's commands, as Redo's QuickMenu button. */
+    fun redoByPerson() = throughPlugins(io.github.artcraftandroid.procraft.core.AppCommand.Quick(QuickAction.REDO, 0f, 0f)) { redo() }
+
+    /** A command a person ran ([run] does it): the plugins stepping in on it told, and the app's own done unless one replaced it (then it comes back with the plugins' commands if it goes ahead after all). */
+    private fun throughPlugins(command: io.github.artcraftandroid.procraft.core.AppCommand, run: () -> Unit) {
+        if (!plugins.dispatch(command)) return
+        run()
+        plugins.commandDone(command)
     }
 
     /** Does [a], a QuickMenu button opened at window point [at]. */

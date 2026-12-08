@@ -340,9 +340,9 @@ struct SideBar: View {
             .offset(x: x(sliderLeft, Pc.sliderWidth), y: opacityTrackTop)
 
             // held, each goes on undoing or redoing until let go
-            SideButton(icon: PcIcons.undo, enabled: model.canUndo) { model.undo() }
+            SideButton(icon: PcIcons.undo, enabled: model.canUndo) { model.undoByPerson() }
                 .offset(x: x(5, 40), y: 430.5)
-            SideButton(icon: PcIcons.redo, enabled: model.canRedo) { model.redo() }
+            SideButton(icon: PcIcons.redo, enabled: model.canRedo) { model.redoByPerson() }
                 .offset(x: x(5, 40), y: 472.5)
 
             // beside the slider it belongs to, a little above it, outside the bar

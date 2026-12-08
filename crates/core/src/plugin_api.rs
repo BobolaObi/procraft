@@ -219,6 +219,11 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             Ok(json!(values))
         }
         "app.hold" | "app.release" => app_hold(state, method, &args),
+        // the generated methods (they may change with the app), and their list
+        "app.api" => Ok(crate::app_api::listing()),
+        _ if method.starts_with("app.canvas.") || method.starts_with("app.plugins.") => {
+            app_method(state, method, &args)
+        }
         "doors.open" | "doors.close" => doors_change(state, method, &args),
         "doors.list" => {
             let names: Vec<&str> = state.shared.registry().doors.iter().filter_map(|d| d.door_name()).collect();
@@ -227,6 +232,10 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
         "commands.list" => commands_list(state),
         "commands.run" => commands_run(state, &args),
         "commands.register" => commands_register(state, &args),
+        "commands.wrap" | "commands.replace" | "commands.unwrap" | "commands.pass" | "commands.wrapped" => {
+            let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is closing"))?;
+            plugins.dispatch_call(&state.shared.id, method, &args).map_err(|e| ApiError::new(e.code, e.message))
+        }
         "document.info" => document_info(state),
         "layers.list" => layers_list(state),
         "layers.add" => layers_add(state, &args),
@@ -349,8 +358,42 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             Ok(json!({ "removed": removed }))
         }
         "ui.show_panel" => ui_show_panel(state, &args),
+        "ui.draw_panel" => ui_draw_panel(state, &args),
+        "ui.draw" => ui_draw(state, &args),
+        "ui.web_panel" => ui_web_panel(state, &args),
+        "ui.web_post" => {
+            let post = craft_plugin_host::web::read_post(&args).map_err(|e| ApiError::new(e.code, e.message))?;
+            let ready = {
+                let mut registry = state.shared.registry();
+                let web = registry.web.as_mut().filter(|w| w.asked.id == post.panel);
+                let web = web.ok_or_else(|| ApiError::not_found(format!("no web panel `{}` shows", post.panel)))?;
+                web.post(post.data)
+            };
+            if ready {
+                // (the interface takes it as it is woken)
+                mark(state);
+            }
+            Ok(json!({}))
+        }
+        "ui.redraw" => {
+            let panel = text(&args, "panel")?;
+            let message = {
+                let mut registry = state.shared.registry();
+                let drawn = registry.drawn.as_mut().filter(|d| d.asked.id == panel);
+                drawn.ok_or_else(|| ApiError::not_found(format!("no drawn panel `{panel}` shows")))?.ask()
+            };
+            if let Some(message) = message {
+                state.shared.post(message);
+            }
+            Ok(json!({}))
+        }
         "ui.close_panel" => {
-            state.shared.registry().panel = None;
+            {
+                let mut registry = state.shared.registry();
+                registry.panel = None;
+                registry.drawn = None;
+                registry.web = None;
+            }
             if let Some(plugins) = state.shared.plugins.upgrade() {
                 plugins.release_panel(&state.shared);
             }
@@ -450,6 +493,14 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             }
             Ok(json!({ "request": request }))
         }
+        "files.pick_folder" => {
+            let platform = state.shared.plugins.upgrade().and_then(|p| p.platform());
+            let platform = platform.map(crate::plugins::HostPlatform);
+            let platform = platform.as_ref().map(|p| p as &dyn craft_plugin_host::app::PluginPlatform);
+            let request = state.shared.number();
+            craft_plugin_host::folders::pick_folder(platform, &state.shared.id, request)
+                .map_err(|e| ApiError::new(e.code, e.message))
+        }
         "timers.after" | "timers.every" => {
             let ms = number(&args, "ms")?;
             let wait = Duration::from_secs_f64((ms / 1000.0).clamp(0.0, 86_400.0));
@@ -462,6 +513,10 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
         }
         "timers.cancel" => Ok(json!({ "cancelled": state.shared.cancel_timer(whole(&args, "timer")?) })),
         "http.request" => http_request(state, &args),
+        "jobs.start" | "jobs.cancel" | "jobs.list" => {
+            crate::plugin_work::jobs_call(state, method, &args).map_err(|(code, why)| ApiError::new(code, why))
+        }
+        "gpu.compute" => crate::plugin_work::compute(state, &args).map_err(|(code, why)| ApiError::new(code, why)),
         _ => Err(ApiError::new("unknown_method", format!("this app has no method `{method}`"))),
     }
 }
@@ -487,6 +542,22 @@ fn app_hold(state: &HostState, method: &str, args: &Value) -> Answer {
     }
     mark(state);
     Ok(json!({}))
+}
+
+/// One of the generated methods (`app.canvas.<method>` on the artwork open, as one step of its
+/// history, or `app.plugins.<method>`): its answer, or why it has none.
+fn app_method(state: &mut HostState, method: &str, args: &Value) -> Answer {
+    let unknown = || ApiError::new("unknown_method", format!("this app has no method `{method}`"));
+    let answered = if let Some(name) = method.strip_prefix("app.canvas.") {
+        let session = state.changing().ok_or_else(ApiError::no_document)?;
+        crate::app_api::call_canvas(&session, name, args).ok_or_else(unknown)?
+    } else {
+        let name = method.strip_prefix("app.plugins.").ok_or_else(unknown)?;
+        let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is ending"))?;
+        crate::app_api::call_plugins(&plugins, name, args).ok_or_else(unknown)?
+    };
+    mark(state);
+    answered.map_err(ApiError::bad)
 }
 
 /// A door opened (`doors.open { door }`) or closed (`doors.close { door }`): the copy of the plugin's
@@ -522,7 +593,7 @@ fn mark(state: &HostState) {
     state.shared.mark_dirty();
 }
 
-fn tool_name(tool: ToolKind) -> &'static str {
+pub(crate) fn tool_name(tool: ToolKind) -> &'static str {
     match tool {
         ToolKind::Paint => "paint",
         ToolKind::Erase => "erase",
@@ -796,12 +867,97 @@ fn ui_show_panel(state: &HostState, args: &Value) -> Answer {
         let mut registry = state.shared.registry();
         shows.at = if ring { registry.at } else { None };
         registry.panel = Some(ShownPanel { id: id.to_owned(), keys, shows });
+        registry.drawn = None;
+        registry.web = None;
     }
     if let Some(plugins) = state.shared.plugins.upgrade() {
         plugins.claim_panel(&state.shared);
     }
     mark(state);
     Ok(json!({ "shown": true }))
+}
+
+/// `ui.draw_panel { id, title?, size }`: a panel it draws itself shown (in place of any panel it
+/// showed), asked for its picture with a `draw` message. Shown again with the same id, it keeps
+/// its picture until it draws anew.
+fn ui_draw_panel(state: &HostState, args: &Value) -> Answer {
+    let asked = craft_plugin_host::draw::read_panel(args).map_err(|e| ApiError::new(e.code, e.message))?;
+    let message = {
+        let mut registry = state.shared.registry();
+        registry.panel = None;
+        registry.web = None;
+        let drawn = match registry.drawn.take() {
+            Some(mut was) if was.asked.id == asked.id => {
+                (was.width, was.height) = (asked.width, asked.height);
+                was.asked = asked;
+                was
+            }
+            _ => crate::plugin_host::DrawnState::new(asked),
+        };
+        registry.drawn.insert(drawn).ask()
+    };
+    if let Some(message) = message {
+        state.shared.post(message);
+    }
+    if let Some(plugins) = state.shared.plugins.upgrade() {
+        plugins.claim_panel(&state.shared);
+    }
+    mark(state);
+    Ok(json!({ "shown": true }))
+}
+
+/// `ui.web_panel { id, title?, html, size }`: a panel of its own page shown in the platform's web
+/// view (in place of any panel it showed), the page a file in its assets. Shown again with the same
+/// id, its page keeps what it was posted.
+fn ui_web_panel(state: &HostState, args: &Value) -> Answer {
+    let asked = craft_plugin_host::web::read_panel(args).map_err(|e| ApiError::new(e.code, e.message))?;
+    let shared = &state.shared;
+    let store = shared.store.as_deref().ok_or_else(|| ApiError::unsupported("no plugin folder"))?;
+    if crate::plugin_v2::read_asset(store, &shared.id, &shared.version, &asked.html).is_none() {
+        return Err(ApiError::not_found(format!("its assets hold no page `{}`", asked.html)));
+    }
+    {
+        let mut registry = shared.registry();
+        registry.panel = None;
+        registry.drawn = None;
+        match registry.web.as_mut() {
+            Some(was) if was.asked.id == asked.id => was.asked = asked,
+            _ => registry.web = Some(crate::plugin_host::WebState::new(asked)),
+        }
+    }
+    if let Some(plugins) = shared.plugins.upgrade() {
+        plugins.claim_panel(shared);
+    }
+    mark(state);
+    Ok(json!({ "shown": true }))
+}
+
+/// `ui.draw { panel, ops }`, on a `draw` message for that panel: its picture, shown once it holds
+/// up (else the last good one stays, and the error says what doesn't). One answers each `draw`.
+fn ui_draw(state: &HostState, args: &Value) -> Answer {
+    let panel = text(args, "panel")?;
+    let (next, problem) = {
+        let mut registry = state.shared.registry();
+        let drawn = registry.drawn.as_mut().filter(|d| d.asked.id == panel);
+        let drawn = drawn.ok_or_else(|| ApiError::not_found(format!("no drawn panel `{panel}` shows")))?;
+        if !drawn.on_draw || drawn.drew {
+            return Err(ApiError::bad("`ui.draw` answers a `draw` message for its panel, once"));
+        }
+        drawn.drew = true;
+        let next = drawn.drawing.answered(Some(args)).then(|| drawn.message());
+        (next, drawn.drawing.problem().is_some())
+    };
+    if let Some(next) = next {
+        state.shared.post(next);
+    }
+    if problem {
+        // (read again for its error: only when it doesn't hold up)
+        if let Err(e) = craft_plugin_host::draw::read(args) {
+            return Err(ApiError::new(e.code, e.message));
+        }
+    }
+    mark(state);
+    Ok(json!({}))
 }
 
 /// A setting's value as a plugin is told it: a switch true or false, a slider its number.
@@ -1077,21 +1233,23 @@ fn files_list(state: &HostState, args: &Value) -> Answer {
 
 fn http_request(state: &HostState, args: &Value) -> Answer {
     let url = text(args, "url")?;
-    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 8192 {
+    if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.len() > craft_plugin_host::network::LONGEST_URL
+    {
         return Err(ApiError::bad("`url` is an http or https address"));
     }
     let method = opt_text(args, "method")?.unwrap_or("GET").to_ascii_uppercase();
     if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS") {
         return Err(ApiError::bad("no such method"));
     }
-    let headers: Vec<crate::plugins::PluginHeader> = match arg(args, "headers") {
+    let headers: Vec<(String, String)> = match arg(args, "headers") {
         None => Vec::new(),
         Some(Value::Object(headers)) => headers
             .iter()
             .map(|(name, value)| {
                 value
                     .as_str()
-                    .map(|v| crate::plugins::PluginHeader { name: name.clone(), value: v.to_owned() })
+                    .map(|v| (name.clone(), v.to_owned()))
                     .ok_or_else(|| ApiError::bad("a header's value is text"))
             })
             .collect::<Result<_, _>>()?,
@@ -1104,31 +1262,60 @@ fn http_request(state: &HostState, args: &Value) -> Answer {
     if body.len() > MOST_FILE {
         return Err(ApiError::new("too_big", "the body is too big"));
     }
-    let platform = state
+    let (plugins, platform) = state
         .shared
         .plugins
         .upgrade()
-        .and_then(|p| p.platform())
+        .and_then(|p| p.platform().map(|platform| (p, platform)))
         .ok_or_else(|| ApiError::unsupported("this app can't make requests for plugins yet"))?;
+    // made only once the person let it, to the domains its manifest names
+    let store = state.shared.store.as_deref().ok_or_else(|| ApiError::unsupported("no plugin folder"))?;
+    let (name, domains) =
+        plugins.network_of(&state.shared.id).ok_or_else(|| ApiError::new("not_allowed", "this plugin isn't listed"))?;
+    let check = craft_plugin_host::network::check(&AppStorage, store, &state.shared.id, &domains, url);
+    if check == craft_plugin_host::network::Check::Asking {
+        plugins.network_asked(&name);
+    }
+    if let Some(error) = check.error() {
+        return Err(ApiError::new(error.code, error.message));
+    }
+    drop(plugins);
     let request = state.shared.number();
-    let asked = crate::plugins::PluginRequest { method, url: url.to_owned(), headers, body };
+    let asked = craft_plugin_host::app::Request { method, url: url.to_owned(), headers, body };
     let shared = Arc::downgrade(&state.shared);
     let spawned = std::thread::Builder::new().name("plugin request".into()).spawn(move || {
-        let answer = platform.fetch(asked);
-        let Some(shared) = shared.upgrade() else { return };
-        let headers: Map<String, Value> =
-            answer.headers.into_iter().map(|h| (h.name.to_ascii_lowercase(), Value::String(h.value))).collect();
-        let mut message = json!({
-            "type": "http", "request": request, "status": answer.status, "headers": headers,
-            "body": base64(&answer.body),
-        });
-        if let (Some(error), Some(m)) = (answer.error, message.as_object_mut()) {
-            m.insert("error".into(), Value::String(error));
+        let message = fetched(platform, &domains, request, asked);
+        if let Some(shared) = shared.upgrade() {
+            shared.post(message);
         }
-        shared.post(message);
     });
     spawned.map_err(|_| ApiError::refused("the request couldn't start"))?;
     Ok(json!({ "request": request }))
+}
+
+/// The `http` message plugin request `request` comes back as: made through `platform` (which
+/// follows no redirect), each redirect followed only to an address within `domains`
+/// (`craft_plugin_host::network::follow`), with the address its answer came from.
+pub(crate) fn fetched(
+    platform: Arc<dyn crate::plugins::PluginPlatform>,
+    domains: &[String],
+    request: u64,
+    asked: craft_plugin_host::app::Request,
+) -> Value {
+    use craft_plugin_host::app::PluginPlatform as _;
+    let platform = crate::plugins::HostPlatform(platform);
+    let followed = craft_plugin_host::network::follow(domains, asked, |hop| platform.fetch(hop));
+    let answer = followed.response;
+    let headers: Map<String, Value> =
+        answer.headers.into_iter().map(|(name, value)| (name.to_ascii_lowercase(), Value::String(value))).collect();
+    let mut message = json!({
+        "type": "http", "request": request, "status": answer.status, "headers": headers,
+        "body": base64(&answer.body), "url": followed.url,
+    });
+    if let (Some(error), Some(m)) = (answer.error, message.as_object_mut()) {
+        m.insert("error".into(), Value::String(error));
+    }
+    message
 }
 
 #[cfg(test)]

@@ -334,10 +334,10 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     /** Does what the shared touches asked. */
     private fun obey(out: List<TouchCommand>) {
         for (c in out) when (c) {
-            TouchCommand.Undo -> vm.undo()
-            TouchCommand.Redo -> vm.redo()
+            TouchCommand.Undo -> vm.undoByPerson()
+            TouchCommand.Redo -> vm.redoByPerson()
             // a pen button set to a QuickMenu action in Pen buttons
-            is TouchCommand.Run -> vm.runQuickAction(c.action, Offset(c.x, c.y))
+            is TouchCommand.Run -> vm.runQuickByPerson(c.action, Offset(c.x, c.y))
             // one set to a plugin's action, run where the pen is
             is TouchCommand.RunPlugin -> vm.runPluginAction(c.key, Offset(c.x, c.y))
             TouchCommand.ClearLayer -> vm.clearCurrentLayer()

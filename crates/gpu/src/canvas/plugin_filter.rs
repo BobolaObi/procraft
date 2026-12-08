@@ -86,21 +86,24 @@ const RESERVED: &str = "filter";
 /// What one kind of plugin code is joined to and given: a filter's, or a picture's
 /// (`plugin_picture.rs`). Both are checked the same way.
 pub(super) struct Kind {
-    template: &'static str,
-    own_globals: &'static [&'static str],
-    given: &'static [&'static str],
+    pub(super) template: &'static str,
+    pub(super) own_globals: &'static [&'static str],
+    pub(super) given: &'static [&'static str],
+    /// The template's entry points, in order of name: the text may have none of its own.
+    pub(super) entries: &'static [&'static str],
     /// The one function it must have.
-    entry: &'static str,
+    pub(super) entry: &'static str,
     /// Where the values it is given are in its uniform (none: it is given none).
-    places: &'static [&'static str],
+    pub(super) places: &'static [&'static str],
     /// What a pixel may spend in loops.
-    budget: u64,
+    pub(super) budget: u64,
 }
 
 const FILTER: Kind = Kind {
     template: TEMPLATE,
     own_globals: &OWN_GLOBALS,
     given: &GIVEN,
+    entries: &OWN_ENTRIES,
     entry: PIXEL,
     places: &VALUE_PLACES,
     budget: BUDGET,
@@ -110,6 +113,7 @@ const LAYER_TABLE_FILTER: Kind = Kind {
     template: LAYER_TABLE_TEMPLATE,
     own_globals: &["host_copy", "host_u", "host_table", "v", "host_budget", "host_at"],
     given: &GIVEN_TABLE,
+    entries: &OWN_ENTRIES,
     entry: PIXEL,
     places: &VALUE_PLACES,
     budget: LAYER_BUDGET,
@@ -119,6 +123,7 @@ const LAYER_FILTER: Kind = Kind {
     template: LAYER_TEMPLATE,
     own_globals: &["host_copy", "host_u", "v", "host_budget", "host_at"],
     given: &GIVEN,
+    entries: &OWN_ENTRIES,
     entry: PIXEL,
     places: &VALUE_PLACES,
     budget: LAYER_BUDGET,
@@ -127,6 +132,7 @@ pub(super) const PICTURE: Kind = Kind {
     template: PICTURE_TEMPLATE,
     own_globals: &["host_u", "host_budget"],
     given: &["hue", "picture_size"],
+    entries: &OWN_ENTRIES,
     entry: "picture",
     places: &[],
     budget: BUDGET,
@@ -136,6 +142,7 @@ pub(super) const PICTURE_6: Kind = Kind {
     template: PICTURE_TEMPLATE_6,
     own_globals: &["host_u", "host_budget", "v"],
     given: &["hue", "picture_size"],
+    entries: &OWN_ENTRIES,
     entry: "picture",
     places: &PICTURE_PLACES,
     budget: BUDGET,
@@ -286,13 +293,23 @@ fn words(text: &str) -> Vec<(&str, usize)> {
 fn declared(text: &str) -> Vec<&str> {
     let found = words(text);
     let declares = |word: &str| matches!(word, "fn" | "struct" | "alias" | "const" | "override" | "var");
-    found
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [(word, 0), (name, _)] if declares(word) => Some(*name),
-            _ => None,
-        })
-        .collect()
+    // a `var`'s name comes after its address space and access (`var<storage, read_write> name`);
+    // a global by any name is refused once parsed
+    let space = |word: &str| {
+        matches!(
+            word,
+            "function" | "private" | "workgroup" | "uniform" | "storage" | "handle" | "read" | "write" | "read_write"
+        )
+    };
+    let mut names = Vec::new();
+    for (at, &(word, depth)) in found.iter().enumerate() {
+        if depth != 0 || !declares(word) {
+            continue;
+        }
+        let mut after = found.iter().skip(at + 1).map(|&(name, _)| name);
+        names.extend(if word == "var" { after.find(|name| !space(name)) } else { after.next() });
+    }
+    names
 }
 
 /// `text` as code, checked, and what its loops pay written in.
@@ -348,7 +365,7 @@ fn function_named(module: &Module, name: &str) -> Option<Handle<Function>> {
 fn holds_only(module: &Module, kind: &Kind) -> Result<(), String> {
     let mut entries: Vec<&str> = module.entry_points.iter().map(|entry| entry.name.as_str()).collect();
     entries.sort_unstable();
-    if entries != OWN_ENTRIES {
+    if entries != kind.entries {
         return Err("it has entry points of its own".to_owned());
     }
     let own = |name: &Option<String>| name.as_deref().is_some_and(|name| kind.own_globals.contains(&name));

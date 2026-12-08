@@ -251,7 +251,9 @@ jobs:
         run: |
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_Linux_x86_64.tar.gz | tar -xz -C "$RUNNER_TEMP" nfpm
           sudo install -m755 "$RUNNER_TEMP/nfpm" /usr/local/bin/nfpm
-          sudo apt-get install -y --no-install-recommends desktop-file-utils >/dev/null
+          sudo apt-get update >/dev/null
+          # WebKitGTK's headers for the web view library
+          sudo apt-get install -y --no-install-recommends desktop-file-utils libwebkit2gtk-4.1-dev >/dev/null
 
       - name: Package for Linux
         if: runner.os == 'Linux'
@@ -507,7 +509,8 @@ jobs:
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_Linux_arm64.tar.gz | tar -xz -C "$RUNNER_TEMP" nfpm
           sudo install -m755 "$RUNNER_TEMP/nfpm" /usr/local/bin/nfpm
           sudo apt-get update >/dev/null
-          sudo apt-get install -y --no-install-recommends desktop-file-utils >/dev/null
+          # WebKitGTK's headers for the web view library
+          sudo apt-get install -y --no-install-recommends desktop-file-utils libwebkit2gtk-4.1-dev >/dev/null
 
       # the AppImage, .deb and .tar.gz for aarch64 (package.sh builds for the machine it runs on)
       - name: Package for Linux on ARM

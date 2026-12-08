@@ -33,6 +33,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 pub use canvas::filter_layers::{FilterReach, FilterTable, LayerFilterProgram, MOST_LAYER_FILTER_VALUES};
+pub use canvas::plugin_compute::{
+    COMPUTE_BUFFERS, ComputeCode, ComputeProgram, ComputeStop, ITEM_BUDGET, items_at_once, read_compute,
+};
 pub use canvas::plugin_filter::{
     FilterCode, FilterProgram, FilterRun, read_filter, read_layer_filter, read_layer_table_filter,
 };

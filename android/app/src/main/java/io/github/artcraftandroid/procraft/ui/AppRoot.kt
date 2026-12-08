@@ -560,6 +560,26 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                         with(box) { PluginPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
                     }
                 }
+            } else if (vm.drawnPanel != null) {
+                // a panel a plugin draws itself, where its panels of rows float
+                Box(Modifier.fillMaxSize()) {
+                    val swallows = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
+                    val box = this
+                    val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
+                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+                        with(box) { DrawnPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
+                    }
+                }
+            } else if (vm.webPanel != null) {
+                // a panel of a plugin's own page, where its panels of rows float (it keeps touches on it
+                // from the canvas itself: the WebView must have the page's)
+                Box(Modifier.fillMaxSize()) {
+                    val box = this
+                    val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
+                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+                        with(box) { WebPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k)) }
+                    }
+                }
             }
             ModelPicture(vm)
             BlockedDialog(vm)

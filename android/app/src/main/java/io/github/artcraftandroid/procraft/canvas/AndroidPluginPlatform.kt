@@ -10,9 +10,14 @@ import java.net.URL
 /**
  * What version 2 plugins ask of Android (crates/core plugins/v2.rs): [wakeUp] when one changed
  * something the interface shows (called from a plugin's thread: it hops to the main thread
- * itself), and its HTTP requests, made whole on the plugin's request thread. Pickers come later.
+ * itself), its HTTP requests, made whole on the plugin's request thread, and the system's folder
+ * picker ([askFolder], from a plugin's thread too: what is picked comes back through
+ * Plugins.folderPicked). The file picker comes later.
  */
-class AndroidPluginPlatform(private val wakeUp: () -> Unit) : PluginPlatform {
+class AndroidPluginPlatform(
+    private val wakeUp: () -> Unit,
+    private val askFolder: (plugin: String, request: ULong) -> Boolean,
+) : PluginPlatform {
     override fun wake() = wakeUp()
 
     override fun fetch(request: PluginRequest): PluginResponse = try {
@@ -21,7 +26,9 @@ class AndroidPluginPlatform(private val wakeUp: () -> Unit) : PluginPlatform {
             connection.requestMethod = request.method
             connection.connectTimeout = TIMEOUT_MS
             connection.readTimeout = TIMEOUT_MS
-            connection.instanceFollowRedirects = true
+            // a redirect comes back as it was answered: the core follows it only to an address
+            // the plugin may reach
+            connection.instanceFollowRedirects = false
             for (header in request.headers) connection.setRequestProperty(header.name, header.value)
             if (request.body.isNotEmpty()) {
                 connection.doOutput = true
@@ -51,6 +58,8 @@ class AndroidPluginPlatform(private val wakeUp: () -> Unit) : PluginPlatform {
     }
 
     override fun pickFile(plugin: String, request: ULong, accept: List<String>): Boolean = false
+
+    override fun pickFolder(plugin: String, request: ULong): Boolean = askFolder(plugin, request)
 
     private companion object {
         const val TIMEOUT_MS = 30_000

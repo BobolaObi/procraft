@@ -34,9 +34,23 @@ jobs:
       - run: cargo fmt --all --check
       # the release workflow's tag check and a nightly's notes
       - run: bash packaging/release-test.sh
+      # WebKitGTK's headers, for the web view library (desktop/web-view), which the app loads only
+      # where WebKitGTK is installed; its test loads it as built (and Xvfb, for a page opened in it)
+      - name: Install WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # the GPU tests skip themselves: the runner has no GPU
       - run: cargo test --workspace
+        env:
+          PROCRAFT_WEB_VIEW_REQUIRED: "1"
+      # the web view library on a virtual display: a page opened, served, loaded and posting back
+      - name: Web view on a virtual display
+        env:
+          PROCRAFT_WEB_VIEW_REQUIRED: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: xvfb-run -a cargo test -p procraft-web-view
       - name: Plugin undo with software Vulkan
         env:
           WGPU_BACKEND: vulkan

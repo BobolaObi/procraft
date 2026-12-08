@@ -72,6 +72,11 @@ interface app {
     hold: func(key: string, value: string) -> result<_, error>;
     /// Lets go of the value `key`.
     release: func(key: string) -> result<_, error>;
+    /// The generated methods (`app.canvas.<method>`, `app.plugins.<method>`: every method the
+    /// app's own screens call, JSON in and out) and those left out, as JSON: `{tier, methods:
+    /// [{name, args: [{name, type}], answer, doc}], left_out: [{name, why}]}`. Unlike this file's,
+    /// they may change with the app.
+    api: func() -> result<string, error>;
 }
 
 /// Doors: where the app asks the plugin's code directly, on its own paths, through a copy of it of
@@ -282,6 +287,17 @@ interface ui {
     /// `rows` is a JSON list of rows: slider, switch, choice, text, button, colours, keys, each with
     /// an optional key.
     show-panel: func(id: string, title: string, rows: string, ring: option<bool>) -> result<_, error>;
+    /// A panel it draws itself, `size` in points; its picture asked with `draw` messages.
+    draw-panel: func(id: string, title: option<string>, size: tuple<f32, f32>) -> result<_, error>;
+    /// `ops` is a JSON list of ops (rect, round_rect, line, path, text, image, clip, unclip),
+    /// answering a `draw` message for `panel`.
+    draw: func(panel: string, ops: string) -> result<_, error>;
+    redraw: func(panel: string) -> result<_, error>;
+    /// A panel of its own page, `html` a page in its assets, `size` in points; the page's
+    /// `craft.post` comes back as `web` messages.
+    web-panel: func(id: string, title: option<string>, html: string, size: tuple<f32, f32>) -> result<_, error>;
+    /// `data` is JSON, handed to `panel`'s page as a `message` event once it has loaded.
+    web-post: func(panel: string, data: string) -> result<_, error>;
     close-panel: func() -> result<_, error>;
     notice: func(text: string) -> result<_, error>;
     /// `rows` is a JSON list of settings: switch or slider, each with a key.

@@ -697,9 +697,9 @@ struct TextEditing: View {
     private func tapped(_ most: Int, at: CGPoint, _ tool: TextTool, _ info: TextInfo) {
         guard !windowBox(tool, info).contains(Interface.shared.point(at)) else { return }
         if most == 2 {
-            model.undo()
+            model.undoByPerson()
         } else if most >= 3 {
-            model.redo()
+            model.redoByPerson()
         }
     }
 

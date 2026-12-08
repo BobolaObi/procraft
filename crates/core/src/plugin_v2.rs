@@ -148,7 +148,7 @@ pub(crate) fn read_manifest(text: &[u8], files: Vec<Listed>) -> Result<Manifest,
 /// version 1's is.
 fn from_host(text: &[u8], read: craft_plugin_host::manifest::Manifest) -> Result<Manifest, Refusal> {
     let card = card_of(text, &read.files)?;
-    let digest = read.digest;
+    let (digest, network) = (read.digest, read.network);
     let (holds, controls, brush_controls, actions, kinds, layer_kinds, brush_engines, shape) = match card {
         Some(card) => (
             card.holds,
@@ -158,7 +158,7 @@ fn from_host(text: &[u8], read: craft_plugin_host::manifest::Manifest) -> Result
             card.kinds,
             card.layer_kinds,
             card.brush_engines,
-            Shape { digest, card: true, ..card.shape },
+            Shape { digest, card: true, network, ..card.shape },
         ),
         None => (
             vec![PluginPart::Hooks],
@@ -168,7 +168,7 @@ fn from_host(text: &[u8], read: craft_plugin_host::manifest::Manifest) -> Result
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            Shape { digest, ..Shape::default() },
+            Shape { digest, network, ..Shape::default() },
         ),
     };
     Ok(Manifest {
