@@ -258,6 +258,8 @@ struct Notes {
     memory_looked: Option<Instant>,
     resident: Option<u64>,
     memory_told: u64,
+    /// When what wgpu's allocator holds on the GPU was last told (see [`GPU_MEMORY_EVERY`]).
+    gpu_memory_told: Option<Instant>,
 }
 
 impl FrameNotes {
@@ -295,6 +297,16 @@ impl FrameNotes {
                 let held = canvas.map_or(0, |c| c.texture_bytes().saturating_add(c.work_buffer_bytes()) >> 20);
                 let history = canvas.map_or(0, |c| c.history_bytes() >> 20);
                 log::warn!("{}", memory_line(mb, held, history, &painting.to_string()));
+            }
+            // what wgpu's allocator holds on the GPU, every few minutes (where the backend says)
+            let gpu = st.gpu.as_ref().filter(|_| gpu_memory_due(notes.gpu_memory_told, now));
+            if let Some(gpu) = gpu {
+                notes.gpu_memory_told = Some(now);
+                if let Some(report) = gpu.device.generate_allocator_report() {
+                    let (allocated, reserved) = (report.total_allocated_bytes, report.total_reserved_bytes);
+                    let (blocks, allocations) = (report.blocks.len(), report.allocations.len());
+                    log::info!("{}", gpu_memory_line(gpu.backend().to_str(), allocated, reserved, blocks, allocations));
+                }
             }
         }
         notes.last = Some((painting, stamps));
@@ -383,6 +395,32 @@ pub(crate) fn gpu_budget_line(textures: u64, budget: u64, history_most: u64) -> 
 pub(crate) fn gpu_peak_line(held: u64, budget: u64) -> String {
     let of = if budget == 0 { String::new() } else { format!(" (the layers' budget {budget} MB)") };
     format!("the canvas holds {held} MB on the GPU in its textures and work buffers, its most so far{of}")
+}
+
+/// How often a frame tells what wgpu's allocator holds on the GPU, where its backend says
+/// (Direct3D 12's): the GPU's memory growing over a long session, a line at a time.
+const GPU_MEMORY_EVERY: Duration = Duration::from_secs(300);
+
+/// Whether a line telling what wgpu's allocator holds is due at `now`, the last told at `told`.
+fn gpu_memory_due(told: Option<Instant>, now: Instant) -> bool {
+    told.is_none_or(|at| now.saturating_duration_since(at) >= GPU_MEMORY_EVERY)
+}
+
+/// The line telling what wgpu's allocator holds on the GPU on `backend`: `allocated` bytes in
+/// use of the `reserved` bytes of its `blocks` blocks, in `allocations` allocations.
+pub(crate) fn gpu_memory_line(
+    backend: &str,
+    allocated: u64,
+    reserved: u64,
+    blocks: usize,
+    allocations: usize,
+) -> String {
+    format!(
+        "the GPU's memory wgpu holds ({backend}): {} MB allocated of {} MB reserved in {blocks} blocks, \
+         {allocations} allocations",
+        allocated >> 20,
+        reserved >> 20
+    )
 }
 
 /// What the canvas held on the GPU when the frames last looked, at its peak, and its budget, for a
@@ -718,6 +756,25 @@ pub(crate) fn tell_pace(now_anyway: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line telling what wgpu's allocator holds says it in whole MB, with its blocks and
+    /// allocations; it is told first at once, then each [`GPU_MEMORY_EVERY`].
+    #[test]
+    fn what_wgpus_allocator_holds_on_the_gpu_is_told_in_mb_every_few_minutes() {
+        assert_eq!(
+            gpu_memory_line("dx12", (812 << 20) + 5, 1024 << 20, 14, 3021),
+            "the GPU's memory wgpu holds (dx12): 812 MB allocated of 1024 MB reserved in 14 blocks, 3021 allocations"
+        );
+        assert_eq!(
+            gpu_memory_line("vulkan", 0, (3 << 20) - 1, 0, 0),
+            "the GPU's memory wgpu holds (vulkan): 0 MB allocated of 2 MB reserved in 0 blocks, 0 allocations"
+        );
+        let t = Instant::now();
+        assert!(gpu_memory_due(None, t));
+        assert!(!gpu_memory_due(Some(t), t + GPU_MEMORY_EVERY - Duration::from_secs(1)));
+        assert!(gpu_memory_due(Some(t), t + GPU_MEMORY_EVERY));
+        assert!(GPU_MEMORY_EVERY >= Duration::from_secs(60) && GPU_MEMORY_EVERY <= Duration::from_secs(600));
+    }
 
     fn pencil() -> BrushNote {
         BrushNote {
