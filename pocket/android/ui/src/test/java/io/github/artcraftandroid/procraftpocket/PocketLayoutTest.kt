@@ -1,0 +1,175 @@
+package io.github.artcraftandroid.procraftpocket
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.artcraftandroid.procraft.core.ToolKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The phone's layout as measured on a 390 × 844-pt screen (safe area 47 pt at the top). */
+class PocketLayoutTest {
+    private fun near(what: String, want: Float, got: Dp, within: Float = 0.75f) =
+        assertEquals(what, want, got.value, within)
+
+    @Test
+    fun theCollapsedClusterHoldsPaintAndMore() {
+        val (w, h) = clusterSize(false)
+        near("width", 96f, w)
+        near("height", 48f, h)
+        val slots = clusterSlots(false)
+        assertEquals(listOf(ClusterButton.Paint, ClusterButton.More), slots.map { it.button })
+        // Paint's disc centred at (48, 71) with the capsule at (24, 47.3)
+        near("paint centre x", 48f, PocketSize.ClusterInset + slots[0].x + slots[0].size / 2)
+        near("paint centre y", 71f, 47.3.dp + slots[0].y + slots[0].size / 2)
+        // More's middle dot at 92
+        near("more middle", 92f, PocketSize.ClusterInset + slots[1].x + slots[1].size / 2, 2f)
+    }
+
+    @Test
+    fun theExpandedClusterHasTwoRowsOfFiveFiftyApart() {
+        val (w, h) = clusterSize(true)
+        near("width", 246f, w)
+        near("height", 96f, h)
+        val slots = clusterSlots(true)
+        assertEquals(
+            listOf("Paint", "Smudge", "Erase", "Layers", "Colour", "Gallery", "Actions", "Adjustments", "Selection", "Transform"),
+            slots.map { it.button.name },
+        )
+        val top = slots.take(5)
+        val bottom = slots.drop(5)
+        listOf(26f, 76f, 126f, 176f, 226f).zip(top).forEach { (x, s) -> near("${s.button} x", x, PocketSize.ClusterInset + s.x) }
+        listOf(24f, 74f, 124f, 174f, 224f).zip(bottom).forEach { (x, s) -> near("${s.button} x", x, PocketSize.ClusterInset + s.x) }
+        top.forEach { near("${it.button} y", 49f, 47.3.dp + it.y) }
+        bottom.forEach { near("${it.button} y", 96f, 47.3.dp + it.y) }
+        slots.forEach { near("${it.button} size", 44f, it.size) }
+        // the colour well's centre
+        val well = top.last()
+        near("well x", 248f, PocketSize.ClusterInset + well.x + well.size / 2)
+        near("well y", 71f, 47.3.dp + well.y + well.size / 2)
+    }
+
+    @Test
+    fun aButtonIsLitForItsToolOrOpenPanel() {
+        assertTrue(lit(ClusterButton.Smudge, ToolKind.SMUDGE, null, true))
+        assertFalse(lit(ClusterButton.Paint, ToolKind.SMUDGE, null, true))
+        assertTrue(lit(ClusterButton.Layers, ToolKind.PAINT, Panel.Layers, true))
+        assertFalse(lit(ClusterButton.Layers, ToolKind.PAINT, Panel.Colours, true))
+        assertTrue(lit(ClusterButton.Paint, ToolKind.ERASE, null, false))
+        assertEquals(ClusterButton.Erase, toolButton(ToolKind.ERASE))
+    }
+
+    @Test
+    fun theSideSlidersStandCentredDownTheScreen() {
+        val (a, b) = sideSliderTops(844.dp)
+        near("size slider", 300f, a)
+        near("second slider", 432f, b)
+        near("width", 37f, PocketSize.SliderWidth)
+        near("height", 112f, PocketSize.SliderHeight)
+        near("x", 5f, PocketSize.SliderX)
+    }
+
+    @Test
+    fun theGalleryIsTwoColumnsUprightAndThreeTurned() {
+        val up = galleryGrid(390.dp, false)
+        assertEquals(2, up.columns)
+        near("cell", 177f, up.cell)
+        near("first column", 16f, up.left)
+        near("second column", 197f, up.left + up.pitch)
+        near("thumbnail box", 108f, up.thumbBox)
+        val turned = galleryGrid(844.dp, true, 47.dp)
+        assertEquals(3, turned.columns)
+        near("turned cell", 236f, turned.cell, 1f)
+        near("turned first column", 63f, turned.left)
+        near("turned pitch", 240f, turned.pitch, 1f)
+        near("turned thumbnail box", 151f, turned.thumbBox)
+    }
+
+    @Test
+    fun thumbnailsKeepTheirSidesInTheirBox() {
+        val (w, h) = thumbnailFit(3000, 6518, 108.dp, 177.dp)
+        near("upright width", 50f, w, 0.5f)
+        near("upright height", 108f, h)
+        val (w2, h2) = thumbnailFit(3600, 2532, 108.dp, 177.dp)
+        near("wide width", 154f, w2, 0.6f)
+        near("wide height", 108f, h2, 0.6f)
+    }
+
+    @Test
+    fun sheetsStandAtTheirMeasuredHeights() {
+        near("half", 388f, sheetTop(Detent.Half, 844.dp))
+        near("full", 42f, sheetTop(Detent.Full, 844.dp, 47.dp))
+        near("small tool sheet", 751f, sheetTop(Detent.Small, 844.dp))
+    }
+
+    @Test
+    fun theBrushStudiosLeftColumnSitsAsMeasured() {
+        // under a 47-pt safe area: the brush 44 × 61 at (8, 46), a second brush's place at 110, the first page at 196
+        val top = 47.dp
+        near("primary", 46f, top + PocketSize.StudioPrimaryTop)
+        near("secondary", 110f, top + PocketSize.StudioSecondaryTop)
+        near("pages", 196f, top + PocketSize.StudioRailTop)
+        near("brush width", 44f, PocketSize.StudioBrushWidth)
+        near("brush height", 61f, PocketSize.StudioBrushHeight)
+        near("rail x", 8f, PocketSize.StudioRailX)
+        near("pane", 379f, PocketSize.StudioPaneTop)
+    }
+
+    @Test
+    fun aSwipeDownExpandsTheClusterAndUpCollapsesIt() {
+        assertEquals(true, clusterSwipe(40f))
+        assertEquals(false, clusterSwipe(-40f))
+        assertEquals(null, clusterSwipe(3f))
+        assertEquals(null, clusterSwipe(-3f))
+    }
+
+    @Test
+    fun aTurnedPhonesPanelsAreCardsAtTheRight() {
+        // 844 × 390 with 47-pt safe areas at the sides: Layers x 362-790, Colours x 545-790, from y 25
+        val layers = landscapeCard(844.dp, 390.dp, 47.dp)
+        near("layers left", 362f, layers.x, 1.5f)
+        near("layers right", 790f, layers.x + layers.width, 1.5f)
+        near("layers top", 25f, layers.y)
+        near("layers bottom", 382f, layers.y + layers.height, 2f)
+        val colours = landscapeCard(844.dp, 390.dp, 47.dp, PocketSize.ColourCardWidth)
+        near("colours left", 545f, colours.x, 1.5f)
+        near("colours right", 790f, colours.x + colours.width, 1.5f)
+        // a tool sheet keeps its own height; a card never runs past the screen
+        near("tool card", 93f, landscapeCard(844.dp, 390.dp, 47.dp, cardHeight = 93.dp).height)
+        near("short screen", 200f - 33f, landscapeCard(400.dp, 200.dp, 0.dp, cardHeight = 500.dp).height)
+        assertTrue("narrow screen", landscapeCard(300.dp, 200.dp, 0.dp).width <= 300.dp)
+    }
+
+    @Test
+    fun theCopyAndPastePanelSitsAsMeasured() {
+        // a 284 × 164 card centred on 390 × 844 (x 53-337, y 340-504); labels' tops at 417 and 477
+        val left = (390.dp - PocketSize.CopyPasteWidth) / 2
+        val top = (844.dp - PocketSize.CopyPasteHeight) / 2
+        near("top", 340f, top, 2f)
+        near("title x", 75f, left + PocketSize.CopyPasteTitleX, 1f)
+        val labelTop = { b: CopyPasteButton -> top + copyPasteSpot(b).second - PocketSize.CopyPasteCell / 2 + 34.dp }
+        near("Cut label", 417f, labelTop(CopyPasteButton.Cut), 1.5f)
+        near("Copy All label", 477f, labelTop(CopyPasteButton.CopyAll), 1.5f)
+        // the labels' centres: Cut 105, Copy 194.5, Paste 284.5; Copy All 105, Duplicate 194.5, Cut & Paste 284
+        val centres = listOf(105f, 194.5f, 284.5f, 105f, 194.5f, 284f)
+        CopyPasteButton.entries.forEachIndexed { i, b -> near(b.label, centres[i], left + copyPasteSpot(b).first, 1.5f) }
+        assertEquals(listOf("Cut", "Copy", "Paste", "Copy All", "Duplicate", "Cut & Paste"), CopyPasteButton.entries.map { it.label })
+    }
+
+    @Test
+    fun theEyedropperRingIsTheMeasuredSize() {
+        // outer edge 81.5-218.5 across, a 15-pt band (82-97 and 203-218)
+        near("outer", 137f, PocketSize.PickRingOuter, 1f)
+        near("band", 15f, PocketSize.PickRingBand, 0.5f)
+        near("inside", 107f, PocketSize.PickRingOuter - PocketSize.PickRingBand * 2, 2f)
+    }
+
+    @Test
+    fun slidersReadNoneMaxOrAPercentage() {
+        assertEquals("None", percentText(0f))
+        assertEquals("Max", percentText(1f))
+        assertEquals("8%", percentText(0.08f))
+        assertEquals("60%", percentText(0.6f))
+    }
+}

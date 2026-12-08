@@ -25,6 +25,19 @@ import io.github.artcraftandroid.procraft.core.TouchMove
  */
 @SuppressLint("ViewConstructor")
 class PocketCanvasView(context: Context, private val session: CanvasSession) : SurfaceView(context), SurfaceHolder.Callback {
+    /** An undo or redo the touches did (what it undid or redid, and which): the message bar tells it. */
+    var onStep: (String?, String) -> Unit = { _, _ -> }
+
+    /** A touch changed what the interface reads (a stroke, a gesture's command). */
+    var onChanged: () -> Unit = {}
+
+    /** Three fingers swiped down: the Copy & Paste panel opens. */
+    var onCopyPaste: () -> Unit = {}
+
+    /** A held finger's eyedropper: under window pixel (x, y), then let go (true: its colour taken) or called off. */
+    var onPick: (Float, Float) -> Unit = { _, _ -> }
+    var onPickEnd: (Boolean) -> Unit = {}
+
     private var attached = false
     private var fitted = false
 
@@ -126,6 +139,8 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
             else -> emptyList()
         }
         obey(out)
+        // a stroke or gesture ended: layers, history and the like read again
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) onChanged()
         scheduleTouchTick()
         return true
     }
@@ -137,11 +152,16 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     private fun obey(out: List<TouchCommand>) {
         for (c in out) {
             when (c) {
-                TouchCommand.Undo -> session.undo()
-                TouchCommand.Redo -> session.redo()
+                TouchCommand.Undo -> onStep(session.undo(), "Undo")
+                TouchCommand.Redo -> onStep(session.redo(), "Redo")
+                TouchCommand.CopyPaste -> onCopyPaste()
+                is TouchCommand.Pick -> onPick(c.x, c.y)
+                TouchCommand.PickDone -> onPickEnd(true)
+                TouchCommand.PickCancel -> onPickEnd(false)
                 else -> Unit
             }
         }
+        if (out.isNotEmpty()) onChanged()
     }
 
     private fun scheduleTouchTick() {
