@@ -34,6 +34,14 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     /** Three fingers swiped down: the Copy & Paste panel opens. */
     var onCopyPaste: () -> Unit = {}
 
+    /** After every touch (and a crop's frame moved by the touches' timers). */
+    var onTouched: () -> Unit = {}
+
+    /** The view moved (a gesture, the window), or will move into place for a while; the guide's handles were worked. */
+    var onViewMoved: () -> Unit = {}
+    var onViewSettles: () -> Unit = {}
+    var onGuide: () -> Unit = {}
+
     /** A held finger's eyedropper: under window pixel (x, y), then let go (true: its colour taken) or called off. */
     var onPick: (Float, Float) -> Unit = { _, _ -> }
     var onPickEnd: (Boolean) -> Unit = {}
@@ -58,6 +66,7 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (attached) {
             session.resizeWindow(width.toUInt(), height.toUInt())
+            onViewMoved()
             return
         }
         val id = NativeWindows.acquire(holder.surface)
@@ -73,6 +82,7 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
                 session.fitView()
                 fitted = true
             }
+            onViewMoved()
         } catch (e: MobileException) {
             NativeWindows.release(id)
             Log.e(TAG, "attaching the window", e)
@@ -139,6 +149,7 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
             else -> emptyList()
         }
         obey(out)
+        onTouched()
         // a stroke or gesture ended: layers, history and the like read again
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) onChanged()
         scheduleTouchTick()
@@ -158,6 +169,10 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
                 is TouchCommand.Pick -> onPick(c.x, c.y)
                 TouchCommand.PickDone -> onPickEnd(true)
                 TouchCommand.PickCancel -> onPickEnd(false)
+                TouchCommand.CropChanged -> onTouched()
+                TouchCommand.ViewMoved -> onViewMoved()
+                TouchCommand.ViewSettles -> onViewSettles()
+                TouchCommand.GuideTouched, TouchCommand.GuideChanged -> onGuide()
                 else -> Unit
             }
         }

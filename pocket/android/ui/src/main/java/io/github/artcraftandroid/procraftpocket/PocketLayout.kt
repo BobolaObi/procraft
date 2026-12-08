@@ -126,8 +126,10 @@ object PocketSize {
     val ActionsTabWidth = 64.dp
     val ActionsTabHeight = 52.dp
     val ActionsTabPitch = 68.dp
-    val SwitchWidth = 51.dp
-    val SwitchHeight = 31.dp
+    val SwitchWidth = 61.dp
+    val SwitchHeight = 27.dp
+    val SwitchKnobWidth = 35.dp
+    val SwitchKnobHeight = 23.dp
 
     // a turned phone's panels: floating cards at the right
     val CardTop = 25.dp

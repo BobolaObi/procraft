@@ -266,26 +266,33 @@ fun actionGroups(tab: ActionsTab, vm: PocketViewModel, session: CanvasSession?):
             ActionRow.Plain("Paste", enabled = vm.clipboard != null) { vm.paste() },
         ),
     )
-    ActionsTab.Canvas -> listOf(
-        listOf(ActionRow.Plain("Crop & Resize")),
+    ActionsTab.Canvas -> {
+        // read again whenever the canvas changes (a switch turned)
+        val assist = vm.animation
+        val guide = vm.guide?.on == true
         listOf(
-            ActionRow.Switch("Animation Assist", false) {}, ActionRow.Switch("Page Assist", false) {},
-            ActionRow.Switch("Drawing Guide", false) {}, ActionRow.Plain("Edit Drawing Guide", enabled = false),
-        ),
-        listOf(ActionRow.Switch("Reference", false) {}),
-        listOf(
-            ActionRow.Plain("Flip horizontal") { session?.flipCanvas(true); vm.changed() },
-            ActionRow.Plain("Flip vertical") { session?.flipCanvas(false); vm.changed() },
-        ),
-        listOf(ActionRow.Plain("Canvas information")),
-    )
+            listOf(ActionRow.Plain("Crop & Resize") { vm.beginCrop() }),
+            listOf(
+                ActionRow.Switch("Animation Assist", assist != null && !assist.pages) { vm.setAnimationAssist(it) },
+                ActionRow.Switch("Page Assist", assist?.pages == true) { vm.setPageAssist(it) },
+                ActionRow.Switch("Drawing Guide", guide) { vm.setGuideOn(it) },
+                ActionRow.Plain("Edit Drawing Guide", enabled = guide) { vm.openGuideEditor() },
+            ),
+            listOf(ActionRow.Switch("Reference", vm.reference.on) { vm.reference.changeOn(it) }),
+            listOf(
+                ActionRow.Plain("Flip horizontal") { session?.flipCanvas(true); vm.changed() },
+                ActionRow.Plain("Flip vertical") { session?.flipCanvas(false); vm.changed() },
+            ),
+            listOf(ActionRow.Plain("Canvas information") { vm.openCanvasInfo() }),
+        )
+    }
     ActionsTab.Share -> listOf(
         listOf("ProCraft", "PSD", "PDF", "JPEG", "PNG", "TIFF").map { ActionRow.Plain(it) },
         listOf("PDF", "PNG Files", "Animated GIF", "Animated PNG", "Animated MP4", "Animated HEVC").map { ActionRow.Plain(it) },
     )
     ActionsTab.Video -> listOf(
-        listOf(ActionRow.Plain("Time-lapse Replay")),
-        listOf(ActionRow.Switch("Time-lapse Recording", true) {}),
+        listOf(ActionRow.Plain("Time-lapse Replay") { vm.openReplay() }),
+        listOf(ActionRow.Switch("Time-lapse Recording", vm.timeLapse.recording) { vm.setTimeLapseRecording(it) }),
         listOf(ActionRow.Plain("Export time-lapse video")),
     )
     ActionsTab.Prefs -> listOf(

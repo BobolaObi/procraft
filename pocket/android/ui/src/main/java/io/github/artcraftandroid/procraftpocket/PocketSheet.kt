@@ -186,7 +186,7 @@ fun PocketSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
         Modifier.size(PocketSize.SwitchWidth, PocketSize.SwitchHeight).clip(CircleShape).background(if (on) c.accent else c.switchOff).clickable { onChange(!on) },
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Box(Modifier.padding(2.dp).size(27.dp).clip(CircleShape).background(Color.White))
+        Box(Modifier.padding(2.dp).size(PocketSize.SwitchKnobWidth, PocketSize.SwitchKnobHeight).clip(CircleShape).background(Color.White))
     }
 }
 

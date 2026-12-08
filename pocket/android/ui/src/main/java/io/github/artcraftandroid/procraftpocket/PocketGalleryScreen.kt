@@ -135,6 +135,7 @@ fun PocketGallery(vm: PocketViewModel) {
             }
         }
         if (vm.newCanvasOpen) NewCanvasSheet(vm, metrics.widthPixels, metrics.heightPixels)
+        if (vm.customCanvasOpen) CustomCanvasPage(vm)
         if (deleting) {
             AlertDialog(
                 onDismissRequest = { deleting = false },
@@ -211,7 +212,7 @@ private fun NewCanvasSheet(vm: PocketViewModel, screenWidth: Int, screenHeight: 
     val presets = remember { standardPresets() }
     val (sw, sh) = screenCanvas(screenWidth, screenHeight)
     PocketSheet(detent, { detent = it }, { vm.newCanvasOpen = false }, dim = true) {
-        SheetHeader("New canvas") { RoundButton(PcIcons.Add, "Create New Canvas Preset") {} }
+        SheetHeader("New canvas") { RoundButton(PcIcons.Add, "Create New Canvas Preset") { vm.openCustomCanvas() } }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             RowGroup {
                 GroupRow("Screen Size", onClick = { vm.newCanvas(screenWidth, screenHeight) }) {
@@ -221,7 +222,7 @@ private fun NewCanvasSheet(vm: PocketViewModel, screenWidth: Int, screenHeight: 
                 }
             }
             RowGroup {
-                for (p in presets) PresetRow(p) { vm.newCanvas(p) }
+                for (p in presets + vm.userPresets) PresetRow(p) { vm.newCanvas(p) }
             }
         }
     }

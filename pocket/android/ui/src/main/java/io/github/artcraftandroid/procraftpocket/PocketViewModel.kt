@@ -1,19 +1,31 @@
 package io.github.artcraftandroid.procraftpocket
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.artcraftandroid.procraft.core.AnimationSettings
 import io.github.artcraftandroid.procraft.core.ArtworkStore
+import io.github.artcraftandroid.procraft.core.animationNextDue
+import io.github.artcraftandroid.procraft.core.animationNextStep
 import io.github.artcraftandroid.procraft.core.CanvasPreset
+import io.github.artcraftandroid.procraft.core.BarsStep
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.CropShown
+import io.github.artcraftandroid.procraft.core.GuideInfo
+import io.github.artcraftandroid.procraft.core.GuideType
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import io.github.artcraftandroid.procraft.core.ToolKind
+import io.github.artcraftandroid.procraft.core.autoBarsStep
+import io.github.artcraftandroid.procraft.core.convertColor
 import io.github.artcraftandroid.procraft.core.presetHeight
 import io.github.artcraftandroid.procraft.core.presetWidth
 import java.io.File
@@ -89,12 +101,57 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** The new-canvas sheet is open over the gallery. */
     var newCanvasOpen by mutableStateOf(false)
 
+    /** Canvas presets made in the custom canvas editor (after the standard ones), and the editor open. */
+    private val presetStore = PresetStore(app)
+    var userPresets by mutableStateOf(presetStore.presets())
+        private set
+    var customCanvasOpen by mutableStateOf(false)
+        private set
+
+    /** The new-canvas sheet's +: the custom canvas editor. */
+    fun openCustomCanvas() {
+        customCanvasOpen = true
+    }
+
+    /** The editor's Cancel: back to the gallery, the new-canvas sheet closed too. */
+    fun closeCustomCanvas() {
+        customCanvasOpen = false
+        newCanvasOpen = false
+    }
+
+    /** What the editor opens with: the last canvas made in it. */
+    fun customCanvasStart(): CanvasPreset = presetStore.start()
+
+    /** The editor's Done: [p] kept as a preset at the end of the list, and made into an artwork (its background, profile and time-lapse settings too). */
+    fun finishCustomCanvas(p: CanvasPreset) {
+        closeCustomCanvas()
+        userPresets = userPresets + p
+        presetStore.keep(userPresets, p)
+        val bg = p.background.toInt()
+        val rgb = listOf(((bg shr 16) and 255) / 255f, ((bg shr 8) and 255) / 255f, (bg and 255) / 255f)
+        start(then = { timeLapse.setSettings(io.github.artcraftandroid.procraft.core.TimeLapseSettings(p.timeLapseResolution, p.timeLapseQuality, p.timeLapseHevc)) }) {
+            val dir = store.newFolder(null)
+            val s = CanvasSession.newCustom(presetWidth(p).coerceAtLeast(1u), presetHeight(p).coerceAtLeast(1u), p.dpi, rgb, !p.backgroundHidden, "Untitled Artwork")
+            s.setNewProfile(p.profile)
+            s to dir
+        }
+    }
+
     private var messageJob: Job? = null
+
+    /** The artwork's Reference window (Actions › Canvas › Reference). */
+    val reference = PocketReference(viewModelScope, app)
+
+    /** The artwork's time-lapse, and its replay open over everything (Actions › Video). */
+    val timeLapse = PocketTimeLapse(viewModelScope)
+    var replaying by mutableStateOf(false)
 
     /** Completed once the canvas's view has let the open session's window go. */
     private var released = CompletableDeferred<Unit>()
 
     init {
+        // where imported colour profiles are kept
+        io.github.artcraftandroid.procraft.core.setProfileFolder(File(app.filesDir, "icc").path)
         refresh()
     }
 
@@ -133,6 +190,290 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** The canvas changed: what the interface reads from it is read again. */
     fun changed() {
         revision++
+        // drawing assist is the current layer's
+        session?.let { s ->
+            if (guideEditing || guide?.on == true) guide = s.guide()
+            readAnimation(s)
+        }
+        // the canvas as it now is, for the Reference window and the time-lapse
+        reference.refresh()
+        timeLapse.record { say("Time-lapse", it) }
+    }
+
+    /** Time-lapse Replay opens over everything. */
+    fun openReplay() {
+        open(null)
+        replaying = true
+    }
+
+    /** Actions › Video › Time-lapse Recording. */
+    fun setTimeLapseRecording(on: Boolean) = timeLapse.changeRecording(on)
+
+    /** What Canvas information's Video page reads of the time-lapse. */
+    fun lapseFacts(): LapseFacts? = timeLapse.facts()
+
+    /** Animation Assist (or Page Assist: [AnimationSettings.pages]) as the core keeps it; null while both are off. */
+    var animation by mutableStateOf<AnimationSettings?>(null)
+        private set
+
+    /** The frames' layers; each place along the strip, its frame; the current frame; the place playing. */
+    var animationFrameIds by mutableStateOf<List<ULong>>(emptyList())
+        private set
+    var animationPlaces by mutableStateOf<List<Int>>(emptyList())
+        private set
+    var currentFrame by mutableStateOf<Int?>(null)
+        private set
+    var playingPlace by mutableStateOf<Int?>(null)
+        private set
+
+    /** Animation Assist's Settings, or the current frame's options, open over its bar. */
+    var animationSettingsOpen by mutableStateOf(false)
+    var frameOptionsOpen by mutableStateOf(false)
+
+    /** The frames' pictures on the strip, by layer. */
+    val frameThumbs = mutableStateMapOf<ULong, ImageBitmap>()
+
+    private var thumbJob: Job? = null
+    private var playJob: Job? = null
+    private val playLock = Any()
+    private var playRound = 0
+
+    /** Actions › Canvas › Animation Assist and Page Assist (one at a time: the core turns the other off). */
+    fun setAnimationAssist(on: Boolean) {
+        stopPlaying()
+        session?.setAnimationAssist(on)
+        changed()
+    }
+
+    fun setPageAssist(on: Boolean) {
+        stopPlaying()
+        session?.setPageAssist(on)
+        changed()
+    }
+
+    private fun readAnimation(s: CanvasSession) {
+        val a = s.animationSettings()
+        animation = a
+        if (a == null) {
+            if (animationFrameIds.isNotEmpty() || playingPlace != null) {
+                stopPlaying()
+                animationFrameIds = emptyList()
+                animationPlaces = emptyList()
+                currentFrame = null
+                frameThumbs.clear()
+            }
+            animationSettingsOpen = false
+            frameOptionsOpen = false
+            return
+        }
+        val ids = s.animationFrames()
+        animationFrameIds = ids
+        animationPlaces = s.animationSequence().map { it.toInt() }
+        currentFrame = s.currentFrame()?.toInt()
+        // the pictures read again a moment after the last change, off the main thread
+        thumbJob?.cancel()
+        thumbJob = viewModelScope.launch {
+            delay(THUMBS_AFTER_MS)
+            for (id in ids) {
+                val t = withContext(Dispatchers.Default) { runCatching { s.frameThumbnail(id, FRAME_THUMB_SIDE) }.getOrNull()?.toImageBitmap() }
+                if (session !== s) return@launch
+                if (t != null) frameThumbs[id] = t
+            }
+        }
+    }
+
+    /** A place on the strip tapped: its frame becomes the current one; the current one's options open (Animation Assist). */
+    fun tapPlace(place: Int) {
+        stopPlaying()
+        val frame = animationPlaces.getOrNull(place) ?: return
+        if (frame == currentFrame && animation?.pages == false) {
+            frameOptionsOpen = !frameOptionsOpen
+            animationSettingsOpen = false
+            return
+        }
+        frameOptionsOpen = false
+        animationFrameIds.getOrNull(frame)?.let { session?.selectLayer(it) }
+        changed()
+    }
+
+    /** Add Frame (New Page): a frame after the current one. */
+    fun addFrame() {
+        stopPlaying()
+        frameOptionsOpen = false
+        session?.addFrame()
+        changed()
+    }
+
+    private fun currentFrameId(): ULong? = currentFrame?.let { animationFrameIds.getOrNull(it) }
+
+    fun duplicateFrame() {
+        frameOptionsOpen = false
+        currentFrameId()?.let { session?.duplicateLayer(it) }
+        changed()
+    }
+
+    fun deleteFrame() {
+        frameOptionsOpen = false
+        currentFrameId()?.let { session?.deleteLayer(it) }
+        changed()
+    }
+
+    /** Bumped as the hold changes, so its sheet reads it again. */
+    var holdVersion by mutableIntStateOf(0)
+        private set
+
+    fun frameHold(): Int {
+        holdVersion
+        return currentFrameId()?.let { session?.frameHold(it)?.toInt() } ?: 0
+    }
+
+    /** The hold dragged to [frames]; [endFrameHold] makes the drag one undo step. */
+    fun changeFrameHold(frames: Int) {
+        val s = session ?: return
+        val id = currentFrameId() ?: return
+        s.changeFrameHold(id, frames.coerceIn(0, MAX_HOLD).toUInt(), false)
+        animationPlaces = s.animationSequence().map { it.toInt() }
+        holdVersion++
+    }
+
+    fun endFrameHold() {
+        val s = session ?: return
+        val id = currentFrameId() ?: return
+        s.changeFrameHold(id, frameHold().toUInt(), true)
+        changed()
+    }
+
+    /** A change on the Settings sheet (or the frame's options). */
+    fun changeAnimation(f: (AnimationSettings) -> AnimationSettings) {
+        val s = session ?: return
+        val a = animation ?: return
+        s.setAnimationSettings(f(a))
+        animation = s.animationSettings()
+    }
+
+    fun togglePlaying() = if (playingPlace != null) stopPlaying() else play()
+
+    /** Plays the frames in order, each on the beat at the frames per second set, as the playback says. */
+    private fun play() {
+        val s = session ?: return
+        val a = animation ?: return
+        val places = s.animationSequence().map { it.toInt() }
+        val order = s.animationPlayedPlaces().map { it.toInt() }.filter { it in places.indices }
+        if (order.isEmpty()) return
+        animationSettingsOpen = false
+        frameOptionsOpen = false
+        playJob?.cancel()
+        val played = synchronized(playLock) { ++playRound }
+        playJob = viewModelScope.launch {
+            var at = 0
+            var step = 1
+            var due = SystemClock.uptimeMillis().toDouble()
+            while (true) {
+                val place = order[at]
+                playingPlace = place
+                val frame = places[place]
+                withContext(Dispatchers.Default) {
+                    synchronized(playLock) { if (playRound == played) s.setPlayFrame(frame.toUInt()) }
+                }
+                val fps = (animation?.fps ?: a.fps).coerceAtLeast(1u)
+                due = animationNextDue(due, SystemClock.uptimeMillis().toDouble(), fps)
+                delay((due - SystemClock.uptimeMillis()).toLong().coerceAtLeast(0L))
+                val next = animationNextStep(a.playback, order.size.toUInt(), at.toUInt(), step) ?: break
+                at = next.at.toInt()
+                step = next.step
+            }
+        }
+    }
+
+    fun stopPlaying() {
+        playJob?.cancel()
+        playJob = null
+        if (playingPlace != null) {
+            playingPlace = null
+            synchronized(playLock) {
+                playRound++
+                session?.setPlayFrame(null)
+            }
+        }
+    }
+
+    /** The drawing guide as the core shows it (its lines and handles in window pixels). */
+    var guide by mutableStateOf<GuideInfo?>(null)
+        private set
+
+    /** The Drawing Guide editor is open; its card pulled up; Type of Symmetry over it. */
+    var guideEditing by mutableStateOf(false)
+        private set
+    var guideTall by mutableStateOf(false)
+    var symmetryTypeOpen by mutableStateOf(false)
+
+    /** Actions › Canvas › Drawing Guide. */
+    fun setGuideOn(on: Boolean) {
+        val s = session ?: return
+        guide = s.setGuideOn(on)
+        changed()
+    }
+
+    /** Edit Drawing Guide: the guide on, the canvas moving into the middle, the touches working its handles. */
+    fun openGuideEditor() {
+        val s = session ?: return
+        open(null)
+        if (!s.guide().on) s.setGuideOn(true)
+        guide = s.guideEditBegin()
+        s.setTouchGuideEditing(true)
+        guideEditing = true
+        guideTall = false
+        symmetryTypeOpen = false
+        followView()
+    }
+
+    /** The editor closes: Done keeps the changes, Cancel drops them (the guide stays on). */
+    fun closeGuideEditor(keep: Boolean) {
+        val s = session ?: return
+        if (!guideEditing) return
+        s.setTouchGuideEditing(false)
+        guide = s.guideEditEnd(keep)
+        guideEditing = false
+        guideTall = false
+        symmetryTypeOpen = false
+        followView()
+        changed()
+    }
+
+    fun chooseGuideKind(kind: GuideType) = changeGuide { it.setGuideKind(kind) }
+
+    /** A change on the editor's card: the guide as it now is. */
+    fun changeGuide(change: (CanvasSession) -> GuideInfo) {
+        val s = session ?: return
+        guide = change(s)
+    }
+
+    /** The guide's handles were dragged on the canvas, or a tap gave it a point. */
+    fun guideTouched() {
+        session?.let { guide = it.guide() }
+    }
+
+    /** The view moved (a gesture, the window): what is drawn over the canvas follows it. */
+    fun refreshView() {
+        val s = session ?: return
+        if (guideEditing || guide?.on == true) guide = s.guide()
+        if (crop != null) readCrop()
+    }
+
+    private var settling: Job? = null
+
+    /** What is drawn over the canvas follows the view each frame while it moves into place. */
+    fun followView() {
+        val s = session ?: return
+        settling?.cancel()
+        settling = viewModelScope.launch {
+            val until = System.nanoTime() + (s.viewSettleSeconds() * 1e9).toLong() + SETTLE_MARGIN_NS
+            while (System.nanoTime() < until && s.viewMoving()) {
+                refreshView()
+                delay(FRAME_MS)
+            }
+            refreshView()
+        }
     }
 
     /** The tool the canvas paints with, as the core keeps it. */
@@ -213,6 +554,118 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         s.setSelectionVisibility(delays.maskVisibility)
     }
 
+    /** Canvas information (Actions › Canvas) is open over everything. */
+    var canvasInfoOpen by mutableStateOf(false)
+
+    fun openCanvasInfo() {
+        open(null)
+        canvasInfoOpen = true
+    }
+
+    /**
+     * Canvas information's Done: the artwork's [name] (unless blank) and [author]; the author's
+     * [photo] (a picture's bytes, if one was picked) and [signature] (strokes of x, y across its
+     * box) kept in the artwork's folder off the main thread; and the colour profile [profile], if
+     * another was picked (the colour in use turned into it).
+     */
+    fun keepCanvasInfo(name: String, author: String, photo: ByteArray?, signature: List<List<Float>>, profile: String?) {
+        val s = session ?: return
+        if (name.isNotBlank() && name.trim() != s.name()) s.setName(name.trim())
+        s.setAuthor(author)
+        if (profile != null) {
+            val from = s.profile()
+            val rgb = s.color().let { c -> c.take(3).fold(0) { acc, v -> (acc shl 8) or (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt() } }
+            if (s.changeProfile(profile)) {
+                val to = convertColor(rgb.toUInt(), from, profile).toInt()
+                s.setColor(((to shr 16) and 0xFF) / 255f, ((to shr 8) and 0xFF) / 255f, (to and 0xFF) / 255f)
+            }
+        }
+        val dir = (screen as? PocketScreen.Canvas)?.dir
+        if (dir != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (photo != null) runCatching { io.github.artcraftandroid.procraft.core.writePhoto(dir, photo) }.onFailure { Log.e(TAG, "keeping the photo", it) }
+                runCatching { io.github.artcraftandroid.procraft.core.writeSignature(dir, signature) }.onFailure { Log.e(TAG, "keeping the signature", it) }
+            }
+        }
+        changed()
+    }
+
+    /** The cluster and the side bar have stepped aside while painting (Auto-hide Interface). */
+    var barsHidden by mutableStateOf(false)
+        private set
+
+    /** Where the cluster and the side bar stand now, window pixels: what may step aside. */
+    var barEdges: List<Edges> = emptyList()
+
+    private var lastLaid = 0L
+    private var barsBack: Job? = null
+
+    /**
+     * After each touch: Auto-hide Interface (while a stroke is laid the cluster and the side bar
+     * step aside if they cover any of the canvas, and come back once none has been laid for its
+     * delay in Delays & Timers; the shared core decides), and Crop & Resize's frame read again.
+     */
+    fun followTouch() {
+        val s = session ?: return
+        if (crop != null) readCrop()
+        val painting = s.layingStroke()
+        val now = System.nanoTime()
+        if (painting) lastLaid = now
+        val wait = delays.autoHide.toDouble()
+        val cover = painting && !barsHidden && s.info().let { i -> barsCover(canvasEdges(s.viewMatrix(), i.width.toInt(), i.height.toInt()), barEdges) }
+        when (autoBarsStep(true, painting, !barsHidden, barsHidden, cover, (now - lastLaid) / 1e9, wait)) {
+            BarsStep.HIDE -> barsHidden = true
+            BarsStep.SHOW -> barsHidden = false
+            BarsStep.STAY -> Unit
+        }
+        // let go: looked at again once the delay has gone
+        barsBack?.cancel()
+        if (barsHidden && !painting) {
+            barsBack = viewModelScope.launch {
+                delay((wait * 1000).toLong().coerceAtLeast(0L) + 1L)
+                followTouch()
+            }
+        }
+    }
+
+    /** Crop & Resize, while it is open, as the core shows it; its card pulled up. */
+    var crop by mutableStateOf<CropShown?>(null)
+        private set
+    var cropTall by mutableStateOf(false)
+
+    /** Crop & Resize starts: the canvas fitted and shrunk, the whole of it in the frame, the touches working the frame. */
+    fun beginCrop() {
+        val s = session ?: return
+        open(null)
+        s.cropBegin()
+        s.setTouchCropping(true)
+        cropTall = false
+        readCrop()
+        followView()
+    }
+
+    fun readCrop() {
+        crop = session?.cropShown()
+    }
+
+    /** A change on Crop & Resize's card, then the crop read again. */
+    fun changeCrop(change: (CanvasSession) -> Unit) {
+        session?.let(change)
+        readCrop()
+    }
+
+    /** Crop & Resize ends: Done crops (and resizes) the canvas, Cancel leaves it; either way it is fitted again. */
+    fun endCrop(keep: Boolean) {
+        val s = session ?: return
+        if (crop == null) return
+        crop = null
+        cropTall = false
+        s.setTouchCropping(false)
+        s.cropEnd(keep)
+        followView()
+        changed()
+    }
+
     /** The Copy & Paste panel (three fingers swiped down) is open. */
     var copyPasteOpen by mutableStateOf(false)
 
@@ -291,6 +744,11 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The eyedropper over the Reference window's picture at window pixel ([x], [y]): the colour there, [rgb]. */
+    fun showPick(x: Float, y: Float, rgb: Int) {
+        picking = PickRing(x, y, rgb)
+    }
+
     /** The finger let go: the colour under it becomes the one in use (once read, for a quick lift). */
     fun finishPick() {
         val job = pickJob
@@ -317,6 +775,16 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         changed()
         if (name == null) return
         message = verb to name
+        messageJob?.cancel()
+        messageJob = viewModelScope.launch {
+            delay(MESSAGE_MS)
+            message = null
+        }
+    }
+
+    /** The message bar shows [bold] then [rest] for a moment. */
+    fun say(bold: String, rest: String) {
+        message = bold to rest
         messageJob?.cancel()
         messageJob = viewModelScope.launch {
             delay(MESSAGE_MS)
@@ -360,7 +828,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun start(make: () -> Pair<CanvasSession, String>) {
+    private fun start(then: () -> Unit = {}, make: () -> Pair<CanvasSession, String>) {
         if (busy || session != null) return
         busy = true
         newCanvasOpen = false
@@ -376,8 +844,12 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             applyTouches(made.first)
             made.first.setBrushScaling(brushOnScreen)
             session = made.first
+            guide = made.first.guide()
+            reference.open(made.first)
+            timeLapse.open(made.first, made.second)
             panel = null
             screen = PocketScreen.Canvas(made.second)
+            then()
             changed()
         }
     }
@@ -385,8 +857,20 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** Back: an open panel closes; else the canvas saves and goes back to the gallery. False on the gallery (the app goes). */
     fun back(): Boolean {
         // what is open over the canvas closes first, the newest first
-        if (copyPasteOpen || delaysOpen || brushScalingOpen || panel != null) {
-            if (copyPasteOpen) copyPasteOpen = false else if (delaysOpen) delaysOpen = false else if (brushScalingOpen) brushScalingOpen = false else open(null)
+        if (replaying || canvasInfoOpen || animationSettingsOpen || frameOptionsOpen || guideEditing || crop != null || copyPasteOpen || delaysOpen || brushScalingOpen || panel != null) {
+            when {
+                replaying -> replaying = false
+                canvasInfoOpen -> canvasInfoOpen = false
+                animationSettingsOpen -> animationSettingsOpen = false
+                frameOptionsOpen -> frameOptionsOpen = false
+                symmetryTypeOpen -> symmetryTypeOpen = false
+                guideEditing -> closeGuideEditor(false)
+                crop != null -> endCrop(false)
+                copyPasteOpen -> copyPasteOpen = false
+                delaysOpen -> delaysOpen = false
+                brushScalingOpen -> brushScalingOpen = false
+                else -> open(null)
+            }
             return true
         }
         val canvas = screen as? PocketScreen.Canvas ?: return false
@@ -395,6 +879,21 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         screen = backFrom(canvas) ?: PocketScreen.Gallery
         session = null
         clusterExpanded = false
+        barsBack?.cancel()
+        settling?.cancel()
+        guide = null
+        stopPlaying()
+        thumbJob?.cancel()
+        animation = null
+        animationFrameIds = emptyList()
+        animationPlaces = emptyList()
+        frameThumbs.clear()
+        animationSettingsOpen = false
+        frameOptionsOpen = false
+        barsHidden = false
+        reference.close()
+        timeLapse.close()
+        replaying = false
         if (s != null) {
             viewModelScope.launch {
                 withContext(Dispatchers.IO) {
@@ -425,5 +924,9 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         const val TAG = "ProCraftPocket"
         const val RELEASE_WAIT_MS = 5_000L
         const val MESSAGE_MS = 1_500L
+        const val FRAME_MS = 16L
+        const val THUMBS_AFTER_MS = 150L
+        val FRAME_THUMB_SIDE = 132u
+        const val SETTLE_MARGIN_NS = 50_000_000L
     }
 }

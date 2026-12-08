@@ -1,6 +1,8 @@
 package io.github.artcraftandroid.procraftpocket
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -31,8 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -61,6 +67,10 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onCopyPaste = { vm.copyPasteOpen = true }
                         v.onPick = { x, y -> vm.pickAt(x, y) }
                         v.onPickEnd = { taken -> if (taken) vm.finishPick() else vm.cancelPick() }
+                        v.onTouched = { vm.followTouch() }
+                        v.onViewMoved = { vm.refreshView() }
+                        v.onViewSettles = { vm.followView() }
+                        v.onGuide = { vm.guideTouched() }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -70,28 +80,47 @@ fun PocketCanvas(vm: PocketViewModel) {
                 },
             )
         }
+        GuideOverlay(vm)
         val landscape = maxWidth > maxHeight
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val dir = LocalLayoutDirection.current
         val safeTop = insets.calculateTopPadding()
         val safeStart = insets.calculateStartPadding(dir)
         val panel = vm.panel
-        if (panel != Panel.Colours && panel != Panel.Studio) {
-            SideBar(vm, maxWidth, maxHeight, landscape, safeStart)
+        val cropping = vm.crop != null
+        val (clusterX, clusterY) = clusterOrigin(landscape, safeStart, safeTop)
+        val showCluster = panel != Panel.Studio && !cropping && !vm.guideEditing && !vm.replaying
+        val sliders = if (panel != Panel.Colours && showCluster) sideSliderSpots(maxWidth, maxHeight, landscape, safeStart, vm.rightHanded, vm.pressureSlider) else emptyList()
+        // what Auto-hide Interface steps aside, in window pixels
+        val density = LocalDensity.current.density
+        val edges = barEdges(if (showCluster) clusterX to clusterY else null, vm.clusterExpanded, sliders).map { it.scaled(density) }
+        SideEffect { vm.barEdges = edges }
+        val shown by animateFloatAsState(if (vm.barsHidden) 0f else 1f, tween(BARS_FADE_MS), label = "bars")
+        if (shown > 0f) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
+                SideBar(vm, sliders)
+                if (showCluster) ToolCluster(vm, Modifier.offset(clusterX, clusterY))
+            }
         }
-        val clusterX = if (landscape) safeStart + 16.dp else PocketSize.ClusterInset
-        val clusterY = if (landscape) 24.dp else safeTop
-        if (panel != Panel.Studio) {
-            ToolCluster(vm, Modifier.offset(clusterX, clusterY))
+        if (showCluster) {
             MessageBar(vm.message, Modifier.fillMaxWidth().offset(y = clusterY + if (vm.clusterExpanded) PocketSize.MessageTopExpanded else PocketSize.MessageTopCollapsed))
         }
+        if (!cropping && !vm.guideEditing) AssistBar(vm)
+        if (!cropping && !vm.guideEditing) ReferenceWindow(vm)
+        if (cropping) CropOverlay(vm)
+        GuideEditor(vm)
         if (panel != null) PocketPanel(vm, panel)
         if (panel == Panel.Actions && vm.delaysOpen) DelaysSheet(vm)
         if (panel == Panel.Actions && vm.brushScalingOpen) BrushScalingMenu(vm)
         vm.picking?.let { EyedropperRing(it, vm) }
         if (vm.copyPasteOpen) CopyPastePanel(vm)
+        if (vm.canvasInfoOpen) CanvasInfoPage(vm, session)
+        if (vm.replaying) TimeLapseReplay(vm)
     }
 }
+
+/** How long the cluster and the side bar take to step aside and come back. */
+private const val BARS_FADE_MS = 200
 
 /**
  * The tool cluster: Paint and More, or (expanded) the tools, Layers and the colour over the panels.
@@ -212,15 +241,13 @@ private fun glyphOf(b: ClusterButton): ImageVector = when (b) {
     ClusterButton.Colour, ClusterButton.More -> PcIcons.More
 }
 
-/** The side bar: the brush's size over its second slider (left, or right for the right hand), the pair centred down the screen. */
+/** The side bar at [spots] ([sideSliderSpots]): the brush's size over its second slider. */
 @Composable
-private fun SideBar(vm: PocketViewModel, width: Dp, height: Dp, landscape: Boolean, safeStart: Dp) {
+private fun SideBar(vm: PocketViewModel, spots: List<Pair<Dp, Dp>>) {
+    if (spots.isEmpty()) return
     val (size, opacity) = remember(vm.revision) { vm.sliders() }
-    val (top1, top2) = if (landscape) 108.dp to 240.dp else sideSliderTops(height)
-    val x = if (landscape) (safeStart - 6.dp).coerceAtLeast(PocketSize.SliderX) else PocketSize.SliderX
-    val left = if (vm.rightHanded) width - x - PocketSize.SliderWidth else x
-    SideSlider(size, Modifier.offset(left, top1), "Brush Size Slider") { vm.setSize(it) }
-    if (vm.pressureSlider) SideSlider(opacity, Modifier.offset(left, top2), "Brush Pressure Slider") { vm.setOpacity(it) }
+    SideSlider(size, Modifier.offset(spots[0].first, spots[0].second), "Brush Size Slider") { vm.setSize(it) }
+    spots.getOrNull(1)?.let { (x, y) -> SideSlider(opacity, Modifier.offset(x, y), "Brush Pressure Slider") { vm.setOpacity(it) } }
 }
 
 /** One of the side bar's upright sliders: a capsule with a round thumb, the top its most. */

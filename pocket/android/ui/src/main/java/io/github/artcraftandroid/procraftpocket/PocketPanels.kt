@@ -15,6 +15,5 @@ fun PocketPanel(vm: PocketViewModel, panel: Panel) {
         Panel.Selection -> SelectionSheet(vm, session) // screen:tools
         Panel.Transform -> TransformSheet(vm, session) // screen:tools
         Panel.Actions -> ActionsSheet(vm, session) // screen:tools
-        else -> Unit
     }
 }
