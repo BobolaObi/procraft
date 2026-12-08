@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -136,6 +136,7 @@ It can't be brought back."
         std::thread::spawn(move || {
             // read back at the size frames are kept, private layers left out
             session.record_time_lapse(Arc::clone(&lapse));
+            pack_if_due(&lapse);
             // one that couldn't be kept is told once, from the window's thread
             if let Some(text) = lapse.take_problem() {
                 let title = if text == procraft_core::NO_ROOM { "Storage full" } else { "Can't keep the time-lapse" };
@@ -354,19 +355,80 @@ It can't be brought back."
 /// videos first (only those since the last share, when the videos made then still hold).
 pub fn for_package(dir: &str) -> procraft_core::PackageTimeLapse {
     let lapse = TimeLapse::new(dir.to_owned());
+    // the only maker meanwhile: one in the background stops for it, and this makes what it left
+    WAITING.fetch_add(1, Ordering::Relaxed);
+    let _waited = Waited;
+    let _one = MAKER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    into_videos(&lapse, &|| true);
+    lapse.for_package()
+}
+
+/// One maker of time-lapse videos at a time: a package's, leaving an artwork, or the background's.
+static MAKER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Makers waiting for [`MAKER`] (or holding it), that the background's stops for.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// A video is being made in the background.
+static PACKING: AtomicBool = AtomicBool::new(false);
+
+/// Counts its maker out of [`WAITING`] however it ends.
+struct Waited;
+
+impl Drop for Waited {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The frames waiting as pictures made into one more video off the window's thread, behind what is
+/// drawn, once the core says enough wait: so a long session's pictures don't pile up on the disk
+/// until the artwork is shared or left. Made as a share makes them, their pictures then gone once
+/// read back. One at a time; it stops for a package or leaving, which make what it left.
+fn pack_if_due(lapse: &Arc<TimeLapse>) {
+    if PACKING.load(Ordering::Relaxed) || !lapse.pack_due() || PACKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let lapse = Arc::clone(lapse);
+    std::thread::spawn(move || {
+        in_background();
+        {
+            let _one = MAKER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let started = Instant::now();
+            if into_videos(&lapse, &|| WAITING.load(Ordering::Relaxed) == 0) {
+                log::info!("the time-lapse's frames made into a video in the background in {:?}", started.elapsed());
+            }
+        }
+        PACKING.store(false, Ordering::Relaxed);
+    });
+}
+
+/// The frames in no video yet made into videos (only those since the last, when the videos made
+/// before still hold), and the pictures they hold then gone, as the artwork file keeps a
+/// time-lapse: only as video. False if `going` stopped it (the videos made so far kept, the one
+/// under way gone). [`MAKER`] held.
+fn into_videos(lapse: &TimeLapse, going: &dyn Fn() -> bool) -> bool {
     let mut plan = lapse.segment_plan();
     while let Some(p) = plan {
-        plan = match make_segment(&lapse, &p) {
+        if !going() {
+            return false;
+        }
+        plan = match make_segment(lapse, &p, going) {
             Ok((w, h)) => lapse.segment_made(p, w, h, true),
+            Err(_) if !going() => {
+                // not kept: the next maker makes it again
+                let _ = std::fs::remove_file(&p.path);
+                return false;
+            }
             Err(e) => {
                 log::warn!("a time-lapse video for a package: {e}");
                 lapse.segment_made(p, 0, 0, false)
             }
         };
     }
-    // the pictures now in a video go, as the artwork file keeps a time-lapse: only as video
-    drop_pictures(&lapse);
-    lapse.for_package()
+    if !going() {
+        return false;
+    }
+    drop_pictures(lapse);
+    true
 }
 
 /// The thread this is called on yields to the app's others (Windows's background mode: lower
@@ -422,17 +484,28 @@ impl Drop for Stops {
 fn read_in_order(lapse: Arc<TimeLapse>, wanted: Vec<u32>, stop: Arc<AtomicBool>) -> Receiver<(u32, ThumbnailImage)> {
     let (tx, rx) = sync_channel(4);
     std::thread::spawn(move || {
-        let clips = lapse.clips();
+        let mut clips = lapse.clips();
         let mut next = 0usize;
         while let Some(&i) = wanted.get(next) {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            let Some(clip) = clips.iter().find(|c| i >= c.first && i - c.first < c.frames) else {
-                if let Some(frame) = lapse.frame(i)
-                    && tx.send((i, frame)).is_err()
-                {
-                    return;
+            let Some(clip) = clips.iter().find(|c| i >= c.first && i - c.first < c.frames).cloned() else {
+                match lapse.frame(i) {
+                    Some(frame) => {
+                        if tx.send((i, frame)).is_err() {
+                            return;
+                        }
+                    }
+                    None => {
+                        // its picture gone meanwhile, into a video made in the background: read
+                        // from that
+                        let again = lapse.clips();
+                        if again.len() != clips.len() {
+                            clips = again;
+                            continue;
+                        }
+                    }
                 }
                 next += 1;
                 continue;
@@ -473,7 +546,11 @@ fn read_in_order(lapse: Arc<TimeLapse>, wanted: Vec<u32>, stop: Arc<AtomicBool>)
 }
 
 /// `plan`'s frames as a video, fitted on white; one added to those before comes out their size.
-fn make_segment(lapse: &TimeLapse, plan: &procraft_core::SegmentPlan) -> Result<(u32, u32), String> {
+fn make_segment(
+    lapse: &TimeLapse,
+    plan: &procraft_core::SegmentPlan,
+    going: &dyn Fn() -> bool,
+) -> Result<(u32, u32), String> {
     let settings = procraft_core::TimeLapseSettings { hevc: plan.hevc, ..lapse.settings() };
     // the first frame that can be read (one that can't, the next)
     let first = plan.frames.iter().find_map(|&i| lapse.frame(i).map(|f| (i, f))).ok_or("no frame can be read")?;
@@ -495,6 +572,10 @@ fn make_segment(lapse: &TimeLapse, plan: &procraft_core::SegmentPlan) -> Result<
         time_lapse_bits_per_pixel(settings),
         plan.frames.len(),
         |n, w, h| {
+            // stopped: the frames stop (and the video is not made)
+            if !going() {
+                return None;
+            }
             let i = *plan.frames.get(n)?;
             let frame = match lapse.frame(i) {
                 Some(frame) => {

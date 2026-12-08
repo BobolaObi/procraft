@@ -150,10 +150,21 @@ enum VideoWriter {
 ///
 /// As the artwork file keeps a time-lapse, its frames end up in videos only: a package's come in as
 /// they are (`take`), the frames recorded become one more when the artwork is left or shared
-/// (`forPackage`), their pictures then gone; `frame` reads those from the videos.
+/// (`forPackage`), and while it is open each time enough wait (`record`), their pictures then gone;
+/// `frame` reads those from the videos.
 final class ArtworkTimeLapse {
     private let core: TimeLapse
     private let lock = NSLock()
+    /// One maker of videos at a time: a share, an export, leaving the artwork or the background's.
+    private let packLock = NSLock()
+    /// Guards `closed`, `packing` and `waiting`.
+    private let packState = NSLock()
+    /// The artwork was left: nothing more is made of it in the background.
+    private var closed = false
+    /// A video is being made in the background.
+    private var packing = false
+    /// Makers waiting for `packLock` (or holding it) that the background's stops for.
+    private var waiting = 0
     /// The videos the frames are in, and the one being read.
     private var clips: [TimeLapseClip]?
     private var reading: (path: String, generator: AVAssetImageGenerator)?
@@ -185,9 +196,55 @@ final class ArtworkTimeLapse {
     }
 
     /// Keeps `session`'s canvas as the next frame, unless it is the same as the last: read back at
-    /// the size frames are kept, private layers left out, the picture never leaving the core.
+    /// the size frames are kept, private layers left out, the picture never leaving the core. Once
+    /// enough frames wait as pictures, they are made into a video in the background (`packIfDue`).
     func record(from session: CanvasSession) {
         _ = session.recordTimeLapse(lapse: core)
+        packIfDue()
+    }
+
+    /// The frames waiting as pictures made into one more video behind what is drawn, once the core
+    /// says enough wait: so a long session's pictures don't pile up on the storage until the
+    /// artwork is shared or left. Made as a share makes them, their pictures then gone once read
+    /// back. It stops for a share, an export or leaving, which make what it left.
+    private func packIfDue() {
+        packState.lock()
+        let start = !closed && !packing && core.packDue()
+        if start {
+            packing = true
+        }
+        packState.unlock()
+        guard start else { return }
+        DispatchQueue.global(qos: .background).async { [self] in
+            packLock.lock()
+            _ = intoVideos { !stopsBackground() }
+            packLock.unlock()
+            packState.lock()
+            packing = false
+            packState.unlock()
+        }
+    }
+
+    /// The artwork was left, or another maker waits: the background's video stops.
+    private func stopsBackground() -> Bool {
+        packState.lock()
+        defer { packState.unlock() }
+        return closed || waiting > 0
+    }
+
+    /// `work`, the only maker of videos meanwhile: one in the background stops for it.
+    private func asOnlyMaker<T>(_ work: () -> T) -> T {
+        packState.lock()
+        waiting += 1
+        packState.unlock()
+        packLock.lock()
+        defer {
+            packLock.unlock()
+            packState.lock()
+            waiting -= 1
+            packState.unlock()
+        }
+        return work()
     }
 
     /// What to tell, once, when the time-lapse couldn't be written (the storage full, say).
@@ -259,8 +316,12 @@ final class ArtworkTimeLapse {
         reading = nil
     }
 
-    /// What it holds while reading its videos let go (the artwork is left).
+    /// What it holds while reading its videos let go (the artwork is left), and nothing more made
+    /// in the background.
     func close() {
+        packState.lock()
+        closed = true
+        packState.unlock()
         forgetClips()
     }
 
@@ -269,13 +330,15 @@ final class ArtworkTimeLapse {
     /// it has come (0..1) before each frame, and stops it by saying false. False if there are none or
     /// it wasn't made.
     func export(to url: URL, seconds: Int?, going: (Float) -> Bool) -> Bool {
-        let picks = timeLapsePicks(frames: core.count(), seconds: seconds.map { UInt32($0) }).map { Int($0) }
-        // all of it, as asked or too short to cut: the intro, then the videos kept for packages,
-        // made where they don't reach yet, put end to end, nothing read back from them
-        if picks.count == count, let done = joined(to: url, going: going) {
-            return done
+        asOnlyMaker { () -> Bool in
+            let picks = timeLapsePicks(frames: core.count(), seconds: seconds.map { UInt32($0) }).map { Int($0) }
+            // all of it, as asked or too short to cut: the intro, then the videos kept for packages,
+            // made where they don't reach yet, put end to end, nothing read back from them
+            if picks.count == count, let done = joined(to: url, going: going) {
+                return done
+            }
+            return encode(to: url, picks: picks, size: nil, hevc: settings.hevc, going: going, intro: true) != nil
         }
-        return encode(to: url, picks: picks, size: nil, hevc: settings.hevc, going: going, intro: true) != nil
     }
 
     /// Every frame at `out` as the package's videos joined: the frames in none yet made into one
@@ -400,16 +463,37 @@ final class ArtworkTimeLapse {
     /// made before kept, so a share makes only what is new; the pictures they hold then gone, as the
     /// artwork file keeps a time-lapse: only as video). Leaving the artwork does this too.
     func forPackage() -> PackageTimeLapse {
+        asOnlyMaker { () -> PackageTimeLapse in
+            _ = intoVideos { true }
+            return core.forPackage()
+        }
+    }
+
+    /// The frames in no video yet made into videos, as `forPackage` has them made, and the pictures
+    /// they hold then gone; false if `going` stopped it (the videos made so far kept, the one under
+    /// way gone). `packLock` held.
+    private func intoVideos(going: () -> Bool) -> Bool {
         var plan = core.segmentPlan()
         while let making = plan {
+            guard going() else { return false }
             let size = making.width > 0 && making.height > 0 ? (Int(making.width), Int(making.height)) : nil
-            let made = encode(
-                to: URL(fileURLWithPath: making.path), picks: making.frames.map { Int($0) }, size: size, hevc: making.hevc
-            )
+            let url = URL(fileURLWithPath: making.path)
+            var stopped = false
+            let made = encode(to: url, picks: making.frames.map { Int($0) }, size: size, hevc: making.hevc) { _ in
+                let on = going()
+                stopped = !on
+                return on
+            }
+            if stopped {
+                // not kept: the next maker makes it again
+                try? FileManager.default.removeItem(at: url)
+                return false
+            }
             plan = core.segmentMade(plan: making, width: UInt32(made?.0 ?? 0), height: UInt32(made?.1 ?? 0), made: made != nil)
         }
+        guard going() else { return false }
         dropClipFrames()
-        return core.forPackage()
+        return true
     }
 
     /// The pictures its videos hold too gone (the core checks each video's frames first), once this

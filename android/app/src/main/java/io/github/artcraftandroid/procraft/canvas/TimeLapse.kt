@@ -72,7 +72,8 @@ class VideosMade {
  *
  * As the artwork file keeps a time-lapse, its frames end up in videos only: a package's come in as they
  * are ([take]), the frames recorded become one more when the artwork is left or shared
- * ([forPackage]), their pictures then gone; [frame] reads those from the videos.
+ * ([forPackage]), and while it is open each time enough wait ([recordFrom]), their pictures then
+ * gone; [frame] reads those from the videos.
  */
 class TimeLapse(artwork: File) {
     private val core = CoreTimeLapse(artwork.path)
@@ -93,10 +94,59 @@ class TimeLapse(artwork: File) {
     /**
      * Keeps [session]'s canvas as the next frame, unless it is the same as the last; the picture never leaves the core.
      * While the canvas is drawn, the frame that has laid the change takes it and this returns at once; whether one was
-     * asked for or kept.
+     * asked for or kept. Once enough frames wait as pictures, they are made into a video in the background ([packIfDue]).
      */
     fun recordFrom(session: io.github.artcraftandroid.procraft.core.CanvasSession): Boolean =
-        session.recordTimeLapse(core)
+        session.recordTimeLapse(core).also { packIfDue() }
+
+    /** The artwork was left: nothing more is made of it in the background. */
+    @Volatile
+    private var closed = false
+
+    /** A video is being made in the background. */
+    private val packing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** One maker of videos at a time: a share, an export, leaving the artwork or the background's. */
+    private val packLock = Any()
+
+    /** Makers waiting for [packLock] (or holding it) that the background's stops for. */
+    private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * The frames waiting as pictures made into one more video on a thread of its own, behind what
+     * is drawn, once the core says enough wait: so a long session's pictures don't pile up on the
+     * storage until the artwork is shared or left. Made as a share makes them, their pictures then
+     * gone once read back. It stops for a share, an export or leaving, which make what it left.
+     */
+    private fun packIfDue() {
+        if (closed || packing.get() || !core.packDue() || !packing.compareAndSet(false, true)) return
+        val started = Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                synchronized(packLock) { intoVideos("the background", {}) { !closed && waiting.get() == 0 } }
+            } catch (e: Exception) {
+                AppLog.w("ProCraft", "the time-lapse's frames couldn't be made into a video in the background", e)
+            } finally {
+                packing.set(false)
+            }
+        }, "time-lapse videos")
+        try {
+            started.start()
+        } catch (e: Throwable) {
+            packing.set(false)
+            AppLog.w("ProCraft", "the time-lapse's background videos couldn't start", e)
+        }
+    }
+
+    /** [work], the only maker of videos meanwhile: one in the background stops for it. */
+    private fun <T> asOnlyMaker(work: () -> T): T {
+        waiting.incrementAndGet()
+        try {
+            return synchronized(packLock) { work() }
+        } finally {
+            waiting.decrementAndGet()
+        }
+    }
 
     /** What to tell, once, when the time-lapse couldn't be written (the storage full, say); null otherwise. */
     fun takeProblem(): String? = core.takeProblem()
@@ -277,8 +327,11 @@ class TimeLapse(artwork: File) {
         decoded = null
     }
 
-    /** What it holds while reading its videos let go (the artwork is left). */
-    fun close() = forgetClips()
+    /** What it holds while reading its videos let go (the artwork is left), and nothing more made in the background. */
+    fun close() {
+        closed = true
+        forgetClips()
+    }
 
     /**
      * The frames as an H.264 MP4 at [out], opening with the intro (the finished artwork dissolving
@@ -299,7 +352,7 @@ class TimeLapse(artwork: File) {
         )
         failure = null
         var stopped = false
-        val made = export(out, picks, total) { done -> going(done).also { if (!it) stopped = true } }
+        val made = asOnlyMaker { export(out, picks, total) { done -> going(done).also { if (!it) stopped = true } } }
         val ms = android.os.SystemClock.elapsedRealtime() - started
         when {
             stopped -> AppLog.i("ProCraft", "the time-lapse export stopped after $ms ms")
@@ -480,13 +533,21 @@ class TimeLapse(artwork: File) {
      * not yet in one; never if none is to be made), and [going] stops them by saying false. Null
      * then: the videos made so far are kept, the one under way goes.
      */
-    fun forPackage(progress: (Float) -> Unit, going: () -> Boolean): PackageTimeLapse? {
+    fun forPackage(progress: (Float) -> Unit, going: () -> Boolean): PackageTimeLapse? =
+        asOnlyMaker { if (intoVideos("a package", progress, going)) core.forPackage() else null }
+
+    /**
+     * The frames in no video yet made into videos, as [forPackage] has them made, and the pictures
+     * they hold then gone; false if [going] stopped it (the videos made so far kept, the one under
+     * way gone). [what] says in the log what they were made for. [packLock] held.
+     */
+    private fun intoVideos(what: String, progress: (Float) -> Unit, going: () -> Boolean): Boolean {
         val started = android.os.SystemClock.elapsedRealtime()
         val total = count.coerceAtLeast(1)
         var plan = core.segmentPlan()
         var made = 0
         while (plan != null) {
-            if (!going()) return null
+            if (!going()) return false
             val todo = plan.frames.size
             val before = (total - todo).coerceAtLeast(0)
             var stopped = false
@@ -498,17 +559,17 @@ class TimeLapse(artwork: File) {
             if (stopped) {
                 // not kept: the next export makes it again
                 File(plan.path).delete()
-                AppLog.i("ProCraft", "the time-lapse's videos for a package stopped after ${android.os.SystemClock.elapsedRealtime() - started} ms ($made made)")
-                return null
+                AppLog.i("ProCraft", "the time-lapse's videos for $what stopped after ${android.os.SystemClock.elapsedRealtime() - started} ms ($made made)")
+                return false
             }
-            if (video == null) AppLog.w("ProCraft", "the time-lapse's video of frames ${plan.frames.firstOrNull()} to ${plan.frames.lastOrNull()} for a package wasn't made (${failure ?: "?"})")
+            if (video == null) AppLog.w("ProCraft", "the time-lapse's video of frames ${plan.frames.firstOrNull()} to ${plan.frames.lastOrNull()} for $what wasn't made (${failure ?: "?"})")
             made += todo
             plan = core.segmentMade(plan, (video?.first ?: 0).toUInt(), (video?.second ?: 0).toUInt(), video != null)
         }
-        if (!going()) return null
+        if (!going()) return false
         dropClipFrames()
-        if (made > 0) AppLog.i("ProCraft", "the time-lapse's videos for a package made in ${android.os.SystemClock.elapsedRealtime() - started} ms ($made frames)")
-        return core.forPackage()
+        if (made > 0) AppLog.i("ProCraft", "the time-lapse's videos for $what made in ${android.os.SystemClock.elapsedRealtime() - started} ms ($made frames)")
+        return true
     }
 
     /**

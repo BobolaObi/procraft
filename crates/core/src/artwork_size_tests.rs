@@ -211,6 +211,62 @@ fn a_few_strokes_take_little_room_saved_and_shared() {
     let _ = std::fs::remove_dir_all(out.parent().unwrap());
 }
 
+/// #543: an artwork drawn on stroke after stroke, never shared or left (the app stopped with it
+/// open, say), each stroke recorded as the apps have it by default, and its frames made into a
+/// video whenever the time-lapse says enough wait (as the apps do, in the background): its folder
+/// never holds more than [`crate::timelapse::PACK_AT`] of the time-lapse's pictures (before, every
+/// one stayed until a share: thousands, hundreds of MB), every frame is kept, and what its
+/// pictures take stays within that many of the largest.
+#[test]
+fn many_strokes_keep_at_most_a_videos_worth_of_time_lapse_pictures() {
+    use crate::timelapse::PACK_AT;
+    let (w, h) = (320u32, 240u32);
+    let Some(s) = session(w, h) else { return };
+    let dir = folder("many-strokes");
+    let lapse = TimeLapse::new(dir.to_string_lossy().into_owned());
+    let pictures = |dir: &Path| -> (usize, u64) {
+        let Ok(entries) = std::fs::read_dir(dir.join("timelapse")) else { return (0, 0) };
+        let frames: Vec<u64> = entries
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("frame-"))
+            .map(|e| e.metadata().map_or(0, |m| m.len()))
+            .collect();
+        (frames.len(), frames.iter().sum())
+    };
+    let strokes = PACK_AT * 2 + 40;
+    let (mut most, mut largest, mut most_bytes, mut packs, mut given) = (0, 0, 0, 0, Vec::new());
+    for k in 0..strokes {
+        // short strokes all over the canvas, each somewhere of its own and in a colour of its own
+        let (x, y) = ((k * 37 % w) as f32, (k * 53 % h) as f32);
+        s.set_color((k % 11) as f32 / 10.0, (k % 7) as f32 / 6.0, (k % 13) as f32 / 12.0);
+        s.stroke_begin(PointerKind::Stylus, vec![sample(x, y, 0.0)]);
+        s.stroke_add((1..6).map(|i| sample(x + i as f32 * 3.0, y + i as f32 * 2.0, f64::from(i) * 8.0)).collect());
+        s.stroke_end(vec![]);
+        assert!(s.record_time_lapse(Arc::clone(&lapse)), "stroke {k}'s time-lapse frame");
+        let (n, bytes) = pictures(&dir);
+        most = most.max(n);
+        most_bytes = most_bytes.max(bytes);
+        let newest = dir.join("timelapse").join(format!("frame-{:06}.jpg", lapse.count() - 1));
+        largest = largest.max(std::fs::metadata(newest).map_or(0, |m| m.len()));
+        if lapse.pack_due() {
+            // (the size the first video comes out, as the apps fit it)
+            packs += crate::timelapse::tests::pack(&lapse, w, h, &mut given);
+        }
+    }
+    let (left, _) = pictures(&dir);
+    println!(
+        "{strokes} strokes: {packs} videos made, at most {most} pictures ({most_bytes} bytes) waited, {left} left; a picture {largest} bytes at most"
+    );
+    assert_eq!(lapse.count(), strokes, "a stroke's frame lost");
+    assert_eq!(packs, 2);
+    assert!(most <= PACK_AT as usize, "{most} pictures waited at once");
+    assert!(most_bytes <= u64::from(PACK_AT) * largest, "the pictures took {most_bytes} bytes");
+    assert_eq!(left, 40);
+    assert!((0..strokes).all(|i| lapse.frame_kept(i)), "a frame lost");
+    assert_eq!(given.len(), (PACK_AT * 2) as usize, "the videos were given every frame once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A layer's file leaves out the clear rows at its bottom and the clear columns at its right (a
 /// clear layer: one clear pixel; a mask, never clear, whole) and opens as the layer was, pixel
 /// for pixel.

@@ -78,6 +78,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // the log's file first, so that what follows is in it
         AppLog.start(this)
+        // what Share and the exports left in the cache a day ago and more goes (#543)
+        val exports = java.io.File(cacheDir, "exports")
+        Thread({ io.github.artcraftandroid.procraft.canvas.pruneExports(exports, System.currentTimeMillis()) }, "exports prune").start()
         // which graphics backend the app is trying, kept before the model (made at its first use
         // below) makes the GPU device: a driver that crashes the app then sends the next start to
         // the next backend (one that drew is trusted until the app or the system is updated); and

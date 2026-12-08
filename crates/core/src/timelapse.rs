@@ -39,6 +39,10 @@ const JPEG_QUALITY: u8 = 85;
 /// A package's videos are made again as one rather than be more than this (while every frame is
 /// still a picture to make them of).
 const MOST_SEGMENTS: usize = 32;
+/// The frames kept as pictures after the last video at which they are made into one more while the
+/// artwork is open ([`TimeLapse::pack_due`]): ten seconds of the video, some 60 MB of pictures at
+/// most waiting on the storage, where a long session's thousands piled up until it was shared.
+pub(crate) const PACK_AT: u32 = 300;
 
 /// The layout of a time-lapse's folder, as `version` in its note of videos (`segments.json`):
 /// - 1 (no `version`; every release to 0.0.6): the frames as `frame-000000.jpg` on, `settings.json`,
@@ -320,6 +324,8 @@ struct State {
     last: Option<u64>,
     /// A package's time-lapse being taken in.
     taking: Option<Taking>,
+    /// The count from which [`TimeLapse::pack_due`] looks again (before it, it can't be due).
+    pack_from: u32,
 }
 
 /// Taking a package's time-lapse in: its videos are kept (to go back into a package as they are)
@@ -346,7 +352,7 @@ impl TimeLapse {
         let lapse = TimeLapse {
             dir,
             noting,
-            state: Mutex::new(State { count: 0, last: None, taking: None }),
+            state: Mutex::new(State { count: 0, last: None, taking: None, pack_from: 0 }),
             problem: std::sync::atomic::AtomicU8::new(Problem::Fine as u8),
             full_at: Mutex::new(None),
         };
@@ -433,6 +439,7 @@ impl TimeLapse {
         st.count = 0;
         st.last = None;
         st.taking = None;
+        st.pack_from = 0;
     }
 
     /// What the recorded frames take on disk (pictures and videos), bytes.
@@ -788,15 +795,52 @@ impl TimeLapse {
         self.plan()
     }
 
+    /// Whether the frames kept as pictures since its last video are [`PACK_AT`] or more, to be made
+    /// into videos now, in the background, while the artwork is open: as a share makes them
+    /// ([`Self::segment_plan`] on), their pictures then gone once the app has read the videos back
+    /// ([`Self::drop_clip_frames`]). Each picture lies on the storage until a video holds it, and an
+    /// artwork kept open (or never left, the app stopped) piled up thousands. The video comes out
+    /// as a share would have made it: the same frames, at the size and codec of those before it.
+    ///
+    /// Said once for every [`PACK_AT`] frames recorded at most, so an app whose video couldn't be
+    /// made tries again only that many frames later; never while a package's time-lapse is taken
+    /// in, nor while the storage is full and no save has found room since.
+    pub fn pack_due(&self) -> bool {
+        {
+            let st = self.state.lock();
+            if st.count < st.pack_from || st.taking.is_some() {
+                return false;
+            }
+        }
+        if self.waits_for_room() {
+            return false;
+        }
+        let _noting = self.noting.lock();
+        let done = self.kept_segments().and_then(|k| k.ends.last().copied()).unwrap_or(0);
+        let mut st = self.state.lock();
+        let due = st.count.saturating_sub(done) >= PACK_AT;
+        // (due: the next once that many more are recorded; else once that many wait)
+        let from = if due { st.count } else { done.min(st.count) };
+        st.pack_from = from.saturating_add(PACK_AT);
+        due
+    }
+
     /// `plan`'s video was made `width` x `height` (or `made` false: it couldn't be). It goes in
     /// with the videos noted when it holds every frame planned, no other was noted meanwhile and,
     /// added to those, it is their size; else it goes. Another video was noted meanwhile: what is
     /// still to make, planned again. A video added to the ones before that failed means all are
     /// made again as one: that plan; unless the ones before hold the only copy of their frames
-    /// (they stay, and the frames since stay out of the package this time).
+    /// (they stay, and the frames since stay out of the package this time). What was recorded
+    /// deleted while it was made (Purge while one was made in the background): it goes, and
+    /// nothing is planned.
     pub fn segment_made(&self, plan: SegmentPlan, width: u32, height: u32, made: bool) -> Option<SegmentPlan> {
         let _noting = self.noting.lock();
         let at = Path::new(&plan.path);
+        if plan.frames.last().is_some_and(|&last| last >= self.count()) {
+            log::info!("a time-lapse video was made of frames deleted meanwhile: it goes");
+            let _ = fs::remove_file(at);
+            return None;
+        }
         if made {
             let kept = self.kept_segments();
             let noted = kept.as_ref().map_or(0, |k| k.ends.len());
@@ -1533,7 +1577,7 @@ fn frame_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A painting-like picture `w` × `h` (premultiplied RGBA): a soft wash, round strokes with
@@ -1867,7 +1911,7 @@ mod tests {
     }
 
     /// An MP4 with only the header boxes read: a video track of `frames` frames, `w` x `h`.
-    fn fake_mp4(path: &Path, frames: u32, w: u32, h: u32) {
+    pub(crate) fn fake_mp4(path: &Path, frames: u32, w: u32, h: u32) {
         fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
             let mut b = (u32::try_from(body.len() + 8).unwrap()).to_be_bytes().to_vec();
             b.extend_from_slice(kind);
@@ -2002,6 +2046,122 @@ mod tests {
         fake_mp4(Path::new(&clip.path), 3, 2, 2);
         assert_eq!(t.drop_clip_frames(), 3);
         assert_eq!((t.count(), TimeLapse::new(dir.to_string_lossy().into_owned()).count()), (3, 3));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What an app does when [`TimeLapse::pack_due`] says so, and on a share or leaving the
+    /// artwork: every video planned made, of the frames' pictures in order (each read and kept in
+    /// `given`, as the encoder is given them), at the size planned or else `w` x `h` (the first
+    /// frame's within the settings' side); then the pictures the videos hold gone, as once it has
+    /// read them back. How many videos it made.
+    pub(crate) fn pack(t: &TimeLapse, w: u32, h: u32, given: &mut Vec<Vec<u8>>) -> usize {
+        let mut made = 0;
+        let mut plan = t.segment_plan();
+        while let Some(p) = plan {
+            let (pw, ph) = if p.width > 0 && p.height > 0 { (p.width, p.height) } else { (w, h) };
+            given.extend(p.frames.iter().map(|&i| t.frame(i).expect("a frame planned is a picture").rgba));
+            fake_mp4(Path::new(&p.path), u32::try_from(p.frames.len()).unwrap(), pw, ph);
+            made += 1;
+            plan = t.segment_made(p, pw, ph, true);
+        }
+        t.drop_clip_frames();
+        made
+    }
+
+    /// Stroke `i`'s frame: a 2 x 2 picture of its own.
+    fn stroke_frame(i: u32) -> Vec<u8> {
+        i.to_le_bytes().iter().flat_map(|&b| [b, 7, 9, 255]).collect()
+    }
+
+    /// #543: an artwork drawn on for a long while, never shared or left, keeps at most
+    /// [`PACK_AT`] pictures: each time that many wait, they go into one more video (and the
+    /// pictures it holds go). Every frame stays, in order; opened again it counts the same; and a
+    /// share afterwards gives the encoder the very frames, in the same order, at the same size and
+    /// codec as a share of the same strokes recorded without it: its package says the same.
+    #[test]
+    fn a_long_session_keeps_at_most_a_videos_worth_of_pictures_and_shares_the_same_video() {
+        let root = std::env::temp_dir().join(format!("procraft-packing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (packed, plain) = (root.join("packed"), root.join("plain"));
+        let t = TimeLapse::new(packed.to_string_lossy().into_owned());
+        let u = TimeLapse::new(plain.to_string_lossy().into_owned());
+        let strokes = PACK_AT * 3 + 17;
+        let (mut most, mut packs, mut given) = (0, 0, Vec::new());
+        for i in 0..strokes {
+            assert!(t.record(stroke_frame(i), 2, 2) && u.record(stroke_frame(i), 2, 2));
+            most = most.max(frame_files(&t.dir).len());
+            if t.pack_due() {
+                assert_eq!(pack(&t, 640, 480, &mut given), 1, "one video each time");
+                packs += 1;
+            }
+        }
+        assert!(most <= PACK_AT as usize, "{most} pictures waited at once");
+        assert_eq!(packs, 3);
+        assert_eq!(frame_files(&t.dir).len(), 17, "the frames since the last video");
+        assert_eq!(spans(&t), [(0, PACK_AT), (PACK_AT, PACK_AT), (2 * PACK_AT, PACK_AT)]);
+        assert!((0..strokes).all(|i| t.frame_kept(i)), "a frame lost");
+        // (the one without kept every picture)
+        assert_eq!(frame_files(&u.dir).len(), strokes as usize);
+        let reopened = TimeLapse::new(packed.to_string_lossy().into_owned());
+        assert_eq!(reopened.count(), strokes);
+        assert!(!reopened.pack_due(), "17 frames wait");
+
+        // a share: only the frames since go into one more video, as those before it
+        let plan = t.segment_plan().unwrap();
+        assert_eq!(plan.frames, (3 * PACK_AT..strokes).collect::<Vec<_>>());
+        assert_eq!((plan.width, plan.height, plan.append, plan.hevc), (640, 480, true, false));
+        let _ = fs::remove_file(&plan.path);
+        pack(&t, 640, 480, &mut given);
+        let mut whole = Vec::new();
+        assert_eq!(pack(&u, 640, 480, &mut whole), 1);
+        assert!(t.all_in_videos() && u.all_in_videos());
+        assert!(given == whole, "the encoder was given other frames");
+        assert_eq!(given.len(), strokes as usize);
+        let (a, b) = (t.for_package(), u.for_package());
+        assert_eq!((a.segments.len(), b.segments.len()), (4, 1));
+        assert_eq!(
+            (a.width, a.height, a.fps, a.bitrate, a.hevc, a.quality, a.resolution, a.recording),
+            (b.width, b.height, b.fps, b.bitrate, b.hevc, b.quality, b.resolution, b.recording)
+        );
+        let framed = |p: &PackageTimeLapse| {
+            p.segments.iter().map(|s| mp4_frames(Path::new(s)).map_or(0, |m| m.frames)).sum::<u32>()
+        };
+        assert_eq!((framed(&a), framed(&b)), (strokes, strokes));
+        assert!(frame_files(&t.dir).is_empty() && frame_files(&u.dir).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A video that couldn't be made in the background leaves the pictures (all there is) and is
+    /// tried again only [`PACK_AT`] frames later, not at every one; purged, it starts again.
+    #[test]
+    fn a_video_that_couldnt_be_made_is_tried_again_only_a_videos_worth_later() {
+        let dir = std::env::temp_dir().join(format!("procraft-packing-fails-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let t = TimeLapse::new(dir.to_string_lossy().into_owned());
+        let mut asked = Vec::new();
+        for i in 0..PACK_AT * 2 + 5 {
+            assert!(t.record(stroke_frame(i), 2, 2));
+            if t.pack_due() {
+                asked.push(i + 1);
+                let plan = t.segment_plan().unwrap();
+                assert_eq!(t.segment_made(plan, 0, 0, false), None);
+            }
+        }
+        assert_eq!(asked, [PACK_AT, PACK_AT * 2]);
+        assert_eq!(frame_files(&t.dir).len(), (PACK_AT * 2 + 5) as usize);
+        assert!(t.clips().is_empty());
+        // purged while one was made (the video still there, as a system that can't delete a file
+        // being written leaves it): it goes, and nothing is noted of what was deleted
+        let plan = t.segment_plan().unwrap();
+        t.purge();
+        fake_mp4(Path::new(&plan.path), u32::try_from(plan.frames.len()).unwrap(), 2, 2);
+        assert_eq!(t.segment_made(plan.clone(), 2, 2, true), None);
+        assert!(t.clips().is_empty() && !Path::new(&plan.path).exists());
+        assert_eq!(TimeLapse::new(dir.to_string_lossy().into_owned()).count(), 0);
+        for i in 0..PACK_AT {
+            assert!(t.record(stroke_frame(i), 2, 2));
+        }
+        assert!(t.pack_due());
         let _ = fs::remove_dir_all(&dir);
     }
 
