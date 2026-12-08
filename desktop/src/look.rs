@@ -83,6 +83,12 @@ pub fn argb(v: impl Shade) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
+/// A kind's icon and words on a modes track ([`pc::MODES_FILL`]): white on the chosen one's blue,
+/// [`pc::MODES_INK`] on the track itself.
+pub fn modes_ink(chosen: bool) -> Color32 {
+    if chosen { Color32::WHITE } else { argb(pc::MODES_INK) }
+}
+
 /// `a` turned `t` (0..1) of the way to `b`.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -150,6 +156,18 @@ pub mod pc {
     pub const MODIFY_CORNER: f32 = 6.0;
 
     pub const GLASS_MENU_EDGE: Themed = Themed(0x24FFFFFF, 0x14000000);
+
+    /// The band under the top bar a snapped shape or an adjustment shows, translucent over the
+    /// canvas, and its words.
+    pub const MODE_BAR: Themed = Themed(0xD63B3B3B, 0xD6EEEEEE);
+    pub const MODE_TEXT: Themed = Themed(0xFFC5C5C5, 0xFF6A6A6A);
+    /// The track of the kinds a snapped shape or an adjustment can be (QuickShape's kinds, Layer /
+    /// Pencil) ...
+    pub const MODES_FILL: Themed = Themed(0xFF7B7B7B, 0xFFFFFFFF);
+    /// ... and the icon and words of the kinds not chosen on it: white on the dark look's grey,
+    /// the kinds' dark grey on the light look's white (as the light kinds tracks measure). The
+    /// chosen one's are white on the blue.
+    pub const MODES_INK: Themed = Themed(0xFFFFFFFF, 0xFF3B3B3B);
 
     /// The gaps between the tool buttons and between the action buttons for a bar `width` wide:
     /// the room left after both margins picks one of five steps, or where its two ends would run
@@ -838,6 +856,40 @@ mod tests {
         assert_eq!(pc::SLIDER_THUMB.1, 0xFFFFFFFF);
         assert_eq!(pc::SIDE_GLYPH.1 & 0xFF, 0xFF - (pc::SIDE_GLYPH.0 & 0xFF));
         assert!((over(pc::SIDE_GLYPH_DISABLED.1, over(pc::SIDE_BAR.1, 255.0)) - 204.0).abs() < 2.0);
+        // light over white, as the reference measures: both bars 235, the track 244, its hairline
+        // half a point
+        assert!((over(pc::SIDE_BAR.1, 255.0) - 235.0).abs() < 1.5);
+        assert!((over(pc::BAR.1, 255.0) - 235.0).abs() < 1.5);
+        assert!((over(pc::SLIDER_TRACK.1, 255.0) - 244.0).abs() < 1.5);
+        assert_eq!(pc::SLIDER_EDGE_WIDTH, 0.5);
+    }
+
+    /// A colour's grey (0..255), as the eye weighs its red, green and blue (0xAARRGGBB, opaque).
+    fn grey(c: u32) -> f32 {
+        let [_, r, g, b] = c.to_be_bytes();
+        0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
+    }
+
+    #[test]
+    fn the_kinds_not_chosen_and_the_band_s_words_show_in_either_look() {
+        // QuickShape's kinds and Layer / Pencil: the ones not chosen on the track itself
+        for (fill, ink) in [(pc::MODES_FILL.0, pc::MODES_INK.0), (pc::MODES_FILL.1, pc::MODES_INK.1)] {
+            assert!((grey(ink) - grey(fill)).abs() >= 100.0, "{ink:x} on {fill:x}");
+        }
+        // as measured: white on the dark look's #7b7b7b, #3b3b3b on the light look's white (where
+        // white, as it was, showed nothing at all); the chosen one white on the blue
+        assert_eq!(pc::MODES_INK.0, 0xFFFF_FFFF);
+        assert_eq!(pc::MODES_INK.1, 0xFF3B_3B3B);
+        assert_eq!(grey(0xFFFF_FFFF), grey(pc::MODES_FILL.1));
+        assert_eq!(super::modes_ink(true), egui::Color32::WHITE);
+        // the band under the top bar and its words, over white: #c5c5c5 on the dark band (91),
+        // #6a6a6a on the light one (241), where the shape's band had #c5c5c5 (197 on 241)
+        for (band, words) in [(pc::MODE_BAR.0, pc::MODE_TEXT.0), (pc::MODE_BAR.1, pc::MODE_TEXT.1)] {
+            let under = over(band, 255.0);
+            assert!((over(words, under) - under).abs() >= 100.0, "{words:x} on {under}");
+        }
+        assert!((over(pc::MODE_BAR.1, 255.0) - 241.0).abs() < 1.5);
+        assert!((over(0xFFC5_C5C5, over(pc::MODE_BAR.1, 255.0)) - over(pc::MODE_BAR.1, 255.0)).abs() < 100.0);
     }
 
     #[test]

@@ -11,6 +11,9 @@ private var panelButton: Color { themed(0xFF30_3030, 0xFFF8_F8F8) }
 private var panelButtonText: Color { themed(0xFFA6_A6A6, 0xFF51_5151) }
 private var modesText: Color { themed(0xFFD0_D0D0, 0xFF3B_3B3B) }
 private var modesFill: Color { themed(0xFF7B_7B7B, 0xFFFF_FFFF) }
+/// A kind's icon and words on the modes track: white on the chosen one's blue and on the dark
+/// look's grey track; the kinds' dark grey on the light look's white one.
+private func modesInk(_ chosen: Bool) -> Color { chosen ? .white : themed(0xFFFF_FFFF, 0xFF3B_3B3B) }
 private var kindsFill: Color { themed(0xFF53_5353, 0xFFFF_FFFF) }
 private var kindsEdge: Color { themed(0xFF74_7474, 0xFFFA_FAFA) }
 private var sliderTrack: Color { themed(0xFF2E_2E2E, 0xFFDD_DDDD) }
@@ -1021,11 +1024,11 @@ struct AdjustModes: View {
         let chosen = model.adjustShown?.pencil == pencil
         // drawn in 27 x 32 (the pencil 24 x 32) frames, shown as they are
         return HStack(spacing: 1.5) {
-            PcIconView(icon, color: .white)
+            PcIconView(icon, color: modesInk(chosen))
                 .frame(width: width, height: 32)
             Text(verbatim: label)
                 .font(.system(size: 14))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(modesInk(chosen))
                 .lineLimit(1)
             Spacer(minLength: 0)
         }

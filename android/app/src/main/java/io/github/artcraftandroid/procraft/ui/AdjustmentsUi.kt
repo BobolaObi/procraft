@@ -994,7 +994,15 @@ private fun LiquifyUpright(vm: CanvasViewModel, modifier: Modifier) {
     }
 }
 
-private val ModesFill get() = if (Pc.light) Color(0xFFFFFFFF) else Color(0xFF7B7B7B)
+/** The track of the kinds a snapped shape or an adjustment can be (QuickShape's kinds, Layer / Pencil). */
+internal val ModesFill get() = if (Pc.light) Color(0xFFFFFFFF) else Color(0xFF7B7B7B)
+
+/**
+ * A kind's icon and words on that track: white on the chosen one's blue and on the dark look's grey
+ * track; on the light look's white track the kinds' dark grey (#3b3b3b, as the light kinds tracks
+ * measure), or the ones not chosen were white on white.
+ */
+internal fun modesInk(chosen: Boolean): Color = if (chosen || !Pc.light) Color.White else ModesText
 
 /** The Layer / Pencil choice under the mode bar: the adjustment changes the layer, or is painted on. */
 @Composable
@@ -1013,9 +1021,9 @@ fun AdjustModes(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // drawn in 27 x 32 (the pencil 24 x 32) frames, shown as they are
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.requiredSize(if (pencil) 24.dp else 27.dp, 32.dp))
+                Icon(icon, contentDescription = null, tint = modesInk(chosen), modifier = Modifier.requiredSize(if (pencil) 24.dp else 27.dp, 32.dp))
                 Spacer(Modifier.width(1.5.dp))
-                Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1)
+                Text(label, color = modesInk(chosen), fontSize = 14.sp, maxLines = 1)
             }
         }
     }
@@ -1600,9 +1608,9 @@ fun QuickShapeBar(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.requiredSize(28.dp))
+                        Icon(kind.icon(), contentDescription = null, tint = modesInk(chosen), modifier = Modifier.requiredSize(28.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(kind.label(), color = Color.White, fontSize = 14.sp, maxLines = 1)
+                        Text(kind.label(), color = modesInk(chosen), fontSize = 14.sp, maxLines = 1)
                     }
                 }
             }

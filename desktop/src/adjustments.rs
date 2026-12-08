@@ -12,7 +12,7 @@ use procraft_core::{
 };
 
 use crate::icons::{self, Icon};
-use crate::look::{Look, Themed, Weight, argb, pc, text};
+use crate::look::{Look, Themed, Weight, argb, modes_ink, pc, text};
 use crate::panel;
 
 const MENU_WIDTH: f32 = 330.0;
@@ -20,9 +20,6 @@ const MENU_BOTTOM_MARGIN: f32 = 25.0;
 const GROUP_FILL: Themed = Themed(0x420C0C0C, 0xFFE8E8E8);
 const GROUP_LINE: Themed = Themed(0x06FFFFFF, 0xFFE2E2E2);
 const MENU_TEXT: Themed = Themed(0xFFC5C5C5, 0xFF393939);
-const MODE_BAR: Themed = Themed(0xD63B3B3B, 0xD6EEEEEE);
-const MODE_TEXT: Themed = Themed(0xFFC5C5C5, 0xFF6A6A6A);
-const MODES_FILL: Themed = Themed(0xFF7B7B7B, 0xFFFFFFFF);
 const PANEL_FILL: Themed = Themed(0xF71E1E1E, 0xF7F1F1F1);
 const HSB_LABEL: Themed = Themed(0xFF808080, 0xFF595959);
 const HSB_VALUE: Themed = Themed(0xFFEDEDED, 0xFF363636);
@@ -408,8 +405,8 @@ fn bar(ctx: &egui::Context, look: &mut Look, shown: &AdjustShown, a: Adjustment,
 
 fn bar_in(ui: &Ui, look: &mut Look, shown: &AdjustShown, a: Adjustment, band: Rect, width_all: f32) {
     let painter = ui.painter();
-    painter.rect_filled(band, 0, argb(MODE_BAR));
-    let ink = argb(MODE_TEXT);
+    painter.rect_filled(band, 0, argb(pc::MODE_BAR));
+    let ink = argb(pc::MODE_TEXT);
     let label = shown.plugin.as_ref().map_or_else(|| adjustment_label(a), |filter| filter.name.clone());
     let swiped = procraft_core::adjustment_swiped(a);
     let paintable = procraft_core::adjustment_paintable(a);
@@ -446,13 +443,13 @@ pub(crate) fn layer_opacity_bar(ctx: &egui::Context, opacity: f32, top: f32) {
         ctx,
         |ui| {
             let painter = ui.painter();
-            painter.rect_filled(band, 0, argb(MODE_BAR));
-            let ink = argb(MODE_TEXT);
+            painter.rect_filled(band, 0, argb(pc::MODE_BAR));
+            let ink = argb(pc::MODE_TEXT);
             let amount = format!("{}%", (opacity * 100.0).round() as i32);
             let measure = |s: &str, size: f32, w: Weight| painter.layout_no_wrap(s.into(), w.font(size), ink).size().x;
             let width = 33.0 + measure("Opacity", 17.0, Weight::Bold) + 3.0 + measure(&amount, 14.0, Weight::Regular);
             let x = band.center().x - width / 2.0;
-            opacity_glyph(painter, pos2(x + 16.5, band.center().y), ink, argb(MODE_BAR));
+            opacity_glyph(painter, pos2(x + 16.5, band.center().y), ink, argb(pc::MODE_BAR));
             let x =
                 text(painter, pos2(x + 33.0, band.center().y), Align2::LEFT_CENTER, "Opacity", 17.0, Weight::Bold, ink);
             text(
@@ -506,7 +503,7 @@ fn modes(ctx: &egui::Context, look: &mut Look, pencil: bool, top: f32) -> Option
     let mut chosen = None;
     egui::Area::new(Id::unique("adjust modes")).fixed_pos(capsule.min).order(Order::Foreground).show(ctx, |ui| {
         ui.allocate_rect(capsule, Sense::click());
-        ui.painter().rect_filled(capsule, 18, argb(MODES_FILL));
+        ui.painter().rect_filled(capsule, 18, argb(pc::MODES_FILL));
         for (k, (is_pencil, glyph, label)) in
             [(false, &icons::MODE_LAYER, "Layer"), (true, &icons::MODE_PENCIL, "Pencil")].into_iter().enumerate()
         {
@@ -516,9 +513,10 @@ fn modes(ctx: &egui::Context, look: &mut Look, pencil: bool, top: f32) -> Option
             }
             // drawn in 27 x 32 (the pencil 24 x 32) frames, shown as they are
             let w = if is_pencil { 24.0 } else { 27.0 };
-            look.icon(ui, glyph, pos2(item.left() + 24.0 + w / 2.0, item.center().y), w, Color32::WHITE);
+            let ink = modes_ink(pencil == is_pencil);
+            look.icon(ui, glyph, pos2(item.left() + 24.0 + w / 2.0, item.center().y), w, ink);
             let at = pos2(item.left() + 24.0 + w + 1.5, item.center().y);
-            text(ui.painter(), at, Align2::LEFT_CENTER, label, 14.0, Weight::Regular, Color32::WHITE);
+            text(ui.painter(), at, Align2::LEFT_CENTER, label, 14.0, Weight::Regular, ink);
             if ui.interact(item, ui.scope_id().with(("adjust mode", k)), Sense::click()).clicked() {
                 chosen = Some(is_pencil);
             }

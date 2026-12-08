@@ -60,6 +60,22 @@ class SideBarLookTest {
     }
 
     @Test
+    fun theLightSideBarAndTopBarAreAsMeasuredOverWhite() {
+        // the reference's light look over a white canvas: both bars 235, the track 244 with its
+        // 249 rim and a hairline about 220 round it, the thumb white, the glyphs 105
+        Pc.light = true
+        val bar = over(Pc.SideBar, 255f)
+        assertEquals(235f, bar, 1.5f)
+        assertEquals(235f, over(Pc.Bar, 255f), 1.5f)
+        assertEquals(244f, over(Pc.SliderTrack, 255f), 1.5f)
+        assertEquals(249f, over(Pc.SliderRim, 255f), 1.5f)
+        assertEquals(220f, over(Pc.SliderEdge, bar), 2f)
+        assertEquals(0.5f, Pc.SliderEdgeWidth.value, 0f)
+        assertEquals(255f, Pc.SliderThumb.red * 255f, 0f)
+        assertEquals(105f, Pc.SideGlyph.red * 255f, 0.5f)
+    }
+
+    @Test
     fun theMarkIsAsMeasuredOverWhite() {
         Pc.light = false
         assertEquals(103f, over(Pc.SliderTrack, 255f), 2f)

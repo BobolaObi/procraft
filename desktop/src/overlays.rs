@@ -8,7 +8,7 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui
 use procraft_core::{CanvasSession, LOUPE_LIFT, Pick, QuickShapeAnchor, QuickShapeInfo, QuickShapeKind};
 
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, pc, text};
+use crate::look::{Look, Themed, Weight, argb, modes_ink, pc, text};
 use crate::prefs::CursorStyle;
 
 const NOTICE_FILL: u32 = 0xC2424242;
@@ -21,9 +21,6 @@ const MESSAGE_TEXT: Themed = Themed(0xFFB5B5B5, 0xFF3B3B3B);
 const LOUPE_OUTER: f32 = 69.0;
 const LOUPE_INNER: f32 = 53.5;
 const LOUPE_EDGE: u32 = 0xFF808080;
-const MODE_BAR: Themed = Themed(0xD63B3B3B, 0xD6EEEEEE);
-const MODE_TEXT: u32 = 0xFFC5C5C5;
-const MODES_FILL: Themed = Themed(0xFF7B7B7B, 0xFFFFFFFF);
 /// The hover fill's stamp is made at most this many pixels across (larger, it is drawn bigger).
 const CURSOR_FILL_MOST: usize = 256;
 /// A hover fill whose stamp is nowhere stronger than this (of 255) is too faint to see.
@@ -515,11 +512,11 @@ impl Overlays {
         let bar = Rect::from_min_size(pos2(window.left(), top), vec2(window.width(), 32.0));
         let several = info.choices.len() > 1;
         strip_area("shape bar", bar, ctx, |ui| {
-            ui.painter().rect_filled(bar, 0, argb(MODE_BAR));
+            ui.painter().rect_filled(bar, 0, argb(pc::MODE_BAR));
             if ui.allocate_rect(bar, Sense::click()).clicked() {
                 self.shape_editing = true;
             }
-            let ink = argb(MODE_TEXT);
+            let ink = argb(pc::MODE_TEXT);
             let name = if self.shape_editing { "Editing" } else { label(info.kind) };
             // laid out from the middle: the icon, the name, the kind in grey and the disclosure
             let painter = ui.painter();
@@ -561,7 +558,7 @@ impl Overlays {
         let mut chosen = None;
         strip_area("shape kinds", row, ctx, |ui| {
             ui.allocate_rect(row, Sense::hover());
-            ui.painter().rect_filled(row, 16, argb(MODES_FILL));
+            ui.painter().rect_filled(row, 16, argb(pc::MODES_FILL));
             for (i, kind) in info.choices.iter().enumerate() {
                 let cell = Rect::from_min_size(
                     pos2(row.left() + 2.0 + (each + 2.0) * i as f32, row.top() + 2.0),
@@ -570,13 +567,10 @@ impl Overlays {
                 if *kind == info.kind {
                     ui.painter().rect_filled(cell, 14, argb(pc::ACCENT));
                 }
-                let words = ui
-                    .painter()
-                    .layout_no_wrap(label(*kind).into(), Weight::Regular.font(14.0), Color32::WHITE)
-                    .size()
-                    .x;
+                let ink = modes_ink(*kind == info.kind);
+                let words = ui.painter().layout_no_wrap(label(*kind).into(), Weight::Regular.font(14.0), ink).size().x;
                 let start = cell.center().x - (28.0 + 6.0 + words) / 2.0;
-                look.icon(ui, icon(*kind), pos2(start + 14.0, cell.center().y), 28.0, Color32::WHITE);
+                look.icon(ui, icon(*kind), pos2(start + 14.0, cell.center().y), 28.0, ink);
                 text(
                     ui.painter(),
                     pos2(start + 34.0, cell.center().y),
@@ -584,7 +578,7 @@ impl Overlays {
                     label(*kind),
                     14.0,
                     Weight::Regular,
-                    Color32::WHITE,
+                    ink,
                 );
                 if ui.interact(cell, ui.scope_id().with(("shape kind", i)), Sense::click()).clicked() {
                     chosen = Some(*kind);
