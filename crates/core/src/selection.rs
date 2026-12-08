@@ -123,6 +123,18 @@ impl State {
         self.doc.layer(id).is_some_and(|l| l.plugin.is_none()) && !self.doc.is_locked(id)
     }
 
+    /// How the selection shows now: as the app last set it, except that what a colour selection's
+    /// threshold drag takes shows covered while it is dragged (filled with the paint colour, with
+    /// Color Fill on). Decided here, once, so no look set and set back around each step of the
+    /// drag shows between two frames: that flashed the canvas between two colours as it went.
+    pub(crate) fn selection_display_now(&self) -> SelectionDisplay {
+        match self.selection_display {
+            SelectionDisplay::ColourFill => SelectionDisplay::ColourFill,
+            _ if self.colour_source.is_some() => SelectionDisplay::Fill,
+            display => display,
+        }
+    }
+
     /// What Color Fill shows while the selection tool is open: the paint colour filling what is
     /// selected on the current layer, in that layer's place among the others (those above it
     /// cover it), if the layer takes the fill. None otherwise.
@@ -746,7 +758,10 @@ impl CanvasSession {
         if !st.take_back_colour_drag() {
             return false;
         }
-        st.selection_display = SelectionDisplay::Tint;
+        // (what the drag showed covered was only while it was dragged)
+        if st.selection_display == SelectionDisplay::Fill {
+            st.selection_display = SelectionDisplay::Tint;
+        }
         self.shared.frame(st);
         true
     }

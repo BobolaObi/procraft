@@ -83,7 +83,7 @@ impl State {
 
     /// How the selection looks, `started` being when drawing began.
     fn selection_shown(&self, started: Instant, screen: Profile) -> SelectionLook {
-        match self.selection_display {
+        match self.selection_display_now() {
             SelectionDisplay::Stripes => self.stripes_shown(started),
             SelectionDisplay::Tint => SelectionLook::Tint(Profile::Srgb.convert(SELECTION_TINT, screen)),
             SelectionDisplay::Fill => SelectionLook::Fill(Profile::Srgb.convert(SELECTION_FILL, screen)),
@@ -154,7 +154,7 @@ impl State {
         // Color Fill's colour shows on the canvas in the current layer's place, those above it
         // over it; bands while that layer can't be filled
         let fill_preview = self.colour_fill_preview();
-        let canvas_selection = match self.selection_display {
+        let canvas_selection = match self.selection_display_now() {
             SelectionDisplay::ColourFill if fill_preview.is_some() => None,
             SelectionDisplay::ColourFill => Some(self.stripes_shown(started)),
             _ => Some(selection_shown),

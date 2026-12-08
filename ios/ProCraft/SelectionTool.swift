@@ -176,7 +176,6 @@ final class SelectionTool {
         if !done {
             let session = model.session
             thresholdDrag = (CGPoint(x: p.x / model.pixels, y: p.y / model.pixels), value)
-            session.setSelectionDisplay(display: .fill)
             session.selectByColour(x: Float(p.x), y: Float(p.y), threshold: value, join: join, live: true)
             changed()
             return

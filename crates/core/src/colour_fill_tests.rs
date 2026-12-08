@@ -287,3 +287,111 @@ fn color_fill_shown_while_the_tool_is_open_goes_when_the_lasso_is_undone_as_the_
     assert!(rounds.iter().all(|r| r.0 > 1000), "each lasso showed filled: {rounds:?}");
     assert!(rounds.iter().all(|r| r.1 == 0 && r.2 == 0), "the fill stayed shown after the undo: {rounds:?}");
 }
+
+/// How many pixels of an RGBA8 frame are within 24 levels of `colour` (red, green and blue).
+fn coloured(frame: &[u8], colour: [u8; 3]) -> usize {
+    frame.chunks(4).filter(|p| p.iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 24)).count()
+}
+
+/// A ring of ink on the current layer, the paint colour then pure blue: what is outside the ring
+/// is what a colour selection at (10, 10) takes.
+fn ring_then_blue(s: &CanvasSession) {
+    s.set_brush_size(0.05);
+    s.set_color(0.0, 0.0, 0.0);
+    let ring: Vec<_> = (0..=64)
+        .map(|i| {
+            let t = i as f32 / 64.0 * std::f32::consts::TAU;
+            sample(50.0 + 30.0 * t.cos(), 50.0 + 30.0 * t.sin(), f64::from(i) * 8.0)
+        })
+        .collect();
+    s.stroke_begin(PointerKind::Finger, ring[..1].to_vec());
+    s.stroke_add(ring[1..].to_vec());
+    s.stroke_end(vec![]);
+    s.set_color(0.0, 0.0, 1.0);
+}
+
+/// The colour a selection being slid shows covered in (the selection blue, as the screen shows it).
+const SLID_COVER: [u8; 3] = [50, 117, 247];
+const PAINT_BLUE: [u8; 3] = [0, 0, 255];
+
+/// Discord, 2026-12-07 (flashing): an automatic selection's threshold dragged with Color Fill on
+/// flashed the canvas between two blues several times a second, as the app set the selection's
+/// look to covered for each step of the drag and back to Color Fill's right after, a frame drawn
+/// between them now and then. The look is now the engine's to keep through the drag: each step
+/// shown as the app works it (the step shown, a frame, the app's look set again, a frame), every
+/// frame shows the same, Color Fill's paint colour; and without Color Fill, the selection blue
+/// while it is dragged and the tint once it is let go.
+#[test]
+fn a_colour_selection_dragged_shows_one_look_every_frame() {
+    use crate::touch::TouchCommand;
+    let Some(s) = session(100, 100) else { return };
+    ring_then_blue(&s);
+    for colour_fill in [true, false] {
+        let look = if colour_fill { SelectionDisplay::ColourFill } else { SelectionDisplay::Tint };
+        s.set_touch_selecting(Some(SelectTouch {
+            kind: SelectKind::Automatic,
+            join: SelectionJoin::Add,
+            threshold: 0.2,
+        }));
+        s.set_selection_display(look);
+        let _ = s.touch_down(1, PointerKind::Finger, vec![sample(10.0, 10.0, 0.0)]);
+        let (mut frames, mut changes, mut last) = (0, 0, None);
+        for step in 1..=20 {
+            let ms = f64::from(step) * 30.0;
+            let out = s.touch_move(1, vec![sample(10.0 + step as f32 * 2.0, 10.0, ms)]);
+            let Some(threshold) = out.iter().find_map(|c| match c {
+                TouchCommand::SelectionThreshold { threshold, done: false, .. } => Some(*threshold),
+                _ => None,
+            }) else {
+                continue;
+            };
+            for host_step in 0..2 {
+                if host_step == 0 {
+                    s.show_colour_selection(10.0, 10.0, threshold);
+                } else {
+                    s.set_selection_display(look);
+                }
+                let frame = frame_of(&s, 100);
+                let shown = (coloured(&frame, PAINT_BLUE) > 1000, coloured(&frame, SLID_COVER) > 1000);
+                frames += 1;
+                if last.is_some_and(|l| l != shown) {
+                    changes += 1;
+                }
+                last = Some(shown);
+                let want = if colour_fill { (true, false) } else { (false, true) };
+                assert_eq!(shown, want, "Color Fill {colour_fill}, step {step}.{host_step}: (paint blue, cover blue)");
+            }
+        }
+        let _ = s.touch_up(1, vec![sample(50.0, 10.0, 700.0)]);
+        s.set_selection_display(look);
+        let after = frame_of(&s, 100);
+        eprintln!("Color Fill {colour_fill}: {frames} frames while dragged, the look changed {changes} times");
+        assert!(frames >= 8, "the drag showed {frames} frames");
+        assert_eq!(changes, 0, "the look flashed");
+        // let go: Color Fill's colour stays; the tint takes the cover's place
+        assert_eq!(coloured(&after, PAINT_BLUE) > 1000, colour_fill);
+        assert_eq!(coloured(&after, SLID_COVER), 0, "the cover went with the drag");
+        s.select_none();
+    }
+}
+
+/// Discord, 2026-12-07 (undo): an automatic selection shown filled by Color Fill, undone, left the
+/// fill on the screen (the composite redrawn only where the selection put back reached), blocks of
+/// it going as later undos redrew their parts. Undone, no pixel of the fill shows.
+#[test]
+fn an_automatic_selection_shown_filled_and_undone_leaves_no_fill() {
+    let Some(s) = session(100, 100) else { return };
+    ring_then_blue(&s);
+    s.set_touch_selecting(Some(SelectTouch { kind: SelectKind::Automatic, join: SelectionJoin::Add, threshold: 0.2 }));
+    s.set_selection_display(SelectionDisplay::ColourFill);
+    let before = coloured(&frame_of(&s, 100), PAINT_BLUE);
+    s.select_by_colour(10.0, 10.0, 0.2, SelectionJoin::Add, false);
+    let filled = coloured(&frame_of(&s, 100), PAINT_BLUE);
+    s.undo();
+    assert!(!s.has_selection(), "the undo took the selection back");
+    let undone = coloured(&frame_of(&s, 100), PAINT_BLUE);
+    eprintln!("paint blue pixels: {before} before, {filled} shown filled, {undone} after the undo");
+    assert_eq!(before, 0);
+    assert!(filled > 4000, "the fill showed outside the ring: {filled}");
+    assert_eq!(undone, 0, "the undo left the fill showing");
+}

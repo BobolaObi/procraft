@@ -9590,11 +9590,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (drawn) selectionChanged()
     }
 
-    /** Selects by colour at window point [p] with [threshold], shown filled while the threshold is dragged. */
+    /** Selects by colour at window point [p] with [threshold], shown covered while the threshold is dragged (the engine decides the look meanwhile). */
     private fun selectByColour(p: Offset, threshold: Float, live: Boolean) {
         val s = session ?: return
         thresholdDrag = if (live) p to threshold else null
-        s.setSelectionDisplay(if (live) SelectionDisplay.FILL else SelectionDisplay.TINT)
         s.selectByColour(p.x, p.y, threshold, join, live)
         selectionChanged()
     }
