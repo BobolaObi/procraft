@@ -9216,7 +9216,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun chooseCurveChannel(channel: Int) {
-        session?.adjustmentCurveChannel(channel.coerceIn(0, 3).toUInt())
+        session?.adjustmentCurveChannel(curveChannelChosen(channel, curveChannels).toUInt())
         readAdjust()
     }
 
@@ -11440,3 +11440,5 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+/** The curves channel a tap on row [row] of [channels] chooses: Gamma, Red, Green, Blue, and Alpha when there are five. */
+internal fun curveChannelChosen(row: Int, channels: Int): Int = row.coerceIn(0, (channels - 1).coerceAtLeast(0))
