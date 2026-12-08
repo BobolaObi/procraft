@@ -3277,11 +3277,11 @@ pub enum Filter {
     PyramidBlur { amount: f32 },
     /// Each pixel pushed away from its neighbours by `amount`.
     Sharpen { amount: f32 },
-    /// Fractal noise of `kind` (0 clouds, 1 billows, 2 ridges): `amount`, `frequency` (per canvas
-    /// pixel), `octaves` (1..5, each twice as fine and half as strong as the one before) and
-    /// `turbulence` (how far a noise twice as fine swirls where each pixel's noise is read from, in
-    /// the coarsest octave's lumps); each channel its own when `multi`; added to the colour, or else
-    /// mixed in.
+    /// Fractal noise of `kind` (0 clouds, 1 billows, 2 ridges): `amount` (0..3: mixed in, all of
+    /// it from 1 and stronger beyond), `frequency` (per canvas pixel), `octaves` (1..5, each twice
+    /// as fine and half as strong as the one before) and `turbulence` (how far a noise twice as fine
+    /// swirls where each pixel's noise is read from, in the coarsest octave's lumps); each channel
+    /// its own when `multi`; added to the colour, or else mixed in.
     Noise { amount: f32, frequency: f32, octaves: u32, turbulence: f32, kind: u32, multi: bool, added: bool },
     /// Each pixel the mean along `along` (canvas pixels), centred on it.
     Motion { along: [f32; 2] },

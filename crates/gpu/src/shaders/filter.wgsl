@@ -160,10 +160,20 @@ fn fs_sharpen(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return kept(i, valid((1.0 + 4.0 * s) * textureLoad(src, i, 0) - s * around));
 }
 
-// a pseudo-random gradient direction for lattice point p, varied by seed
+// a pseudo-random gradient direction for lattice point p (whole numbers), varied by seed: from an
+// integer hash (PCG2D, after Jarzynski and Olano 2020), so every GPU gives the same noise (a hash
+// from the sine of large numbers comes out differently on some, Adreno's among them)
 fn gradient(p: vec2<f32>, seed: f32) -> vec2<f32> {
-    let h = fract(sin(dot(p, vec2<f32>(127.1, 311.7)) + seed * 74.7) * 43758.5453);
-    let t = h * 6.2831853;
+    let s = u32(seed);
+    var v = bitcast<vec2<u32>>(vec2<i32>(p)) + vec2<u32>(s * 0x9E3779B9u, s * 0x85EBCA6Bu);
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    let t = f32(v.x >> 8u) * (6.2831853 / 16777216.0);
     return vec2<f32>(cos(t), sin(t));
 }
 
@@ -209,9 +219,12 @@ fn fractal(p: vec2<f32>, s: f32) -> f32 {
     return total / max(sum, 1e-4);
 }
 
-// fractal noise over the colour: a.x amount, a.y frequency per pixel, a.w turbulence (how far a
-// noise of its own, twice as fine, moves where each pixel's noise is read from, in lumps); b.x
-// the kind, b.y 1 for each channel its own, b.z 1 to add it (else mixed in)
+// fractal noise over the colour: a.x amount (three times the slider), a.y frequency per pixel, a.w
+// turbulence (how far a noise of its own, twice as fine, moves where each pixel's noise is read
+// from, in lumps); b.x the kind, b.y 1 for each channel its own, b.z 1 to add it (else mixed in).
+// The noise starts from the canvas's corner, where it is still: at the largest scales the whole
+// canvas lies within a small share of one lump, so the swirl and the other two channels read
+// noises of their own well away from there (else they would be still all over it too).
 @fragment
 fn fs_noise(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let i = vec2<i32>(pos.xy);
@@ -220,22 +233,30 @@ fn fs_noise(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (fu.a.w > 0.0) {
         // turbulence: where each pixel's noise is read from moved by a noise of its own, twice as
         // fine, as far as a.w says (that noise, about 0.7 at most either way, made about 1)
-        let swirl = vec2<f32>(lattice_noise(p * 2.0, 101.0), lattice_noise(p * 2.0, 211.0));
+        let at = p * 2.0;
+        let swirl = vec2<f32>(
+            lattice_noise(at + vec2<f32>(37.37, 19.61), 101.0),
+            lattice_noise(at + vec2<f32>(-23.29, 47.53), 211.0),
+        );
         p += swirl * 1.4 * fu.a.w;
     }
     let one = fractal(p, 0.0);
     var n = vec3<f32>(one);
     if (fu.b.y > 0.5) {
-        n = vec3<f32>(one, fractal(p, 17.0), fractal(p, 31.0));
+        n = vec3<f32>(one, fractal(p + vec2<f32>(53.41, -31.67), 17.0), fractal(p + vec2<f32>(-61.43, 29.39), 31.0));
     }
     // billows and ridges are 0..1: centred, so adding them both lightens and darkens
     if (fu.b.x > 0.5) {
         n = (n - 0.5) * 1.4;
     }
     if (fu.b.z > 0.5) {
-        return kept(i, valid(vec4<f32>(c.rgb + n * fu.a.x * c.a, c.a)));
+        // added: this noise's spread at 0.6 of the amount is as strong as it should be
+        return kept(i, valid(vec4<f32>(c.rgb + n * (fu.a.x * 0.6) * c.a, c.a)));
     }
-    let grey = clamp(n * 0.5 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    // mixed in: all of it by a third of the slider (amount 1); the rest of the slider makes the
+    // noise stronger, up to eleven times at its full
+    let strength = 1.0 + 5.0 * max(fu.a.x - 1.0, 0.0);
+    let grey = clamp(n * (0.5 * strength) + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
     return kept(i, valid(vec4<f32>(mix(c.rgb, grey * c.a, clamp(fu.a.x, 0.0, 1.0)), c.a)));
 }
 

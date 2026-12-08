@@ -2102,7 +2102,7 @@ fn every_adjustment_draws_and_changes_the_layer() {
 /// `amount`, `scale`, `octaves` and `turbulence` 0..1, added to the layer.
 fn noise_filter(kind: u32, amount: f32, scale: f32, octaves: f32, turbulence: f32) -> procraft_gpu::Filter {
     procraft_gpu::Filter::Noise {
-        amount: amount * 3.0 * 0.6,
+        amount: amount * 3.0,
         frequency: 0.0000517 + 0.4564 * (scale - 1.0).powi(4),
         octaves: (octaves * 4.0) as u32 + 1,
         turbulence: turbulence * 0.32,

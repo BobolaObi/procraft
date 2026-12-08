@@ -7770,6 +7770,78 @@ fn adjustments_change_the_layer_as_one_undo_step() {
     assert_eq!(pixel(&s, 50, 50), [255, 0, 0, 255]);
 }
 
+/// Noise changes a grey layer over the whole of its range (#531): none at no amount; at half and
+/// at the full amount a change anyone sees, more at the full; and so at every scale up to the
+/// largest, where the whole canvas lies within one lump of it, in each kind, added or mixed in, one
+/// noise or one a channel. The layer stays covered, and clouds over many lumps keep it about as grey
+/// (nothing clear or black from a broken value). Printed: the mean change of a pixel (0..255) at
+/// half and at the full amount.
+#[test]
+fn noise_changes_the_picture_over_its_whole_range() {
+    use crate::adjust::NoiseKind;
+    let side = 1024;
+    let Some(s) = session(side, 256) else { return };
+    let layer = s.layers()[0].id;
+    s.set_color(0.5, 0.5, 0.5);
+    assert!(s.fill_layer(layer));
+    let read = |s: &CanvasSession| {
+        let mut guard = s.shared.lock();
+        let st = &mut *guard;
+        let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+        canvas.render(gpu, &mut st.doc, None);
+        assert_eq!(gpu.errors(), 0, "GPU validation errors");
+        canvas.read_composite(gpu).unwrap()
+    };
+    let grey = read(&s);
+    // the mean change of a pixel's colour from the grey, and what is wrong with the picture
+    let change = |px: &[u8]| {
+        let (px, was) = (px.as_chunks::<4>().0, grey.as_chunks::<4>().0);
+        let moved = px.iter().zip(was).flat_map(|(p, w)| (0..3).map(move |c| p[c].abs_diff(w[c]) as f32)).sum::<f32>()
+            / (px.len() * 3) as f32;
+        let uncovered = px.iter().filter(|p| p[3] != 255).count();
+        let mean =
+            px.iter().map(|p| f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2])).sum::<f32>() / (px.len() * 3) as f32;
+        (moved, uncovered, mean)
+    };
+    assert!(s.adjust_begin());
+    let mut wrong = Vec::new();
+    println!("kind     added  multi  scale  turbulence  half  full");
+    for kind in [NoiseKind::Clouds, NoiseKind::Billows, NoiseKind::Ridges] {
+        for (added, multi) in [(true, false), (false, false), (true, true)] {
+            for (scale, turbulence) in [(0.0, 0.7), (0.5, 0.7), (0.9, 0.7), (1.0, 0.7), (1.0, 0.0), (1.0, 1.0)] {
+                let at = |amount: f32| {
+                    s.adjust_noise(kind, amount, scale, 0.0, turbulence, multi, added);
+                    change(&read(&s))
+                };
+                let what = format!("{kind:?} added {added} multi {multi} scale {scale} turbulence {turbulence}");
+                if at(0.0).0 != 0.0 {
+                    wrong.push(format!("{what}: changed at no amount"));
+                }
+                let (half, full) = (at(0.5), at(1.0));
+                println!("{kind:?} {added:6} {multi:6} {scale:6.1} {turbulence:11.1} {:5.1} {:5.1}", half.0, full.0);
+                if half.0 < 4.0 {
+                    wrong.push(format!("{what}: half the amount changes a pixel by {} on average", half.0));
+                }
+                // the full amount half as strong again, or (with most pixels already black or
+                // white) a fifth of the way on to all of them, within half a level
+                if full.0 + 0.5 < (half.0 * 1.5).min(half.0 + (128.0 - half.0) * 0.2) {
+                    wrong.push(format!("{what}: the full amount ({}) little more than half ({})", full.0, half.0));
+                }
+                // (clouds lighten as much as they darken, over many lumps; billows darken and
+                // ridges lighten, and at the largest scales the canvas takes one lump's shade)
+                let even = kind == NoiseKind::Clouds && scale <= 0.5;
+                for (name, (_, uncovered, mean)) in [("half", half), ("full", full)] {
+                    if uncovered > 0 || (even && (mean - 128.0).abs() > 32.0) {
+                        wrong.push(format!("{what} at {name}: {uncovered} pixels uncovered, mean {mean}"));
+                    }
+                }
+            }
+        }
+    }
+    s.adjust_end(false);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_discarded_adjustment_is_no_step_and_keeps_redo() {
     let Some(s) = session(100, 200) else { return };

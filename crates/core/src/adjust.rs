@@ -90,12 +90,12 @@ pub(crate) fn dragged_divisor(filter: &Filter) -> u32 {
     if wanted.is_finite() { wanted.round().clamp(1.0, 8.0) as u32 } else { 1 }
 }
 
-/// Noise from its sliders (0..1): the amount reads three times as strong; the scale makes it
-/// coarser, the octaves add finer layers (one to five), the turbulence swirls it (up to a third of
-/// its lumps either way).
+/// Noise from its sliders (0..1): the amount reads three times as strong (mixed in, all of it by a
+/// third, then stronger); the scale makes it coarser, the octaves add finer layers (one to five),
+/// the turbulence swirls it (up to a third of its lumps either way).
 fn noise(amount: f32, kind: NoiseKind, scale: f32, octaves: f32, turbulence: f32, multi: bool, added: bool) -> Filter {
     Filter::Noise {
-        amount: amount * 3.0 * 0.6,
+        amount: amount * 3.0,
         frequency: 0.0000517 + 0.4564 * (scale - 1.0).powi(4),
         octaves: (octaves * 4.0) as u32 + 1,
         turbulence: turbulence * 0.32,
