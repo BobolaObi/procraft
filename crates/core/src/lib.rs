@@ -30,6 +30,8 @@ mod auto_bars;
 mod bars;
 mod big_pictures;
 #[cfg(test)]
+mod big_stamp_tests;
+#[cfg(test)]
 mod blank_grain_tests;
 mod blend_wheel;
 #[cfg(test)]
