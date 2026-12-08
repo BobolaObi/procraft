@@ -1051,6 +1051,28 @@ fn a_turned_canvas_s_sides_are_smooth_and_an_upright_one_s_stay_sharp() {
     assert_eq!(pixel(&px, 400, 149, 49)[0], 0);
 }
 
+/// A turned canvas, its edge worked out from the view as it is drawn (not by the shader's
+/// derivatives, which a PowerVR B-Series' Vulkan drew nothing of the canvas with), covers as many
+/// target pixels as its area at the zoom, at every turn: the white 100 square at 1.2, 14400
+/// pixels (170 across its diagonal, within the 200 high target); within 0.2% (a wrong pixel size along the edge, the edge smoothed over a canvas pixel
+/// in place of a target pixel, say, is 10 or more times that), and its middle all canvas.
+#[test]
+fn a_turned_canvas_covers_its_area_in_target_pixels_with_its_edge_smoothed_from_the_view() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let area = 100.0 * 100.0 * 1.2f64 * 1.2;
+    for degrees in [0.0f32, 7.0, 30.0, 45.0, 90.0, 133.0] {
+        let view =
+            View::centred(procraft_engine::geom::Vec2::new(50.0, 50.0), 1.2, degrees.to_radians(), (400, 200)).unwrap();
+        let px = shown_on_black(&gpu, &view);
+        let covered: f64 = px.chunks(4).map(|p| f64::from(p[0]) / 255.0).sum();
+        let off = (covered / area - 1.0).abs();
+        println!("turned {degrees}°: {covered:.1} target pixels covered against {area:.1} ({:.3}% off)", off * 100.0);
+        assert!(off < 0.002, "turned {degrees}°: {covered:.1} pixels covered against {area:.1}");
+        assert_eq!(pixel(&px, 400, 200, 100)[0], 255, "turned {degrees}°: the middle");
+    }
+}
+
 /// What the glass over the bars costs a frame: the canvas shown with and without it, at the
 /// tablet's size, waiting for the GPU each time. Run with `--ignored --nocapture`.
 #[test]

@@ -2,6 +2,7 @@
 //! on a real GPU (skipped where the machine has none).
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use procraft_engine::brush::Rendering;
 use procraft_engine::document::{BlendMode, Document, LayerId};
 use procraft_engine::geom::{IRect, Vec2};
 use procraft_engine::stroke::Stamp;
@@ -114,4 +115,61 @@ fn a_canvas_made_around_its_caches_shows_the_whole_drawing_with_its_copies_drawn
     assert_eq!(changed_outside, 0, "pixels outside the dot changed");
     assert!(drawn[1] != drawn[0], "the dot shows");
     assert_eq!(gpu.errors(), 0);
+}
+
+/// A stroke drawn a frame at a time with its tip ahead of it, as a finger draws: the stroke's
+/// texture under each tip copied aside before it is drawn and copied back the frame after.
+/// Returns the layer as the stroke left it.
+fn drawn_with_tips(gpu: &Gpu, style: StrokeStyle) -> Vec<u8> {
+    let mut doc = Document::new(W, H);
+    let layer = doc.current();
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.render(gpu, &mut doc, None);
+    // a curve along the canvas, its stamps a pixel and a half apart
+    let stamps: Vec<Stamp> = (0..60)
+        .map(|i| {
+            let t = i as f32 / 59.0;
+            Stamp::round(Vec2::new(8.0 + 80.0 * t, 52.0 - 40.0 * (std::f32::consts::PI * t).sin()), 4.5, 1.0)
+        })
+        .collect();
+    canvas.begin_stroke(layer, style);
+    for (i, lot) in stamps.chunks(5).enumerate() {
+        canvas.add_stamps(lot);
+        let ahead = (i + 1) * 5;
+        canvas.set_tip(stamps.get(ahead..(ahead + 4).min(stamps.len())).unwrap_or_default());
+        canvas.render(gpu, &mut doc, None);
+    }
+    canvas.end_stroke();
+    canvas.render(gpu, &mut doc, None);
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    canvas.read_layer(gpu, layer).unwrap()
+}
+
+/// A stroke's tip, saved under and put back by copies of the stroke's texture every frame, has
+/// those copies drawn where copies are, none left to the driver, and the stroke lays texel for
+/// texel as with the GPU's own copies, its glazes too. On a Galaxy A02's PowerVR Rogue GE8100
+/// (OpenGL ES, a build whose copies the driver made), each stroke after the first lost whole
+/// blocks of 16 pixels along one side: a copy reading the texture as it was before what was just
+/// drawn into it puts back, the frame after, a tip's rectangle without the stamps laid there.
+#[test]
+fn a_stroke_s_tip_is_saved_and_put_back_by_drawn_copies_and_lays_as_with_the_gpu_s_own() {
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    for rendering in [Rendering::BuildUp, Rendering::Gradual] {
+        let style = StrokeStyle { rendering, ..StrokeStyle::new(StrokeTool::Paint, [0.1, 0.2, 0.6], 1.0) };
+        gpu.draw_copies(false);
+        let copied = drawn_with_tips(&gpu, style);
+        let before = (gpu.copies_drawn_count(), gpu.copies_not_drawn_count());
+        gpu.draw_copies(true);
+        let drawn = drawn_with_tips(&gpu, style);
+        gpu.draw_copies(false);
+        let count = gpu.copies_drawn_count() - before.0;
+        eprintln!("{rendering:?}: {count} copies drawn ({:?})", gpu.adapter.get_info().backend);
+        // the 11 tips saved, and each put back the frame after: 20 at the least
+        assert!(count >= 20, "{rendering:?}: copies drawn {count}");
+        assert_eq!(gpu.copies_not_drawn_count(), before.1, "{rendering:?}: copies copied as before");
+        let painted = drawn.chunks(4).filter(|p| p[3] > 0).count();
+        assert!(painted > 1000, "{rendering:?}: the stroke laid {painted} pixels");
+        let apart = copied.chunks(4).zip(drawn.chunks(4)).filter(|(a, b)| a != b).count();
+        assert_eq!(apart, 0, "{rendering:?}: {apart} pixels drawn, not as copied");
+    }
 }

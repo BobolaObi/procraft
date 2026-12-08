@@ -60,16 +60,30 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
+// How much of the target pixel at `uv` the canvas covers, by how far in from each side its middle
+// is (in target pixels): a turned canvas's sides show no steps. The canvas's 0..1 a target pixel
+// spans across and down come with the quad (du.edge.xy: the view's map is the same all over it),
+// not from the shader's derivatives, and the composite is read at its one level, not by them: on
+// a PowerVR B-Series phone's Vulkan the canvas drew nothing at all, where it was the only shader
+// that took either, and everything else drew.
+fn edge_cover(uv: vec2<f32>) -> f32 {
+    if (du.edge.z <= 0.5) {
+        return 1.0;
+    }
+    let inside = min(uv, vec2<f32>(1.0) - uv) / max(du.edge.xy, vec2<f32>(1e-9));
+    let covered = clamp(inside + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    return covered.x * covered.y;
+}
+
 @fragment
 fn fs_display(i: Out) -> @location(0) vec4<f32> {
-    // how much of this target pixel the canvas covers, by how far in from each side its middle
-    // is (in target pixels): a turned canvas's sides show no steps
-    let across = length(vec2<f32>(dpdx(i.uv.x), dpdy(i.uv.x)));
-    let down = length(vec2<f32>(dpdx(i.uv.y), dpdy(i.uv.y)));
-    let inside = min(i.uv, vec2<f32>(1.0) - i.uv) / max(vec2<f32>(across, down), vec2<f32>(1e-9));
-    let covered = clamp(inside + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
-    let cover = select(1.0, covered.x * covered.y, du.edge.z > 0.5);
-    return shown(textureSample(composite, smp, i.uv)) * cover;
+    return shown(textureSampleLevel(composite, smp, i.uv, 0.0)) * edge_cover(i.uv);
+}
+
+// The same through a colour table (bound only for a canvas shown through one).
+@fragment
+fn fs_display_table(i: Out) -> @location(0) vec4<f32> {
+    return shown_table(textureSampleLevel(composite, smp, i.uv, 0.0)) * edge_cover(i.uv);
 }
 
 // ---- a line round the canvas, just outside its edge ------------------------------------------
@@ -78,10 +92,10 @@ fn fs_display(i: Out) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_border(i: Out) -> @location(0) vec4<f32> {
-    // how far in from each side this pixel's middle is, in target pixels (negative outside)
-    let across = length(vec2<f32>(dpdx(i.uv.x), dpdy(i.uv.x)));
-    let down = length(vec2<f32>(dpdx(i.uv.y), dpdy(i.uv.y)));
-    let inside = min(i.uv, vec2<f32>(1.0) - i.uv) / max(vec2<f32>(across, down), vec2<f32>(1e-9));
+    // how far in from each side this pixel's middle is, in target pixels (negative outside): the
+    // quad's reach (du.edge.xy) is the line's width and a pixel more, in the canvas's 0..1
+    let pixel = du.edge.xy / (du.l0.w + 1.0);
+    let inside = min(i.uv, vec2<f32>(1.0) - i.uv) / max(pixel, vec2<f32>(1e-9));
     // how far out of the canvas it is (its corners square, as two lines crossing)
     let out = max(-inside.x, -inside.y);
     // the share of the pixel in the band from the edge out to the line's width
@@ -97,23 +111,55 @@ fn fs_border(i: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb * cover, cover);
 }
 
-// a canvas colour (premultiplied) as the target shows it
+// a canvas colour (premultiplied) as the target shows it, without a colour table (see
+// `shown_table`)
 fn shown(c: vec4<f32>) -> vec4<f32> {
     // see-through parts (a hidden background) show what is drawn behind the canvas, the surround
     if (c.a <= 0.0) {
         return vec4<f32>(0.0);
     }
-    var rgb = c.rgb / c.a;
+    return encoded(looked(c.rgb / c.a), c.a);
+}
+
+// a canvas colour (premultiplied) as the target shows it, through the bound colour table where
+// the uniform says (c1.w 1)
+fn shown_table(c: vec4<f32>) -> vec4<f32> {
+    if (c.a <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    var rgb = looked(c.rgb / c.a);
+    if (du.c1.w > 0.5) {
+        // between the table's first and last points' centres
+        let n = f32(textureDimensions(lut).x);
+        let at = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * ((n - 1.0) / n) + 0.5 / n;
+        rgb = textureSampleLevel(lut, lut_smp, at.zyx, 0.0).rgb;
+    }
+    return encoded(rgb, c.a);
+}
+
+// a colour (sRGB, `a` its alpha) premultiplied as the target takes it
+fn encoded(c: vec3<f32>, a: f32) -> vec4<f32> {
+    var rgb = c;
+    if (du.m1.z > 0.5) {
+        rgb = srgb_to_linear(rgb);
+    }
+    return vec4<f32>(rgb * a, a);
+}
+
+// a colour (sRGB, not premultiplied) through the look and into the target's colour space, as
+// the uniform says
+fn looked(c: vec3<f32>) -> vec3<f32> {
+    var rgb = c;
     // through the look (perceptual greys, say: each colour as the grey of its luminance, as a
     // soft proof to a grey profile shows it), on linear light, clipped
     if (du.m1.w > 0.5) {
         let lin = srgb_to_linear(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
-        let looked = vec3<f32>(
+        let through = vec3<f32>(
             dot(du.l0.xyz, lin) + du.l0.w,
             dot(du.l1.xyz, lin) + du.l1.w,
             dot(du.l2.xyz, lin) + du.l2.w,
         );
-        rgb = linear_to_srgb(clamp(looked, vec3<f32>(0.0), vec3<f32>(1.0)));
+        rgb = linear_to_srgb(clamp(through, vec3<f32>(0.0), vec3<f32>(1.0)));
     }
     // into the target's colour space (another profile's primaries), clipped to it
     if (du.c0.w > 0.5) {
@@ -121,16 +167,7 @@ fn shown(c: vec4<f32>) -> vec4<f32> {
         let moved = vec3<f32>(dot(du.c0.xyz, lin), dot(du.c1.xyz, lin), dot(du.c2.xyz, lin));
         rgb = linear_to_srgb(clamp(moved, vec3<f32>(0.0), vec3<f32>(1.0)));
     }
-    if (du.c1.w > 0.5) {
-        // between the table's first and last points' centres
-        let n = f32(textureDimensions(lut).x);
-        let at = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * ((n - 1.0) / n) + 0.5 / n;
-        rgb = textureSampleLevel(lut, lut_smp, at.zyx, 0.0).rgb;
-    }
-    if (du.m1.z > 0.5) {
-        rgb = srgb_to_linear(rgb);
-    }
-    return vec4<f32>(rgb * c.a, c.a);
+    return rgb;
 }
 
 // ---- a veil: part of the canvas as it was, over it but for a hole ---------------------------
@@ -189,10 +226,11 @@ fn vs_veil(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
 
 @fragment
 fn fs_veil(i: VeilOut) -> @location(0) vec4<f32> {
-    let c = textureSample(composite, smp, i.uv);
+    let c = textureSampleLevel(composite, smp, i.uv, 0.0);
     let p = vu.rect.xy + i.uv * vu.rect.zw;
-    // the canvas pixels a target pixel spans: the hole's edge is smoothed over one target pixel
-    let across = max(length(dpdx(p)), 1e-4);
+    // the canvas pixels a target pixel spans (du.edge.w, as the view's map gives them; not by the
+    // shader's derivatives, as the canvas's own): the hole's edge is smoothed over one target pixel
+    let across = max(du.edge.w, 1e-4);
     let n = min(u32(vu.surround.w), 64u);
     // how much of this pixel is outside the hole: all of it in a cell wholly veiled, else as
     // far as it is from the hole's edge, which side of it
@@ -218,7 +256,7 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4<f32> {
     if (cover <= 0.0) {
         return vec4<f32>(0.0);
     }
-    let s = shown(c);
+    let s = shown_table(c);
     // where the picture is see-through, what was round the canvas showed through it
     let rgb = s.rgb + vu.surround.rgb * (1.0 - s.a);
     return vec4<f32>(rgb * cover, cover);

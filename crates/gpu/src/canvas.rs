@@ -2063,6 +2063,13 @@ impl DisplayUniform {
         }
     }
 
+    /// With the canvas pixels a target pixel spans (`span`), for the veil's hole's edge (see
+    /// `fs_veil`).
+    fn spanning(mut self, span: f32) -> DisplayUniform {
+        self.edge[3] = span;
+        self
+    }
+
     /// A line `width` target pixels wide in `color` (sRGB) just outside the canvas's edge, for the
     /// map `m` (the unit square to clip space) onto a target `size` pixels: the quad reaches past
     /// each side as far as the line goes and a pixel more, and each pixel along it shows as much of
@@ -3928,7 +3935,8 @@ pub(crate) struct LiquifyPipelines {
 pub(crate) struct Pipelines {
     /// A 3D colour table and its sampler, for the display.
     lut_layout: wgpu::BindGroupLayout,
-    /// The display's: the canvas, the uniforms and the colour table.
+    /// The display's through a colour table: the canvas, the uniforms and the table (see
+    /// [`display_pipeline`]).
     display_lut_layout: wgpu::PipelineLayout,
     quad_layout: wgpu::BindGroupLayout,
     brush_layout: wgpu::BindGroupLayout,
@@ -4016,7 +4024,9 @@ pub(crate) struct Pipelines {
 /// A canvas's own pipelines for drawing to a window, made for each target format as it comes.
 #[derive(Default)]
 struct ScreenPipelines {
-    display: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// The canvas's own, per target format and whether it goes through a colour table (see
+    /// [`display_pipeline`]).
+    display: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
     surround: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     surround_picture: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     overlay: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
@@ -14516,19 +14526,8 @@ impl Canvas {
             border: border_pipelines,
             ..
         } = &mut self.screen;
-        let pipeline = display.entry(target.format).or_insert_with(|| {
-            // over the surround, which shows through see-through parts (a hidden background)
-            blended_pipeline(
-                device,
-                kept,
-                display_lut_layout,
-                display_module,
-                "display",
-                ("vs_display", "fs_display"),
-                target.format,
-                Some(PREMULTIPLIED_OVER),
-            )
-        });
+        let layouts = (display_pipeline_layout, display_lut_layout);
+        let pipeline = display_pipeline(display, device, kept, display_module, layouts, target);
         let (w, h) = (target.size.0.max(1) as f32, target.size.1.max(1) as f32);
         let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
@@ -14606,7 +14605,9 @@ impl Canvas {
         };
         pass.set_bind_group(0, if crisp { crisp_bind } else { smooth_bind }, &[]);
         pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-        pass.set_bind_group(2, target.lut.map_or(&self.identity_lut, |l| &l.bind), &[]);
+        if let Some(lut) = target.lut {
+            pass.set_bind_group(2, &lut.bind, &[]);
+        }
         pass.draw(0..6, 0..1);
 
         // part of the canvas drawn again sharper, in its place
@@ -14639,7 +14640,7 @@ impl Canvas {
                 blended_pipeline(
                     device,
                     kept,
-                    display_lut_layout,
+                    display_pipeline_layout,
                     display_module,
                     "canvas border",
                     ("vs_display", "fs_border"),
@@ -14678,7 +14679,8 @@ impl Canvas {
                     target.convert,
                     target.lut.is_some(),
                 )
-                .looking(target.look),
+                .looking(target.look)
+                .spanning(1.0 / target.to_screen.scale_factor().max(1e-6)),
             );
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, if crisp { &veil.crisp } else { &veil.bind }, &[]);
@@ -14997,19 +14999,8 @@ impl Canvas {
             &*self.pipelines;
         let kept = self.pipelines.cache.as_ref();
         let ScreenPipelines { display, blur, frost, .. } = &mut self.screen;
-        let display = display.entry(target.format).or_insert_with(|| {
-            // over the surround, which shows through see-through parts (a hidden background)
-            blended_pipeline(
-                device,
-                kept,
-                display_lut_layout,
-                display_module,
-                "display",
-                ("vs_display", "fs_display"),
-                target.format,
-                Some(PREMULTIPLIED_OVER),
-            )
-        });
+        let layouts = (display_pipeline_layout, display_lut_layout);
+        let display = display_pipeline(display, device, kept, display_module, layouts, target);
         let blur = blur.entry(target.format).or_insert_with(|| {
             sampled_pipeline(
                 device,
@@ -15081,7 +15072,9 @@ impl Canvas {
             let shown = self.trace.as_ref().filter(|_| target.traced);
             pass.set_bind_group(0, shown.map_or(&self.display_bind, |t| &t.display_bind), &[]);
             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-            pass.set_bind_group(2, target.lut.map_or(&self.identity_lut, |l| &l.bind), &[]);
+            if let Some(lut) = target.lut {
+                pass.set_bind_group(2, &lut.bind, &[]);
+            }
             pass.draw(0..6, 0..1);
         }
         // blurred across, then down
@@ -15157,7 +15150,7 @@ impl Canvas {
             return Some((origin, k));
         }
         let (Some(display), Some(blur)) =
-            (self.screen.display.get(&target.format), self.screen.blur.get(&target.format))
+            (self.screen.display.get(&(target.format, target.lut.is_some())), self.screen.blur.get(&target.format))
         else {
             return None;
         };
@@ -15188,7 +15181,9 @@ impl Canvas {
             let shown = self.trace.as_ref().filter(|_| target.traced);
             pass.set_bind_group(0, shown.map_or(&self.display_bind, |t| &t.display_bind), &[]);
             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-            pass.set_bind_group(2, target.lut.map_or(&self.identity_lut, |l| &l.bind), &[]);
+            if let Some(lut) = target.lut {
+                pass.set_bind_group(2, &lut.bind, &[]);
+            }
             pass.draw(0..6, 0..1);
         }
         // blurred across, then down
@@ -17149,6 +17144,40 @@ const FILTER_PASSES: [&str; 18] = [
 ];
 
 /// A full-screen pipeline (no vertex buffers) with its blending.
+/// The pipeline the canvas is drawn onto `target` with, made once for its format: through a
+/// colour table where the target has one (`with_table`, the table bound third), or else with no
+/// table bound at all (`plain`). Neither reads the composite by the shader's derivatives, nor
+/// works out the canvas's edge by them (see `edge_cover` in display.wgsl): a PowerVR B-Series
+/// BXM-8-256 on Vulkan drew nothing of the canvas, the surround and its grid alone showing, while
+/// everything it laid and read back (the layers, the composite, the thumbnails) was right.
+fn display_pipeline<'a>(
+    made: &'a mut HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    device: &wgpu::Device,
+    kept: Option<&wgpu::PipelineCache>,
+    module: &wgpu::ShaderModule,
+    (plain, with_table): (&wgpu::PipelineLayout, &wgpu::PipelineLayout),
+    target: &Target<'_>,
+) -> &'a wgpu::RenderPipeline {
+    let table = target.lut.is_some();
+    made.entry((target.format, table)).or_insert_with(|| {
+        let (layout, fs) = if table { (with_table, "fs_display_table") } else { (plain, "fs_display") };
+        // (once an artwork and format: which build a report's log comes from shows by it)
+        let through = if table { "through a colour table" } else { "no colour table bound" };
+        log::info!("the canvas's display made for {:?}, {through}, its edge from the view", target.format);
+        // over the surround, which shows through see-through parts (a hidden background)
+        blended_pipeline(
+            device,
+            kept,
+            layout,
+            module,
+            "display",
+            ("vs_display", fs),
+            target.format,
+            Some(PREMULTIPLIED_OVER),
+        )
+    })
+}
+
 fn blended_pipeline(
     device: &wgpu::Device,
     cache: Option<&wgpu::PipelineCache>,
@@ -19207,6 +19236,61 @@ fn start_reading_part(gpu: &Gpu, texture: &wgpu::Texture, rect: IRect) -> Readba
 
 #[cfg(test)]
 mod tests {
+    /// The shaders that draw the canvas onto the screen (and the glass's picture of it) take no
+    /// derivatives and read nothing by them: on a PowerVR B-Series BXM-8-256's Vulkan, where they
+    /// were the only shaders that did (`dpdx` and `dpdy` for the edge, `textureSample` for the
+    /// composite), the canvas drew nothing and the rest drew right. And the one without a colour
+    /// table reads none (its pipeline binds none): the 3D table was the only other thing they
+    /// alone took.
+    #[test]
+    fn the_canvas_s_display_takes_no_derivatives_and_without_a_table_reads_none() {
+        use wgpu::naga::{Expression, Function, SampleLevel};
+        let module = wgpu::naga::front::wgsl::parse_str(include_str!("shaders/display.wgsl")).unwrap();
+        let by_derivatives = |f: &Function| {
+            f.expressions.iter().any(|(_, e)| match e {
+                Expression::Derivative { .. } => true,
+                Expression::ImageSample { level, .. } => {
+                    matches!(level, SampleLevel::Auto | SampleLevel::Bias(_) | SampleLevel::Gradient { .. })
+                }
+                _ => false,
+            })
+        };
+        for (_, f) in module.functions.iter() {
+            assert!(!by_derivatives(f), "{:?} takes derivatives", f.name);
+        }
+        let entries: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        for name in ["fs_display", "fs_display_table", "fs_border", "fs_veil", "vs_display"] {
+            assert!(entries.contains(&name), "{name} is gone");
+        }
+        for entry in &module.entry_points {
+            assert!(!by_derivatives(&entry.function), "{} takes derivatives", entry.name);
+        }
+        // whether an entry point reads the colour table, itself or in a function it calls
+        let table = module.global_variables.iter().find(|(_, g)| g.name.as_deref() == Some("lut")).map(|(h, _)| h);
+        let reads_table = |name: &str| {
+            let entry = module.entry_points.iter().find(|e| e.name == name).unwrap();
+            let mut to_look = vec![&entry.function];
+            let mut seen = Vec::new();
+            while let Some(f) = to_look.pop() {
+                for (_, e) in f.expressions.iter() {
+                    match e {
+                        Expression::GlobalVariable(g) if Some(*g) == table => return true,
+                        Expression::CallResult(h) if !seen.contains(h) => {
+                            seen.push(*h);
+                            to_look.push(&module.functions[*h]);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            false
+        };
+        assert!(!reads_table("fs_display"), "the canvas without a table reads one");
+        assert!(!reads_table("fs_border"), "the line round the canvas reads the table");
+        assert!(reads_table("fs_display_table"), "the canvas through a table reads none");
+        assert!(reads_table("fs_veil"), "the veil reads no table");
+    }
+
     /// The round tip's edge, softened as a disc picture's is read through its levels (blend.wgsl's
     /// `round_cover`, its levels worked out here as there), lays nothing past where a stroke counts
     /// its stamp as reaching (√2 its radius, and the pixel `IRect::around` adds): its spline goes
