@@ -33,7 +33,7 @@
 
 <p align="center">
   <img src="assets/app-icon/procraft-pocket-256.png" alt="ProCraft Pocket's app icon: the same paintbrush on a dark grey tile" width="56" align="middle">&nbsp;&nbsp;
-  <b>ProCraft Pocket</b>: ProCraft for phones, in the works.
+  <b>ProCraft Pocket</b>
 </p>
 
 <p align="center">
