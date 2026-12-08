@@ -28,8 +28,9 @@ android {
 /**
  * The tablet app's helpers this module compiles too (under android/app/src/main/java), taken by
  * name: what a pointer is (pen, finger, palm) and how a pen leans, how a Reference window reads a
- * picture, the interface's own icons, and hue, saturation and brightness. Compiled here, where the
- * phone screens use them, as some are internal to the module holding them.
+ * picture, the interface's own icons, hue, saturation and brightness, and how a picture's colours go
+ * to a palette. Compiled here, where the phone screens use them, as some are internal to the
+ * module holding them.
  */
 val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/PenKeys.kt",
@@ -37,6 +38,7 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/ReferencePicture.kt",
     "io/github/artcraftandroid/procraft/ui/Icons.kt",
     "io/github/artcraftandroid/procraft/ui/Hsv.kt",
+    "io/github/artcraftandroid/procraft/gallery/Palette.kt",
 )
 
 androidComponents {

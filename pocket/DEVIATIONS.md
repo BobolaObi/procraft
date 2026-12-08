@@ -61,3 +61,41 @@ differs on purpose, in plain words.
 - **Replay scrubs with a drag across.** As on the tablet, a drag across the screen moves through the
   replay; the phone's short test recording showed no scrub either way. The surround around the
   replay is the tablet's.
+
+## Palettes
+
+- **A new palette goes last.** Create new palette, New from file, New from photos and the camera
+  add the palette at the end of the list (the shared palettes keep one order for every app), make it
+  active and scroll to it; the phone puts a new one first.
+- **The camera takes one photo.** Create palette from camera opens the phone's camera app for one
+  photo and makes a palette of its main colours; there is no live view with a capture button.
+- **Cards view is our own.** Only Compact was measured. Cards shows each palette's thirty swatches
+  as five columns of larger rounded squares under the same header; a hold there clears a swatch at once.
+- **A held swatch's menu stands under it.** Only the first cell's menu was measured (40 in from the
+  cell's left); the others keep to the screen, 16 in from its sides.
+- **The dark palettes and alert take the panels' own colours.** Only the light interface was measured.
+
+## Layers
+
+- **Rename types in the row.** The layer options' and a group's Rename turn the row's name into a
+  text field with the keyboard; Done keeps it, an empty name keeps the old one.
+- **A locked layer's swipe button reads Unlock.** Only an unlocked layer was swiped while measuring.
+- **Rows move by holding and dragging.** As on the tablet: a row held then dragged lands between the
+  rows it is let go over; held a moment over a group, it goes into it, and over a layer, both go into
+  a new group.
+- **Share sends the chosen layers as PNG files.** One file per layer (a group's layers each), handed
+  to the app picked; the phone's own share flow for layers was not measured.
+- **Delete doesn't ask first** in Layer Actions or a swiped row: it can be undone.
+- **A closed group's miniature is drawn from its layers' names.** Small rows (a grey thumbnail, the
+  name, N and the visibility box) stand in for the phone's picture of its rows.
+
+## Gallery
+
+- **Share asks for the format in a menu.** The phone's gallery Share wasn't measured: a menu over
+  the toolbar lists the still formats of Actions › Share (ProCraft, PSD, PDF, JPEG, PNG, TIFF), and
+  each picked artwork goes as one file named after it, spaces as underscores.
+- **Preview shows the gallery's picture of each artwork**, filling the screen; a swipe goes to the
+  next, a tap closes it.
+- **Import reads our packages, the other app's and pictures.** Each file becomes an artwork at the
+  gallery's start; PSD files aren't read yet. What couldn't be read is told in a short note.
+- **Photo opens the picture as a new artwork** at once, as the tablet does.

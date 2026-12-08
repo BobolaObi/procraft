@@ -1,6 +1,9 @@
 package io.github.artcraftandroid.procraftpocket
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,10 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,11 +70,20 @@ fun PocketGallery(vm: PocketViewModel) {
     val metrics = LocalContext.current.resources.displayMetrics
     var selecting by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(emptySet<String>()) }
-    var deleting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var previewing by remember { mutableStateOf<List<GalleryItem>?>(null) }
+    val toolAt = remember { List(5) { AnchorBox() } }
+    fun tell(what: String) = android.widget.Toast.makeText(context, what, android.widget.Toast.LENGTH_SHORT).show()
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> u?.let { vm.importPhoto(it) } }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { us ->
+        if (us.isNotEmpty()) vm.importFiles(us) { n -> tell(if (n == 1) "A file couldn't be imported." else "$n files couldn't be imported.") }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.gallery)) {
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val top = insets.calculateTopPadding()
         val landscape = maxWidth > maxHeight
+        val screenHeight = maxHeight
         val side = insets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
         val grid = galleryGrid(maxWidth, landscape, side)
         Column(Modifier.fillMaxSize()) {
@@ -99,22 +109,44 @@ fun PocketGallery(vm: PocketViewModel) {
             horizontalArrangement = Arrangement.spacedBy(PocketSize.GalleryToolbarToNew),
         ) {
             val tools: List<Pair<ImageVector, () -> Unit>> = if (!selecting) {
-                listOf(PcIcons.MenuCheckCircle to { selecting = true }, PcIcons.Folder to {}, PcIcons.MenuPhoto to {})
+                listOf(
+                    PcIcons.MenuCheckCircle to { selecting = true },
+                    PcIcons.Folder to { runCatching { files.launch(arrayOf("*/*")) }; Unit },
+                    PcIcons.MenuPhoto to { runCatching { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }; Unit },
+                )
             } else {
                 listOf(
                     PcIcons.CardStack to { vm.stackArtworks(picked); picked = emptySet() },
-                    PcIcons.Preview to {},
-                    PcIcons.ShareOut to {},
+                    PcIcons.Preview to { vm.items.filter { it.dir in picked }.takeIf { it.isNotEmpty() }?.let { previewing = it }; Unit },
+                    PcIcons.ShareOut to {
+                        val chosen = picked
+                        toolAt[2].at?.takeIf { chosen.isNotEmpty() }?.let { at ->
+                            vm.menu = glassMenu(
+                                listOf(GALLERY_SHARE_FORMATS.map { f -> MenuItem(f) { vm.shareArtworks(context, chosen, f) { tell("The artworks couldn't be shared.") } } }),
+                                at, screenHeight,
+                            )
+                        }
+                        Unit
+                    },
                     PcIcons.Duplicate to { vm.duplicateArtworks(picked); picked = emptySet() },
-                    PcIcons.Trash to { if (picked.isNotEmpty()) deleting = true },
+                    PcIcons.Trash to {
+                        val chosen = picked
+                        if (chosen.isNotEmpty()) {
+                            vm.alert = AlertShown(if (chosen.size == 1) "Delete this artwork?" else "Delete these artworks?", "You can't undo this.", "Delete") {
+                                vm.deleteArtworks(chosen)
+                                picked = emptySet()
+                            }
+                        }
+                    },
                 )
             }
             Row(
                 Modifier.height(PocketSize.GalleryToolbarHeight).shadow(6.dp, CircleShape).clip(CircleShape).background(c.glass).padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for ((icon, act) in tools) {
-                    Box(Modifier.size(PocketSize.GalleryToolbarPitch, 45.dp).clickable(onClick = act), contentAlignment = Alignment.Center) {
+                for ((i, tool) in tools.withIndex()) {
+                    val (icon, act) = tool
+                    Box(Modifier.size(PocketSize.GalleryToolbarPitch, 45.dp).anchored(toolAt[i], density).clickable(onClick = act), contentAlignment = Alignment.Center) {
                         Icon(icon, null, Modifier.size(30.dp), tint = c.glyph)
                     }
                 }
@@ -136,21 +168,10 @@ fun PocketGallery(vm: PocketViewModel) {
         }
         if (vm.newCanvasOpen) NewCanvasSheet(vm, metrics.widthPixels, metrics.heightPixels)
         if (vm.customCanvasOpen) CustomCanvasPage(vm)
-        if (deleting) {
-            AlertDialog(
-                onDismissRequest = { deleting = false },
-                title = { Text(if (picked.size == 1) "Delete this artwork?" else "Delete these artworks?") },
-                text = { Text("You can't undo this.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        vm.deleteArtworks(picked)
-                        picked = emptySet()
-                        deleting = false
-                    }) { Text("Delete", color = c.danger) }
-                },
-                dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
-            )
-        }
+        previewing?.let { GalleryPreview(it) { previewing = null } }
+        // a menu and the alert asking before something goes, over everything
+        vm.menu?.let { MenuLayer(it) { vm.menu = null } }
+        vm.alert?.let { AlertLayer(it) { vm.alert = null } }
     }
 }
 

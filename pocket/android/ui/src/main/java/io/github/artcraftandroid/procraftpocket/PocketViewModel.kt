@@ -146,6 +146,20 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     val timeLapse = PocketTimeLapse(viewModelScope)
     var replaying by mutableStateOf(false)
 
+    /** The palettes, kept by the shared core (Colours › Palettes). */
+    val palettes = PocketPaletteStore(viewModelScope, app) { bold, rest -> say(bold, rest) }
+
+    /** The menu open over everything, if any, and the alert asking before something goes. */
+    var menu by mutableStateOf<MenuShown?>(null)
+    var alert by mutableStateOf<AlertShown?>(null)
+
+    /** Makes 0xRRGGBB the colour painted with. */
+    fun useColour(rgb: Int) {
+        val s = session ?: return
+        s.setColor(((rgb shr 16) and 0xFF) / 255f, ((rgb shr 8) and 0xFF) / 255f, (rgb and 0xFF) / 255f)
+        changed()
+    }
+
     /** Completed once the canvas's view has let the open session's window go. */
     private var released = CompletableDeferred<Unit>()
 
@@ -183,6 +197,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     fun open(p: Panel?) {
         panel = p
         // what opens over a panel goes with it
+        menu = null
+        alert = null
         delaysOpen = false
         brushScalingOpen = false
     }
@@ -812,6 +828,61 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         CanvasSession.open(item.dir) to item.dir
     }
 
+    /** Photo: a picture from the phone's photos made a new artwork, and opened. */
+    fun importPhoto(uri: android.net.Uri) = start {
+        val image = readPicture(getApplication<Application>(), uri) ?: error("the picture can't be read")
+        CanvasSession.fromImage(image, "Untitled Artwork") to store.newFolder(null)
+    }
+
+    /**
+     * Import: files (our packages, the other app's, pictures) made new artworks at the gallery's
+     * start; [said] hears how many couldn't be.
+     */
+    fun importFiles(uris: List<android.net.Uri>, said: (Int) -> Unit) {
+        val context: Application = getApplication()
+        viewModelScope.launch {
+            val failed = withContext(Dispatchers.IO) {
+                uris.count { uri ->
+                    val name = providedName(context, uri)
+                    val dir = store.newFolder(null)
+                    val ok = if (isPictureFile(name, context.contentResolver.getType(uri))) {
+                        val title = name?.substringBeforeLast('.')?.ifBlank { null } ?: "Untitled Artwork"
+                        readPicture(context, uri)?.let { image ->
+                            runCatching {
+                                CanvasSession.fromImage(image, title).use {
+                                    it.prepareOffscreen()
+                                    it.save(dir)
+                                }
+                            }.isSuccess
+                        } ?: false
+                    } else {
+                        copyIn(context, uri)?.let { f -> try { importPackage(f, dir) } finally { f.delete() } } ?: false
+                    }
+                    if (!ok) runCatching { store.delete(dir) }
+                    !ok
+                }
+            }
+            items = withContext(Dispatchers.IO) { galleryItems(store.list(null)) }
+            if (failed > 0) said(failed)
+        }
+    }
+
+    /** Share: the artworks [dirs] written as [format], handed to the app the user picks; [said] hears when none could be. */
+    fun shareArtworks(context: android.content.Context, dirs: Collection<String>, format: String, said: () -> Unit) {
+        val names = items.associate { it.dir to it.name }
+        viewModelScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                val folder = freshShareFolder(context, "artworks")
+                val taken = mutableSetOf<String>()
+                dirs.mapNotNull { dir ->
+                    val name = freeName(sharedArtworkName(names[dir].orEmpty()), shareExtension(format), taken).also { taken += it }
+                    File(folder, name).takeIf { writeArtwork(dir, format, it) }
+                }
+            }
+            if (files.isEmpty()) said() else shareFiles(context, files)
+        }
+    }
+
     /** The gallery's artworks [dirs] go (after the delete dialog), or are duplicated, or stacked together. */
     fun deleteArtworks(dirs: Collection<String>) = gallery { dirs.forEach { store.delete(it) } }
 
@@ -857,6 +928,10 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** Back: an open panel closes; else the canvas saves and goes back to the gallery. False on the gallery (the app goes). */
     fun back(): Boolean {
         // what is open over the canvas closes first, the newest first
+        if (menu != null || alert != null) {
+            if (alert != null) alert = null else menu = null
+            return true
+        }
         if (replaying || canvasInfoOpen || animationSettingsOpen || frameOptionsOpen || guideEditing || crop != null || copyPasteOpen || delaysOpen || brushScalingOpen || panel != null) {
             when {
                 replaying -> replaying = false

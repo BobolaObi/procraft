@@ -116,6 +116,9 @@ fun PocketCanvas(vm: PocketViewModel) {
         if (vm.copyPasteOpen) CopyPastePanel(vm)
         if (vm.canvasInfoOpen) CanvasInfoPage(vm, session)
         if (vm.replaying) TimeLapseReplay(vm)
+        // a menu and the alert asking before something goes, over everything
+        vm.menu?.let { MenuLayer(it) { vm.menu = null } }
+        vm.alert?.let { AlertLayer(it) { vm.alert = null } }
     }
 }
 

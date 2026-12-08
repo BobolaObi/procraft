@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -126,27 +126,33 @@ fun ColoursSheet(vm: PocketViewModel, session: CanvasSession) {
         vm.changed()
     }
     PocketSheet(Detent.Half, {}, { vm.open(null) }, fill = c.coloursSheet, height = tab.sheetHeight, cardWidth = PocketSize.ColourCardWidth) {
-        SheetHeader(if (tab == ColourTab.Palettes) "Palettes" else "Colors") {
-            Swatch(rgbColour(rgb)) {}
-            Swatch(rgbColour(vm.secondary)) {
-                val was = rgb
-                val s = vm.secondary
-                session.setColor(((s shr 16) and 0xFF) / 255f, ((s shr 8) and 0xFF) / 255f, (s and 0xFF) / 255f)
-                vm.secondary = was
-                session.setSecondaryColor(((was shr 16) and 0xFF) / 255f, ((was shr 8) and 0xFF) / 255f, (was and 0xFF) / 255f)
-                vm.changed()
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
-            when (tab) {
-                ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], ::pick)
-                ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], ::pick)
-                ColourTab.Harmony -> HarmonyPicker(hue, hsv[1], hsv[2], ::pick)
-                ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], ::pick)
-                ColourTab.Palettes -> PalettesTab()
-            }
-        }
+        if (tab == ColourTab.Palettes) PalettesPage(vm, Modifier.weight(1f)) else ColourPickers(vm, session, tab, rgb, hue, hsv, ::pick)
         ColourTabs(tab) { tab = it }
+    }
+}
+
+/** The Colors header (the colour in use and the secondary: a tap swaps them) over the tab's picker. */
+@Composable
+private fun ColumnScope.ColourPickers(vm: PocketViewModel, session: CanvasSession, tab: ColourTab, rgb: Int, hue: Float, hsv: FloatArray, pick: (Float, Float, Float) -> Unit) {
+    SheetHeader("Colors") {
+        Swatch(rgbColour(rgb)) {}
+        Swatch(rgbColour(vm.secondary)) {
+            val was = rgb
+            val s = vm.secondary
+            session.setColor(((s shr 16) and 0xFF) / 255f, ((s shr 8) and 0xFF) / 255f, (s and 0xFF) / 255f)
+            vm.secondary = was
+            session.setSecondaryColor(((was shr 16) and 0xFF) / 255f, ((was shr 8) and 0xFF) / 255f, (was and 0xFF) / 255f)
+            vm.changed()
+        }
+    }
+    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
+        when (tab) {
+            ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], pick)
+            ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], pick)
+            ColourTab.Harmony -> HarmonyPicker(hue, hsv[1], hsv[2], pick)
+            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], pick)
+            ColourTab.Palettes -> Unit
+        }
     }
 }
 
@@ -406,20 +412,5 @@ private fun Key(label: String, width: Dp, onTap: () -> Unit) {
     val c = LocalPocketColors.current
     Box(Modifier.size(width, 50.dp).clip(RoundedCornerShape(10.dp)).background(c.row).clickable(onClick = onTap), contentAlignment = Alignment.Center) {
         Text(label, color = c.title, fontSize = 22.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-/** Palettes: the camera and Add buttons, Compact or Cards, then the palettes (none kept yet). */
-@Composable
-private fun PalettesTab() {
-    var cards by remember { mutableIntStateOf(0) }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            RoundButton(PcIcons.MenuCamera, "Create palette from camera", size = 39.dp) {}
-            Spacer(Modifier.width(7.dp))
-            RoundButton(PcIcons.Add, "Add palette", size = 39.dp) {}
-        }
-        Spacer(Modifier.height(8.dp))
-        Segmented(listOf("Compact", "Cards"), cards, 220.dp, 32.dp) { cards = it }
     }
 }
