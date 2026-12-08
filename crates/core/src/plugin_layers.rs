@@ -1045,6 +1045,9 @@ pub(crate) struct Recording {
     started: Option<f64>,
     /// The layer's pixels were as its items were last laid as it began.
     laid: bool,
+    /// They were so as the artwork was opened (see [`State::as_opened`]): where its items reached
+    /// is measured as it ends.
+    opened: bool,
 }
 
 impl Recording {
@@ -1264,7 +1267,8 @@ impl State {
             },
         };
         let laid = self.laid_current(layer);
-        let mut recording = Recording { layer, kind, item, started: None, laid };
+        let opened = !laid && self.as_opened(layer);
+        let mut recording = Recording { layer, kind, item, started: None, laid: laid || opened, opened };
         recording.add(samples);
         self.recording = Some(recording);
     }
@@ -1274,9 +1278,9 @@ impl State {
     /// layer drawn again from its items if the plugin says to; not laid at all if it can't keep it.
     /// The layer's data from then on goes with the step made.
     pub(crate) fn end_recorded(&mut self, recording: Recording, builder: StrokeBuilder, second: Option<StrokeBuilder>) {
-        let Recording { layer, kind, item, laid, .. } = recording;
+        let Recording { layer, kind, item, laid, opened, .. } = recording;
         // (the stroke shown as it went changed the layer's pixels' version, not what they hold)
-        let laid_before = self.laid.get(&layer).filter(|_| laid).map(|l| Arc::clone(&l.items));
+        let mut laid_before = self.laid.get(&layer).filter(|_| laid && !opened).map(|l| Arc::clone(&l.items));
         let guide = self.doc.stroke_guide().into_owned();
         let before = self.doc.layer(layer).and_then(|l| l.plugin.as_ref()).and_then(|p| p.data.clone());
         let record = item.record();
@@ -1285,23 +1289,28 @@ impl State {
                 if !running.layer_load(index, before.as_deref().map_or(&[][..], Vec::as_slice))? {
                     return Ok(None);
                 }
+                // as opened: its items as they were, to measure where they reached
+                let drawn_before = if opened { Some(running.layer_draw(MOST_DRAWN)?) } else { None };
                 let added = running.layer_add(&record)?;
                 let after = running.layer_save(MOST_DATA)?;
                 let drawn = match added {
                     LayerAdded::Kept => None,
                     LayerAdded::DrawAgain => Some(running.layer_draw(MOST_DRAWN)?),
                 };
-                Ok(Some((after, drawn)))
+                Ok(Some((after, drawn, drawn_before)))
             })
         });
         let Some(canvas) = self.canvas.as_mut() else { return };
         let steps = canvas.steps_made();
         let after = match answer {
-            Some(Some((after, None))) => {
+            Some(Some((after, None, drawn_before))) => {
                 crate::close_stroke(canvas, builder, second, &guide);
                 self.flush();
                 // laid where it is laid now, after the rest
                 let ended = self.canvas.as_deref().and_then(procraft_gpu::Canvas::last_stroke);
+                if let Some(list) = drawn_before {
+                    laid_before = self.measured(layer, &read_drawn(&list));
+                }
                 if let (Some(mut items), Some((bounds, in_place))) = (laid_before.clone(), ended) {
                     let key = Item::read(&record, &[]).and_then(|i| item_keys(&[i]).first().copied()).unwrap_or(0);
                     Arc::make_mut(&mut items).push(LaidItem { key, bounds, in_place });
@@ -1309,11 +1318,18 @@ impl State {
                 }
                 after
             }
-            Some(Some((after, Some(list)))) => {
+            Some(Some((after, Some(list), drawn_before))) => {
                 canvas.cancel_stroke();
                 // as it was before the stroke: as its items were laid, if it was then
                 self.flush();
-                if laid {
+                if let Some(drawn) = drawn_before {
+                    // as opened: where they reached measured, so it is laid again only where what
+                    // changed reaches (not all of it, which took seconds on a full layer)
+                    laid_before = self.measured(layer, &read_drawn(&drawn));
+                    if let Some(items) = &laid_before {
+                        self.set_laid(layer, Arc::clone(items));
+                    }
+                } else if laid {
                     self.trust_laid(layer);
                 }
                 // nothing changed (or a layer with nothing yet still has nothing): the layer stays
@@ -1351,6 +1367,34 @@ impl State {
     /// them (nothing queued changes them either).
     pub(crate) fn laid_current(&self, layer: LayerId) -> bool {
         self.laid_items(layer).is_some() && self.canvas.as_ref().is_some_and(|canvas| !canvas.writes_queued(layer))
+    }
+
+    /// Whether `layer`'s pixels are as they were opened from the artwork's file, nothing changed or
+    /// queued to change them since: as its items laid them when it was saved.
+    pub(crate) fn as_opened(&self, layer: LayerId) -> bool {
+        let Some(canvas) = self.canvas.as_ref() else { return false };
+        self.opened_laid
+            .get(&layer)
+            .is_some_and(|&(id, version)| id == canvas.id() && version == canvas.layer_version(layer))
+            && !canvas.writes_queued(layer)
+    }
+
+    /// Where each of `items` (`layer`'s, in order) reaches as it is laid, measured, nothing drawn:
+    /// as [`State::in_part`] measures those new. None without a canvas.
+    fn measured(&mut self, layer: LayerId, items: &[Item]) -> Option<Arc<Vec<LaidItem>>> {
+        let keys = item_keys(items);
+        let mut brushes: Vec<(Arc<Vec<u8>>, Brush)> = Vec::new();
+        self.canvas.as_mut()?.measure(true);
+        let mut laid = Vec::with_capacity(items.len());
+        for (item, &key) in items.iter().zip(&keys) {
+            let (bounds, in_place) = self.lay_item(layer, item, &mut brushes);
+            laid.push(LaidItem { key, bounds, in_place });
+        }
+        if let Some(canvas) = self.canvas.as_mut() {
+            canvas.measure(false);
+        }
+        self.flush();
+        Some(Arc::new(laid))
     }
 
     /// Where `layer`'s items reached as they were last laid, if its pixels are as they laid them as

@@ -129,6 +129,8 @@ mod pickers;
 #[cfg(test)]
 mod psd_fit_tests;
 mod scroll;
+#[cfg(test)]
+mod vector_cut_speed_tests;
 /// A picker plugin's picture compiled: whose it is, its code, the keys it reads its controls by.
 pub(crate) type PickerProgram = (String, Arc<str>, Option<Arc<[String]>>, Arc<procraft_gpu::PictureProgram>);
 mod app_api;
@@ -790,6 +792,10 @@ pub(crate) struct State {
     /// Plugins' layers as their items were last laid: where each item reached, so an edit lays
     /// again only what it changes.
     pub(crate) laid: std::collections::HashMap<procraft_engine::document::LayerId, plugin_layers::Laid>,
+    /// Plugins' layers as they were opened from the artwork's file, by the canvas made of it and
+    /// their pixels' version then: as their items laid them when it was saved (nothing else changes
+    /// such a layer's pixels), where each item reached not yet known.
+    pub(crate) opened_laid: std::collections::HashMap<procraft_engine::document::LayerId, (u64, u64)>,
     /// How many times plugins' layers were laid again whole, and how many times only in part.
     pub(crate) lays: [u64; 2],
     /// Plugins' layers' items as their plugins last gave them to draw, for asking again; and how
@@ -1686,6 +1692,13 @@ impl State {
         let made = canvas_of_opened(&gpu, &self.doc, &ids, |i| pending.get(i).map(|(_, p)| p.clone()), |_, _| {});
         match made {
             Ok((c, hashes, unread)) => {
+                // its plugins' layers as they were saved, those whose pixels were read
+                self.opened_laid = if ids.is_empty() {
+                    std::collections::HashMap::new()
+                } else {
+                    let opened = |l: &&procraft_engine::document::Layer| l.plugin.is_some() && !unread.contains(&l.id);
+                    self.doc.layers().iter().filter(opened).map(|l| (l.id, (c.id(), c.layer_version(l.id)))).collect()
+                };
                 self.layers_unread(unread);
                 self.canvas = Some(c);
                 if !self.restore_opened_history(&hashes) {
@@ -3142,6 +3155,7 @@ impl CanvasSession {
             layer_steps: Vec::new(),
             last_cut: None,
             laid: std::collections::HashMap::new(),
+            opened_laid: std::collections::HashMap::new(),
             lays: [0; 2],
             drawn_items: std::cell::RefCell::new(Vec::new()),
             items_asked: std::cell::Cell::new(0),
