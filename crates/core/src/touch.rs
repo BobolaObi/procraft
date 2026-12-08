@@ -2307,6 +2307,10 @@ impl CanvasSession {
                 let (open, displacing) = {
                     let mut st = self.shared.lock();
                     st.adjust_dragged = true;
+                    // each drag across the canvas a step of its own
+                    if start {
+                        st.adjust.step_ends();
+                    }
                     (st.adjust.open().map(|o| o.0), st.adjust.displacing())
                 };
                 if open == Some(Adjustment::Liquify) {

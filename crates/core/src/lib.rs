@@ -4841,6 +4841,8 @@ impl CanvasSession {
                     quickshape::ShapeEdit::can_redo,
                 ) || st.text_edit.as_ref().is_some_and(|e| e.has_step(false))
                     || st.plugin_steps().is_some_and(|(_, redo)| redo)
+                    // an adjustment open: its own steps undone
+                    || st.adjust.can_redo()
             },
             zoom: st.view.map_or(1.0, |v| v.zoom()),
             frames: st.frames,
