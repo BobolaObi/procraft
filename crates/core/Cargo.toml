@@ -70,3 +70,5 @@ quote = "1"
 wat = "1"
 # the heap at its fullest, in the test of reading a big brush file
 dhat = "0.3"
+# QR codes drawn of shared brushes' payloads, for the pictures the import tests read
+qrcode = { version = "0.15", default-features = false, features = ["std"] }

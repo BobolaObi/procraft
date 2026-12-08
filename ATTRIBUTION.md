@@ -277,6 +277,7 @@ Our own among the rest: `ShapeArc`, and the outlines and shapes not listed above
 | Path | Title | Author | Source | Licence |
 |---|---|---|---|---|
 | `crates/engine/tests/models/*.usd{a,c,z}` | Test cube, moved cube and grid | ProCraft contributors (made by `tools/usd/make_usd.py`) | Original work, see the folder's `README.md` | MIT OR Apache-2.0 |
+| The tests in `crates/engine/src/ibis.rs` and `crates/core/src/brush_files.rs` | The settings of ten ibisPaint brushes: the bytes of their QR codes (numbers and the brushes' names; no picture) | The users who shared them | Shared publicly as QR code pictures on DeviantArt; the pictures aren't included (the tests draw their own codes of the bytes) | Test data for reading the format |
 
 ## Libraries
 

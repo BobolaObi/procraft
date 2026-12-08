@@ -75,3 +75,6 @@ app shows. Among them, the Android app (android, with crates/core) uses:
 - JNA (https://github.com/java-native-access/jna) — Apache-2.0 (dual-licensed with LGPL-2.1; used
   under Apache-2.0).
 - AndroidX, Jetpack Compose, Material 3, input motion prediction and kotlinx.coroutines — Apache-2.0.
+- rqrr (https://github.com/WanzenBug/rqrr), which reads the QR codes ibisPaint brushes are shared as
+  (crates/engine) — MIT OR Apache-2.0; made on the quirc QR reader (https://github.com/dlbeer/quirc),
+  Copyright (C) 2010-2012 Daniel Beer — ISC License, its notice in licenses.txt.

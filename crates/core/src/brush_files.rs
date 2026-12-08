@@ -1077,9 +1077,126 @@ fn other_brushes(bytes: &[u8], name: String) -> Option<(String, Vec<Brush>)> {
     }
     // a preset alone has only the pictures it holds itself (newer ones do): one it only names (one
     // that came with Krita) comes round
-    let preset = krita::read_preset(bytes, &|_| None)?;
-    Some((name, vec![krita_brush(&preset)]))
+    if let Some(preset) = krita::read_preset(bytes, &|_| None) {
+        return Some((name, vec![krita_brush(&preset)]));
+    }
+    // a picture of ibisPaint brushes' QR codes
+    Some((name, ibis_brushes(bytes)?))
 }
+
+/// What an ibisPaint brush without a name of its own is called (in the app, its base brush's name,
+/// which isn't in its code).
+const IBIS_UNNAMED: &str = "Untitled Brush";
+
+/// The brushes in a picture of ibisPaint brushes' QR codes (see [`procraft_engine::ibis`]), in the
+/// order the codes are read; none if it is no picture, or shows none.
+fn ibis_brushes(bytes: &[u8]) -> Option<Vec<Brush>> {
+    let (w, h, channels, pixels) = decode_picture(bytes)?;
+    let grey: Vec<u8> = pixels.chunks_exact(channels.max(1)).map(lightness_on_white).collect();
+    let brushes = procraft_engine::ibis::read_picture(w, h, &grey);
+    (!brushes.is_empty()).then(|| brushes.iter().map(ibis_brush).collect())
+}
+
+/// A pixel's lightness (0 black, 255 white) from its samples (grey or red, green and blue, with or
+/// without alpha), shown on white as a picture's clear parts are.
+fn lightness_on_white(px: &[u8]) -> u8 {
+    let (v, a) = match *px {
+        [v] => (u32::from(v), 255),
+        [v, a] => (u32::from(v), u32::from(a)),
+        [r, g, b] => ((299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) + 500) / 1000, 255),
+        [r, g, b, a, ..] => ((299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) + 500) / 1000, u32::from(a)),
+        [] => (255, 255),
+    };
+    ((v * a + 255 * (255 - a) + 127) / 255) as u8
+}
+
+/// A brush of an ibisPaint QR code, on our round tip: its pattern and its texture are only named in
+/// the code (by a digest of their pixels), so neither comes. Its thickness and opacity are where its
+/// size and opacity sliders start, its least and most thickness the size's ends; its spacing, the
+/// pressure on its thickness and opacity (with its curves, from 14.0), its ends thinning and fading
+/// (over our pen's own lengths), its jitter and its colour's jitter come as ours, and speed thins
+/// it (the code's below 0, thinner when faster; a guess). A stroke thicker or more opaque at an
+/// end than in its middle is as its middle there. Left out: its angle (our tip is round), a water
+/// or double brush's mixing and second colour (it paints as a plain one), a blend mode other than
+/// normal (which number is which isn't known), its particles and its on/off switches.
+fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
+    use procraft_engine::brush::{SIZE_CURVE, Taper};
+    use procraft_engine::geom::Vec2;
+    use procraft_engine::ibis::IbisKind;
+    let name = if i.name.trim().is_empty() { IBIS_UNNAMED.to_owned() } else { i.name.trim().to_owned() };
+    let mut b = Brush { name, ..Brush::round_pen() };
+    // (the spacing first: it sets how big it may be)
+    b.spacing = Brush::spacing_within_reach(i.spacing);
+    b.max_size = i.max_thickness.max(i.thickness).clamp(0.5, b.most_size() * b.size_unit());
+    b.min_size = i.min_thickness.clamp(0.0, b.max_size);
+    let (least, most) = (b.min_size, b.biggest());
+    let size = if most > least {
+        ((i.thickness - least) / (most - least)).clamp(0.0, 1.0).powf(1.0 / SIZE_CURVE)
+    } else {
+        1.0
+    };
+    (b.min_opacity, b.max_opacity) = (0.0, 1.0);
+    b.sliders[0] = Some([size, i.opacity.clamp(0.0, 1.0)]);
+    // pressure, through its curves (a guess: the thickness's first, then the opacity's); what scales
+    // our opacity before it is eased is unwound
+    b.pressure_size = i.pressure_thickness.clamp(-1.0, 1.0);
+    b.pressure_opacity = i.pressure_opacity.clamp(-1.0, 1.0);
+    if let Some(points) = i.curves.first() {
+        b.size_curve = Curve::new(points);
+    }
+    if b.pressure_opacity != 0.0 {
+        let straight = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)];
+        b.opacity_curve = eased_root(&Curve::new(i.curves.get(1).map_or(straight.as_slice(), Vec::as_slice)));
+    }
+    // its ends, as far as the end that goes furthest
+    let taken = |share: f32| (1.0 - share).clamp(0.0, 1.0);
+    let (thins, fades) =
+        ([taken(i.start_thickness), taken(i.end_thickness)], [taken(i.start_opacity), taken(i.end_opacity)]);
+    let ends = [thins[0].max(fades[0]) > IBIS_LEAST_END, thins[1].max(fades[1]) > IBIS_LEAST_END];
+    for taper in [&mut b.pen_taper, &mut b.touch_taper] {
+        *taper = Taper {
+            start: if ends[0] { taper.start } else { 0.0 },
+            end: if ends[1] { taper.end } else { 0.0 },
+            size: thins[0].max(thins[1]),
+            opacity: fades[0].max(fades[1]),
+        };
+    }
+    if i.speed_thickness != 0.0 {
+        b.set_setting("speed_size", -i.speed_thickness);
+    }
+    let [place, thickness, opacity, spacing, _] = i.jitter;
+    if place > 0.0 {
+        let control = jitter_control(&b, place);
+        b.set_setting("jitter_lateral", control);
+        b.set_setting("jitter_linear", control);
+    }
+    for (key, amount) in [("jitter_size", thickness), ("jitter_opacity", opacity), ("spacing_jitter", spacing)] {
+        if amount > 0.0 {
+            b.set_setting(key, amount);
+        }
+    }
+    let [hue, saturation, brightness] = i.colour_jitter;
+    for (key, amount) in [
+        ("stamp_hue", hue),
+        ("stamp_saturation", saturation),
+        ("stamp_lightness", brightness),
+        ("stamp_darkness", brightness),
+    ] {
+        if amount > 0.0 {
+            b.set_setting(key, amount);
+        }
+    }
+    if i.kind != IbisKind::Mono {
+        log::info!("ibisPaint brush \"{}\": its type ({:?}) paints as a plain brush", b.name, i.kind);
+    }
+    if i.blend != 0 {
+        log::info!("ibisPaint brush \"{}\": its blend mode ({}) comes as normal", b.name, i.blend);
+    }
+    b
+}
+
+/// The least an ibisPaint brush's end thins or fades by that tapers it.
+const IBIS_LEAST_END: f32 = 0.005;
 
 /// A brush of a Clip Studio sub tool: its tip (an image, else round with its edge and roundness),
 /// spacing, angle and how it turns, size, opacity and flow, and its texture.
@@ -4856,5 +4973,149 @@ mod tests {
             back_half / was_half
         );
         assert!((back_half / was_half - 1.0).abs() < 0.02, "{back_half} against {was_half}");
+    }
+
+    /// ibisPaint brushes' QR codes users shared, as their bytes (base64). "Sketch Pencil", 14.0.2:
+    /// thinning to nothing and fading at its end, half opaque, its pressure on its opacity half.
+    const IBIS_SKETCH_PENCIL: &str = "SVBCWgACIuJjZGBiYmBgjGcAkgwM6kJA4qijWlqa0wcGBrsdgW9AovYNDAw2yte5QGxbnzNn7YH0CgUhWRANk0cG6HxiALoeu5kzZwEpgQ0vLM0yj96+0vIlxGHipyo3kNhSfwbHlQ+jWflVjyR/vF3iycAbnJ1akpyhEJCal5yZA9L+Hwjsoc51WIDVRkxj0MB+/xhN24fu6yA8JhQH2hsk+YEEYU5Hcj42MaB7/s0EAA==";
+    /// "XD Line", 10.1.0: no ends, no pressure.
+    const IBIS_XD_LINE: &str = "SVBCWgABhwRjZGBiYmBglGUAkgwM2tJAgsXhAAOD4wIGBvsGVAwCNsrXuUDsFQoCogw4AEwtKQBdjwOEL7DUn8Fx5cNoVn7VI8kfb5d4YhVjj3BR8MnMSwXp+A8E9kDa1ufMWYcFWO3CZihe8P//v9sA";
+    /// "manga lineart (pen pressure)", 14.1.0: its thickness by pressure, thinner when fast.
+    const IBIS_MANGA_LINEART: &str = "SVBCWgACI0RjZGBiYmBgnMgAJBkY1EVBpMNmY2PHBQxw4ADFzpYMDDbK17nsGxgYXigIyILkQGx0gE0MHeznOXMWnx4HCCXwwfYL70wJx3BB2XnXthf8XAgSW+rP4LjyYTQrv+qR5I+3SzwZ5HMT89ITFXIy81ITi0oUNApS8xQKilKLi0uLUjUfzVkBMuk/ENgDaVufM2cdFjBgA5gGo3tMcuYsBI8JRc4uSmYNTBDkGSQPYRPD4IPNOHPmLAhD3PsvHQA=";
+    /// "Scattered Flowers", 13.1.9: scattered far.
+    const IBIS_FLOWERS: &str = "SVBCWgAB/D1jZGBiYmBgdGEAkgwM6slA4pJjtLGxswkDg30DKnbawsBgyyq3A8ReoSAky4ADgOQdplQ9xCWPSw8WvsCGF5ZmmUdvX2n5EuIw8VOVG0hsqT+D48qH0az8qkeSP94u8WSQC05OLClJLUpNUXDLyS9PLSpWeLtg39tdK94u2PN2zx6QQf+BwB5I2/qcOeuwAKsTMM1FA/v5YzSRuCgutjdI8vv//98WAA==";
+    /// A brush keeping its base brush's name, 14.0.0: fading in and out.
+    const IBIS_NAMELESS: &str = "SVBCWgACIuBjZGBiYmBgDGAAkgwM6oJAQsdxAQOD0wcGBvsGCLZRvs4Fwk5bGBjsfM6ctZecOWuFAgNILVyNPQMCgPikAnQ9UL7AUxNfPwaxxK9n197YFt2kHQQSW+rP4LjyYTQrv+qR5I+3SzxBCv8DAcgNtkD3OSzAagVWfbgBEwrPLrPiKkwQ5mdkhWhiQPf8WwEA";
+
+    fn ibis_code(base64: &str) -> Vec<u8> {
+        procraft_engine::base64::decode(base64).unwrap()
+    }
+
+    fn ibis(base64: &str) -> Brush {
+        ibis_brush(&procraft_engine::ibis::read_code(&ibis_code(base64)).unwrap())
+    }
+
+    /// A picture of `codes` side by side, each 4 pixels a module, black on a white ground with room
+    /// around them: its width, height and grey pixels.
+    fn ibis_picture(codes: &[&[u8]]) -> (u32, u32, Vec<u8>) {
+        let drawn: Vec<qrcode::QrCode> =
+            codes.iter().map(|c| qrcode::QrCode::with_error_correction_level(c, qrcode::EcLevel::M).unwrap()).collect();
+        let (scale, margin) = (4, 16);
+        let side = drawn.iter().map(|q| q.width()).max().unwrap() * scale;
+        let (w, h) = (margin + drawn.len() * (side + margin), side + 2 * margin);
+        let mut pixels = vec![255u8; w * h];
+        for (k, q) in drawn.iter().enumerate() {
+            let left = margin + k * (side + margin);
+            for y in 0..q.width() * scale {
+                for x in 0..q.width() * scale {
+                    if q[(x / scale, y / scale)] == qrcode::Color::Dark {
+                        pixels[(margin + y) * w + left + x] = 0;
+                    }
+                }
+            }
+        }
+        (w as u32, h as u32, pixels)
+    }
+
+    fn set_of(read: Option<ReadBrushes>) -> (String, Vec<String>) {
+        match read {
+            Some(ReadBrushes::Set { name, brushes, .. }) => (name, brushes.into_iter().map(|b| b.name).collect()),
+            _ => panic!("not a set"),
+        }
+    }
+
+    #[test]
+    fn a_picture_of_ibis_brushes_codes_comes_in_as_a_set_of_them() {
+        let (sketch, manga) = (ibis_code(IBIS_SKETCH_PENCIL), ibis_code(IBIS_MANGA_LINEART));
+        let (w, h, grey) = ibis_picture(&[&sketch, &manga]);
+        let named = ["Sketch Pencil", "manga lineart (pen pressure)\u{2728}"];
+        // a PNG, by any name
+        let png = sized_gray_png(w, h, &grey);
+        assert_eq!(
+            set_of(read_any_brushes(&png, Some("shared.png".into()))),
+            ("shared".to_owned(), named.map(String::from).to_vec())
+        );
+        assert_eq!(set_of(read_any_brushes(&png, None)).1, named);
+        // in colour, its ground see-through (and black where it is)
+        let mut rgba = Vec::new();
+        let mut encoder = png::Encoder::new(&mut rgba, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let clear: Vec<u8> =
+            grey.iter().flat_map(|&v| if v < 128 { [30, 20, 60, 255] } else { [0, 0, 0, 0] }).collect();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&clear).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(set_of(read_any_brushes(&rgba, Some("clear.png".into()))).1, named);
+        // a JPEG, as a photo is sent
+        let mut jpeg = Vec::new();
+        let rgb: Vec<u8> = grey.iter().flat_map(|&v| [v, v, v]).collect();
+        image::ImageEncoder::write_image(
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 70),
+            &rgb,
+            w,
+            h,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+        assert_eq!(set_of(read_any_brushes(&jpeg, Some("photo.jpg".into()))).1, named);
+    }
+
+    #[test]
+    fn a_picture_without_ibis_brushes_codes_brings_none() {
+        let white = sized_gray_png(64, 64, &[255; 64 * 64]);
+        assert!(read_any_brushes(&white, Some("white.png".into())).is_none());
+        // a code of something else
+        let (w, h, grey) = ibis_picture(&[b"https://example.com/"]);
+        assert!(read_any_brushes(&sized_gray_png(w, h, &grey), Some("link.png".into())).is_none());
+    }
+
+    #[test]
+    fn an_ibis_brush_starts_at_its_thickness_and_opacity_and_tapers_as_far_as_its_ends_go() {
+        let b = ibis(IBIS_SKETCH_PENCIL);
+        assert_eq!(b.name, "Sketch Pencil");
+        assert!(b.round_tip());
+        let [size, opacity] = b.sliders[0].unwrap();
+        assert!((b.diameter(size) - 10.4).abs() < 0.01, "{}", b.diameter(size));
+        assert!((b.opacity(opacity) - 0.5).abs() < 1e-4);
+        assert!((b.min_size - 0.3).abs() < 1e-4 && b.max_size <= 120.0);
+        assert!((b.spacing - Brush::spacing_within_reach(0.05)).abs() < 1e-6);
+        // thinning to 36% at its start and to nothing at its end, fading to 1% there: both ends
+        // thin and fade as far as the end that goes furthest, over our pen's lengths
+        let pen = Brush::round_pen();
+        for (t, own) in [(&b.pen_taper, &pen.pen_taper), (&b.touch_taper, &pen.touch_taper)] {
+            assert_eq!((t.start, t.end), (own.start, own.end));
+            assert!((t.size - 1.0).abs() < 1e-6 && (t.opacity - 0.99).abs() < 1e-4);
+        }
+        // its opacity half by pressure, its thickness not
+        assert!((b.pressure_opacity - 0.5).abs() < 1e-6);
+        assert_eq!(b.pressure_size, 0.0);
+
+        // a brush as thick and opaque at its ends as in its middle has no taper
+        let b = ibis(IBIS_XD_LINE);
+        let [size, _] = b.sliders[0].unwrap();
+        assert!((b.diameter(size) - 6.0).abs() < 0.01 && (b.min_size - 4.0).abs() < 1e-4);
+        assert_eq!((b.pen_taper.start, b.pen_taper.end, b.touch_taper.start, b.touch_taper.end), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!((b.pressure_size, b.pressure_opacity), (0.0, 0.0));
+
+        // one that only fades in and out keeps its thickness at its ends
+        let b = ibis(IBIS_NAMELESS);
+        assert_eq!(b.name, "Untitled Brush");
+        assert_eq!(b.pen_taper.size, 0.0);
+        assert!((b.pen_taper.opacity - 0.99).abs() < 1e-4 && b.pen_taper.start > 0.0 && b.pen_taper.end > 0.0);
+    }
+
+    #[test]
+    fn an_ibis_brush_follows_pressure_and_speed_and_scatters_as_its_code_says() {
+        let b = ibis(IBIS_MANGA_LINEART);
+        assert_eq!((b.pressure_size, b.pressure_opacity), (1.0, 0.0));
+        // thinner when faster
+        assert!((b.setting("speed_size") - 0.55).abs() < 1e-4);
+        assert_eq!(b.setting("jitter_lateral"), 0.0);
+
+        let b = ibis(IBIS_FLOWERS);
+        assert!(b.setting("jitter_lateral") > 0.5, "{}", b.setting("jitter_lateral"));
+        assert_eq!(b.setting("jitter_lateral"), b.setting("jitter_linear"));
+        assert_eq!(b.setting("speed_size"), 0.0);
     }
 }

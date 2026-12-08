@@ -26,6 +26,7 @@ pub mod geom;
 pub mod gif;
 pub mod gltf;
 pub mod guide;
+pub mod ibis;
 pub mod icc;
 pub mod input;
 pub mod jpeg;
