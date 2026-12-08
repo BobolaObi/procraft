@@ -1,8 +1,10 @@
 <p align="center">
   <img src="assets/app-icon/procraft-1024.png" alt="ProCraft's app icon: a paintbrush in a warm-to-cool blend on a black tile" width="128">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/app-icon/procraft-pocket-1024.png" alt="ProCraft Pocket's app icon: the same paintbrush on a white tile" width="128">
 </p>
 
-<h1 align="center">ProCraft</h1>
+<h1 align="center">ProCraft &nbsp;·&nbsp; ProCraft Pocket</h1>
 
 <p align="center">
   <b>An open-source painting app for Android tablets, Windows and Linux, with its own Rust engine and GPU renderer: a Kotlin/Jetpack Compose UI on Android, the same interface in egui on the desktop.</b><br>

@@ -6,6 +6,8 @@ the app and the repository use. Needs Pillow. Run from anywhere:
 Writes:
 - assets/app-icon/procraft-1024.png, procraft-512.png, procraft-256.png: the icon on its rounded
   tile (the desktop app's window and Linux menus use the 256 and 512 ones).
+- assets/app-icon/procraft-pocket-1024.png, procraft-pocket-512.png, procraft-pocket-256.png: ProCraft
+  Pocket's icon, the same brush on a white tile (the README shows it beside ProCraft's).
 - assets/app-icon/procraft.ico: the tile at every size Windows shows (the desktop app's .exe and
   its installer).
 - assets/app-icon/hicolor/<n>x<n>/apps/procraft.png: the tile at the sizes Linux desktops look up
@@ -26,6 +28,7 @@ RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')
 
 S = 2048  # the 512-unit tile, drawn at 4x
 INK = (11, 11, 12)
+WHITE = (255, 255, 255)
 PAPER = (239, 233, 220)
 METAL = (196, 198, 206)
 METAL_LINE = (120, 122, 130)
@@ -117,16 +120,30 @@ def save(image, path, size):
     image.resize((size, size), Image.LANCZOS).save(path, optimize=True)
 
 
+def on_tile(picture, colour):
+    """The brush and its glow on the rounded tile in `colour`."""
+    tile = Image.new('RGBA', (S, S), colour + (255,))
+    tile.alpha_composite(picture)
+    tile.putalpha(tile_mask())
+    return tile
+
+
+def pocket(picture):
+    """ProCraft Pocket's icon: the same brush on a white tile."""
+    tile = on_tile(picture, WHITE)
+    for size in (1024, 512, 256):
+        save(tile, os.path.join(ROOT, 'assets', 'app-icon', f'procraft-pocket-{size}.png'), size)
+
+
 def main():
     turned = brush()
     picture = glow(turned)
     picture.alpha_composite(turned)
 
-    tile = Image.new('RGBA', (S, S), INK + (255,))
-    tile.alpha_composite(picture)
-    tile.putalpha(tile_mask())
+    tile = on_tile(picture, INK)
     for size in (1024, 512, 256):
         save(tile, os.path.join(ROOT, 'assets', 'app-icon', f'procraft-{size}.png'), size)
+    pocket(picture)
     sizes = [(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
     tile.resize((256, 256), Image.LANCZOS).save(os.path.join(ROOT, 'assets', 'app-icon', 'procraft.ico'), sizes=sizes)
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
