@@ -447,6 +447,63 @@ fn zoomed_in_to_its_mark_the_canvas_shows_each_pixel_as_a_square() {
 }
 
 #[test]
+fn zoomed_out_the_canvas_averages_its_pixels() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let mut doc = Document::new(16, 16);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    // Alternating black and white columns on a 16x16 canvas: zoomed out 4x onto a 4x4 target,
+    // a single bilinear sample aliases to mostly one colour, while multi-tap downsampling averages.
+    let mut stamps = Vec::new();
+    for y in 0..16 {
+        for x in (0..16).step_by(2) {
+            stamps.push(dot(Vec2::new(x as f32 + 0.5, y as f32 + 0.5), 0.5));
+        }
+    }
+    canvas.begin_stroke(doc.current(), style(StrokeTool::Paint, 1.0));
+    canvas.add_stamps(&stamps);
+    canvas.end_stroke();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let to_screen = View::fit((16, 16), (4, 4)).to_screen();
+    canvas.render(
+        &gpu,
+        &mut doc,
+        Some(Target {
+            view: &view,
+            format,
+            size: (4, 4),
+            to_screen,
+            surround: [0.2, 0.2, 0.2],
+            grid: None,
+            selection: None,
+            backdrop: None,
+            convert: None,
+            lut: None,
+            crisp_from: f32::INFINITY,
+            look: None,
+            traced: false,
+        }),
+    );
+    let px = read(&gpu, &target, 4, 4);
+    let center = pixel(&px, 4, 1, 1);
+    assert!(
+        (40..=215).contains(&center[0]) && (40..=215).contains(&center[1]) && (40..=215).contains(&center[2]),
+        "expected antialiased gray when zoomed out 4x, got {center:?}"
+    );
+}
+
+#[test]
 fn the_surround_grid_is_fixed_to_the_target() {
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);

@@ -77,7 +77,35 @@ fn edge_cover(uv: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_display(i: Out) -> @location(0) vec4<f32> {
-    return shown(textureSampleLevel(composite, smp, i.uv, 0.0)) * edge_cover(i.uv);
+    let duv_x = dpdx(i.uv);
+    let duv_y = dpdy(i.uv);
+    let tex_size = vec2<f32>(textureDimensions(composite));
+    let span = max(length(duv_x * tex_size), length(duv_y * tex_size));
+    var c = textureSample(composite, smp, i.uv);
+    // When zoomed out (more than ~1.25 canvas texels per screen pixel), average multiple bilinear
+    // taps across the pixel's footprint so downsampling does not alias or shimmer.
+    if (du.edge.z > 0.5 && span > 1.25) {
+        if (span <= 2.5) {
+            var sum = vec4<f32>(0.0);
+            for (var y = 0; y < 2; y++) {
+                for (var x = 0; x < 2; x++) {
+                    let o = (vec2<f32>(f32(x), f32(y)) - 0.5) * 0.5;
+                    sum += textureSampleLevel(composite, smp, i.uv + o.x * duv_x + o.y * duv_y, 0.0);
+                }
+            }
+            c = sum / 4.0;
+        } else {
+            var sum = vec4<f32>(0.0);
+            for (var y = 0; y < 4; y++) {
+                for (var x = 0; x < 4; x++) {
+                    let o = (vec2<f32>(f32(x), f32(y)) - 1.5) / 4.0;
+                    sum += textureSampleLevel(composite, smp, i.uv + o.x * duv_x + o.y * duv_y, 0.0);
+                }
+            }
+            c = sum / 16.0;
+        }
+    }
+    return shown(c) * edge_cover(i.uv);
 }
 
 // The same through a colour table (bound only for a canvas shown through one).
