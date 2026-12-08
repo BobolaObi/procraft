@@ -276,6 +276,11 @@ mod tests {
     const BUILD: &str = "1795631556978 samsung/m13dd/m13:14/UP1A.231005.007/E135FXXSEEZE2:user/release-keys";
     const UPDATED: &str = "1795700000000 samsung/m13dd/m13:14/UP1A.231005.007/E135FXXSEEZE2:user/release-keys";
 
+    /// Held by the tests that keep a device's pipelines, one at a time: one counts a device lost (see
+    /// [`FORGOTTEN`]), and a cache another had opened before that is then never kept, so the other's
+    /// "loaded again once updated" failed whenever the two ran at once.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("procraft-kept-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -304,6 +309,7 @@ mod tests {
 
     #[test]
     fn pipelines_made_again_with_what_a_run_kept_and_a_crash_mark_drops_it() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(gpu) = crate::Gpu::headless() else {
             return;
         };
@@ -381,6 +387,7 @@ mod tests {
     /// the refusal.
     #[test]
     fn a_device_lost_that_was_made_from_kept_pipelines_refuses_them_for_the_build() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let Ok(gpu) = crate::Gpu::headless() else {
             return eprintln!("skipped: no GPU");
         };
