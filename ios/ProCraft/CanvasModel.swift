@@ -486,6 +486,13 @@ final class CanvasModel {
 
     // MARK: tools and panels
 
+    /// A tool's key: the modes open end first, keeping what they made (an adjustment, a
+    /// transform, a selection), as a tool's button ends them; then the tool is picked.
+    func toolKey(_ pressed: ToolKind) {
+        _ = switchModes(.tool)
+        select(pressed)
+    }
+
     /// A tool button: the first tap picks the tool, the next opens its brush library.
     func toolPressed(_ pressed: ToolKind) {
         // leaving a mode for a tool keeps what it made, and only picks the tool
