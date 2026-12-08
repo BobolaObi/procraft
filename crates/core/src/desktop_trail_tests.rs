@@ -56,12 +56,24 @@ struct Frame {
     pending: bool,
     /// The work the tips were given, and the tips' stamps given and laid so far.
     tips: (u64, (u64, u64)),
+    /// The stroke's work the render left for the renders after (paint laid in place, the rest), and
+    /// what it laid and how fast it took the GPU to be.
+    held: (u64, u64),
+    note: procraft_gpu::RenderNote,
 }
 
 struct Slot {
     buffer: wgpu::Buffer,
     mapped: Arc<AtomicBool>,
     frame: Option<usize>,
+}
+
+/// The pen's time along its path `t` ms into a stroke drawn slow and fast by turns: a quarter of a
+/// second at a 25th of its speed (a stamp a frame or so), then a quarter at its speed.
+fn slow_and_fast(t: f64) -> f64 {
+    let turn = (t / 500.0).floor();
+    let into = t - turn * 500.0;
+    turn * 260.0 + into.min(250.0) * 0.04 + (into - 250.0).max(0.0)
 }
 
 fn quantile(v: &[f64], q: f64) -> f64 {
@@ -202,10 +214,13 @@ impl Window<'_> {
         let _ =
             self.s.draw(&self.pictures[n % 3].1, wgpu::TextureFormat::Bgra8Unorm, WINDOW, Profile::Srgb, self.started);
         let canvas = c.elapsed().as_secs_f64() * 1000.0;
+        let (held, note);
         let (laid, pending, placed_at, tips) = {
             let st = self.s.shared.lock();
             let c = st.canvas.as_deref();
             let tips = c.map(procraft_gpu::Canvas::tip_work).unwrap_or_default();
+            held = c.map(procraft_gpu::Canvas::paced_held).unwrap_or_default();
+            note = c.map(procraft_gpu::Canvas::last_render).unwrap_or_default();
             let laid = c.and_then(|c| c.laid_count());
             let pending = st.needs_frame || c.is_some_and(|c| c.lays_over_frames() || c.catching_up());
             let placed = if std::env::var_os("TRAIL_ENGINE").is_some() {
@@ -256,7 +271,19 @@ impl Window<'_> {
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |_| mapped.store(true, Ordering::Release));
         self.slots[slot].frame = Some(n);
-        self.frames.push(Frame { begun, acquire, canvas, fed, laid, pending, placed_at, tips, ..Default::default() });
+        self.frames.push(Frame {
+            begun,
+            acquire,
+            canvas,
+            fed,
+            laid,
+            pending,
+            placed_at,
+            tips,
+            held,
+            note,
+            ..Default::default()
+        });
     }
 
     /// The frames read back so far, in order, their ink's tips found (with `blank` and `path`);
@@ -314,6 +341,10 @@ fn desktop_trail_bench() {
     let stroke_ms: f64 = env("TRAIL_STROKE_MS", "2000").parse().unwrap_or(2000.0);
     let brush_name = env("TRAIL_BRUSH", "Verbena");
     let diameter: f32 = env("TRAIL_SIZE", "36").parse().unwrap_or(36.0);
+    // how long the app sits idle (no frame drawn) after each stroke's last frame (`TRAIL_PAUSE_MS`),
+    // and from when in a stroke its frames count (`TRAIL_FROM_MS`)
+    let pause_ms: u64 = env("TRAIL_PAUSE_MS", "0").parse().unwrap_or(0);
+    let from_ms: f64 = env("TRAIL_FROM_MS", "150").parse().unwrap_or(150.0);
     let motion: f32 = env("TRAIL_MOTION", "0.251497").parse().unwrap_or(0.251497);
     let label = env("TRAIL_LABEL", "");
     let gpu = match Gpu::headless() {
@@ -385,7 +416,9 @@ fn desktop_trail_bench() {
         let mid = 0.5 * (lo + hi);
         if brush.diameter(mid) < diameter { lo = mid } else { hi = mid }
     }
-    s.set_brush_size(hi);
+    if diameter > 0.0 {
+        s.set_brush_size(hi);
+    }
     if std::env::var_os("TRAIL_NO_TIPS").is_some()
         && let Some(c) = s.shared.lock().canvas.as_mut()
     {
@@ -480,8 +513,22 @@ fn desktop_trail_bench() {
         w.load = Some((a, b, copies));
     }
 
+    if let Some(c) = s.shared.lock().canvas.as_mut() {
+        // (`TRAIL_AS_GL`: the least shares held to the GPU's rate as on OpenGL (ES), on any GPU;
+        // `TRAIL_NO_KEPT_UP`: renders by the last sighting's rate alone, as they were)
+        if std::env::var_os("TRAIL_AS_GL").is_some() {
+            c.pace_as_on_gl(true);
+        }
+        if std::env::var_os("TRAIL_NO_KEPT_UP").is_some() {
+            c.keep_up_proven(false);
+        }
+    }
+    // (`TRAIL_DWELL`: the pen slow and fast by turns, see `slow_and_fast`)
+    let dwell = std::env::var_os("TRAIL_DWELL").is_some();
+    let warp = move |t: f64| if dwell { slow_and_fast(t) } else { t };
     let mut all: Vec<[Vec<f64>; 6]> = Vec::new();
     let mut caught_all = Vec::new();
+    let mut paced_all = (0usize, 0usize, 0usize);
     println!(
         "label\tstroke\tframes\tframe ms p50\tp90\tmax\tcanvas ms p50\tp90\tmax\tgpu ms p50\tp90\tmax\t\
          trail ms p50\tp90\tmax\ttrail px p50\tp90\tmax\tengine lag ms p50\tcatch-up ms\tstamps"
@@ -493,12 +540,12 @@ fn desktop_trail_bench() {
         let samples = (stroke_ms / 1000.0 * rate) as usize;
         let path: Vec<(f32, f32)> = (0..=samples)
             .map(|k| {
-                let (x, y, _) = pen(k as f64 * 1000.0 / rate);
+                let (x, y, _) = pen(warp(k as f64 * 1000.0 / rate));
                 (x, y)
             })
             .collect();
         let sample = |k: usize, at: f64| {
-            let (x, y, p) = pen(k as f64 * 1000.0 / rate);
+            let (x, y, p) = pen(warp(k as f64 * 1000.0 / rate));
             PenSample { x, y, pressure: p, tilt: 0.0, orientation: 0.0, time_ms: at, roll: 0.0 }
         };
         // idle frames until the canvas wants none, the last one's picture the blank one
@@ -555,7 +602,8 @@ fn desktop_trail_bench() {
             w.read_ready(Some(&blank), &path, false);
             if lifted_at.is_some() {
                 after_lift += 1;
-                if (!w.frames.last().is_some_and(|f| f.pending) && after_lift > 3) || after_lift > 900 {
+                let enough = if pause_ms > 0 { 0 } else { 3 };
+                if (!w.frames.last().is_some_and(|f| f.pending) && after_lift > enough) || after_lift > 900 {
                     break;
                 }
             }
@@ -608,7 +656,7 @@ fn desktop_trail_bench() {
             let submitted = f.begun + f.acquire + f.canvas;
             let g = f.gpu_done - submitted.max(prev_done);
             prev_done = f.gpu_done;
-            if f.begun < 150.0 || f.shown > lift {
+            if f.begun < from_ms || f.shown > lift {
                 prev_shown = Some(f.shown);
                 continue;
             }
@@ -634,6 +682,22 @@ fn desktop_trail_bench() {
             .find(|f| f.shown >= lift && f.tip.is_some_and(|t| t + 2 >= samples) && !f.pending)
             .map_or(f64::NAN, |f| f.shown - lift);
         let stamps = frames.iter().filter_map(|f| f.laid).max().unwrap_or(0);
+        // frames of the stroke that left some of its work for the renders after, and those of them
+        // begun with the GPU through all it had been sent (idle: nothing to wait for)
+        let (mut drawn, mut paced, mut paced_idle) = (0usize, 0usize, 0usize);
+        let mut before = f64::NEG_INFINITY;
+        for f in frames.iter().filter(|f| f.begun <= lift) {
+            drawn += 1;
+            if f.held.0 + f.held.1 > 0 {
+                paced += 1;
+                paced_idle += usize::from(before <= f.begun + f.acquire);
+            }
+            before = f.gpu_done;
+        }
+        if stroke >= warm {
+            paced_all = (paced_all.0 + drawn, paced_all.1 + paced, paced_all.2 + paced_idle);
+        }
+        println!("  paced frames {paced} of {drawn}, {paced_idle} with the GPU idle");
         let q = |v: &[f64]| format!("{:.1}\t{:.1}\t{:.1}", quantile(v, 0.5), quantile(v, 0.9), quantile(v, 1.0));
         println!(
             "{label}\t{stroke}\t{n_frames}\t{}\t{}\t{}\t{}\t{}\t{:.0}\t{caught:.0}\t{stamps}\ttip MB p50 {:.1} p10 {:.1}, tip stamps laid {} of {}",
@@ -651,7 +715,7 @@ fn desktop_trail_bench() {
         if std::env::var_os("TRAIL_FRAMES").is_some() {
             for (n, f) in frames.iter().enumerate() {
                 println!(
-                    "  frame {n}: begun {:.1} acquire {:.1} canvas {:.1} gpu done {:.1} shown {:.1} fed {} tip {:?} placed {:?} laid {:?} tips {:?}{}",
+                    "  frame {n}: begun {:.1} acquire {:.1} canvas {:.1} gpu done {:.1} shown {:.1} fed {} tip {:?} placed {:?} laid {:?} tips {:?} held {:?} {}{}",
                     f.begun,
                     f.acquire,
                     f.canvas,
@@ -662,6 +726,8 @@ fn desktop_trail_bench() {
                     f.placed,
                     f.laid,
                     f.tips,
+                    f.held,
+                    f.note,
                     if f.pending { " pending" } else { "" }
                 );
             }
@@ -670,8 +736,15 @@ fn desktop_trail_bench() {
             all.push([intervals, canvas_ms, gpu_ms, trail_ms, trail_px, engine_ms]);
             caught_all.push(caught);
         }
+        if pause_ms > 0 {
+            std::thread::sleep(Duration::from_millis(pause_ms));
+        }
         let _ = s.undo();
     }
+    println!(
+        "PACED {label}: {} of {} frames left stroke work for later, {} of them with the GPU idle",
+        paced_all.1, paced_all.0, paced_all.2
+    );
     let join = |k: usize| -> Vec<f64> { all.iter().flat_map(|r| r[k].clone()).collect() };
     let q = |v: &[f64]| format!("{:.1}/{:.1}/{:.1}", quantile(v, 0.5), quantile(v, 0.9), quantile(v, 1.0));
     println!(
@@ -691,7 +764,14 @@ fn desktop_trail_bench() {
 /// filtering at a quarter, and the stock brush `name` 36 px across. None without a GPU, on OpenGL
 /// (where the tips are held to its own most), or without the brush.
 fn desktop_session(name: &str) -> Option<std::sync::Arc<CanvasSession>> {
-    let gpu = Gpu::headless().ok().filter(|g| !g.is_gl())?;
+    session_of(name, false)
+}
+
+/// As [`desktop_session`]; or (`paced`) on any GPU, OpenGL too, without the motion filtering, its
+/// renders pacing the stroke's stamps as they do on a tablet's OpenGL ES (the least shares held to
+/// the GPU's rate).
+fn session_of(name: &str, paced: bool) -> Option<std::sync::Arc<CanvasSession>> {
+    let gpu = Gpu::headless().ok().filter(|g| paced || !g.is_gl())?;
     let s = CanvasSession::new(CANVAS.0, CANVAS.1);
     {
         let mut st = s.shared.lock();
@@ -708,10 +788,14 @@ fn desktop_session(name: &str) -> Option<std::sync::Arc<CanvasSession>> {
         canvas.set_resident_budget(1970 << 20);
         // (each render lays all of the stroke's stamps that came, however busy the computer is: what
         // runs ahead of them is what is measured)
-        canvas.set_in_place_paced(false);
-        canvas.set_dry_paced(false, None);
+        if paced {
+            canvas.pace_as_on_gl(true);
+        } else {
+            canvas.set_in_place_paced(false);
+            canvas.set_dry_paced(false, None);
+        }
     }
-    s.set_input_settings(0.0, 0.251497, 0.0, 0.0, true, Vec::new());
+    s.set_input_settings(0.0, if paced { 0.0 } else { 0.251497 }, 0.0, 0.0, true, Vec::new());
     s.set_color(0.1, 0.1, 0.12);
     let found = {
         let st = s.shared.lock();
@@ -812,5 +896,138 @@ fn a_fast_stroke_s_tip_reaches_the_pen_on_a_desktop_s_built_in_gpu() {
             work >> 20
         );
         assert!(given > 0 && share >= 0.98, "{name}: the tips laid {laid} of {given} stamps ({:.0}%)", share * 100.0);
+    }
+}
+
+/// The brushes [`a_gpu_that_keeps_up_lays_each_frame_s_stamps_in_that_frame`] draws with.
+const PACED_BRUSHES: [&str; 2] = ["Verbena", "Swallow"];
+
+/// A frame of `s` drawn into `view` at `due` (waited for), and the GPU waited for after it (it
+/// keeps up): the stroke's work the frame left for the frames after (see
+/// `procraft_gpu::Canvas::paced_held`), and whether it began over 60 ms late (the computer too busy
+/// to tell a GPU that keeps up by).
+fn frame_at(
+    s: &CanvasSession,
+    gpu: &Gpu,
+    view: &wgpu::TextureView,
+    began: Instant,
+    due: Instant,
+) -> ((u64, u64), bool) {
+    let now = Instant::now();
+    if due > now {
+        std::thread::sleep(due - now);
+    }
+    let late = Instant::now() > due + Duration::from_millis(60);
+    let held = {
+        let mut st = s.shared.lock();
+        st.draw_frame(view, wgpu::TextureFormat::Rgba8Unorm, WINDOW, Profile::Srgb, began);
+        st.canvas.as_ref().map_or((0, 0), |c| c.paced_held())
+    };
+    let _ = gpu.wait();
+    (held, late)
+}
+
+/// A GPU that keeps up lays each frame's stamps in that frame, with the least shares held to the
+/// GPU's rate as on a tablet's OpenGL ES (#529: on the nightly "the line doesn't follow the stylus
+/// in real time, it appears bit by bit", with most brushes). The bench's scribble with a 36 px
+/// brush, the pen slow and fast by turns of a quarter of a second (see `slow_and_fast`), a frame
+/// each 60 Hz refresh and the GPU waited for after each: two strokes with renders going by the last
+/// sighting's rate alone, as they were, then two as they are, the app idle 0.2 s between strokes.
+/// By the rate alone a frame after the pen sped up laid nine times what the frame before did (a
+/// stamp or so) and left the rest to the frames after, the GPU idle; now a frame lays what the GPU
+/// was seen to keep up with, and none leaves any. Once a stroke ends nothing of it is left to lay
+/// and nothing asks for a frame, 0.2 s on as well. Printed: the frames that left some of the
+/// stroke for later of those drawn with the pen down, each way; the frames from the lift until
+/// nothing was left.
+#[test]
+fn a_gpu_that_keeps_up_lays_each_frame_s_stamps_in_that_frame() {
+    for name in PACED_BRUSHES {
+        let Some(s) = session_of(name, true) else {
+            eprintln!("skipped: no GPU, or no {name}");
+            return;
+        };
+        let gpu = s.shared.lock().gpu.clone().expect("a GPU");
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("window"),
+            size: wgpu::Extent3d { width: WINDOW.0, height: WINDOW.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let began = Instant::now();
+        let refresh = Duration::from_secs_f64(REFRESH_MS / 1000.0);
+        let rate = 200.0;
+        let sample = |k: usize| {
+            let t = k as f64 * 1000.0 / rate;
+            let (x, y, pressure) = pen(slow_and_fast(t));
+            PenSample { x, y, pressure, tilt: 0.0, orientation: 0.0, time_ms: t, roll: 0.0 }
+        };
+        let settled = |s: &CanvasSession| {
+            let st = s.shared.lock();
+            !st.needs_frame
+                && st
+                    .canvas
+                    .as_ref()
+                    .is_some_and(|c| !c.lays_over_frames() && !c.catching_up() && c.paced_held() == (0, 0))
+        };
+        let _ = frame_at(&s, &gpu, &view, began, Instant::now());
+        // (frames that left some of the stroke for later, frames with the pen down, frames from the
+        // lift until nothing was left) by the rate alone, and as it is
+        let mut counts = [(0u32, 0u32, 0u32); 2];
+        let mut late = false;
+        for stroke in 0..4 {
+            let keeps = stroke >= 2;
+            if let Some(c) = s.shared.lock().canvas.as_mut() {
+                c.keep_up_proven(keeps);
+            }
+            let count = &mut counts[usize::from(keeps)];
+            let samples = 200;
+            let mut due = Instant::now();
+            s.stroke_begin(PointerKind::Stylus, vec![sample(0)]);
+            let mut next_frame = REFRESH_MS;
+            for k in 1..samples {
+                s.stroke_add(vec![sample(k)]);
+                if (k as f64 * 1000.0 / rate) < next_frame {
+                    continue;
+                }
+                next_frame += REFRESH_MS;
+                due += refresh;
+                let (held, was_late) = frame_at(&s, &gpu, &view, began, due);
+                late |= was_late;
+                count.0 += u32::from(held != (0, 0));
+                count.1 += 1;
+            }
+            s.stroke_end(vec![sample(samples)]);
+            for _ in 0..200 {
+                due += refresh;
+                let _ = frame_at(&s, &gpu, &view, began, due);
+                count.2 += 1;
+                if settled(&s) {
+                    break;
+                }
+            }
+            assert!(settled(&s), "{name}: the stroke's end still being laid after 200 frames");
+            // (the app idle: nothing more is asked for)
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(settled(&s), "{name}: a frame asked for with nothing changed since the stroke was laid");
+        }
+        assert_eq!(gpu.errors(), 0, "{name}: GPU errors");
+        let [before, now] = counts;
+        println!(
+            "{name}: {} of {} frames left some of the stroke for later by the rate alone, {} of {} now; {} and {} \
+             frames from the lifts until nothing was left{}",
+            before.0,
+            before.1,
+            now.0,
+            now.1,
+            before.2,
+            now.2,
+            if late { "; the computer too busy to tell" } else { "" }
+        );
+        assert!(late || now.0 == 0, "{name}: {} of {} frames left some of the stroke for later", now.0, now.1);
     }
 }
