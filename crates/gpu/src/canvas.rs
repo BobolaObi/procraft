@@ -2124,7 +2124,8 @@ impl DisplayUniform {
     /// With the canvas's edge smoothed, for the map `m` (the unit square to clip space) onto a
     /// target `size` pixels: the quad reaches a target pixel past each side, and each pixel along
     /// the edge shows as much of the canvas as covers it, not all or none (steps along a turned
-    /// canvas's sides).
+    /// canvas's sides). Zoomed out, each pixel shows the average of the canvas pixels it spans,
+    /// which that reach gives too (see `canvas_at` in display.wgsl).
     fn smoothed(mut self, m: &Affine, size: (f32, f32)) -> DisplayUniform {
         let across = (m.a * size.0 / 2.0).hypot(m.b * size.1 / 2.0);
         let down = (m.c * size.0 / 2.0).hypot(m.d * size.1 / 2.0);

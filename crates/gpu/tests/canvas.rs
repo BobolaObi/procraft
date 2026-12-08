@@ -503,6 +503,242 @@ fn zoomed_out_the_canvas_averages_its_pixels() {
     );
 }
 
+/// A white canvas `side` pixels square with `layer` (premultiplied RGBA8) over it, shown through
+/// each of `views` onto a white target `size` pixels: what each shows.
+fn shown_zoomed(gpu: &Gpu, side: u32, layer: Vec<u8>, size: (u32, u32), views: &[View]) -> Vec<Vec<u8>> {
+    let mut doc = Document::new(side, side);
+    doc.background = [1.0, 1.0, 1.0];
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.put_layer(doc.current(), layer);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("zoomed out"),
+        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+    views
+        .iter()
+        .map(|view| {
+            canvas.render(
+                gpu,
+                &mut doc,
+                Some(Target {
+                    view: &target_view,
+                    format,
+                    size,
+                    to_screen: view.to_screen(),
+                    surround: [1.0, 1.0, 1.0],
+                    grid: None,
+                    selection: None,
+                    backdrop: None,
+                    convert: None,
+                    lut: None,
+                    crisp_from: f32::INFINITY,
+                    look: None,
+                    traced: false,
+                }),
+            );
+            read(gpu, &target, size.0, size.1)
+        })
+        .collect()
+}
+
+/// A canvas `side` pixels square, a black line a pixel wide down its middle (premultiplied RGBA8).
+fn line_down_the_middle(side: u32) -> Vec<u8> {
+    let mut layer = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side {
+        layer[((y * side + side / 2) * 4 + 3) as usize] = 255;
+    }
+    layer
+}
+
+/// How much ink a row of target pixels shows (each pixel's darkness, summed: the target pixels a
+/// line takes up across it).
+fn ink_along(px: &[u8], width: u32, y: u32) -> f32 {
+    (0..width).map(|x| 1.0 - f32::from(pixel(px, width, x, y)[0]) / 255.0).sum()
+}
+
+/// Zoomed out, a line a canvas pixel wide shows the same ink (what its target pixels take of it,
+/// summed across it) wherever it lies against them: no gap where it falls between their middles,
+/// no beat as it moves. One tap a target pixel showed it whole at one place and not at all at
+/// another (from 1.6 canvas pixels a target pixel: between 2 middles), and a grid of 4 by 4 taps
+/// lost it at an eighth (taps 2 canvas pixels apart). Turned, its ink along it keeps within a
+/// tenth of what it should be (an average along the canvas's sides alone beat by up to two fifths
+/// along a line turned an eighth).
+#[test]
+fn zoomed_out_a_thin_line_shows_the_same_ink_wherever_it_lies() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let side = 512u32;
+    let layer = line_down_the_middle(side);
+    let middle = side as f32 / 2.0;
+    // a level for each target pixel the line touches, and one more
+    let slack = |span: f32| (2.0 + (1.0 / span).ceil()) / 255.0;
+    let size = (48u32, 8u32);
+    for span in [1.1f32, 1.6, 2.5, 4.0, 5.5, 8.0, 12.0] {
+        // the line moved across a target pixel in sixteenths
+        let views: Vec<View> = (0..16)
+            .map(|p| View::centred(Vec2::new(middle + p as f32 / 16.0 * span, middle), 1.0 / span, 0.0, size).unwrap())
+            .collect();
+        let inks: Vec<f32> = shown_zoomed(&gpu, side, layer.clone(), size, &views)
+            .iter()
+            .map(|px| ink_along(px, size.0, size.1 / 2))
+            .collect();
+        let (least, most) = inks.iter().fold((f32::MAX, f32::MIN), |(l, m), &i| (l.min(i), m.max(i)));
+        let wide = 1.0 / span;
+        println!("{span} canvas pixels a target pixel: ink {least:.4} to {most:.4}, the line {wide:.4} wide");
+        assert!(least >= wide - slack(span) && most <= wide + slack(span), "{span}: {least} to {most}, not {wide}");
+    }
+    // turned: each row of target pixels crosses the line once, slanting (on a canvas long enough
+    // that the rows furthest out still cross it: 266 canvas pixels from its middle at 8 and 45°)
+    let size = (64u32, 64u32);
+    let side = 1024u32;
+    let layer = line_down_the_middle(side);
+    let middle = side as f32 / 2.0;
+    for (span, degrees) in [(4.0f32, 20.0f32), (4.0, 45.0), (2.5, 33.0), (8.0, 30.0), (8.0, 45.0), (1.6, 45.0)] {
+        let turned = View::centred(Vec2::new(middle + 0.3, middle), 1.0 / span, degrees.to_radians(), size).unwrap();
+        let px = shown_zoomed(&gpu, side, layer.clone(), size, &[turned]).remove(0);
+        let inks: Vec<f32> = (8..size.1 - 8).map(|y| ink_along(&px, size.0, y)).collect();
+        let (least, most) = inks.iter().fold((f32::MAX, f32::MIN), |(l, m), &i| (l.min(i), m.max(i)));
+        let wide = 1.0 / span / degrees.to_radians().cos();
+        println!("{span} turned {degrees}°: ink along it {least:.4} to {most:.4}, the line {wide:.4} across");
+        let off = (most - wide).max(wide - least);
+        assert!(off <= wide * 0.1 + slack(span) * 2.0, "{span} turned {degrees}°: {least} to {most}, not {wide}");
+    }
+}
+
+/// Zooming out, nothing jumps: just under and just over the spans where the average starts (1
+/// canvas pixel a target pixel), where it takes another tap (2, 3, 4), where its widening turns
+/// (8) and where it gives out (15), and where a grid of taps went from 2 by 2 to 4 by 4 (2.5), the
+/// view shows the same, to a level or three (the view itself moves a 300th of a pixel at its sides,
+/// and a tap's weights are kept to 256ths).
+#[test]
+fn zooming_out_the_canvas_changes_only_as_smoothly_as_the_view() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let side = 512u32;
+    // opaque greys at random, each pixel its own
+    let mut seed = 0x2545_f491_u32;
+    let layer: Vec<u8> = (0..side * side)
+        .flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let v = (seed >> 24) as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    let size = (64u32, 64u32);
+    let centre = Vec2::new(256.37, 255.71);
+    let mut views = Vec::new();
+    let spans = [1.001f32, 2.0, 2.5, 3.0, 4.0, 8.0, 15.0];
+    for span in spans {
+        for by in [0.9999f32, 1.0001] {
+            views.push(View::centred(centre, 1.0 / (span * by), 0.0, size).unwrap());
+        }
+    }
+    let shots = shown_zoomed(&gpu, side, layer, size, &views);
+    let jumps: Vec<(f32, u8)> = spans
+        .iter()
+        .zip(shots.chunks(2))
+        .map(|(&span, pair)| {
+            let most = pair[0].chunks(4).zip(pair[1].chunks(4)).map(|(a, b)| a[0].abs_diff(b[0])).max().unwrap();
+            println!("across {span} canvas pixels a target pixel: {most} levels at most");
+            (span, most)
+        })
+        .collect();
+    assert!(jumps.iter().all(|&(_, most)| most <= 3), "{jumps:?}");
+}
+
+/// What the canvas costs a frame on a tablet's screen (2560 by 1600) zoomed out, a 4096 pixel
+/// square canvas of noise: at 100% (one tap a pixel, the whole screen), then further out, waiting
+/// for the GPU each time. The average reads each canvas pixel shown once or twice (a tap reads
+/// two), so however far out, a frame costs no more than a few taps a target pixel would; past
+/// 100% each frame costs at most 4 ms more than at 100%. Run with `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn zoomed_out_cost() {
+    let Some(gpu) = gpu() else { return };
+    let (w, h) = (2560u32, 1600u32);
+    let side = 4096u32;
+    let mut doc = Document::new(side, side);
+    let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+    let mut seed = 0x9e37_79b9_u32;
+    let layer: Vec<u8> = (0..side * side)
+        .flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let v = (seed >> 24) as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    canvas.put_layer(doc.current(), layer);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("zoomed out cost"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let centre = Vec2::new(side as f32 / 2.0, side as f32 / 2.0);
+    let mut frames = |span: f32| {
+        let to_screen = View::centred(centre, 1.0 / span, 0.0, (w, h)).unwrap().to_screen();
+        let mut each: Vec<f64> = (0..120)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                canvas.render(
+                    &gpu,
+                    &mut doc,
+                    Some(Target {
+                        view: &view,
+                        format,
+                        size: (w, h),
+                        to_screen,
+                        surround: [0.15, 0.15, 0.15],
+                        grid: None,
+                        selection: None,
+                        backdrop: None,
+                        convert: None,
+                        lut: None,
+                        crisp_from: f32::INFINITY,
+                        look: None,
+                        traced: false,
+                    }),
+                );
+                gpu.flush();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        each.drain(..20);
+        each.sort_by(f64::total_cmp);
+        (each[each.len() / 2], each[each.len() * 9 / 10])
+    };
+    frames(1.0);
+    for round in 0..2 {
+        let (whole, whole_90) = frames(1.0);
+        println!("round {round}: 100% {whole:.3} ms (90% {whole_90:.3})");
+        for span in [1.1f32, 1.6, 2.56, 4.0, 8.0, 15.0, 30.0] {
+            let (ms, ms_90) = frames(span);
+            println!("round {round}: {:.1}% {ms:.3} ms (90% {ms_90:.3}), {:+.3} ms", 100.0 / span, ms - whole);
+            if round == 1 {
+                assert!(ms - whole <= 4.0, "{span}: {ms:.3} ms against {whole:.3} ms at 100%");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_surround_grid_is_fixed_to_the_target() {
     let Some(gpu) = gpu() else { return };

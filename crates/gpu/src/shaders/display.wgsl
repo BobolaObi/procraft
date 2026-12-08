@@ -75,43 +75,109 @@ fn edge_cover(uv: vec2<f32>) -> f32 {
     return covered.x * covered.y;
 }
 
-@fragment
-fn fs_display(i: Out) -> @location(0) vec4<f32> {
-    let duv_x = dpdx(i.uv);
-    let duv_y = dpdy(i.uv);
-    let tex_size = vec2<f32>(textureDimensions(composite));
-    let span = max(length(duv_x * tex_size), length(duv_y * tex_size));
-    var c = textureSample(composite, smp, i.uv);
-    // When zoomed out (more than ~1.25 canvas texels per screen pixel), average multiple bilinear
-    // taps across the pixel's footprint so downsampling does not alias or shimmer.
-    if (du.edge.z > 0.5 && span > 1.25) {
-        if (span <= 2.5) {
-            var sum = vec4<f32>(0.0);
-            for (var y = 0; y < 2; y++) {
-                for (var x = 0; x < 2; x++) {
-                    let o = (vec2<f32>(f32(x), f32(y)) - 0.5) * 0.5;
-                    sum += textureSampleLevel(composite, smp, i.uv + o.x * duv_x + o.y * duv_y, 0.0);
-                }
+// The composite as the target pixel at `uv` shows it. Zoomed out (a target pixel spans more than
+// a canvas pixel), a weighed average of the canvas pixels about it: each by how much of it lies
+// under a target pixel's span (`span`, canvas pixels) widened on each side by half of one less
+// than that (`reach`). A thin line or a fine pattern then neither breaks up nor shimmers as the
+// view moves, upright or turned: the span alone weighs every canvas pixel alike on an upright
+// view, and the widening keeps them within a few hundredths of alike on a turned one (whose
+// target pixels' squares lie across the canvas's). Nothing jumps as the view zooms: the weights
+// change as smoothly as the span, and at one canvas pixel a target pixel they are one tap's own.
+// One tap reads two canvas pixels side by side in their proportion: 4 taps to 2 canvas pixels a
+// target pixel, 9 to 3, 16 to 4, 64 at most (from 8 the widening narrows again, and from 15 the
+// span is the 15 about its middle). Else one tap. The span comes with the quad
+// (du.edge.xy, the same all over it) and the composite is read at its one level, so neither
+// takes the shader's derivatives (see `edge_cover`).
+fn canvas_at(uv: vec2<f32>) -> vec4<f32> {
+    // the composite's pixels a target pixel spans, across and down
+    let size = vec2<f32>(textureDimensions(composite));
+    let spans = du.edge.xy * size;
+    // (a little over one: the same to a level, and none of it on a view at 100%)
+    if (du.edge.z <= 0.5 || !(max(spans.x, spans.y) > 1.001)) {
+        return textureSampleLevel(composite, smp, uv, 0.0);
+    }
+    let across = reach(spans.x);
+    let down = reach(spans.y);
+    // the target pixel's middle, and the first canvas pixel its weights reach (composite pixels,
+    // each from n to n + 1)
+    let middle = uv * size;
+    let first = floor(middle - vec2<f32>(across.y, down.y));
+    let pairs = u32(ceil((ceil(2.0 * max(across.y, down.y)) + 1.0) * 0.5));
+    var sum = vec4<f32>(0.0);
+    var weight = 0.0;
+    for (var j = 0u; j < pairs; j++) {
+        let y = pair_of(first.y + 2.0 * f32(j) - middle.y, down);
+        if (y.y <= 0.0) {
+            continue;
+        }
+        for (var i = 0u; i < pairs; i++) {
+            let x = pair_of(first.x + 2.0 * f32(i) - middle.x, across);
+            if (x.y <= 0.0) {
+                continue;
             }
-            c = sum / 4.0;
-        } else {
-            var sum = vec4<f32>(0.0);
-            for (var y = 0; y < 4; y++) {
-                for (var x = 0; x < 4; x++) {
-                    let o = (vec2<f32>(f32(x), f32(y)) - 1.5) / 4.0;
-                    sum += textureSampleLevel(composite, smp, i.uv + o.x * duv_x + o.y * duv_y, 0.0);
-                }
-            }
-            c = sum / 16.0;
+            let at = vec2<f32>(x.x, y.x) + middle;
+            sum += textureSampleLevel(composite, smp, at / size, 0.0) * (x.y * y.y);
+            weight += x.y * y.y;
         }
     }
-    return shown(c) * edge_cover(i.uv);
+    return sum / max(weight, 1e-6);
+}
+
+// The weights' shape for a target pixel spanning `span` canvas pixels one way: as far either side
+// of its middle as they stay whole, and as they reach at all (then falling straight to nothing),
+// canvas pixels. Their sum across is the span, the widening one less (to 8: no more than 15 in
+// all), the span no more than 15.
+fn reach(span: f32) -> vec2<f32> {
+    let s = clamp(span, 1.0, 15.0);
+    let widen = max(min(s - 1.0, 15.0 - s), 0.0);
+    return vec2<f32>(s - widen, s + widen) * 0.5;
+}
+
+// How much of the weight lies before `x` (canvas pixels from the target pixel's middle), the
+// weights shaped as `shape` says (see `reach`): all of it a canvas pixel's in all.
+fn weight_before(x: f32, shape: vec2<f32>) -> f32 {
+    let whole = shape.x;
+    let all = shape.y;
+    let falling = all - whole;
+    let tall = 1.0 / (whole + all);
+    if (x <= -all) {
+        return 0.0;
+    }
+    if (x >= all) {
+        return 1.0;
+    }
+    if (x < -whole) {
+        let r = x + all;
+        return r * r * tall / (2.0 * falling);
+    }
+    if (x <= whole) {
+        return (falling * 0.5 + x + whole) * tall;
+    }
+    let r = all - x;
+    return 1.0 - r * r * tall / (2.0 * falling);
+}
+
+// Two composite pixels side by side from `at` (the first's start, canvas pixels from the target
+// pixel's middle), each weighed as `shape` says: where one tap between their middles reads them in
+// that proportion, and their weight together.
+fn pair_of(at: f32, shape: vec2<f32>) -> vec2<f32> {
+    let start = weight_before(at, shape);
+    let between = weight_before(at + 1.0, shape);
+    let a = between - start;
+    let b = weight_before(at + 2.0, shape) - between;
+    let both = a + b;
+    return vec2<f32>(at + 0.5 + b / max(both, 1e-6), both);
+}
+
+@fragment
+fn fs_display(i: Out) -> @location(0) vec4<f32> {
+    return shown(canvas_at(i.uv)) * edge_cover(i.uv);
 }
 
 // The same through a colour table (bound only for a canvas shown through one).
 @fragment
 fn fs_display_table(i: Out) -> @location(0) vec4<f32> {
-    return shown_table(textureSampleLevel(composite, smp, i.uv, 0.0)) * edge_cover(i.uv);
+    return shown_table(canvas_at(i.uv)) * edge_cover(i.uv);
 }
 
 // ---- a line round the canvas, just outside its edge ------------------------------------------
