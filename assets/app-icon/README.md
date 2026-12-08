@@ -30,7 +30,7 @@ below. MIT OR Apache-2.0, like the code.
 | File | What |
 |---|---|
 | `procraft-1024.png`, `procraft-512.png` | the icon on its rounded tile (store listing, README) |
-| `procraft-pocket-1024.png`, `-512.png`, `-256.png` | ProCraft Pocket's icon: the same brush on a grey tile, `#6e6e73` (README) |
+| `procraft-pocket-1024.png`, `-512.png`, `-256.png` | ProCraft Pocket's icon: the same brush on a dark grey tile, `#3a3a3e` (README) |
 | `res/drawable-*dpi/ic_launcher_foreground.png` | the adaptive icon's foreground, 108 dp |
 | `res/drawable-*dpi/ic_launcher_monochrome.png` | its monochrome layer, for themed icons |
 | `res/drawable-nodpi/procraft_mark.png` | the foreground at 1350 px, for the About screen |
