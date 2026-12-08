@@ -1171,10 +1171,136 @@ fn stamp_work(s: &StampInstance, full: IRect, in_place: bool) -> u64 {
 
 /// Where `stamps` reach (canvas pixels, as [`stamp_work`] counts them): where they show.
 fn stamps_reach(stamps: &[StampInstance]) -> IRect {
-    stamps.iter().fold(IRect::EMPTY, |r, s| {
-        let at = procraft_engine::geom::Vec2::new(s.center[0], s.center[1]);
-        r.union(IRect::around(at, s.radius * s.roundness.max(1.0) * std::f32::consts::SQRT_2))
-    })
+    stamps.iter().fold(IRect::EMPTY, |r, s| r.union(instance_reach(s)))
+}
+
+/// Where a stamp can draw.
+fn instance_reach(s: &StampInstance) -> IRect {
+    let at = procraft_engine::geom::Vec2::new(s.center[0], s.center[1]);
+    IRect::around(at, s.radius * s.roundness.max(1.0) * std::f32::consts::SQRT_2)
+}
+
+/// The side of the squares [`stamp_parts`] gathers stamps' reach in (canvas pixels).
+const PART_SIDE: i32 = 256;
+
+/// The most parts [`stamp_parts`] gives.
+const PARTS_MOST: usize = 64;
+
+/// Where stamps reaching `reaches` (within `full`) change the picture, in parts: in each row of
+/// [`PART_SIDE`] squares, each run of squares they reach, as tight about them as they reach there.
+/// None where those cover half the rectangle about them all or more, or are more than
+/// [`PARTS_MOST`]: that is made again whole. A long slanting line's rectangle is most of the
+/// canvas; its parts are a strip along it.
+fn stamp_parts(reaches: impl Iterator<Item = IRect>, full: IRect) -> Option<Vec<IRect>> {
+    // (the canvas's squares in rows, each as tight about the stamps as they reach there: a lookup
+    // a stamp, as cheap as the stamps' own reach, for the thousands a long line lays each move)
+    let cols = full.width().div_ceil(PART_SIDE.unsigned_abs()) as usize;
+    let rows = full.height().div_ceil(PART_SIDE.unsigned_abs()) as usize;
+    let mut squares = vec![IRect::EMPTY; cols * rows];
+    let mut all = IRect::EMPTY;
+    for reach in reaches {
+        let reach = reach.intersect(full);
+        if reach.is_empty() {
+            continue;
+        }
+        all = all.union(reach);
+        for row in (reach.y0 - full.y0) / PART_SIDE..=(reach.y1 - 1 - full.y0) / PART_SIDE {
+            for col in (reach.x0 - full.x0) / PART_SIDE..=(reach.x1 - 1 - full.x0) / PART_SIDE {
+                let (x0, y0) = (full.x0 + col * PART_SIDE, full.y0 + row * PART_SIDE);
+                let square = IRect { x0, y0, x1: x0 + PART_SIDE, y1: y0 + PART_SIDE };
+                if let Some(part) = squares.get_mut(row as usize * cols + col as usize) {
+                    *part = part.union(reach.intersect(square));
+                }
+            }
+        }
+    }
+    let mut parts: Vec<IRect> = Vec::new();
+    for row in squares.chunks(cols.max(1)) {
+        let mut run = IRect::EMPTY;
+        for &part in row {
+            if !part.is_empty() {
+                run = run.union(part);
+            } else if !run.is_empty() {
+                parts.push(std::mem::replace(&mut run, IRect::EMPTY));
+            }
+        }
+        if !run.is_empty() {
+            parts.push(run);
+        }
+        if parts.len() > PARTS_MOST {
+            return None;
+        }
+    }
+    let area = |r: &IRect| u64::from(r.width()) * u64::from(r.height());
+    (parts.iter().map(area).sum::<u64>() * 2 < area(&all)).then_some(parts)
+}
+
+#[cfg(test)]
+mod stamp_parts_tests {
+    use super::*;
+
+    fn dabs(from: (f32, f32), to: (f32, f32), n: usize, radius: f32) -> Vec<IRect> {
+        (0..=n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                let at = procraft_engine::geom::Vec2::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                IRect::around(at, radius)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_long_slanting_line_is_shown_again_in_a_strip_along_it_holding_every_dab() {
+        // (on a canvas a whole number of squares a side, and one not, the line running off it)
+        for (full, to, most) in
+            [(IRect::from_size(4096, 4096), 3860.0, 1_500_000), (IRect::from_size(3001, 2900), 3200.0, 1_300_000)]
+        {
+            let line = dabs((240.0, 240.0), (to, to), 4000, 20.0);
+            let parts = stamp_parts(line.iter().copied(), full).expect("parts");
+            let area: u64 = parts.iter().map(|p| u64::from(p.width()) * u64::from(p.height())).sum();
+            // (its rectangle is 3660 square: 13.4 million pixels; on the other, 2660 by 2760)
+            assert!(area < most, "{} parts, {area} pixels", parts.len());
+            assert!(parts.len() <= PARTS_MOST);
+            assert!(parts.iter().all(|p| p.intersect(full) == *p), "{parts:?} past {full:?}");
+            for dab in &line {
+                let mut left = 0u64;
+                let dab = dab.intersect(full);
+                for y in dab.y0..dab.y1 {
+                    for x in (dab.x0..dab.x1).step_by(7) {
+                        let p = IRect { x0: x, y0: y, x1: x + 1, y1: y + 1 };
+                        left += u64::from(!parts.iter().any(|part| part.intersect(p) == p));
+                    }
+                }
+                assert_eq!(left, 0, "{dab:?} not all within the parts");
+            }
+        }
+    }
+
+    /// Finding the parts takes a lookup a stamp: the thousands of stamps a long line lays each
+    /// move cost well under a millisecond (a sorted map of squares took several on a tablet).
+    #[test]
+    fn finding_a_long_line_s_parts_is_quick() {
+        let full = IRect::from_size(4096, 4096);
+        let line = dabs((240.0, 240.0), (3860.0, 3860.0), 6000, 20.0);
+        let started = std::time::Instant::now();
+        let mut found = 0;
+        for _ in 0..20 {
+            found += stamp_parts(line.iter().copied(), full).map_or(0, |p| p.len());
+        }
+        let each = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        println!("{} parts of 6000 stamps found in {each:.3} ms", found / 20);
+        assert!(found > 0);
+        // (timed in a release build only)
+        assert!(cfg!(debug_assertions) || each < 0.5, "{each:.3} ms");
+    }
+
+    #[test]
+    fn a_short_or_level_line_is_shown_again_in_its_rectangle() {
+        let full = IRect::from_size(4096, 4096);
+        assert_eq!(stamp_parts(dabs((300.0, 300.0), (360.0, 360.0), 60, 20.0).into_iter(), full), None);
+        assert_eq!(stamp_parts(dabs((100.0, 2000.0), (4000.0, 2000.0), 4000, 20.0).into_iter(), full), None);
+        assert_eq!(stamp_parts(std::iter::empty(), full), None);
+    }
 }
 
 /// How fast the GPU gets through a kind of a stroke's stamps (work a millisecond, at least), by
@@ -4228,6 +4354,8 @@ pub struct Canvas {
     filter_run: Option<plugin_filter::FilterRun>,
     /// How many times the composite has been redrawn.
     composites: u64,
+    /// The pixels those redraws made again, all told (see [`Canvas::composited_pixels`]).
+    composited: u64,
     /// How many times a layer shown was left out of the composite, having no texture (see
     /// [`Canvas::layers_left_out`]), and how many of those the log has been told of.
     left_out: AtomicU64,
@@ -4317,6 +4445,15 @@ pub struct Canvas {
     stroke_step: Option<(u64, u64)>,
     ops: Vec<Op>,
     dirty: IRect,
+    /// Where stamps laid from scratch changed the picture, in parts each composited on its own
+    /// rather than in the rectangle about them all (see [`stamp_parts`]): a long slanting line
+    /// dragged about made most of the canvas's composite again at each move.
+    parted: Vec<IRect>,
+    /// Where the open stroke's stamps as last laid from scratch reach, in parts, with its bounds
+    /// then; none once it has more than those.
+    first_parts: Option<(IRect, Vec<IRect>)>,
+    /// Whether [`Canvas::parted`] is used (see [`Canvas::set_parted_composite`]).
+    parted_on: bool,
     /// Whether the composite is made around pictures of what isn't being worked on, and them.
     cache_composites: bool,
     /// The ways of making the composite said in the log so far (see `tell_composite_path`): 1
@@ -4758,6 +4895,7 @@ impl Canvas {
             region_laid: 0,
             filter_run: None,
             composites: 0,
+            composited: 0,
             left_out: AtomicU64::new(0),
             left_out_told: AtomicU64::new(0),
             last_composited: IRect::EMPTY,
@@ -4817,6 +4955,9 @@ impl Canvas {
             needed_at: HashMap::new(),
             renders: 0,
             dirty: IRect::from_size(width, height),
+            parted: Vec::new(),
+            first_parts: None,
+            parted_on: true,
             undo: Vec::new(),
             redo: Vec::new(),
             packing: None,
@@ -5425,6 +5566,13 @@ impl Canvas {
         self.composites
     }
 
+    /// The pixels of the composite made again, all told (each redraw's rectangle): for tests and
+    /// benches of how much of the picture a change makes again.
+    #[doc(hidden)]
+    pub fn composited_pixels(&self) -> u64 {
+        self.composited
+    }
+
     /// How many times a layer shown was left out of a composite because it had no texture (kept off
     /// the GPU and not brought back for it): the picture showed without it. None ever should be.
     pub fn layers_left_out(&self) -> u64 {
@@ -5633,6 +5781,7 @@ impl Canvas {
         let full = self.full();
         let Some(active) = self.active.as_mut() else { return };
         let bounds = bounds.intersect(full);
+        self.first_parts = None;
         active.bounds = active.bounds.union(bounds);
         self.dirty = self.dirty.union(bounds);
     }
@@ -5989,7 +6138,11 @@ impl Canvas {
             drawn.into_iter().filter(|s| within.is_none_or(|w| !reach(s).intersect(w).is_empty())).collect();
         if clear && !second {
             if !self.measuring {
-                self.dirty = self.dirty.union(active.bounds);
+                // (where its stamps reached, in parts, while those are all it has)
+                match self.first_parts.take() {
+                    Some((was, parts)) if was == active.bounds && active.second.is_none() => self.parted.extend(parts),
+                    _ => self.dirty = self.dirty.union(active.bounds),
+                }
             }
             // (a dual brush's second shows wherever it reaches, past the first's stamps too)
             let past = if active.second.is_some() { active.second_reach } else { IRect::EMPTY };
@@ -6056,7 +6209,23 @@ impl Canvas {
                 }
             })
             .collect();
-        self.dirty = self.dirty.union(bounds);
+        // stamps laid from scratch, the stroke's only part: the picture made again in parts where
+        // they reach (see `stamp_parts`)
+        let parts = (clear && !second && !tip && !active.pencil && active.second.is_none() && self.parted_on)
+            .then(|| stamp_parts(instances.iter().map(instance_reach), full))
+            .flatten();
+        match parts {
+            Some(parts) => {
+                self.parted.extend_from_slice(&parts);
+                self.first_parts = Some((active.bounds, parts));
+            }
+            None => {
+                self.dirty = self.dirty.union(bounds);
+                if !second && !instances.is_empty() {
+                    self.first_parts = None;
+                }
+            }
+        }
         self.stamps_queued += instances.len() as u64;
         if second {
             self.second_stamps_queued += instances.len() as u64;
@@ -6231,6 +6400,7 @@ impl Canvas {
         let rect = on;
         // where its paint was is drawn again too, cleared
         self.dirty = self.dirty.union(active.bounds).union(rect);
+        self.first_parts = None;
         active.bounds = active.bounds.union(rect);
         active.first = active.bounds;
         if self.measuring {
@@ -6271,6 +6441,7 @@ impl Canvas {
         }
         for (rect, _) in &parts {
             self.dirty = self.dirty.union(*rect);
+            self.first_parts = None;
             active.bounds = active.bounds.union(*rect);
         }
         active.first = active.bounds;
@@ -6352,7 +6523,7 @@ impl Canvas {
     /// Whether work is queued, or the picture is to be composited again: what shows is about to
     /// change.
     pub fn changes_queued(&self) -> bool {
-        !self.ops.is_empty() || !self.dirty.is_empty() || self.active.is_some()
+        !self.ops.is_empty() || !self.dirty.is_empty() || !self.parted.is_empty() || self.active.is_some()
     }
 
     /// Whether part of the canvas shows drawn again sharper (see [`Canvas::set_sharp`]).
@@ -6780,6 +6951,40 @@ impl Canvas {
     #[doc(hidden)]
     pub fn set_relay_paced(&mut self, on: bool) {
         self.relay_paced = on;
+    }
+
+    /// Whether stamps laid from scratch are shown again in parts where they reach (see
+    /// [`Canvas::parted`]), or in the rectangle about them all: for benches comparing the two.
+    #[doc(hidden)]
+    pub fn set_parted_composite(&mut self, on: bool) {
+        self.parted_on = on;
+    }
+
+    /// The parts of [`Canvas::parted`] to composite now, beside `dirty` (composited already): each
+    /// once, as filter layers widen it, none within `dirty`, two that mostly lie over each other
+    /// (a line's where it was and where it is now) as the rectangle about both; the rectangle
+    /// about them all if they are many or cover most of it.
+    fn parts_to_composite(&mut self, doc: &Document, dirty: IRect) -> Vec<IRect> {
+        let full = self.full();
+        let area = |r: &IRect| u64::from(r.width()) * u64::from(r.height());
+        let mut parts: Vec<IRect> = Vec::new();
+        for part in std::mem::take(&mut self.parted) {
+            let part = self.reached(doc, part.intersect(full));
+            if part.is_empty() || part.intersect(dirty) == part {
+                continue;
+            }
+            // (each pass over a part costs a tiled GPU a while of its own: no part made again twice)
+            let over = parts.iter().position(|p| area(&p.union(part)) <= area(p) + area(&part));
+            match over.and_then(|at| parts.get_mut(at)) {
+                Some(p) => *p = p.union(part),
+                None => parts.push(part),
+            }
+        }
+        let all = parts.iter().fold(IRect::EMPTY, |all, part| all.union(*part));
+        if parts.len() > PARTS_MOST || parts.iter().map(area).sum::<u64>() * 2 > area(&all) {
+            return vec![all];
+        }
+        parts
     }
 
     /// Whether paint laid in place is laid only as fast as the GPU gets through it (see
@@ -9268,7 +9473,14 @@ impl Canvas {
                     // that queued them (see `PACED_MOST_MS`), they come after the composite there
                     // was made again without them
                     let reach = stamps_reach(&instances);
-                    self.dirty = self.dirty.union(reach.intersect(full));
+                    let alone = self.active.is_none_or(|a| a.second.is_none());
+                    let parts = (clear && !pencil && !second && !tip && alone && self.parted_on)
+                        .then(|| stamp_parts(instances.iter().map(instance_reach), full))
+                        .flatten();
+                    match parts {
+                        Some(parts) => self.parted.extend(parts),
+                        None => self.dirty = self.dirty.union(reach.intersect(full)),
+                    }
                     let (grain, grain_scale, grain_depth) =
                         style.moving_grain().map_or((-1, 1.0, 0.0), |(g, s, d)| (g as i32, s, d));
                     let own_grain = self.full_grain_bind(device, &style);
@@ -10379,10 +10591,24 @@ impl Canvas {
                 self.tell_composite_path(gpu);
                 self.composite(gpu, doc, &mut encoder, &mut uniforms, dirty);
                 self.composites = self.composites.wrapping_add(1);
+                self.composited = self.composited.wrapping_add(u64::from(dirty.width()) * u64::from(dirty.height()));
                 self.last_composited = dirty;
                 self.frost_stale = self.frost_stale.union(dirty);
             }
             self.dirty = IRect::EMPTY;
+            // and where stamps laid from scratch changed it, a part at a time
+            let parts = self.parts_to_composite(doc, dirty);
+            if dirty.is_empty() && !parts.is_empty() {
+                self.last_composited = IRect::EMPTY;
+            }
+            for &part in &parts {
+                self.composite(gpu, doc, &mut encoder, &mut uniforms, part);
+                self.composites = self.composites.wrapping_add(1);
+                self.composited = self.composited.wrapping_add(u64::from(part.width()) * u64::from(part.height()));
+                self.last_composited = self.last_composited.union(part);
+                self.frost_stale = self.frost_stale.union(part);
+            }
+            let dirty = parts.iter().fold(dirty, |all, part| all.union(*part));
             // and what the screen shows of it while traced
             let was = self.trace.as_ref().and_then(|t| t.shows);
             self.draw_trace(gpu, doc, &mut encoder, &mut uniforms, dirty);
@@ -13221,84 +13447,93 @@ impl Canvas {
             bounds = snapped.intersect(full);
         }
         let part = RULE_PART as i32;
-        let mut y0 = bounds.y0;
-        while y0 < bounds.y1 {
-            let mut x0 = bounds.x0;
-            while x0 < bounds.x1 {
-                let whole = IRect { x0, y0, x1: (x0 + part).min(bounds.x1), y1: (y0 + part).min(bounds.y1) };
-                x0 += part;
-                for (rect, mut words) in rule_lists(instances, first, whole, rule, most) {
-                    let (width, height) = (self.width, self.height);
-                    if let Some(carried) = carry.and_then(|at| self.carried.get_mut(at)) {
-                        words.extend(carried.fresh(rect, width, height));
+        // only where the stamps reach, in parts along them, where the rectangle about them is mostly
+        // left alone (a long slanting line's), each part laid at most [`RULE_PART`] a side at a time
+        let strips =
+            (carry.is_none() && self.parted_on).then(|| stamp_parts(instances.iter().map(quad_reach), full)).flatten();
+        let mut wholes = Vec::new();
+        for strip in strips.unwrap_or_else(|| vec![bounds]) {
+            let mut y0 = strip.y0;
+            while y0 < strip.y1 {
+                let mut x0 = strip.x0;
+                while x0 < strip.x1 {
+                    wholes.push(IRect { x0, y0, x1: (x0 + part).min(strip.x1), y1: (y0 + part).min(strip.y1) });
+                    x0 += part;
+                }
+                y0 += part;
+            }
+        }
+        for whole in wholes {
+            for (rect, mut words) in rule_lists(instances, first, whole, rule, most) {
+                let (width, height) = (self.width, self.height);
+                if let Some(carried) = carry.and_then(|at| self.carried.get_mut(at)) {
+                    words.extend(carried.fresh(rect, width, height));
+                }
+                let Some(bind) = self.rule_list(gpu, &words, &binds, layout) else { continue };
+                if let Some(carried) = carry.and_then(|at| self.carried.get_mut(at)) {
+                    carried.hold(rect);
+                }
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("stamp rule"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &bind, &[uniform]);
+                pass.set_bind_group(1, brush, &[]);
+                pass.dispatch_workgroups(rect.width().div_ceil(RULE_TILE), rect.height().div_ceil(RULE_TILE), 1);
+                drop(pass);
+                self.dispatched.fetch_add(1, Ordering::Relaxed);
+                let size = extent(rect.width(), rect.height());
+                let RulePartOut::Buffer(out) = &out else {
+                    // the part's textures copied on the GPU, its half floats and a carried
+                    // part's full floats
+                    if let (Some(half), _) = &out_textures {
+                        gpu.copy_texture_to_texture(
+                            encoder,
+                            copy_at(half, 0, 0),
+                            copy_at(texture, rect.x0, rect.y0),
+                            size,
+                        );
                     }
-                    let Some(bind) = self.rule_list(gpu, &words, &binds, layout) else { continue };
-                    if let Some(carried) = carry.and_then(|at| self.carried.get_mut(at)) {
-                        carried.hold(rect);
+                    if let (Some((carried, _)), (_, Some(full))) = (&carried, &out_textures) {
+                        gpu.copy_texture_to_texture(
+                            encoder,
+                            copy_at(full, 0, 0),
+                            copy_at(carried, rect.x0, rect.y0),
+                            size,
+                        );
                     }
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("stamp rule"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, &bind, &[uniform]);
-                    pass.set_bind_group(1, brush, &[]);
-                    pass.dispatch_workgroups(rect.width().div_ceil(RULE_TILE), rect.height().div_ceil(RULE_TILE), 1);
-                    drop(pass);
-                    self.dispatched.fetch_add(1, Ordering::Relaxed);
-                    let size = extent(rect.width(), rect.height());
-                    let RulePartOut::Buffer(out) = &out else {
-                        // the part's textures copied on the GPU, its half floats and a carried
-                        // part's full floats
-                        if let (Some(half), _) = &out_textures {
-                            gpu.copy_texture_to_texture(
-                                encoder,
-                                copy_at(half, 0, 0),
-                                copy_at(texture, rect.x0, rect.y0),
-                                size,
-                            );
-                        }
-                        if let (Some((carried, _)), (_, Some(full))) = (&carried, &out_textures) {
-                            gpu.copy_texture_to_texture(
-                                encoder,
-                                copy_at(full, 0, 0),
-                                copy_at(carried, rect.x0, rect.y0),
-                                size,
-                            );
-                        }
-                        continue;
-                    };
+                    continue;
+                };
+                gpu.copy_buffer_to_texture(
+                    encoder,
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: out,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(RULE_PART * 8),
+                            rows_per_image: Some(rect.height()),
+                        },
+                    },
+                    copy_at(texture, rect.x0, rect.y0),
+                    size,
+                );
+                if let Some((carried, _)) = &carried {
                     gpu.copy_buffer_to_texture(
                         encoder,
                         wgpu::TexelCopyBufferInfo {
                             buffer: out,
                             layout: wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(RULE_PART * 8),
+                                offset: u64::from(RULE_PART * RULE_PART) * 8,
+                                bytes_per_row: Some(RULE_PART * 16),
                                 rows_per_image: Some(rect.height()),
                             },
                         },
-                        copy_at(texture, rect.x0, rect.y0),
-                        size,
+                        copy_at(carried, rect.x0, rect.y0),
+                        extent(rect.width(), rect.height()),
                     );
-                    if let Some((carried, _)) = &carried {
-                        gpu.copy_buffer_to_texture(
-                            encoder,
-                            wgpu::TexelCopyBufferInfo {
-                                buffer: out,
-                                layout: wgpu::TexelCopyBufferLayout {
-                                    offset: u64::from(RULE_PART * RULE_PART) * 8,
-                                    bytes_per_row: Some(RULE_PART * 16),
-                                    rows_per_image: Some(rect.height()),
-                                },
-                            },
-                            copy_at(carried, rect.x0, rect.y0),
-                            extent(rect.width(), rect.height()),
-                        );
-                    }
                 }
             }
-            y0 += part;
         }
     }
 

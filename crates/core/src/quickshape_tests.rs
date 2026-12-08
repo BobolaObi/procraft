@@ -2315,3 +2315,308 @@ fn a_dual_brush_shape_resized_with_the_pen_down_shows_in_every_frame() {
         );
     }
 }
+
+/// What dragging a held line out measured: per drag step (a pen move and the frame drawn and
+/// waited for), how long it took (ms), how many moves the stroke laid trailed behind the line; the
+/// frames after the drag until it caught up; and the stamps of the line as it stopped.
+struct LineTimes {
+    steps: Vec<f64>,
+    /// Of each step: the pen's move taken, the frame drawn (recorded and sent), the GPU waited for.
+    adds: Vec<f64>,
+    draws: Vec<f64>,
+    waits: Vec<f64>,
+    behind: Vec<u64>,
+    catch_up: usize,
+    stamps: usize,
+}
+
+/// A line drawn from (60, 60) `length` window points along the diagonal of a 1024 window over a
+/// 4096 canvas (4 canvas pixels a point), or along the window's top if `level`, with `brush` (its
+/// size slider at `size`; the round pen building up by its rule if `rule`), held until it snaps,
+/// and with the pen still down dragged out 4 points along it at a time for 40 moves, a move and a
+/// frame (drawn and waited for) each display frame. The picture made again where the line's
+/// stamps reach in parts along it if `parted`, else in the rectangle about them all, as it was.
+fn drag_a_held_line(
+    brush: DragBrush,
+    (size, rule, level): (f32, bool, bool),
+    length: f32,
+    parted: bool,
+) -> Option<LineTimes> {
+    use procraft_engine::brush::{Brush, Rendering, Taper};
+    use procraft_engine::profile::Profile;
+    use procraft_gpu::wgpu;
+    use std::time::Instant;
+    const SIDE: u32 = 1024;
+    const CANVAS: u32 = 4096;
+    let s = session(CANVAS, SIDE)?;
+    let gpu = s.shared.lock().gpu.clone()?;
+    s.shared.lock().canvas.as_mut()?.set_parted_composite(parted);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("held line drag"),
+        size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let started = Instant::now();
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    {
+        let mut st = s.shared.lock();
+        let tool = st.tool;
+        let pastel = st
+            .library
+            .iter()
+            .flat_map(|set| set.brushes.iter())
+            .find(|b| b.grain.image.is_some() && b.secondary.is_none() && !b.mixes_wet() && b.name.contains("Pastel"))
+            .cloned();
+        let chosen = st.brush_mut(tool)?;
+        *chosen = match (brush, pastel) {
+            (DragBrush::SoftPastel, Some(b)) => b,
+            (DragBrush::SoftPastel, None) => return None,
+            _ => Brush {
+                spacing: 0.03,
+                pen_taper: Taper::NONE,
+                rendering: if rule { Rendering::Gradual } else { Rendering::BuildUp },
+                ..Brush::round_pen()
+            },
+        };
+    }
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(size);
+    let frame = |st: &mut crate::State| {
+        st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (SIDE, SIDE), Profile::Srgb, started);
+    };
+    let along = if level { (1.0, 0.0) } else { (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2) };
+    let at = |way: f32, time_ms: f64| PenSample {
+        x: 60.0 + way * along.0,
+        y: 60.0 + way * along.1,
+        pressure: 0.6,
+        tilt: 0.0,
+        orientation: 0.0,
+        time_ms,
+        roll: 0.0,
+    };
+    // drawn at 2 points every 8 ms, then held still for the snap
+    let n = (length / 2.0).ceil() as usize;
+    let pen: Vec<PenSample> = (0..=n).map(|i| at(length * i as f32 / n as f32, i as f64 * 8.0)).collect();
+    s.stroke_begin(PointerKind::Stylus, pen[..1].to_vec());
+    s.stroke_add(pen[1..].to_vec());
+    let info = s.quickshape_hold()?;
+    assert_eq!(info.kind, QuickShapeKind::Line, "a straight stroke snaps to a line");
+    frame(&mut s.shared.lock());
+    gpu.wait().ok()?;
+    let mut times = LineTimes {
+        steps: Vec::new(),
+        adds: Vec::new(),
+        draws: Vec::new(),
+        waits: Vec::new(),
+        behind: Vec::new(),
+        catch_up: 0,
+        stamps: 0,
+    };
+    let display = std::time::Duration::from_micros(16_667);
+    let vsync = |since: Instant| std::thread::sleep(display.saturating_sub(since.elapsed()));
+    let mut t_ms = n as f64 * 8.0 + 600.0;
+    for k in 1..=40 {
+        t_ms += 16.667;
+        let t = Instant::now();
+        s.stroke_add(vec![at(length + 4.0 * k as f32, t_ms)]);
+        let added = ms(t);
+        let mut st = s.shared.lock();
+        frame(&mut st);
+        let drawn = ms(t);
+        gpu.wait().ok()?;
+        times.steps.push(ms(t));
+        times.adds.push(added);
+        times.draws.push(drawn - added);
+        times.waits.push(ms(t) - drawn);
+        times.behind.push(behind(&st));
+        drop(st);
+        vsync(t);
+    }
+    while behind(&s.shared.lock()) > 0 && times.catch_up < 600 {
+        let t = Instant::now();
+        frame(&mut s.shared.lock());
+        gpu.wait().ok()?;
+        times.catch_up += 1;
+        vsync(t);
+    }
+    times.stamps = s.shared.lock().stroke.as_ref().map_or(0, |b| b.stamps().len());
+    s.stroke_end(vec![]);
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    Some(times)
+}
+
+/// How long a held line takes to follow the pen dragging it out (see [`drag_a_held_line`]), with a
+/// round pen, the same building up by its rule and the stock pastel: each drag step's pen move,
+/// frame drawn and GPU waited for, for a long line across the canvas's diagonal (the rectangle
+/// about it most of the canvas) made again in that rectangle (as it was) and in parts along it, a
+/// long level line (its rectangle thin) and a short line. In parts, the slanting line's step is no
+/// slower than in the rectangle; where the GPU spent a while on the rectangle (over 3 ms past the
+/// level line's: a tablet's), it spends under half that past it; the slanting line costs little
+/// more than the level one; and the line laid trails the pen by two moves at most. (`PCQ_ONLY=pen,pen-rule,pastel` picks brushes.)
+/// `cargo test -p procraft-core --release held_line_drag_steps -- --ignored --nocapture --test-threads 1`
+#[test]
+#[ignore]
+fn held_line_drag_steps() {
+    let only = std::env::var("PCQ_ONLY").unwrap_or_default();
+    let mut wrong = Vec::new();
+    for (name, brush, rule) in [
+        ("pen", DragBrush::RoundPen, false),
+        ("pen-rule", DragBrush::RoundPen, true),
+        ("pastel", DragBrush::SoftPastel, false),
+    ] {
+        if !only.is_empty() && !only.split(',').any(|o| o == name) {
+            continue;
+        }
+        // (each run's median step, frame and GPU wait)
+        let mut got = Vec::new();
+        for (parted, level, length) in
+            [(false, false, 800.0), (true, false, 800.0), (true, true, 800.0), (true, false, 60.0)]
+        {
+            let Some(t) = drag_a_held_line(brush, (0.1, rule, level), length, parted) else { return };
+            let most_behind = t.behind.iter().copied().max().unwrap_or(0);
+            let (step, frame, gpu) = (median(&t.steps), median(&t.draws), median(&t.waits));
+            println!(
+                "STEP {name} parted={parted} level={level} len={length}: {} stamps; step {step:.2} ms (worst {:.2}) = move {:.2} + frame {frame:.2} + gpu {gpu:.2}; behind {most_behind} at most, caught up after {}",
+                t.stamps,
+                worst(&t.steps),
+                median(&t.adds),
+                t.catch_up,
+            );
+            if parted && (most_behind > 2 || t.catch_up > 3) {
+                wrong.push(format!("{name}, {length}: trailed by {most_behind} moves, caught up after {}", t.catch_up));
+            }
+            got.push((step, frame, gpu));
+        }
+        let [whole, parted, level, _] = got[..] else { continue };
+        if parted.0 > whole.0 * 1.1 + 0.5 {
+            wrong
+                .push(format!("{name}: a long slanting line's step {:.2} ms in parts, {:.2} whole", parted.0, whole.0));
+        }
+        // (what the GPU spends past the level line's, the same stamps in a thin rectangle)
+        let (past_whole, past_parted) = (whole.2 - level.2, parted.2 - level.2);
+        if past_whole > 3.0 && past_parted > past_whole * 0.5 {
+            wrong.push(format!(
+                "{name}: the GPU spends {past_parted:.2} ms past a level line's in parts, {past_whole:.2} whole"
+            ));
+        }
+        if parted.0 > level.0 * 1.6 + 1.0 {
+            wrong.push(format!("{name}: a long slanting line's step {:.2} ms, a level one's {:.2}", parted.0, level.0));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A long slanting line held and its end dragged about with the pen still down, then let go, on a
+/// 2048 canvas in a 512 window, each move laid before the next: the composite (its red) after each
+/// move and once it is let go, and the pixels of the composite the moves made again. Made again
+/// where the line's stamps reach in parts along it if `parted`, else in the rectangle about them;
+/// the round pen building up by its rule if `rule`.
+fn held_line_pictures(parted: bool, rule: bool) -> Option<(Vec<Vec<u8>>, u64)> {
+    use procraft_engine::brush::{Brush, Rendering, Taper};
+    use procraft_engine::profile::Profile;
+    use procraft_gpu::wgpu;
+    const SIDE: u32 = 512;
+    const CANVAS: u32 = 2048;
+    let s = session(CANVAS, SIDE)?;
+    let gpu = s.shared.lock().gpu.clone()?;
+    s.shared.lock().canvas.as_mut()?.set_parted_composite(parted);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("held line pictures"),
+        size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let started = std::time::Instant::now();
+    {
+        let mut st = s.shared.lock();
+        let tool = st.tool;
+        let rendering = if rule { Rendering::Gradual } else { Rendering::BuildUp };
+        *st.brush_mut(tool)? = Brush { spacing: 0.05, pen_taper: Taper::NONE, rendering, ..Brush::round_pen() };
+    }
+    s.set_color(0.0, 0.0, 0.0);
+    s.set_brush_size(0.1);
+    // frames until the line is laid where it is now, and what the composite holds then
+    let laid = || -> Option<Vec<u8>> {
+        for _ in 0..400 {
+            let mut st = s.shared.lock();
+            st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (SIDE, SIDE), Profile::Srgb, started);
+            gpu.wait().ok()?;
+            let busy = st.canvas.as_ref().is_some_and(|c| c.relaying() || c.catching_up());
+            if behind(&st) == 0 && !busy {
+                st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (SIDE, SIDE), Profile::Srgb, started);
+                gpu.wait().ok()?;
+                let shown = st.canvas.as_ref()?.read_composite(&gpu).ok()?;
+                return Some(shown.as_chunks::<4>().0.iter().map(|px| px[0]).collect());
+            }
+            drop(st);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        None
+    };
+    let at = |x: f32, y: f32, time_ms: f64| PenSample {
+        x,
+        y,
+        pressure: 0.6,
+        tilt: 0.0,
+        orientation: 0.0,
+        time_ms,
+        roll: 0.0,
+    };
+    // drawn from (40, 40) to (340, 340) window points, then held still for the snap
+    let pen: Vec<PenSample> =
+        (0..=150).map(|i| at(40.0 + 2.0 * i as f32, 40.0 + 2.0 * i as f32, i as f64 * 8.0)).collect();
+    s.stroke_begin(PointerKind::Stylus, pen[..1].to_vec());
+    s.stroke_add(pen[1..].to_vec());
+    let info = s.quickshape_hold()?;
+    assert_eq!(info.kind, QuickShapeKind::Line, "a straight stroke snaps to a line");
+    let mut pictures = vec![laid()?];
+    let before = s.shared.lock().canvas.as_ref()?.composited_pixels();
+    let mut t_ms = 150.0 * 8.0 + 600.0;
+    // (about its slant a little at a time, as a pen drags it, then swung far over)
+    let ends = [(360.0, 330.0), (330.0, 370.0), (380.0, 380.0), (400.0, 350.0), (350.0, 410.0), (420.0, 420.0)];
+    for (x, y) in ends.into_iter().chain([(440.0, 120.0)]) {
+        t_ms += 16.667;
+        s.stroke_add(vec![at(x, y, t_ms)]);
+        pictures.push(laid()?);
+    }
+    let made_again = s.shared.lock().canvas.as_ref()?.composited_pixels() - before;
+    s.stroke_end(vec![]);
+    pictures.push(laid()?);
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    Some((pictures, made_again))
+}
+
+/// A long slanting line held and dragged about shows the same at every move, and once let go,
+/// whether the picture (and a brush laid by its rule, its stamps) is made again in parts along it
+/// or in the rectangle about it (which, about a slanting line, is most of the canvas); in parts,
+/// the moves make less than half the pixels again. In the rectangle each move of such a line cost
+/// a tablet's GPU the whole canvas's composite, and the line trailed the pen.
+#[test]
+fn a_long_held_line_dragged_about_is_made_again_in_parts_along_it_and_shows_the_same() {
+    for rule in [false, true] {
+        let Some((whole, whole_pixels)) = held_line_pictures(false, rule) else { return };
+        let Some((parted, parted_pixels)) = held_line_pictures(true, rule) else { return };
+        assert_eq!(whole.len(), parted.len());
+        for (at, (whole, parted)) in whole.iter().zip(&parted).enumerate() {
+            let apart = whole.iter().zip(parted).filter(|(a, b)| a != b).count();
+            assert_eq!(apart, 0, "by its rule {rule}, picture {at}: {apart} pixels apart");
+            assert!(whole.iter().any(|&red| red < 128), "by its rule {rule}, picture {at} shows no line");
+        }
+        assert!(whole.first() != whole.last(), "by its rule {rule}, the line let go shows as it was first held");
+        println!(
+            "by its rule {rule}: a long line's moves made {whole_pixels} pixels again in the rectangle, {parted_pixels} in parts"
+        );
+        assert!(parted_pixels * 2 < whole_pixels, "{parted_pixels} pixels made again in parts, {whole_pixels} whole");
+    }
+}
