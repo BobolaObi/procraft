@@ -135,6 +135,7 @@ mod app_api;
 mod desktop_trail_bench;
 #[cfg(test)]
 mod heavy_tests;
+mod layer_fingers;
 #[cfg(test)]
 mod outline_tests;
 mod paper_picture;

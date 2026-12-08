@@ -820,14 +820,22 @@ private struct RowFingers: UIViewRepresentable {
             true
         }
 
-        /// Only on the rows: elsewhere two fingers are the canvas's.
+        /// Only with every finger on the rows as they show: elsewhere (rows scrolled out of the
+        /// list lie over the canvas) two fingers are the canvas's.
         override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            ui?.row(at: g.location(in: nil).y) != nil && insidePanel(g.location(in: nil).x)
-        }
-
-        private func insidePanel(_ x: CGFloat) -> Bool {
-            guard let rows = ui?.rows.values, let any = rows.first else { return false }
-            return x >= any.minX && x <= any.maxX
+            guard let ui else { return false }
+            var points = (0..<g.numberOfTouches).map { g.location(ofTouch: $0, in: nil) }
+            if points.isEmpty {
+                points = [g.location(in: nil)]
+            }
+            let box = { (r: CGRect) in [Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)] }
+            let rows = Array(ui.rows)
+            return layerRowUnderFingers(
+                fingers: points.flatMap { [Float($0.x), Float($0.y)] },
+                list: box(ui.listBox),
+                rows: rows.flatMap { box($0.value) },
+                ids: rows.map(\.key)
+            ) != nil
         }
 
         /// The paint layer under a two-finger touch.
