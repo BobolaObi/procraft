@@ -954,6 +954,9 @@ pub(crate) struct State {
     /// A pen or finger is on the pad, its stroke open: the pad isn't drawn again with a changed
     /// brush until it lifts (see [`CanvasSession::sync_pad`]).
     pub(crate) pad_touching: bool,
+    /// How often the pad's kept strokes were replaced, cleared or drawn again in place: a redraw
+    /// on its second picture begun before then no longer stands (see [`CanvasSession::sync_pad`]).
+    pub(crate) pad_epoch: u64,
     /// The pad drawn as a sphere, the flat pad's strokes set aside meanwhile.
     pub(crate) sphere: Option<crate::studio::SpherePad>,
     pub(crate) frame_interval_ms: f32,
@@ -3244,6 +3247,7 @@ impl CanvasSession {
             brushes_changed: false,
             pad_sample: false,
             pad_touching: false,
+            pad_epoch: 0,
             sphere: None,
             frame_interval_ms: 0.0,
             error: None,

@@ -312,6 +312,7 @@ fn carry_over(st: &mut State, old: &mut State) {
     swap(&mut st.studio_second, &mut old.studio_second);
     swap(&mut st.pad_strokes, &mut old.pad_strokes);
     swap(&mut st.pad_sample, &mut old.pad_sample);
+    st.pad_epoch = old.pad_epoch.wrapping_add(1);
     swap(&mut st.color, &mut old.color);
     swap(&mut st.secondary, &mut old.secondary);
     swap(&mut st.colour_history, &mut old.colour_history);

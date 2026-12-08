@@ -650,3 +650,306 @@ fn a_studio_slider_dragged_never_holds_the_pad_long_nor_keeps_its_strokes_steps(
     assert_eq!(gpu.errors(), 0);
     s.studio_end(false);
 }
+
+/// Where down the drawing pad (0..1) the strokes of the test of its redraws are drawn, a band each.
+const PAD_BANDS: [f32; 5] = [0.10, 0.28, 0.46, 0.64, 0.82];
+
+/// The least of the ink a stroke on the drawing pad showed before a setting changed that it shows
+/// while the pad is drawn again (drawn again in place it showed none: the pad empty, then its
+/// strokes as far as the frames had laid them).
+const PAD_SHOWN_LEAST: f64 = 0.5;
+
+/// How many frames more than a stroke begun on the pad at rest a stroke begun while the pad is
+/// drawn again may take to show its first ink. Drawn again in place on a tablet, it waited for all
+/// that was queued before it. On its second picture the redraw still shares the GPU: on the PC the
+/// first ink came after 10 frames against 6-8 at rest, while the redraw took 80 or more, so this
+/// still fails a stroke left to wait for the redraw.
+const PAD_INK_FRAMES: u64 = 5;
+
+/// How fast the pad's GPU is first taken to lay work (work a millisecond, as the canvas counts
+/// it), and how many frames the pad drawn again is then made to take: the rate is set from how
+/// many it took at the first, so that the pad half drawn and a stroke waiting show for a while,
+/// as on a tablet.
+const PAD_RATE_FIRST: f64 = 5000.0;
+const PAD_FRAMES: f64 = 40.0;
+
+/// How many pixels of the picture `pad` shows are inked (not as its corner is) in each of
+/// [`PAD_BANDS`]; none while it has no picture. What its last frame showed: nothing is laid here.
+fn pad_ink(pad: &CanvasSession) -> Option<[usize; 5]> {
+    let (pixels, w, h) = {
+        let st = pad.shared.lock();
+        (st.canvas.as_ref()?.read_composite(st.gpu.as_ref()?).ok()?, st.doc.width() as usize, st.doc.height() as f32)
+    };
+    let paper: [u8; 4] = pixels.get(..4)?.try_into().ok()?;
+    let mut ink = [0; 5];
+    for (row, line) in pixels.chunks_exact(w * 4).enumerate() {
+        let at = row as f32 / h;
+        let Some(band) = PAD_BANDS.iter().position(|c| (at - c).abs() < 0.08) else { continue };
+        ink[band] +=
+            line.as_chunks::<4>().0.iter().filter(|p| p.iter().zip(paper).any(|(a, b)| a.abs_diff(b) > 16)).count();
+    }
+    Some(ink)
+}
+
+/// Both of `pad`'s canvases (its own, and its second picture's if it has one) pace their work as
+/// on a tablet's GPU on OpenGL ES that lays `rate` work a millisecond.
+fn pad_paced(pad: &CanvasSession, rate: f64) {
+    fn pace(canvas: &mut procraft_gpu::Canvas, rate: f64) {
+        canvas.pace_as_on_gl(true);
+        canvas.set_in_place_rate(Some(rate));
+        canvas.set_dry_paced(true, Some(rate));
+    }
+    if let Some(canvas) = pad.shared.lock().canvas.as_mut() {
+        pace(canvas, rate);
+    }
+    if let Some(twin) = pad.shared.pad_sync.lock().unwrap().twin.as_mut().and_then(|kept| kept.twin_mut()) {
+        pace(&mut twin.canvas, rate);
+    }
+}
+
+/// Whether `pad` has been drawn again: no redraw under way, and nothing left for its frames to lay.
+fn pad_drawn(pad: &CanvasSession) -> bool {
+    if pad.pad_syncing() {
+        return false;
+    }
+    let st = pad.shared.lock();
+    !st.needs_frame && st.canvas.as_ref().is_none_or(|c| !c.lays_over_frames() && !c.busy())
+}
+
+/// Waits until `pad` has been drawn again and its frames have stopped (its render loop running).
+fn pad_await_drawn(pad: &CanvasSession, what: &str) {
+    let since = Instant::now();
+    while !pad_drawn(pad) {
+        if since.elapsed() >= Duration::from_secs(120) {
+            let syncing = pad.pad_syncing();
+            let st = pad.shared.lock();
+            let laying = st.canvas.as_ref().map(|c| (c.lays_over_frames(), c.busy()));
+            panic!(
+                "the pad is never drawn again {what}: still being drawn again {syncing}, a frame owed {}, its canvas \
+                 laying over frames and busy {laying:?}",
+                st.needs_frame
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    crate::tests::settled(pad);
+}
+
+/// A stroke across `pad` (`w` × `h`) in the band `band` of [`PAD_BANDS`], watched: the longest
+/// any of its calls waited, and how many frames and how long after it began its first ink showed.
+fn pad_stroke_watched(pad: &CanvasSession, w: f32, h: f32, band: usize) -> (Duration, u64, Duration) {
+    let base = pad_ink(pad).map_or(0, |ink| ink[band]);
+    let (began, frames) = (Instant::now(), pad.activity().frames);
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(move || {
+            while began.elapsed() < Duration::from_secs(60) {
+                if pad_ink(pad).is_some_and(|ink| ink[band] > base + 20) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            (pad.activity().frames - frames, began.elapsed())
+        });
+        let tried = pad_stroke(pad, w, h, PAD_BANDS[band]);
+        let (frames, after) = watcher.join().unwrap();
+        (tried, frames, after)
+    })
+}
+
+/// What the drawing pad showed as settings changed (see the test below).
+struct PadSeen {
+    /// The least share of the ink it showed before that a kept stroke showed while the pad was
+    /// drawn again, over this many looks at it; and the longest it took to be drawn again.
+    least: f64,
+    looks: u32,
+    slowest: Duration,
+    /// A stroke begun 50 ms after a change: whether the pad was still being drawn again then,
+    /// the longest any of its calls waited, how many frames and how long after it began its first
+    /// ink showed, how many strokes the pad kept and how many points of the last, and how many
+    /// pixels of it show in the end.
+    under_way: bool,
+    tried: Duration,
+    ink_frames: u64,
+    ink_after: Duration,
+    kept: Option<(usize, usize)>,
+    shows: usize,
+}
+
+impl PadSeen {
+    fn told(&self) -> String {
+        format!(
+            "a stroke showed {:.0}% of its ink at least while the pad was drawn again ({} looks, drawn again within \
+             {:.0} ms); a stroke begun 50 ms after a change (the pad still being drawn again: {}) waited {:.0} ms at \
+             most, its first ink shown after {} frames ({:.0} ms), kept {:?}, {} pixels of it shown",
+            self.least * 100.0,
+            self.looks,
+            ms(self.slowest),
+            self.under_way,
+            ms(self.tried),
+            self.ink_frames,
+            ms(self.ink_after),
+            self.kept,
+            self.shows
+        )
+    }
+}
+
+/// #530: strokes of a wet dual brush on the studio's drawing pad, its work paced as on a tablet's
+/// GPU (so that the pad drawn again takes [`PAD_FRAMES`] frames or so), its render loop drawing
+/// as the app's. A setting changed, the pad drawn again as the app asks: no frame shows any of
+/// its strokes with less than [`PAD_SHOWN_LEAST`] of the ink it showed before (the pad showed
+/// empty, then its strokes as far as each frame had laid them, for as long as that took). And a
+/// stroke begun while it is drawn again shows its first ink within [`PAD_INK_FRAMES`] frames of
+/// what one begun on the pad at rest takes (it waited for all the strokes queued before it), no
+/// call of it waits past [`PAD_WAIT_MOST`], every point of it is kept, and it shows once the pad
+/// is drawn again. The pad then shows what its strokes drawn again in place make, to the pixel
+/// but for a few. All of it is first seen to go wrong with the pad drawn again in place, as it
+/// was: else the test would not see the fault. Printed: what each way showed.
+#[test]
+fn a_studio_setting_changed_never_shows_the_pad_half_drawn_and_a_stroke_begun_then_is_laid_at_once() {
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    let s = CanvasSession::new(256, 256);
+    s.use_gpu(gpu.clone());
+    s.show_in(256, 256);
+    let Some((set, index)) = named(&s, "Shorewalker") else { return eprintln!("skipped: the stock brushes changed") };
+    assert!(s.select_brush(set, index));
+    s.studio_begin();
+    let (pw, ph) = (600u32, 660u32);
+    let (w, h) = (pw as f32, ph as f32);
+    let pad = CanvasSession::new(pw, ph);
+    pad.use_gpu(gpu.clone());
+    pad.show_in(pw, ph);
+    pad.set_refresh_rate(60.0);
+    pad.keep_strokes();
+    let sync = || Arc::clone(&pad).sync_pad(Arc::clone(&s), 0.0, 0.0, 0.0);
+    let in_place = |on: bool| pad.shared.pad_sync.lock().unwrap().in_place = on;
+    let nudge = |key: &str| {
+        let was = s.studio_settings(vec![key.to_owned()])[0];
+        s.set_studio_setting(key.to_owned(), if was > 0.5 { was - 0.03 } else { was + 0.03 });
+    };
+    // drawn from the first as the app's pad is (until a frame is, it owes one)
+    let running = run_loop(&pad, READY);
+    sync();
+    pad_await_drawn(&pad, "as it opens");
+    for y in &PAD_BANDS[..2] {
+        pad_stroke(&pad, w, h, *y);
+    }
+    pad_await_drawn(&pad, "after its first strokes");
+    // drawn again once on its second picture, so that it has one to pace
+    sync();
+    pad_await_drawn(&pad, "on its second picture");
+    assert!(pad.shared.pad_sync.lock().unwrap().twin.is_some(), "the pad has a second picture");
+    // how many frames it takes drawn again in place at the first rate, and the rate from that
+    pad_paced(&pad, PAD_RATE_FIRST);
+    in_place(true);
+    nudge("spacing");
+    let frames = pad.activity().frames;
+    sync();
+    pad_await_drawn(&pad, "at the first rate");
+    let took = (pad.activity().frames - frames).max(1);
+    let rate = PAD_RATE_FIRST * took as f64 / PAD_FRAMES;
+    pad_paced(&pad, rate);
+    // a stroke on the pad at rest
+    let (_, idle_frames, idle_after) = pad_stroke_watched(&pad, w, h, 2);
+    pad_await_drawn(&pad, "after a stroke at rest");
+    let seen = |beside: bool, band: usize| {
+        in_place(!beside);
+        if beside {
+            // (its second picture is made again once the pad was drawn again in place: paced too)
+            sync();
+            pad_await_drawn(&pad, "on a second picture made again");
+            pad_paced(&pad, rate);
+        }
+        let (mut least, mut looks, mut slowest) = (f64::MAX, 0u32, Duration::ZERO);
+        for key in ["spacing", "grain_scale"] {
+            let before = pad_ink(&pad).expect("the pad's picture");
+            assert!(
+                before[..band].iter().all(|&ink| ink > 500),
+                "the pad's strokes show before {key} changes: {before:?}"
+            );
+            nudge(key);
+            let changed = Instant::now();
+            sync();
+            while !pad_drawn(&pad) {
+                assert!(changed.elapsed() < Duration::from_secs(120), "the pad is never drawn again after {key}");
+                let ink = pad_ink(&pad).expect("the pad's picture");
+                for (now, was) in ink.iter().zip(before).take(band) {
+                    least = least.min(*now as f64 / was as f64);
+                }
+                looks += 1;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            slowest = slowest.max(changed.elapsed());
+            crate::tests::settled(&pad);
+        }
+        // a stroke begun while the pad is drawn again
+        nudge("spacing");
+        sync();
+        std::thread::sleep(Duration::from_millis(50));
+        let under_way = !pad_drawn(&pad);
+        let (tried, ink_frames, ink_after) = pad_stroke_watched(&pad, w, h, band);
+        pad_await_drawn(&pad, "after a stroke begun meanwhile");
+        let kept =
+            pad.shared.lock().pad_strokes.as_ref().map(|kept| (kept.len(), kept.last().map_or(0, |k| k.1.len())));
+        let shows = pad_ink(&pad).map_or(0, |ink| ink[band]);
+        PadSeen { least, looks, slowest, under_way, tried, ink_frames, ink_after, kept, shows }
+    };
+    let (was, now) = (seen(false, 3), seen(true, 4));
+    // what the pad ends on, its strokes' chances as they fall the same both times
+    let picture = || {
+        let st = pad.shared.lock();
+        st.canvas.as_ref().and_then(|c| c.read_composite(st.gpu.as_ref()?).ok()).expect("the pad's picture")
+    };
+    pad.shared.lock().strokes = 7000;
+    sync();
+    pad_await_drawn(&pad, "on its second picture at the end");
+    let beside = picture();
+    pad.shared.lock().strokes = 7000;
+    pad.replay_strokes();
+    pad_await_drawn(&pad, "in place at the end");
+    let again = picture();
+    drop(running);
+    let differ = beside
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(again.as_chunks::<4>().0)
+        .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 16))
+        .count();
+    println!(
+        "the pad drawn again in place took {took} frames at the first rate (then paced at {rate:.0}); a stroke on it at \
+         rest showed its first ink after {idle_frames} frames ({:.0} ms)\n in place: {}\n on its second picture: {}\n \
+         {differ} of {} pixels differ between the two at the end",
+        ms(idle_after),
+        was.told(),
+        now.told(),
+        beside.len() / 4
+    );
+    // the fault shows where the pad is drawn again in place
+    assert!(was.under_way && now.under_way, "the pad was still being drawn again as each stroke began");
+    assert!(
+        was.least < PAD_SHOWN_LEAST,
+        "in place the pad showed {:.0}% of a stroke's ink at least",
+        was.least * 100.0
+    );
+    // a stroke begun meanwhile waits behind the redraw on a tablet's GPU (22-162 ms in place against about 2 ms on its
+    // second picture, measured on an Adreno 750), but this machine's pacing doesn't queue it: told above, not held to
+    // and not on its second picture
+    assert!(now.looks >= 12, "the pad was looked at while drawn again: {} looks", now.looks);
+    assert!(
+        now.least >= PAD_SHOWN_LEAST,
+        "the pad showed {:.0}% of a stroke's ink while drawn again",
+        now.least * 100.0
+    );
+    assert!(
+        now.ink_frames <= idle_frames + PAD_INK_FRAMES,
+        "the stroke's first ink took {} frames ({idle_frames} on the pad at rest)",
+        now.ink_frames
+    );
+    assert!(now.tried <= PAD_WAIT_MOST, "a stroke on the pad waited {:?}", now.tried);
+    assert_eq!(now.kept, Some((5, 121)), "every stroke and every point of the last kept");
+    assert!(now.shows > 200, "the stroke shows: {} pixels", now.shows);
+    assert!(differ * 200 <= beside.len() / 4, "{differ} pixels differ from the pad drawn again in place");
+    assert_eq!(gpu.errors(), 0);
+    s.studio_end(false);
+}
