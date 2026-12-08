@@ -128,9 +128,10 @@ final class CanvasModel {
     /// The current brush's saved sizes and opacities: the side sliders' notches (0..1).
     private(set) var sizeNotches: [Float] = []
     private(set) var opacityNotches: [Float] = []
-    /// The panel beside a slider: it comes up as the slider is dragged or held, and stays up when
-    /// the finger lifts, for its + to be tapped, until the next touch off it and the side bar, a
-    /// tap on the slider's thumb or a tap elsewhere on its track.
+    /// The panel beside a slider: it comes up as the slider is dragged or held. Held, or brought up
+    /// by a tap on the thumb, it stays up when the finger lifts, for its + to be tapped, until the
+    /// next touch off it and the side bar, a tap on the slider's thumb or a tap elsewhere on its
+    /// track; let go after a drag, it fades away.
     var sliderPanel: SliderPanel?
     private(set) var notice: Notice?
     @ObservationIgnored private var notices = 0

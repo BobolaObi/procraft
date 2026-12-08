@@ -8210,11 +8210,19 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     enum class SliderPanel { SIZE, OPACITY }
 
     /**
-     * The panel beside a slider: it comes up as the slider is dragged or held, and stays up when
-     * the finger lifts, for its + to be tapped, until the next touch off it and the side bar
-     * ([keepsSliderPanel]), a tap on the slider's thumb or a tap elsewhere on its track.
+     * The panel beside a slider: it comes up as the slider is dragged or held. Held still, or
+     * brought up by a tap on the thumb, it stays up when the finger lifts, for its + to be tapped,
+     * until the next touch off it and the side bar ([keepsSliderPanel]), a tap on the slider's thumb
+     * or a tap elsewhere on its track. Let go after a drag, it fades away ([sliderPanelFading]).
      */
     var sliderPanel by mutableStateOf<SliderPanel?>(null)
+
+    /**
+     * Whether the slider's panel is going: let go after a drag, it shrinks and fades away
+     * ([io.github.artcraftandroid.procraft.ui.Motion.sliderPanelOut]), then goes (#546). Shown
+     * again meanwhile, it stays.
+     */
+    var sliderPanelFading by mutableStateOf(false)
 
     /** Where the side bar and a slider's panel last were on the window (its own pixels, from its corner). */
     var sideBarOnWindow = androidx.compose.ui.geometry.Rect.Zero

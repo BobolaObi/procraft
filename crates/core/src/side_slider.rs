@@ -26,14 +26,17 @@ pub fn side_slider_drag_share(across: f32) -> f32 {
 /// What a tap on a side bar slider does.
 ///
 /// A slider's panel (its value, the "+" that saves it as a notch, the brush's stamp) comes up as
-/// the slider is dragged or held, and stays up once the finger lifts, for its "+" to be tapped. It
-/// goes with a touch anywhere off the side bar and the panel, or as these say.
+/// the slider is dragged or held. Held still, or brought up by a tap on the thumb, it stays up once
+/// the finger lifts, for its "+" to be tapped; let go after a drag, it shrinks and fades away, as
+/// measured. It goes with a touch anywhere off the side bar and the panel, or as these say.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
 pub enum SideSliderTap {
     /// On the thumb with no panel up: the slider's panel comes up.
     Panel,
     /// On the thumb with a panel up: the panel goes.
     ClosePanel,
+    /// Let go after a drag: the panel shrinks and fades away (in a tenth of a second, easing out).
+    FadePanel,
     /// Elsewhere on the track: the thumb goes to this value, and a panel up goes.
     Jump { value: f32 },
 }
@@ -95,9 +98,10 @@ pub fn side_slider_drags(along: f32) -> bool {
 /// What a touch on a side slider does as it lifts at `at` (the value under it, the thumb's middle
 /// there), the slider at `value`, its thumb reaching `thumb` either side of its middle, after
 /// `seconds` down: a tap (lifted quickly, never having dragged, nor jumped the thumb as it landed)
-/// on the thumb brings its panel up, or takes it away (`panel_up`). Anything else does nothing
-/// more as it lifts: a jump was done as it landed, a drag leaves its panel up, and a tap beside the
-/// thumb but within its reach is nothing.
+/// on the thumb brings its panel up, or takes it away (`panel_up`); a drag's panel fades away (it
+/// stayed up until a touch elsewhere, #546). Anything else does nothing more as it lifts: a jump
+/// was done as it landed, and a tap beside the thumb but within its reach is nothing. (A touch held
+/// still until the panel came up is no tap: the hosts leave that panel up, and don't ask.)
 #[uniffi::export]
 pub fn side_slider_lift(
     at: f32,
@@ -108,6 +112,9 @@ pub fn side_slider_lift(
     seconds: f64,
     panel_up: bool,
 ) -> Option<SideSliderTap> {
+    if dragged {
+        return Some(SideSliderTap::FadePanel);
+    }
     // (a time or place that isn't a number is no tap)
     let quick = seconds.is_finite() && seconds < TAP_SECONDS;
     let on_thumb = (at - value).abs() <= thumb;
@@ -289,9 +296,8 @@ mod tests {
         };
         assert_eq!(lift(0.52, false, false, 0.08, false), Some(SideSliderTap::Panel));
         assert_eq!(lift(0.48, false, false, 0.08, true), Some(SideSliderTap::ClosePanel));
-        // too slow to be a tap (a hold shows the panel by itself), dragged, or jumped as it landed
+        // too slow to be a tap (a hold shows the panel by itself), or jumped as it landed
         assert_eq!(lift(0.5, false, false, 0.15, false), None);
-        assert_eq!(lift(0.5, false, true, 0.08, false), None);
         assert_eq!(lift(0.5, true, false, 0.08, true), None);
         // beside the thumb within its reach, which didn't jump it: nothing
         assert_eq!(lift(0.5 + 2.0 * THUMB, false, false, 0.08, false), None);
@@ -303,5 +309,25 @@ mod tests {
         assert_eq!(side_slider_tap(0.48, 0.5, 0.06, vec![], true), SideSliderTap::ClosePanel);
         // on a saved size's mark: the thumb goes onto it (and the panel goes)
         assert_eq!(side_slider_tap(0.27, 0.5, 0.06, vec![0.25], true), SideSliderTap::Jump { value: 0.25 });
+    }
+
+    /// #546: let go after a drag, a slider's panel stayed up until a touch elsewhere; as measured,
+    /// it shrinks and fades away. Every drag's lift fades it: quick or slow, on the thumb or off it,
+    /// after a jump as it landed, with a panel up before or not (16 lifts).
+    #[test]
+    fn a_drag_let_go_fades_its_panel_away() {
+        let mut lifts = 0;
+        for at in [0.5, 0.52, 0.2, 0.9] {
+            for jumped in [false, true] {
+                for (seconds, up) in [(0.08, false), (2.5, true)] {
+                    let lift = side_slider_lift(at, 0.5, THUMB, jumped, true, seconds, up);
+                    assert_eq!(lift, Some(SideSliderTap::FadePanel), "{at} {jumped} {seconds} {up}");
+                    lifts += 1;
+                }
+            }
+        }
+        assert_eq!(lifts, 16);
+        // a tap still brings the panel up and leaves it up for its "+"
+        assert_eq!(side_slider_lift(0.5, 0.5, THUMB, false, false, 0.08, false), Some(SideSliderTap::Panel));
     }
 }

@@ -141,7 +141,10 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                                 c.changedToDownIgnoreConsumed() &&
                                     !vm.keepsSliderPanel(androidx.compose.ui.geometry.Offset(boxAt[0] + c.position.x, boxAt[1] + c.position.y))
                             }
-                            if (off) vm.sliderPanel = null
+                            if (off) {
+                                vm.sliderPanel = null
+                                vm.sliderPanelFading = false
+                            }
                         }
                     }
                 },

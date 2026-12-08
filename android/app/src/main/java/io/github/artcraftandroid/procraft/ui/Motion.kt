@@ -53,6 +53,13 @@ object Motion {
     fun menuOpen(): AnimationSpec<Float> = tween(MENU_MS, easing = MenuOpen)
     fun menuClose(): AnimationSpec<Float> = tween(MENU_MS, easing = Settle)
 
+    /**
+     * A side slider's panel let go after a drag: it shrinks to [SLIDER_PANEL_GONE_SCALE] (from its
+     * side against the slider) as it fades away, in a tenth of a second, easing out.
+     */
+    fun sliderPanelOut(): AnimationSpec<Float> = tween(100, easing = EaseOut)
+    const val SLIDER_PANEL_GONE_SCALE = 0.9f
+
     /** Buttons lighting up as they are pressed, and going back. */
     const val HIGHLIGHT_ON_MS = 67L
     fun highlightOn(): AnimationSpec<Float> = tween(HIGHLIGHT_ON_MS.toInt(), easing = LinearEasing)

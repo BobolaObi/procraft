@@ -508,7 +508,19 @@ fun SideBar(
         // beside the slider it belongs to, a little above it, outside the bar
         vm.sliderPanel?.let { which ->
             val top = if (which == CanvasViewModel.SliderPanel.SIZE) SizeTrackTop else opacityTop
-            SliderPanel(vm, which, Modifier.offset(x(SliderLeft + Pc.SliderWidth + SliderPanelGap, SliderPanelSide), top - SliderPanelRise))
+            // let go after a drag, it shrinks and fades away, then goes (#546); shown again
+            // meanwhile, it is all there again
+            val gone = remember { androidx.compose.animation.core.Animatable(0f) }
+            androidx.compose.runtime.LaunchedEffect(vm.sliderPanelFading) {
+                if (vm.sliderPanelFading) {
+                    gone.animateTo(1f, Motion.sliderPanelOut())
+                    vm.sliderPanel = null
+                    vm.sliderPanelFading = false
+                } else {
+                    gone.snapTo(0f)
+                }
+            }
+            SliderPanel(vm, which, Modifier.offset(x(SliderLeft + Pc.SliderWidth + SliderPanelGap, SliderPanelSide), top - SliderPanelRise), gone = { gone.value }, right = right)
         }
         // held, each goes on undoing or redoing until let go
         SideButton(PcIcons.Undo, "Undo", vm.canUndo, Modifier.offset(x(5.dp, 40.dp), 430.5.dp - shorter * 2), repeats = true) { vm.undoByPerson() }
@@ -529,15 +541,23 @@ private fun SideButton(icon: ImageVector, label: String, enabled: Boolean, modif
 }
 
 /**
- * What a slider does with its panel: [show] it (dragged or held, it comes up and stays up when the
- * slider is let go, for its + to be tapped), [hide] it, and whether a slider's panel is [up].
+ * What a slider does with its panel: [show] it (dragged or held, it comes up; held, it stays up when
+ * the slider is let go, for its + to be tapped), [hide] it at once, [fade] it away (let go after a
+ * drag), and whether a slider's panel is [up] (one fading away isn't).
  */
-class SliderPanelHooks(val show: () -> Unit, val hide: () -> Unit, val up: () -> Boolean)
+class SliderPanelHooks(val show: () -> Unit, val hide: () -> Unit, val up: () -> Boolean, val fade: () -> Unit = hide)
 
 private fun panel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel) = SliderPanelHooks(
-    show = { vm.sliderPanel = which },
-    hide = { vm.sliderPanel = null },
-    up = { vm.sliderPanel != null },
+    show = {
+        vm.sliderPanel = which
+        vm.sliderPanelFading = false
+    },
+    hide = {
+        vm.sliderPanel = null
+        vm.sliderPanelFading = false
+    },
+    up = { vm.sliderPanel != null && !vm.sliderPanelFading },
+    fade = { if (vm.sliderPanel != null) vm.sliderPanelFading = true },
 )
 
 private val SliderPanelSide = 190.dp
@@ -555,7 +575,7 @@ private val SliderPanelDot get() = if (Pc.light) Color.Black else Color.White
  * paint now (soft where it is soft), its size on the screen (and at its opacity).
  */
 @Composable
-private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel, modifier: Modifier) {
+private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel, modifier: Modifier, gone: () -> Float = { 0f }, right: Boolean = false) {
     val size = which == CanvasViewModel.SliderPanel.SIZE
     val value = if (size) vm.size else vm.opacity
     val diameter = androidx.compose.runtime.remember(vm.size) { vm.brushScreenDiameter() }
@@ -567,9 +587,18 @@ private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel,
     // its own size, past the bar's edge (the bar's width would otherwise squeeze it)
     Box(
         modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(SliderPanelSide)
+            // fading away: smaller toward the slider's side, and see-through
+            .graphicsLayer {
+                val g = gone().coerceIn(0f, 1f)
+                val scale = 1f - (1f - Motion.SLIDER_PANEL_GONE_SCALE) * g
+                scaleX = scale
+                scaleY = scale
+                alpha = 1f - g
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (right) 1f else 0f, 0.5f)
+            }
             // a touch on it keeps it up
             .onGloballyPositioned { vm.sliderPanelOnWindow = it.boundsInWindow() }
-            .then(if (Pc.light) Modifier else rememberFrost(22.dp))
+            .then(if (Pc.light) Modifier else rememberFrost(22.dp, BarGlass(shown = 1f - gone().coerceIn(0f, 1f))))
             .clip(RoundedCornerShape(22.dp)).background(SliderPanelFill)
             // a hairline rim, as measured (about 25 over the glass)
             .border(1.dp, Pc.GlassMenuEdge, RoundedCornerShape(22.dp)),
@@ -620,8 +649,8 @@ private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel,
  * the thumb takes it there at once (and its [panel] away), the pen's from closer by than a
  * finger's; one gone a few points along drags it from there, finer the farther out to the side the
  * finger goes, and so does one that lands on or near the thumb, from where the thumb is. Dragged
- * or held still, its panel comes up, and stays up when the finger lifts; its thumb tapped quickly
- * brings the panel up, or takes it away. Its [notches] (saved values) show as marks on the track;
+ * or held still, its panel comes up; held, it stays up when the finger lifts, and let go after a
+ * drag, it fades away; its thumb tapped quickly brings the panel up, or takes it away. Its [notches] (saved values) show as marks on the track;
  * a value dragged near one is pulled onto it, and a touch landing on one goes there. On a notch,
  * the thumb shows a blue bar.
  */
@@ -710,7 +739,8 @@ fun BrushSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Mo
                         hooks?.show()
                     }
                     while (!lifted) lifted = !follow()
-                    // let go, the panel stays up for its + (and so does it for a touch the pen took)
+                    // a touch the pen took wasn't let go: the panel stays up for the pen to tap its +;
+                    // held still, it stays up too
                     if (taken) {
                         hooks?.show()
                     } else if (!held) {
@@ -720,6 +750,8 @@ fun BrushSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Mo
                         when (sideSliderLift(valueAt(lastAt.y), from, reach, jumped, dragged, seconds, panelWasUp)) {
                             is SideSliderTap.Panel -> hooks?.show()
                             is SideSliderTap.ClosePanel -> hooks?.hide()
+                            // let go after a drag, its panel fades away (#546)
+                            is SideSliderTap.FadePanel -> hooks?.fade?.invoke()
                             else -> Unit
                         }
                     }

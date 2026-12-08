@@ -349,6 +349,14 @@ struct SideBar: View {
             if let which = model.sliderPanel {
                 let top = which == .size ? sizeTrackTop : opacityTrackTop
                 SliderPanelView(model: model, which: which)
+                    // let go after a drag, it shrinks toward the slider and fades away (#546); taken
+                    // away otherwise, it goes at once
+                    .transition(
+                        .asymmetric(
+                            insertion: .identity,
+                            removal: .scale(scale: sliderPanelGoneScale, anchor: right ? .trailing : .leading).combined(with: .opacity)
+                        )
+                    )
                     .offset(x: x(sliderLeft + Pc.sliderWidth + sliderPanelGap, sliderPanelSide), y: top - sliderPanelRise)
             }
         }
@@ -360,7 +368,8 @@ struct SideBar: View {
         SliderPanelHooks(
             show: { model.sliderPanel = which },
             hide: { model.sliderPanel = nil },
-            up: { model.sliderPanel != nil }
+            up: { model.sliderPanel != nil },
+            fade: { withAnimation(.easeOut(duration: sliderPanelFadeSeconds)) { model.sliderPanel = nil } }
         )
     }
 }
@@ -635,16 +644,20 @@ private final class HeldPress {
     var timer: Timer?
 }
 
-/// What a slider's panel does: shown while it is dragged (`held` false), kept up when it is held
-/// still.
-/// What a slider does with its panel: `show` it (dragged or held, it comes up and stays up when
-/// the slider is let go, for its + to be tapped), `hide` it, and whether a slider's panel is `up`.
+/// What a slider does with its panel: `show` it (dragged or held, it comes up; held, it stays up
+/// when the slider is let go, for its + to be tapped), `hide` it at once, whether a slider's panel
+/// is `up`, and `fade` it away (let go after a drag).
 struct SliderPanelHooks {
     let show: () -> Void
     let hide: () -> Void
     let up: () -> Bool
+    let fade: () -> Void
 }
 
+/// A slider's panel let go after a drag shrinks to this (toward the slider) as it fades away, in
+/// this long (s), easing out.
+private let sliderPanelGoneScale: CGFloat = 0.9
+private let sliderPanelFadeSeconds: Double = 0.1
 private let sliderPanelSide: CGFloat = 190
 private let sliderPanelGap: CGFloat = 8
 private let sliderPanelRise: CGFloat = 10
@@ -788,8 +801,9 @@ private final class SliderTouch {
 /// An upright slider, 1 at the top, as the core's side slider rules say: a touch landing well off
 /// the thumb takes it there at once (and a panel up away); one gone a few points along drags it
 /// from there, finer the farther out to the side the finger goes, and so does one that lands on or
-/// near the thumb, from where the thumb is. Dragged or held still, its `panel` comes up, and stays
-/// up when the finger lifts; its thumb tapped brings the panel up, or takes it away. Its `notches`
+/// near the thumb, from where the thumb is. Dragged or held still, its `panel` comes up; held, it
+/// stays up when the finger lifts, and let go after a drag it fades away; its thumb tapped brings
+/// the panel up, or takes it away. Its `notches`
 /// (saved values) show as marks on the track; a value dragged near one is pulled onto it, and a
 /// touch landing on one goes there. On a notch, the thumb shows a blue bar.
 struct BrushSlider: View {
@@ -953,9 +967,9 @@ struct BrushSlider: View {
                     t.hold?.cancel()
                     t.hold = nil
                     t.began = false
-                    // let go after a drag or a hold, the panel stays up for its +; a quick tap on
-                    // the thumb brings it up or takes it away, as the core says (a jump was done as
-                    // the touch landed)
+                    // let go after a hold, the panel stays up for its +; after a drag it fades
+                    // away, and a quick tap on the thumb brings it up or takes it away, as the core
+                    // says (a jump was done as the touch landed)
                     guard !t.held else { return }
                     let at = 1 - Float((drag.location.y - Pc.thumbInset - Pc.thumbHeight / 2) / travel)
                     let thumb = Float(Pc.thumbHeight / 2 / travel)
@@ -968,6 +982,9 @@ struct BrushSlider: View {
                         panel?.show()
                     case .some(.closePanel):
                         panel?.hide()
+                    case .some(.fadePanel):
+                        // let go after a drag, its panel fades away (#546)
+                        panel?.fade()
                     default:
                         break
                     }
