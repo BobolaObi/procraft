@@ -821,10 +821,23 @@ impl CanvasSession {
     /// moment after the last stroke drawn on it as well, and with the artwork's canvas. The shape
     /// and grain pictures drawn for the strokes go too (see `preview_twins`).
     pub fn let_go_of_previews(&self) {
-        let gone = {
+        let (gone, (strokes, packed)) = {
             let mut st = self.shared.lock();
-            (st.preview.take(), std::mem::take(&mut st.preview_pictures))
+            ((st.preview.take(), std::mem::take(&mut st.preview_pictures)), st.drawn_previews.held())
         };
+        // in the log, what the library held as it closed: a report of the app closed after the
+        // library was scrolled a while says whether its strokes were what the memory went to (#526)
+        let mb = |bytes: u64| bytes.div_ceil(1 << 20);
+        let (textures, work) = gone.0.as_ref().map_or((0, 0), |(c, _)| (c.texture_bytes(), c.work_buffer_bytes()));
+        let pictures = gone.1.iter().filter(|(_, twin)| twin.is_drawn()).count();
+        log::info!(
+            "the brush library let go of its strokes' canvas ({} MB of textures, {} MB of work on the GPU) and \
+             {pictures} pictures drawn for them ({} MB); {strokes} strokes kept packed ({} MB)",
+            mb(textures),
+            mb(work),
+            mb(pictures as u64 * 64 * 1024),
+            mb(packed as u64)
+        );
         // (64 KB a picture, let go of with the lock let go)
         drop(gone);
     }

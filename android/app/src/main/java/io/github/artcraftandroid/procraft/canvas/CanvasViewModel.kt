@@ -2372,6 +2372,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun libraryClosed(scroll: io.github.artcraftandroid.procraft.core.LibraryScroll?) {
         val s = session ?: return
         scroll?.let { s.libraryClosed(it) }
+        // in the log with the core's own (#526): whether the library's pictures were what the memory went to
+        val memory = android.app.ActivityManager.MemoryInfo()
+        getApplication<Application>().getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+        val held = previews.values.sumOf { it.width.toLong() * it.height * 4 }
+        AppLog.i(
+            "ProCraft",
+            "the brush library closed holding ${previews.size} sample strokes as pictures (${held shr 20} MB), " +
+                "${memory.availMem shr 20} MB available",
+        )
         viewModelScope.launch(Dispatchers.Default) { s.letGoOfPreviews() }
     }
 

@@ -130,7 +130,6 @@ impl DrawnPreviews {
     }
 
     /// How many strokes are kept and their bytes.
-    #[cfg(test)]
     pub(crate) fn held(&self) -> (usize, usize) {
         (self.kept.len(), self.bytes)
     }
