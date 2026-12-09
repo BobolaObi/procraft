@@ -3,7 +3,7 @@
 //! never fails the work: what it would have done is done by the others, or by the thread asking.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// How many threads work is spread over: one to a core, 8 at most (2 in a 32-bit build, whose
 /// memory and address space each thread's stack takes from are small), and no more than
@@ -73,6 +73,80 @@ const BUDGET: usize = if cfg!(target_pointer_width = "32") {
     1 << 30
 };
 
+/// The memory work done side by side may hold at once, if held to less than [`BUDGET`] (see
+/// [`hold_memory_to`]); 0: not held.
+static MEMORY_HELD_TO: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds the memory work done side by side may hold at once to `bytes`, at most the device's
+/// budget (for a test, or a device short of memory); 0 lets it have the budget again.
+pub fn hold_memory_to(bytes: usize) {
+    MEMORY_HELD_TO.store(bytes, Ordering::Relaxed);
+}
+
+/// How much memory work done side by side may hold at once: the budget, or less (see
+/// [`hold_memory_to`]).
+fn budget() -> usize {
+    match MEMORY_HELD_TO.load(Ordering::Relaxed) {
+        0 => BUDGET,
+        bytes => bytes.min(BUDGET),
+    }
+}
+
+/// The memory held now by work in [`holding`], and the sign that some of it was let go.
+static HELD: Mutex<usize> = Mutex::new(0);
+static LET_GO: Condvar = Condvar::new();
+
+std::thread_local! {
+    /// Whether the work on this thread is within [`holding`]'s, whose memory it is counted in.
+    // (already const: clippy 1.99 asks for it again when built for Android)
+    #[allow(clippy::missing_const_for_thread_local)]
+    static HOLDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, holding about `bytes` of memory while it runs (the pictures it decodes, say): it waits
+/// until they fit in the budget beside what other work in here holds, so however many threads
+/// share such work out, together they hold no more than fits. Work needing more than the budget
+/// waits until nothing else holds any (and work always runs when nothing does). Asked again
+/// within `f`, or within work `f` shares out ([`side_by_side`], [`each_part`], [`beside`]), it
+/// doesn't wait: that work's memory is counted in `f`'s already.
+pub fn holding<R>(bytes: usize, f: impl FnOnce() -> R) -> R {
+    if bytes == 0 || HOLDING.with(std::cell::Cell::get) {
+        return f();
+    }
+    let bytes = bytes.min(budget());
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    while *held > 0 && held.saturating_add(bytes) > budget() {
+        held = LET_GO.wait(held).unwrap_or_else(PoisonError::into_inner);
+    }
+    *held = held.saturating_add(bytes);
+    drop(held);
+    /// Lets the memory go as `f` ends, however it ends.
+    struct LetGo(usize);
+    impl Drop for LetGo {
+        fn drop(&mut self) {
+            let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+            *held = held.saturating_sub(self.0);
+            drop(held);
+            LET_GO.notify_all();
+        }
+    }
+    let _let_go = LetGo(bytes);
+    held_here(true, f)
+}
+
+/// `f`, done on this thread as within [`holding`]'s work (`on`) or not, and after it as before.
+fn held_here<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    /// Sets the thread back as it was as `f` ends, however it ends.
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            HOLDING.with(|h| h.set(self.0));
+        }
+    }
+    let _back = Back(HOLDING.with(|h| h.replace(on)));
+    f()
+}
+
 /// Whether threads are taken as never made (see [`threads_fail`]).
 static NO_THREADS: AtomicBool = AtomicBool::new(false);
 
@@ -100,9 +174,11 @@ pub fn beside<'scope, F: FnOnce() + Send + 'scope>(scope: &'scope std::thread::S
     let job = Arc::new(Mutex::new(Some(f)));
     let theirs = Arc::clone(&job);
     let take = |job: &Mutex<Option<F>>| job.lock().unwrap_or_else(PoisonError::into_inner).take();
+    // (within a hold, held there as here)
+    let held = HOLDING.with(std::cell::Cell::get);
     let spawned = try_spawn(scope, move || {
         if let Some(f) = take(&theirs) {
-            f();
+            held_here(held, f);
         }
     });
     if spawned.is_none()
@@ -121,20 +197,24 @@ pub fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -
 /// [`side_by_side`] for work holding about `each` bytes an item while it is done: no more of them
 /// at once than fit in the budget (one, at least).
 pub fn side_by_side_within<T: Sync, R: Send>(items: &[T], each: usize, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
-    let fit = BUDGET.checked_div(each).unwrap_or(usize::MAX).max(1);
+    let fit = budget().checked_div(each).unwrap_or(usize::MAX).max(1);
     let workers = cores().min(items.len()).min(fit);
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
+    // (within a hold, held as the asking thread's work is)
+    let held = HOLDING.with(std::cell::Cell::get);
     // a worker takes the next item there is until none are left, then puts what it did in `done`
     let work = || {
-        let mine = working(|| {
-            let mut mine = Vec::new();
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(item) = items.get(i) else { break };
-                mine.push((i, f(item)));
-            }
-            mine
+        let mine = held_here(held, || {
+            working(|| {
+                let mut mine = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    mine.push((i, f(item)));
+                }
+                mine
+            })
         });
         done.lock().unwrap_or_else(PoisonError::into_inner).extend(mine);
     };
@@ -169,11 +249,15 @@ pub fn each_part<T: Send>(items: &mut [T], part: usize, f: impl Fn(&mut [T]) + S
     }
     let workers = cores().min(items.len().div_ceil(part));
     let parts = Mutex::new(items.chunks_mut(part));
+    // (within a hold, held as the asking thread's work is)
+    let held = HOLDING.with(std::cell::Cell::get);
     let work = || {
-        working(|| {
-            while let Some(piece) = parts.lock().ok().and_then(|mut p| p.next()) {
-                f(piece);
-            }
+        held_here(held, || {
+            working(|| {
+                while let Some(piece) = parts.lock().ok().and_then(|mut p| p.next()) {
+                    f(piece);
+                }
+            });
         });
     };
     std::thread::scope(|scope| {
@@ -189,10 +273,15 @@ pub fn each_part<T: Send>(items: &mut [T], part: usize, f: impl Fn(&mut [T]) + S
 mod tests {
     use super::*;
 
+    /// Held by a test that holds every thread's work to fewer threads, and by one that counts on
+    /// them not being held: one at a time (the tests here run side by side).
+    static THREADS_HELD: Mutex<()> = Mutex::new(());
+
     /// Work begun within a few threads is spread over no more, on that thread only, and after it as
     /// before.
     #[test]
     fn work_held_to_a_few_threads_is_spread_over_no_more() {
+        let _held = THREADS_HELD.lock().unwrap_or_else(PoisonError::into_inner);
         let all = cores();
         assert_eq!(within_threads(1, cores), 1);
         assert_eq!(within_threads(2, cores), all.min(2));
@@ -209,7 +298,7 @@ mod tests {
         assert!(out.iter().enumerate().all(|(i, r)| *r == Some(i as u32 * 2)));
         assert!(side_by_side(&[] as &[u32], |v| *v).is_empty());
         // work too big for two at once still comes back whole, in order
-        let out = side_by_side_within(&items, BUDGET / 2 + 1, |v| v + 1);
+        let out = side_by_side_within(&items, budget() / 2 + 1, |v| v + 1);
         assert!(out.iter().enumerate().all(|(i, r)| *r == Some(i as u32 + 1)));
     }
 
@@ -243,6 +332,7 @@ mod tests {
     /// whole and the same, done by the thread asking; and held to fewer threads, likewise.
     #[test]
     fn work_goes_on_where_no_thread_can_be_made() {
+        let _held = THREADS_HELD.lock().unwrap_or_else(PoisonError::into_inner);
         let items: Vec<u32> = (0..500).collect();
         let whole = side_by_side(&items, |v| v * 5);
         let mut parts: Vec<u32> = (0..500).collect();
@@ -265,5 +355,42 @@ mod tests {
         assert_eq!(side_by_side(&items, |v| v * 5), whole);
         hold_threads_to(0);
         assert!(cores() >= 1);
+    }
+
+    /// Work holding memory runs side by side only as much of it as fits in the budget at once:
+    /// a third of it two at a time, more than it one at a time. Asked again within such work, or
+    /// within work it shares out, it doesn't wait (which would wait for itself for ever).
+    #[test]
+    fn work_holding_memory_runs_only_as_much_at_once_as_fits() {
+        // (the budget as it is: what other tests here hold it to is let be)
+        let budget = BUDGET;
+        let items: Vec<u32> = (0..24).collect();
+        for (bytes, most) in [(budget / 3 + 1, 2), (budget * 2, 1)] {
+            let now = AtomicUsize::new(0);
+            let most_at_once = AtomicUsize::new(0);
+            let out = side_by_side(&items, |v| {
+                holding(bytes, || {
+                    let at_once = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most_at_once.fetch_max(at_once, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    v * 3
+                })
+            });
+            assert!(out.iter().enumerate().all(|(i, r)| *r == Some(i as u32 * 3)));
+            let seen = most_at_once.load(Ordering::SeqCst);
+            assert!((1..=most).contains(&seen), "{seen} at once, holding {bytes} of {budget}");
+        }
+        // within a hold: again, and in work shared out from it, at once
+        let nested = holding(budget, || {
+            let again = holding(budget, || 1);
+            let shared: u32 = side_by_side(&items, |v| holding(budget, || *v)).into_iter().flatten().sum();
+            let mut parts = vec![0u32; 10];
+            each_part(&mut parts, 2, |piece| piece.iter_mut().for_each(|v| *v = holding(budget, || 1)));
+            again + shared + parts.iter().sum::<u32>()
+        });
+        assert_eq!(nested, 1 + (0..24).sum::<u32>() + 10);
+        assert!(!HOLDING.with(std::cell::Cell::get));
+        assert_eq!(*HELD.lock().unwrap_or_else(PoisonError::into_inner), 0);
     }
 }

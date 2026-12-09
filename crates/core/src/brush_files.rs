@@ -566,7 +566,9 @@ impl BrushFileReading {
         if self.cancelled() {
             return None;
         }
-        let mut brush = file.map(|f| brush_from(&f));
+        // its pictures decoded only once they fit in memory beside the other brushes' read meanwhile
+        // (side by side, a set's big pictures decoded all at once closed the app, #548)
+        let mut brush = file.map(|f| procraft_engine::par::holding(decoding_bytes(&f), || brush_from(&f)));
         if let Some(brush) = brush.as_mut() {
             self.share_makers(brush);
         }
@@ -583,9 +585,11 @@ impl BrushFileReading {
     }
 }
 
-/// How much memory reading one brush of an archive may take while its pictures are decoded, at
-/// the least (a few are read side by side, as many as fit in the budget for such work).
-const BRUSH_READ_BYTES: usize = 64 << 20;
+/// How much memory reading one brush of an archive holds beside its pictures decoded, at the
+/// least: its files, and what is made of them (its shape and grain at up to 1024 a side). A few
+/// are read side by side, as many as fit in the budget for such work; their pictures are decoded
+/// only as many at once as fit in it too ([`decoding_bytes`]).
+const BRUSH_READ_BYTES: usize = 8 << 20;
 
 /// The brushes in the file at `path` the user chose, called `file_name` (if known), as
 /// [`read_any_brushes`] reads them, not yet added. A brush, set or library file (an archive) is
@@ -617,7 +621,8 @@ pub fn read_brushes_from(
         }
         if let Some((set_name, folders)) = brushfile::set_folders(&zip) {
             reading.begin(folders.len());
-            // as many side by side as their pictures fit, by the biggest brush's files
+            // as many side by side as their files fit, by the biggest brush's (their pictures held
+            // to the budget as they are decoded)
             let mut sizes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for f in zip.facts() {
                 if let Some((folder, _)) = f.name.split_once('/') {
@@ -625,7 +630,7 @@ pub fn read_brushes_from(
                     *size = size.saturating_add(f.size);
                 }
             }
-            let each = sizes.values().max().map_or(0, |&s| s.saturating_mul(4)).max(BRUSH_READ_BYTES);
+            let each = sizes.values().max().map_or(0, |&s| s.saturating_mul(2)).max(BRUSH_READ_BYTES);
             let made = procraft_engine::par::side_by_side_within(&folders, each, |folder| {
                 reading.made(brushfile::read_folder(&zip, folder))
             });
@@ -1070,7 +1075,9 @@ fn other_brushes(bytes: &[u8], name: String) -> Option<(String, Vec<Brush>)> {
     }
     if let Some((title, presets)) = krita::read_bundle(bytes) {
         let name = if title.trim().is_empty() { name } else { title };
-        return Some((name, each(&presets, krita_brush)));
+        // each preset's pictures decoded only once they fit in memory beside the others' (#548)
+        let made = |k: &krita::KritaBrush| procraft_engine::par::holding(krita_decoding_bytes(k), || krita_brush(k));
+        return Some((name, each(&presets, made)));
     }
     if let Some(brushes) = procraft_engine::csp::read(bytes) {
         return Some((name, each(&brushes, csp_brush)));
@@ -1541,8 +1548,8 @@ fn csp_paper(b: &mut Brush, t: &procraft_engine::csp::CspTexture) {
     // its thumbnail may be smaller than the picture
     let own = t.width.filter(|w| *w > 0).map_or(1.0, |w| w as f32 / ink.width.max(1) as f32);
     let depth = t.density.unwrap_or(1.0) * if t.emphasized { 2.0 } else { 1.0 };
-    let png = sized_gray_png(ink.width, ink.height, &ink.pixels);
-    paper(b, &[png], t.reverse, depth.min(1.0), t.scale.unwrap_or(1.0) * own);
+    let size = (ink.width as usize, ink.height as usize);
+    paper(b, size, &ink.pixels, t.reverse, depth.min(1.0), t.scale.unwrap_or(1.0) * own);
     if b.grain.source.is_none() {
         return;
     }
@@ -1603,20 +1610,21 @@ fn csp_ink(png: &[u8]) -> Option<procraft_engine::abr::AbrTip> {
     })
 }
 
-/// Gives `b` another app's texture as its grain, paper the stroke paints through: the first of
-/// `pngs` that lets paint through anywhere (one may be blank), dark letting it through if
-/// `inverted`, showing `depth` strongly, tiled at the picture's own size times `scale`. Nothing if
-/// none of them will do.
-fn paper(b: &mut Brush, pngs: &[Vec<u8>], inverted: bool, depth: f32, scale: f32) {
-    let found = pngs.iter().find_map(|png| {
-        let source = gray_texture(png, inverted).filter(|s| s.pixels.iter().any(|&v| v > 0))?;
-        Some((source, decode_picture(png)?.0))
-    });
-    if let Some((source, width)) = found {
+/// Gives `b` another app's texture as its grain, paper the stroke paints through: its grey
+/// `pixels`, `w` x `h`, dark letting paint through if `inverted`, showing `depth` strongly, tiled
+/// at the picture's own size times `scale`. Nothing if it lets paint through nowhere (or isn't
+/// `w` x `h`, or is bigger than a picture read may be).
+fn paper(b: &mut Brush, (w, h): (usize, usize), pixels: &[u8], inverted: bool, depth: f32, scale: f32) {
+    // (taken as they are: written out as a PNG, a big picture was read back whole twice, #548)
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(pixels.len()) || pixels.len() > MOST_PNG_BYTES {
+        return;
+    }
+    let source = Source::new(gray_square((w, h, 1), pixels, inverted, TEXTURE_SIZE));
+    if let Some(source) = source.filter(|s| s.pixels.iter().any(|&v| v > 0)) {
         b.grain.image = None;
         b.grain.source = Some(source);
         b.grain.depth = depth.clamp(0.0, 1.0);
-        b.set_setting("grain_scale", width as f32 * scale / procraft_engine::studio::MAX_GRAIN_SCALE);
+        b.set_setting("grain_scale", w as f32 * scale / procraft_engine::studio::MAX_GRAIN_SCALE);
     }
 }
 
@@ -1816,9 +1824,8 @@ fn abr_paper(b: &mut Brush, t: &procraft_engine::abr::AbrTexture) {
     use procraft_engine::brush::PressureCurve;
     use procraft_engine::document::BlendMode;
     use procraft_engine::geom::Vec2;
-    let png = sized_gray_png(t.width, t.height, &t.pixels);
     let depth = t.depth.unwrap_or(1.0);
-    paper(b, &[png], t.invert, depth, t.scale.unwrap_or(1.0));
+    paper(b, (t.width as usize, t.height as usize), &t.pixels, t.invert, depth, t.scale.unwrap_or(1.0));
     if b.grain.source.is_none() {
         return;
     }
@@ -2203,7 +2210,7 @@ fn krita_paper(b: &mut Brush, t: &procraft_engine::krita::KritaTexture, speckled
             *v = (height.grain(f32::from(*v) / 255.0) * 255.0).round() as u8;
         }
     }
-    paper(b, &[sized_gray_png(w, h, &pixels)], false, t.strength, t.scale);
+    paper(b, (w as usize, h as usize), &pixels, false, t.strength, t.scale);
     if b.grain.source.is_none() {
         return;
     }
@@ -2589,6 +2596,62 @@ fn decode_png(bytes: &[u8]) -> Option<(usize, usize, usize, Vec<u8>)> {
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width as usize, info.height as usize);
     (w > 0 && h > 0).then_some((w, h, info.color_type.samples(), buf))
+}
+
+/// A picture's width and height and the most samples a pixel it decodes to (see
+/// [`decode_picture`]), from its header: a grey PNG grey with alpha, another PNG or a JPEG in
+/// colour with alpha (as any of them may be made). None if it's neither.
+fn picture_size(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+    let word = |at: usize| bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(12..16) == Some(b"IHDR") {
+        let samples = if matches!(bytes.get(25), Some(0 | 4)) { 2 } else { 4 };
+        return Some((word(16)? as usize, word(20)? as usize, samples));
+    }
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
+    let (w, h) = reader.into_dimensions().ok()?;
+    Some((w as usize, h as usize, 4))
+}
+
+/// About the memory a picture takes decoded, with `beside` bytes a pixel more made of it while it
+/// is held (0 for one that isn't a picture).
+fn decoded_bytes(bytes: &[u8], beside: usize) -> usize {
+    picture_size(bytes).map_or(0, |(w, h, samples)| w.saturating_mul(h).saturating_mul(samples + beside))
+}
+
+/// About the most memory making a brush of `file` ([`brush_from`]) holds at once, by its pictures'
+/// headers: the biggest of them decoded (they are decoded one at a time), its preview with its
+/// colours beside it.
+fn decoding_bytes(file: &BrushFile) -> usize {
+    let texture = |t: &Texture| match t {
+        Texture::Image { bytes, .. } => decoded_bytes(bytes, 0),
+        _ => 0,
+    };
+    let preview = file.thumbnail.as_deref().map_or(0, |p| decoded_bytes(p, 4));
+    let makers = [&file.author_picture, &file.signature].into_iter().flatten().map(|p| decoded_bytes(p, 0));
+    [texture(&file.shape), texture(&file.grain), texture(&file.metallic), texture(&file.roughness), preview]
+        .into_iter()
+        .chain(makers)
+        .chain(file.secondary.as_deref().map(decoding_bytes))
+        .max()
+        .unwrap_or(0)
+}
+
+/// About the most memory making a brush of Krita preset `k` ([`krita_brush`]) holds at once, by
+/// its pictures' headers: its tip decoded, its grey kept beside it; its texture's picture decoded,
+/// its mask beside it; and its masking brush's.
+fn krita_decoding_bytes(k: &procraft_engine::krita::KritaBrush) -> usize {
+    use procraft_engine::krita::{KritaPicture, KritaTip};
+    let tip = match &k.tip {
+        KritaTip::Round { .. } => 0,
+        KritaTip::Image(t) => t.pixels.len(),
+        KritaTip::Png(png) => decoded_bytes(png, 1),
+    };
+    let texture = k.texture.as_ref().map_or(0, |t| match &t.picture {
+        KritaPicture::Encoded(picture) => decoded_bytes(picture, 1),
+        KritaPicture::Grey(g) => g.pixels.len(),
+    });
+    let masking = k.masking.as_ref().map_or(0, |m| krita_decoding_bytes(&m.brush));
+    tip.saturating_add(texture).saturating_add(masking)
 }
 
 /// The shape for a file's: its image, or our nearest, or the round tip at a hardness.
@@ -4539,6 +4602,59 @@ mod tests {
         // our own textures go out and come back the same
         let back = gray_texture(&gray_png(&textures::grains()[3].pixels), false).unwrap();
         assert_eq!(*back.pixels, textures::grains()[3].pixels);
+    }
+
+    /// Another app's texture taken as its grey pixels is the grain it was when it was written out
+    /// as a PNG and read back (which read a big picture back whole twice, #548): the same pixels,
+    /// depth and scale, for pictures smaller and bigger than the grain, inverted or not; and none
+    /// where it lets no paint through, or isn't the size it says.
+    #[test]
+    fn a_texture_taken_as_its_pixels_is_the_grain_its_picture_was() {
+        // the way it was: a PNG of the pixels, read back for the grain and again for its width
+        fn by_png(b: &mut Brush, (w, h): (usize, usize), pixels: &[u8], inverted: bool, depth: f32, scale: f32) {
+            let png = sized_gray_png(w as u32, h as u32, pixels);
+            let source = gray_texture(&png, inverted).filter(|s| s.pixels.iter().any(|&v| v > 0));
+            if let Some((source, width)) = source.zip(decode_picture(&png).map(|p| p.0)) {
+                b.grain.image = None;
+                b.grain.source = Some(source);
+                b.grain.depth = depth.clamp(0.0, 1.0);
+                b.set_setting("grain_scale", width as f32 * scale / procraft_engine::studio::MAX_GRAIN_SCALE);
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    // (never blank, nor blank inverted: 1 to 254)
+                    ((x >> 32) % 254 + 1) as u8
+                })
+                .collect()
+        };
+        let mut cases: Vec<((usize, usize), Vec<u8>)> =
+            [(1, 1), (3, 5), (255, 256), (256, 256), (700, 300), (513, 2048)]
+                .map(|(w, h)| ((w, h), noise(w * h)))
+                .into();
+        // blank either way, and pictures that aren't the size they say
+        cases.extend([((64, 64), vec![0; 64 * 64]), ((64, 64), vec![255; 64 * 64])]);
+        cases.extend([((0, 8), vec![]), ((8, 0), vec![]), ((8, 8), vec![9; 63]), ((8, 8), vec![9; 65])]);
+        let mut grained = 0;
+        for ((w, h), pixels) in &cases {
+            for inverted in [false, true] {
+                let (mut ours, mut was) = (Brush::round_pen(), Brush::round_pen());
+                paper(&mut ours, (*w, *h), pixels, inverted, 0.7, 1.5);
+                by_png(&mut was, (*w, *h), pixels, inverted, 0.7, 1.5);
+                let source = |b: &Brush| b.grain.source.as_ref().map(|s| (s.id, s.pixels.to_vec()));
+                assert_eq!(source(&ours), source(&was), "{w} x {h}, inverted {inverted}");
+                assert_eq!(ours.setting("grain_scale"), was.setting("grain_scale"), "{w} x {h}");
+                assert_eq!(ours, was, "{w} x {h}, inverted {inverted}");
+                grained += usize::from(ours.grain.source.is_some());
+            }
+        }
+        // the noise both ways, and each blank one the way it lets paint through
+        assert_eq!(grained, 6 * 2 + 2);
     }
 
     #[test]
