@@ -30,6 +30,20 @@ class PocketGalleryIoTest {
     }
 
     @Test
+    fun layeredPsdsAreToldApartFromPictures() {
+        val psd = "8BPS".toByteArray(Charsets.ISO_8859_1)
+        // by its first bytes, even when its type says picture
+        assertEquals(ImportKind.Psd, importKind("art.psd", "image/vnd.adobe.photoshop", psd))
+        assertEquals(ImportKind.Psd, importKind(null, null, psd + byteArrayOf(0, 1)))
+        // by its name only when the bytes couldn't be read
+        assertEquals(ImportKind.Psd, importKind("big.PSB", null, null))
+        assertEquals(ImportKind.Package, importKind("not.psd", null, byteArrayOf(80, 75, 3, 4)))
+        assertEquals(ImportKind.Picture, importKind("photo.png", "image/png", byteArrayOf(-119, 80, 78, 71)))
+        assertEquals(ImportKind.Package, importKind("art.procraft", "application/zip", byteArrayOf(80, 75, 3, 4)))
+        assertEquals(ImportKind.Package, importKind(null, null, byteArrayOf(56, 66)))
+    }
+
+    @Test
     fun theDeleteAlertIsTheMeasuredOne() {
         // two stacked capsules 288 × 49 at x 51, y 434 and 494, as for a palette
         val m = MenuSize

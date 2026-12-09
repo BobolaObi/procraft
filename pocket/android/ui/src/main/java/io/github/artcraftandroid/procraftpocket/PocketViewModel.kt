@@ -19,6 +19,7 @@ import io.github.artcraftandroid.procraft.core.animationNextStep
 import io.github.artcraftandroid.procraft.core.CanvasPreset
 import io.github.artcraftandroid.procraft.core.BarsStep
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.Gradients
 import io.github.artcraftandroid.procraft.core.CropShown
 import io.github.artcraftandroid.procraft.core.GuideInfo
 import io.github.artcraftandroid.procraft.core.GuideType
@@ -95,6 +96,10 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     var revision by mutableIntStateOf(0)
         private set
 
+    /** Bumped after every touch on the canvas: what sits on it in window pixels (the pucks) is placed again. */
+    var viewTick by mutableIntStateOf(0)
+        private set
+
     /** The secondary colour (0xRRGGBB), the swatch beside the colour in use. */
     var secondary by mutableIntStateOf(0xFFFFFF)
 
@@ -148,6 +153,9 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The palettes, kept by the shared core (Colours › Palettes). */
     val palettes = PocketPaletteStore(viewModelScope, app) { bold, rest -> say(bold, rest) }
+
+    /** The gradients Gradient Map maps by, kept as the tablet keeps them. */
+    val gradients: Gradients = Gradients.open(File(app.filesDir, "gradients.json").path)
 
     /** The menu open over everything, if any, and the alert asking before something goes. */
     var menu by mutableStateOf<MenuShown?>(null)
@@ -623,6 +631,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun followTouch() {
         val s = session ?: return
+        viewTick++
         if (crop != null) readCrop()
         val painting = s.layingStroke()
         val now = System.nanoTime()
@@ -835,8 +844,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Import: files (our packages, the other app's, pictures) made new artworks at the gallery's
-     * start; [said] hears how many couldn't be.
+     * Import: files (our packages, the other app's, layered PSDs, pictures) made new artworks at the
+     * gallery's start; [said] hears how many couldn't be.
      */
     fun importFiles(uris: List<android.net.Uri>, said: (Int) -> Unit) {
         val context: Application = getApplication()
@@ -845,9 +854,10 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 uris.count { uri ->
                     val name = providedName(context, uri)
                     val dir = store.newFolder(null)
-                    val ok = if (isPictureFile(name, context.contentResolver.getType(uri))) {
-                        val title = name?.substringBeforeLast('.')?.ifBlank { null } ?: "Untitled Artwork"
-                        readPicture(context, uri)?.let { image ->
+                    val title = name?.substringBeforeLast('.')?.trim()?.ifBlank { null } ?: "Untitled Artwork"
+                    val ok = when (importKind(name, context.contentResolver.getType(uri), readHead(context, uri))) {
+                        ImportKind.Psd -> copyIn(context, uri)?.let { f -> try { importPsdFile(f, dir, title) } finally { f.delete() } } ?: false
+                        ImportKind.Picture -> readPicture(context, uri)?.let { image ->
                             runCatching {
                                 CanvasSession.fromImage(image, title).use {
                                     it.prepareOffscreen()
@@ -855,8 +865,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                             }.isSuccess
                         } ?: false
-                    } else {
-                        copyIn(context, uri)?.let { f -> try { importPackage(f, dir) } finally { f.delete() } } ?: false
+                        ImportKind.Package -> copyIn(context, uri)?.let { f -> try { importPackage(f, dir) } finally { f.delete() } } ?: false
                     }
                     if (!ok) runCatching { store.delete(dir) }
                     !ok
@@ -914,6 +923,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             applyInput(made.first)
             applyTouches(made.first)
             made.first.setBrushScaling(brushOnScreen)
+            made.first.useGradients(gradients)
             session = made.first
             guide = made.first.guide()
             reference.open(made.first)

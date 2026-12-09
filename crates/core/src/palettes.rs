@@ -110,6 +110,30 @@ impl Palettes {
         });
     }
 
+    /// Moves palette `from` to place `to`, the ones between closing up; the default stays the
+    /// same palette wherever it ends up. Places past the end do nothing.
+    pub fn move_palette(&self, from: u32, to: u32) {
+        let (from, to) = (from as usize, to as usize);
+        let len = self.kept().0.len();
+        if from == to || from >= len || to >= len {
+            return;
+        }
+        self.change(|p, default| {
+            let q = p.remove(from);
+            p.insert(to, q);
+            let d = *default;
+            *default = if d == from {
+                to
+            } else if from < d && d <= to {
+                d - 1
+            } else if to <= d && d < from {
+                d + 1
+            } else {
+                d
+            };
+        });
+    }
+
     pub fn choose_default(&self, index: u32) {
         self.change(|p, default| {
             if (index as usize) < p.len() {
@@ -328,6 +352,41 @@ mod tests {
         assert!(p.add_from_argb(argb));
         assert_eq!(p.list().last().map(|q| q.colors[..3].to_vec()), Some(vec![Some(0xF0E0D0), Some(0x102030), None]));
         assert!(!p.add_from_argb(vec![0, 1, 2, 3]), "all see-through");
+    }
+
+    #[test]
+    fn palettes_move_and_the_default_follows() {
+        let p = Palettes::in_memory();
+        let names = |p: &Palettes| p.list().into_iter().map(|q| q.name).collect::<Vec<_>>();
+        let starters = names(&p);
+        let (a, b) = (starters[0].as_str(), starters[1].as_str());
+        p.add();
+        p.rename(2, "C".into());
+        p.add();
+        p.rename(3, "D".into());
+        p.choose_default(1);
+        // a new palette brought to the front, as the phone shows one made
+        p.move_palette(3, 0);
+        assert_eq!(names(&p), ["D", a, b, "C"]);
+        assert_eq!(p.default_palette(), 2, "the default moved back with its palette");
+        // the default itself moved
+        p.move_palette(2, 0);
+        assert_eq!(names(&p), [b, "D", a, "C"]);
+        assert_eq!(p.default_palette(), 0);
+        // moved past the default, towards the end
+        p.move_palette(1, 3);
+        assert_eq!(names(&p), [b, a, "C", "D"]);
+        assert_eq!(p.default_palette(), 0);
+        p.choose_default(2);
+        p.move_palette(0, 3);
+        assert_eq!(names(&p), [a, "C", "D", b]);
+        assert_eq!(p.default_palette(), 1, "C moved up one");
+        // places past the end, or the same place, change nothing
+        p.move_palette(4, 0);
+        p.move_palette(0, 4);
+        p.move_palette(2, 2);
+        assert_eq!(names(&p), [a, "C", "D", b]);
+        assert_eq!(p.default_palette(), 1);
     }
 
     #[test]

@@ -163,7 +163,8 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     private fun obey(out: List<TouchCommand>) {
         for (c in out) {
             when (c) {
-                TouchCommand.Undo -> onStep(session.undo(), "Undo")
+                // with an adjustment open, its own changes go back first
+                TouchCommand.Undo -> if (session.adjustmentShown().adjustment != null) session.adjustmentUndo() else onStep(session.undo(), "Undo")
                 TouchCommand.Redo -> onStep(session.redo(), "Redo")
                 TouchCommand.CopyPaste -> onCopyPaste()
                 is TouchCommand.Pick -> onPick(c.x, c.y)

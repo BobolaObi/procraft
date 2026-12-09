@@ -80,7 +80,6 @@ object PocketSize {
     val StudioSectionX = 28.dp
     val StudioRowWidth = 282.dp
     val StudioRowHeight = 55.dp
-    val StudioRowPitch = 70.dp
     val StudioDone = 44.dp
     // below the safe area's top (47 on the phone): the brush at 46, a second brush at 110, the pages from 196
     val StudioPrimaryTop = (-1).dp

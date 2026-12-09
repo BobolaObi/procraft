@@ -124,4 +124,11 @@ class PocketPalettesTest {
         assertEquals("Untitled.swatches", shareFileName("  ", "swatches"))
         assertEquals("Untitled", NEW_PALETTE_NAME)
     }
+
+    @Test
+    fun aNewPaletteGoesFirst() {
+        // Create new palette: "Untitled" at the top of the list, the card from 501.5, checked
+        assertEquals(0, NEW_PALETTE_PLACE)
+        near("new card top", 501.5f, s.SheetTop + s.ListTop + s.CardPitch * NEW_PALETTE_PLACE)
+    }
 }

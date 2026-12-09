@@ -25,7 +25,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.PsdOutcome
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
+import io.github.artcraftandroid.procraft.core.importPsd
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.zip.ZipFile
@@ -60,6 +62,41 @@ fun freeName(base: String, extension: String, taken: Set<String>): String {
 /** Whether a file called [name] is a picture (made into an artwork of one layer) rather than a layered package. */
 fun isPictureFile(name: String?, mime: String?): Boolean =
     mime?.startsWith("image/") == true || name?.substringAfterLast('.', "")?.lowercase() in PICTURE_EXTENSIONS
+
+/** What an imported file is read as. */
+enum class ImportKind { Psd, Picture, Package }
+
+/**
+ * What the file called [name] ([mime] its type, [head] its first bytes) is read as: a layered PSD
+ * (or PSB) by its first bytes, or its name where they couldn't be read, before a picture (a PSD's
+ * type is a picture's too); else a picture by its type or name; else a package.
+ */
+fun importKind(name: String?, mime: String?, head: ByteArray?): ImportKind = when {
+    head != null && head.size >= 4 && String(head, 0, 4, Charsets.ISO_8859_1) == "8BPS" -> ImportKind.Psd
+    head == null && name?.substringAfterLast('.', "")?.lowercase() in PSD_EXTENSIONS -> ImportKind.Psd
+    isPictureFile(name, mime) -> ImportKind.Picture
+    else -> ImportKind.Package
+}
+
+private val PSD_EXTENSIONS = setOf("psd", "psb")
+
+/** The first [count] bytes of the file at [uri]; null if it can't be read. */
+fun readHead(context: Context, uri: Uri, count: Int = 4): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArray(count)
+        var got = 0
+        while (got < count) {
+            val n = input.read(out, got, count - got)
+            if (n < 0) break
+            got += n
+        }
+        out.copyOf(got)
+    }
+}.getOrNull()
+
+/** The layered PSD [source] made into the artwork folder [dir], named [title]; false if it couldn't be. */
+fun importPsdFile(source: File, dir: String, title: String): Boolean =
+    runCatching { importPsd(source.path, dir, title) == PsdOutcome.Imported }.getOrDefault(false)
 
 private val PICTURE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
 

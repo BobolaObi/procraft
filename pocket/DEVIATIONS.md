@@ -39,6 +39,40 @@ differs on purpose, in plain words.
   offers Delete or Reset, and the grid size's pill opens a keypad; neither was seen on the phone, so
   Pocket's handles only drag and its grid size only slides.
 
+## Adjustments
+
+- **The words under an adjustment's name are our own.** The bars and cards say to slide on the
+  canvas, and Clone's bar says to hold the puck, in Pocket's own words.
+- **A tap on the canvas opens no menu.** The phone has no Cancel; Done keeps the adjustment and a
+  two-finger tap takes its changes back, as measured. The tablet's tap menu (Apply, Preview, Reset)
+  is left out.
+- **Curves' histogram stands at a height of our own.** The layer as it was when Curves opened is
+  drawn along the graph's foot, red, green and blue in that order, as measured; how tall the phone
+  draws it could not be told from one capture, so a value held by an even share of the layer stands
+  a sixteenth of the graph, and the empty and full ends are left out. A tap on a point offers
+  Delete in a menu (how the phone removes one was not seen).
+- **Liquify's Amount is how much of what it did shows.** It is greyed until Liquify has changed
+  something, as Reset is; the phone's Amount was only seen greyed.
+- **Chromatic Aberration's Displace rows are the tablet's.** Only Perspective's rows (Transition,
+  Fall off) were measured; Displace shows Blur and Transparency. Perspective's puck stays in the
+  canvas's middle, where the fringes spread from: whether the phone's can be moved was not seen.
+- **The pucks are our own.** Perspective Blur's, Chromatic Aberration's and Clone's pucks are a
+  pale disc with a dot, 45 across as measured; Directional's arrow is a plain line.
+- **Gradient Map's Add makes a new gradient after the chosen one.** The gradient editor was not
+  measured on the phone, so gradients can't be edited in Pocket yet.
+- **The dark adjustments take the cards' own colours.** Only the light interface was measured.
+
+## Brush Studio
+
+- **The Shape and Grain editors are our own.** Only their Source rows were measured. A tap on one
+  opens an editor over the studio: its name with Cancel and Done, the picture, and Import a photo,
+  Source Library and Invert. There is no Paste, file import or grain Auto repeat yet.
+- **A plain brush can't be made dual yet.** The second brush place shows a dual brush's second part
+  (a tap shows its pages); how the phone combines two brushes was not seen, so for a plain brush
+  that place stays empty.
+- **A tap on a middle node of the pressure curve takes it away.** How the phone removes a node was
+  not seen; the ends always stay.
+
 ## New canvas
 
 - **A custom canvas's background colour can't be changed yet.** The custom canvas editor's Canvas
@@ -64,9 +98,8 @@ differs on purpose, in plain words.
 
 ## Palettes
 
-- **A new palette goes last.** Create new palette, New from file, New from photos and the camera
-  add the palette at the end of the list (the shared palettes keep one order for every app), make it
-  active and scroll to it; the phone puts a new one first.
+- **Palettes from a file, a photo or the camera go first too.** Only Create new palette was measured
+  (at the top of the list, made active); New from file, New from photos and the camera do the same.
 - **The camera takes one photo.** Create palette from camera opens the phone's camera app for one
   photo and makes a palette of its main colours; there is no live view with a capture button.
 - **Cards view is our own.** Only Compact was measured. Cards shows each palette's thirty swatches
@@ -96,6 +129,7 @@ differs on purpose, in plain words.
   each picked artwork goes as one file named after it, spaces as underscores.
 - **Preview shows the gallery's picture of each artwork**, filling the screen; a swipe goes to the
   next, a tap closes it.
-- **Import reads our packages, the other app's and pictures.** Each file becomes an artwork at the
-  gallery's start; PSD files aren't read yet. What couldn't be read is told in a short note.
+- **Import reads our packages, the other app's, layered PSDs and pictures.** Each file becomes an
+  artwork at the gallery's start. What couldn't be read is told in a short note, without saying
+  why (a PSD too big for the phone reads as one that couldn't be read).
 - **Photo opens the picture as a new artwork** at once, as the tablet does.

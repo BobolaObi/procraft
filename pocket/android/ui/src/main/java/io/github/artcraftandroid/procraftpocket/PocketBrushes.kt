@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -43,11 +44,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.BrushLibraryInfo
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.SourceKind
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import io.github.artcraftandroid.procraft.ui.PcIcons
 import java.nio.ByteBuffer
@@ -184,6 +187,13 @@ private fun BrushRow(session: CanvasSession, set: UInt, index: UInt, name: Strin
     }
 }
 
+/** Which of the studio's two brush places is marked: the part the pages show (a plain brush's first). */
+fun studioPlaceMarked(place: Int, dual: Boolean, second: Boolean): Boolean = if (dual) (place == 1) == second else place == 0
+
+/** A part's picture in its place, three pixels a point. */
+private const val PART_PX_WIDTH = 132u
+private const val PART_PX_HEIGHT = 183u
+
 /** A control of the brush studio's settings pane, read from and given to the core by its key. */
 sealed class StudioRow {
     class Slider(val key: String, val label: String, val shown: Shown = Shown.Percent) : StudioRow()
@@ -191,10 +201,25 @@ sealed class StudioRow {
     class Choice(val key: String, val options: List<String>) : StudioRow()
     class Label(val label: String) : StudioRow()
     class Button(val label: String, val act: (CanvasSession) -> Unit) : StudioRow()
+
+    /** The pressure curve, drawn and edited in place. */
+    object Curve : StudioRow()
+
+    /** A Shape or Grain source: its picture, opening its editor. */
+    class Source(val label: String, val kind: SourceKind) : StudioRow()
+
+    /** Kinds side by side (a glyph and a name each), chosen by their place. */
+    class Kinds(val key: String, val options: List<Pair<ImageVector, String>>) : StudioRow()
 }
 
-/** How a studio slider's value reads. */
-enum class Shown { Percent, Follow, Count, Size, Tip, Movement, Zoom, Charge }
+/**
+ * How a studio slider's value reads. [Both] runs both ways from 0% in its middle (-100% to Max), as
+ * do [Follow] (Max reads as following the stroke) and [Grade] (Max reads as smooth).
+ */
+enum class Shown { Percent, Both, Follow, Grade, Count, Size, Tip, Movement, Zoom, Charge }
+
+/** Whether a slider shown as [shown] runs both ways (-1..1), filled from its middle. */
+fun studioBothWays(shown: Shown): Boolean = shown == Shown.Both || shown == Shown.Follow || shown == Shown.Grade
 
 /** A studio slider's value [v] (0..1) as it reads: a percentage between None and Max, or the setting's own words at its ends. */
 fun studioText(v: Float, shown: Shown): String {
@@ -202,7 +227,9 @@ fun studioText(v: Float, shown: Shown): String {
     val belowTop = "${(v * 100f).roundToInt().coerceAtMost(99)}%"
     return when (shown) {
         Shown.Percent -> percentText(v)
+        Shown.Both -> if (v >= 1f) "Max" else belowTop
         Shown.Follow -> if (v >= 1f) "Follow stroke" else belowTop
+        Shown.Grade -> if (v >= 1f) "Smooth" else belowTop
         Shown.Count -> "${1 + (v * 15f).roundToInt()}"
         Shown.Tip -> if (v <= 0f) "Sharp" else if (v >= 1f) "Blunt" else between
         Shown.Movement -> if (v <= 0f) "Stamp" else if (v >= 1f) "Rolling" else between
@@ -238,29 +265,33 @@ val POCKET_STUDIO: List<StudioPage> = listOf(
         sl("pen_taper_pressure", "Pressure"), sl("pen_taper_tip", "Tip", Shown.Tip),
     )))),
     StudioPage("Shape", listOf(
-        StudioSection(null, listOf(StudioRow.Label("Shape Source"))),
-        StudioSection("Shape properties", listOf(sl("shape_rotation", "Rotation", Shown.Follow), sl("scatter", "Scatter"), sl("count", "Count", Shown.Count), sl("count_jitter", "Count jitter"))),
+        StudioSection(null, listOf(StudioRow.Source("Shape Source", SourceKind.SHAPE))),
+        StudioSection("Touch properties", listOf(sl("shape_rotation", "Rotation", Shown.Follow))),
+        StudioSection("Shape properties", listOf(sl("scatter", "Scatter"), sl("count", "Count", Shown.Count), sl("count_jitter", "Count jitter"))),
     )),
     StudioPage("Grain", listOf(
-        StudioSection(null, listOf(StudioRow.Label("Grain Source"))),
-        StudioSection("Grain behavior", listOf(sl("grain_movement", "Movement", Shown.Movement), sl("grain_scale", "Scale"), sl("grain_zoom", "Zoom", Shown.Zoom), sl("grain_rotation", "Rotation"))),
+        StudioSection(null, listOf(StudioRow.Source("Grain Source", SourceKind.GRAIN))),
+        StudioSection("Grain behavior", listOf(
+            StudioRow.Kinds(GRAIN_BEHAVIOR, listOf(PcIcons.GrainMoving to "Moving", PcIcons.GrainTexturized to "Texturized")),
+            sl("grain_movement", "Movement", Shown.Movement), sl("grain_scale", "Scale"), sl("grain_zoom", "Zoom", Shown.Zoom), sl("grain_rotation", "Rotation", Shown.Follow),
+        )),
     )),
     StudioPage("Rendering", listOf(
         StudioSection("Rendering mode", listOf(StudioRow.Choice("rendering_mode", listOf("Light Glaze", "Uniformed Glaze", "Intense Glaze", "Heavy Glaze", "Uniform Blending", "Intense Blending")))),
         StudioSection("Blending", listOf(sl("flow", "Flow"))),
     )),
     StudioPage("Wet Mix", listOf(StudioSection("Wet mix", listOf(
-        sl("wet_dilution", "Dilution"), sl("wet_charge", "Charge", Shown.Charge), sl("wet_attack", "Attack"), sl("wet_pull", "Pull"), sl("wet_grade", "Grade"), sl("wet_blur", "Blur"),
+        sl("wet_dilution", "Dilution"), sl("wet_charge", "Charge", Shown.Charge), sl("wet_attack", "Attack"), sl("wet_pull", "Pull"), sl("wet_grade", "Grade", Shown.Grade), sl("wet_blur", "Blur"),
     )))),
     StudioPage("Color dynamics", listOf("stamp" to "Stamp color jitter", "stroke" to "Stroke color jitter").map { (p, title) ->
         StudioSection(title, listOf(sl("${p}_hue", "Hue"), sl("${p}_saturation", "Saturation"), sl("${p}_lightness", "Lightness"), sl("${p}_darkness", "Darkness"), sl("${p}_secondary", "Secondary color")))
     }),
     StudioPage("Dynamics", listOf(
-        StudioSection("Speed", listOf(sl("speed_size", "Size"), sl("speed_opacity", "Opacity"), sl("speed_spacing", "Spacing"))),
+        StudioSection("Speed", listOf(sl("speed_size", "Size", Shown.Both), sl("speed_opacity", "Opacity", Shown.Both), sl("speed_spacing", "Spacing"))),
         StudioSection("Jitter", listOf(sl("jitter_size", "Size"), sl("jitter_opacity", "Opacity"))),
     )),
     StudioPage("Pressure", listOf(StudioSection("Pressure", listOf(
-        sl("pressure_size", "Size"), sl("pressure_flow", "Opacity"), sl("pressure_opacity", "Flow"), sl("pressure_bleed", "Bleed"),
+        StudioRow.Curve, sl("pressure_size", "Size", Shown.Both), sl("pressure_flow", "Opacity"), sl("pressure_opacity", "Flow", Shown.Both), sl("pressure_bleed", "Bleed"),
     )))),
     StudioPage("Properties", listOf(
         StudioSection("Brush properties", listOf(StudioRow.Toggle("orient_to_screen", "Orient to screen"), sl("smudge_pull", "Smudge Pull"))),
@@ -287,9 +318,13 @@ val POCKET_STUDIO_KEYS: List<String> = POCKET_STUDIO.flatMap { p -> p.sections.f
         is StudioRow.Slider -> it.key
         is StudioRow.Toggle -> it.key
         is StudioRow.Choice -> it.key
+        is StudioRow.Kinds -> it.key
         else -> null
     }
 }
+
+/** The Grain page's Moving (0) | Texturized (1). */
+const val GRAIN_BEHAVIOR = "grain_behavior"
 
 /**
  * The brush studio, the whole screen: the drawing pad above with Cancel and Done at its top
@@ -302,6 +337,11 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
     var page by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
     var closed by remember { mutableStateOf(false) }
+    // the Shape or Grain editor open over the studio
+    var editing by remember { mutableStateOf<SourceKind?>(null) }
+    // a dual brush: which of its parts the pages show
+    val dual = remember { session.studioIsDual() }
+    var second by remember { mutableStateOf(session.studioShowsSecond()) }
     DisposableEffect(Unit) { onDispose { if (!closed) session.studioEnd(true) } }
     val values = remember(tick) { POCKET_STUDIO_KEYS.zip(session.studioSettings(POCKET_STUDIO_KEYS)).toMap() }
     fun close(keep: Boolean) {
@@ -328,13 +368,23 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
             Spacer(Modifier.width(9.dp))
             RoundButton(PcIcons.Tick, "Done", size = PocketSize.StudioDone, fill = c.accent, tint = c.onAccent) { close(true) }
         }
-        // the brush (and a second brush's place) above the pages: 44 × 61 at 46 and 110
+        // the brush's two places above the pages (44 × 61 at 46 and 110): a dual brush's parts, the
+        // one the pages show marked at its left, a tap showing the other; a plain brush fills the first
         for ((i, y) in listOf(PocketSize.StudioPrimaryTop, PocketSize.StudioSecondaryTop).withIndex()) {
-            Box(Modifier.offset(PocketSize.StudioRailX, top + y).size(PocketSize.StudioBrushWidth, PocketSize.StudioBrushHeight).clip(RoundedCornerShape(8.dp)).background(if (i == 0) c.row else c.row.copy(alpha = 0.5f))) {
-                if (i == 0) {
-                    pad?.let { Image(it, name, Modifier.fillMaxSize()) }
-                    Box(Modifier.size(PocketSize.StudioIndicator, PocketSize.StudioBrushHeight).background(c.accent))
-                }
+            val part by produceState<ImageBitmap?>(null, tick, dual) {
+                value = if (dual) withContext(Dispatchers.IO) { session.studioPartPreview(i == 1, PART_PX_WIDTH, PART_PX_HEIGHT)?.toImageBitmap() } else null
+            }
+            val marked = studioPlaceMarked(i, dual, second)
+            Box(
+                Modifier.offset(PocketSize.StudioRailX, top + y).size(PocketSize.StudioBrushWidth, PocketSize.StudioBrushHeight).clip(RoundedCornerShape(8.dp))
+                    .background(if (i == 0 || dual) c.row else c.row.copy(alpha = 0.5f)).clickable(enabled = dual) {
+                        session.studioShowSecond(i == 1)
+                        second = session.studioShowsSecond()
+                        tick++
+                    },
+            ) {
+                (if (dual) part else if (i == 0) pad else null)?.let { Image(it, name, Modifier.fillMaxSize()) }
+                if (marked) Box(Modifier.size(PocketSize.StudioIndicator, PocketSize.StudioBrushHeight).background(c.accent))
             }
         }
         Column(Modifier.offset(PocketSize.StudioRailX, top + PocketSize.StudioRailTop).fillMaxHeight().verticalScroll(rememberScrollState())) {
@@ -347,37 +397,55 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
         }
         Column(
             Modifier.offset(PocketSize.StudioPaneX, PocketSize.StudioPaneTop).width(maxWidth - PocketSize.StudioPaneX).fillMaxHeight()
-                .verticalScroll(rememberScrollState()).padding(start = PocketSize.StudioSectionX, bottom = 40.dp),
+                .verticalScroll(rememberScrollState()).padding(start = PocketSize.StudioSectionX, top = StudioPageSize.Top, bottom = 40.dp),
         ) {
             for (section in POCKET_STUDIO[page].sections) {
-                section.title?.let { Text(it, Modifier.padding(vertical = 10.dp), color = c.title, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-                for (row in section.rows) StudioControl(row, values, session) { tick++ }
+                section.title?.let {
+                    Box(Modifier.height(StudioPageSize.Head)) {
+                        Text(it, Modifier.paddingFromBaseline(top = StudioPageSize.TitleBaseline), color = c.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+                section.rows.forEachIndexed { i, row ->
+                    if (i > 0) Spacer(Modifier.height(StudioPageSize.Spacing))
+                    StudioControl(row, values, session, tick, { editing = it }) { tick++ }
+                }
+                Spacer(Modifier.height(StudioPageSize.Foot))
             }
         }
+        editing?.let { kind -> SourceEditor(session, kind) { kept -> editing = null; if (kept) tick++ } }
     }
 }
 
 @Composable
-private fun StudioControl(row: StudioRow, values: Map<String, Float>, session: CanvasSession, changed: () -> Unit) {
+private fun StudioControl(row: StudioRow, values: Map<String, Float>, session: CanvasSession, tick: Int, edit: (SourceKind) -> Unit, changed: () -> Unit) {
     val c = LocalPocketColors.current
     when (row) {
-        is StudioRow.Slider -> Box(Modifier.height(PocketSize.StudioRowPitch)) {
+        is StudioRow.Slider -> {
             val v = values[row.key] ?: 0f
-            SliderRow(row.label, v, text = studioText(v, row.shown)) { session.setStudioSetting(row.key, it); changed() }
+            StudioSlider(row.label, v, studioText(v, row.shown), studioBothWays(row.shown)) { session.setStudioSetting(row.key, it); changed() }
         }
-        is StudioRow.Toggle -> Row(Modifier.width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight), verticalAlignment = Alignment.CenterVertically) {
-            Text(row.label, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp)
-            PocketSwitch((values[row.key] ?: 0f) >= 0.5f) { session.setStudioSetting(row.key, if (it) 1f else 0f); changed() }
+        is StudioRow.Kinds -> StudioKinds(row.options, kotlin.math.round(values[row.key] ?: 0f).toInt()) { session.setStudioSetting(row.key, it.toFloat()); changed() }
+        // its name and switch centred 9 under its top, standing over it
+        is StudioRow.Toggle -> Box(Modifier.height(StudioPageSize.ToggleRow)) {
+            Row(
+                Modifier.offset(y = StudioPageSize.ToggleMiddle - PocketSize.RowHeight / 2).width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(row.label, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp)
+                PocketSwitch((values[row.key] ?: 0f) >= 0.5f) { session.setStudioSetting(row.key, if (it) 1f else 0f); changed() }
+            }
         }
         is StudioRow.Choice -> Column {
             val chosen = kotlin.math.round(values[row.key] ?: 0f).toInt()
             row.options.forEachIndexed { i, o ->
-                Row(Modifier.width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight).clickable { session.setStudioSetting(row.key, i.toFloat()); changed() }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(o, Modifier.weight(1f), color = if (i == chosen) c.accent else c.rowText, fontSize = 15.sp)
+                Row(Modifier.width(PocketSize.StudioRowWidth).height(StudioPageSize.ChoiceRow).clickable { session.setStudioSetting(row.key, i.toFloat()); changed() }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(o, Modifier.weight(1f).padding(start = StudioPageSize.ChoiceX), color = if (i == chosen) c.accent else c.rowText, fontSize = 15.sp)
                     if (i == chosen) Icon(PcIcons.Tick, null, Modifier.size(20.dp), tint = c.accent)
                 }
             }
         }
+        StudioRow.Curve -> PressureCurveRow(session, tick, changed)
+        is StudioRow.Source -> SourceRow(session, row.kind, row.label, tick) { edit(row.kind) }
         is StudioRow.Label -> Text(row.label, Modifier.height(PocketSize.RowHeight).padding(top = 12.dp), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         is StudioRow.Button -> Text(
             row.label, Modifier.width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight).clickable { row.act(session); changed() }.padding(top = 12.dp),

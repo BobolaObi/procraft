@@ -97,14 +97,11 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
         if (store.takeFailure() != null) say("Palettes", "couldn't be kept")
     }
 
-    /** Create new palette: an empty one named Untitled, made active. */
+    /** Create new palette: an empty one named Untitled at the top of the list, made active. */
     fun createNew() {
         store.add()
-        val i = store.list().size - 1
-        store.rename(i.toUInt(), NEW_PALETTE_NAME)
-        store.chooseDefault(i.toUInt())
-        added = i
-        refresh()
+        store.rename((store.list().size - 1).toUInt(), NEW_PALETTE_NAME)
+        madeFirst()
     }
 
     fun restoreExamples() {
@@ -141,7 +138,7 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
                 store.importFile(bytes, fileName(app, uri))
             }.getOrNull() == true
         }
-        if (read) madeLast() else say("Palette", "this file isn't one")
+        if (read) madeFirst() else say("Palette", "this file isn't one")
     }
 
     /** New from photos: a palette of the picture's main colours. */
@@ -163,13 +160,13 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
                 }
             }.getOrNull() == true
         }
-        if (read) madeLast() else say("Palette", "this picture can't be read")
+        if (read) madeFirst() else say("Palette", "this picture can't be read")
     }
 
     /** Create palette from camera: a palette of the photo's main colours. */
     fun fromPhoto(bitmap: Bitmap) = scope.launch {
         val read = withContext(Dispatchers.IO) { runCatching { store.addFromArgb(paletteArgb(bitmap)) }.getOrNull() == true }
-        if (read) madeLast() else say("Palette", "this photo has no colours")
+        if (read) madeFirst() else say("Palette", "this photo has no colours")
     }
 
     /** Palette [i] as a swatches file, handed to the app the user picks. */
@@ -184,14 +181,17 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
         if (file != null) shareFiles(context, listOf(file)) else say("Palette", "couldn't be shared")
     }
 
-    /** A palette added at the end becomes active, and the list brings it into view. */
-    private fun madeLast() {
-        val i = store.list().size - 1
-        store.chooseDefault(i.toUInt())
-        added = i
+    /** A palette just added (at the end) moves to the top, becomes active, and the list brings it into view. */
+    private fun madeFirst() {
+        store.movePalette((store.list().size - 1).toUInt(), NEW_PALETTE_PLACE.toUInt())
+        store.chooseDefault(NEW_PALETTE_PLACE.toUInt())
+        added = NEW_PALETTE_PLACE
         refresh()
     }
 }
+
+/** Where a new palette goes in the list: the top. */
+const val NEW_PALETTE_PLACE = 0
 
 /** What a new palette is called. */
 const val NEW_PALETTE_NAME = "Untitled"

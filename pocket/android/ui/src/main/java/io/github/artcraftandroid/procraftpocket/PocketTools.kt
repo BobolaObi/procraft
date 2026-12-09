@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.Adjustment
@@ -59,8 +56,7 @@ val ADJUSTMENT_GROUPS: List<List<Pair<Adjustment, String>>> = listOf(
 
 /**
  * Adjustments: the list in its grouped cards; a tap starts that adjustment on the current layer
- * (nothing, on an empty one) and shows its card at the bottom: HSB's three sliders, or the
- * adjustment's name, with Done.
+ * (nothing, on an empty one) and shows its bar or card at the bottom ([AdjustmentPanel]).
  */
 @Composable
 fun AdjustmentsSheet(vm: PocketViewModel, session: CanvasSession) {
@@ -85,44 +81,12 @@ fun AdjustmentsSheet(vm: PocketViewModel, session: CanvasSession) {
             }
         }
     } else {
-        AdjustmentCard(adjusting.first, if (adjusting.first == Adjustment.HSB) "HSB" else adjusting.second, session) {
+        AdjustmentPanel(vm, session, adjusting.first, adjusting.second) {
             ended = true
             session.adjustmentEnd(true)
             open = null
             vm.open(null)
             vm.changed()
-        }
-    }
-}
-
-@Composable
-private fun AdjustmentCard(kind: Adjustment, title: String, session: CanvasSession, done: () -> Unit) {
-    val c = LocalPocketColors.current
-    var h by remember { mutableFloatStateOf(0.5f) }
-    var s by remember { mutableFloatStateOf(0.5f) }
-    var b by remember { mutableFloatStateOf(0.5f) }
-    Box(Modifier.fillMaxSize().padding(PocketSize.SheetInset), contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(PocketSize.SheetCorner)).background(c.sheet.copy(alpha = 0.92f)).padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth().height(53.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), color = c.title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                RoundButton(PcIcons.Tick, "Done", size = 35.dp, fill = c.accent, tint = c.onAccent, onClick = done)
-            }
-            if (kind == Adjustment.HSB) {
-                Column(Modifier.padding(horizontal = 15.dp)) {
-                    for ((name, value, set) in listOf(
-                        Triple("Hue", h, { v: Float -> h = v }),
-                        Triple("Saturation", s, { v: Float -> s = v }),
-                        Triple("Brightness", b, { v: Float -> b = v }),
-                    )) {
-                        Box(Modifier.height(64.dp)) {
-                            SliderRow(name, value, "${(value * 100).toInt()}%", 344.dp) {
-                                set(it)
-                                session.adjustmentHsb(h, s, b)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
