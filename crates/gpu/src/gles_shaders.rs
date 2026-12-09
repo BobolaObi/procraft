@@ -229,6 +229,19 @@ fn the_drawn_copies_shaders_translate_for_opengl_es_3_1_and_3_2() {
     assert!(failed.is_empty(), "failed for OpenGL ES:\n{}", failed.join("\n"));
 }
 
+/// Each pipeline the canvas is shown by (the display's shader with each average's constants: see
+/// `Average` in canvas.rs) translates for GLSL ES 3.10 and 3.20 as well, both of its entry points
+/// that take them.
+#[test]
+fn the_canvas_s_display_pipelines_translate_for_opengl_es_3_1_and_3_2() {
+    let sources = crate::canvas::display_sources();
+    assert_eq!(sources.len(), 6, "six averages");
+    let all: Vec<Translated> = sources.iter().flat_map(|(label, source)| translate(label, source)).collect();
+    let failed: Vec<String> =
+        all.iter().flat_map(|t| t.failed.iter().map(move |why| format!("{}: {why}", t.entry))).collect();
+    assert!(failed.is_empty(), "failed for OpenGL ES:\n{}", failed.join("\n"));
+}
+
 /// The shader the float formats Liquify's field and 3D painting's distances can take are checked
 /// with on OpenGL (ES) (see `float_reads.rs`) translates for GLSL ES 3.10 and 3.20 as well, its
 /// one-channel read too.

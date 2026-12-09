@@ -2057,6 +2057,9 @@ struct DisplayUniform {
     edge: [f32; 4],
     /// The look's rows (see [`Target::look`]), applied while `m1`'s last number is 1.
     look: [[f32; 4]; 3],
+    /// A target pixel's step in the canvas's 0..1, across (the first two) and down (the last
+    /// two), where the edge is smoothed: zoomed far out, where the average's taps go; else all 0.
+    pixel: [f32; 4],
 }
 
 impl DisplayUniform {
@@ -2083,6 +2086,7 @@ impl DisplayUniform {
                 c2: row(r2, 0.0),
                 edge: [0.0; 4],
                 look: [[0.0; 4]; 3],
+                pixel: [0.0; 4],
             },
             None => DisplayUniform {
                 m0,
@@ -2092,6 +2096,7 @@ impl DisplayUniform {
                 c2: [0.0; 4],
                 edge: [0.0; 4],
                 look: [[0.0; 4]; 3],
+                pixel: [0.0; 4],
             },
         }
     }
@@ -2125,15 +2130,104 @@ impl DisplayUniform {
     /// target `size` pixels: the quad reaches a target pixel past each side, and each pixel along
     /// the edge shows as much of the canvas as covers it, not all or none (steps along a turned
     /// canvas's sides). Zoomed out, each pixel shows the average of the canvas pixels it spans,
-    /// which that reach gives too (see `canvas_at` in display.wgsl).
+    /// which that reach gives too, and the target pixel's step on the canvas (see `canvas_at` in
+    /// display.wgsl).
     fn smoothed(mut self, m: &Affine, size: (f32, f32)) -> DisplayUniform {
         let across = (m.a * size.0 / 2.0).hypot(m.b * size.1 / 2.0);
         let down = (m.c * size.0 / 2.0).hypot(m.d * size.1 / 2.0);
         if across.is_finite() && down.is_finite() && across > 0.0 && down > 0.0 {
             self.edge = [1.0 / across, 1.0 / down, 1.0, 0.0];
         }
+        // target pixels per canvas 0..1 (x and y each along u and v; clip space runs up), turned
+        // about: canvas 0..1 per target pixel across and down
+        let (xu, xv) = (m.a * size.0 / 2.0, m.c * size.0 / 2.0);
+        let (yu, yv) = (-m.b * size.1 / 2.0, -m.d * size.1 / 2.0);
+        let det = xu * yv - xv * yu;
+        let pixel = [yv / det, -yu / det, -xv / det, xu / det];
+        if pixel.iter().all(|v| v.is_finite()) {
+            self.pixel = pixel;
+        }
         self
     }
+
+    /// The average the canvas shows by through this, from a composite `size` pixels: the canvas
+    /// pixels a target pixel spans worked out as `canvas_at` in display.wgsl works them out, the
+    /// same all over the quad.
+    fn average(&self, size: (u32, u32)) -> Average {
+        let span = (self.edge[0] * size.0 as f32).max(self.edge[1] * size.1 as f32);
+        // (a span that is no number too)
+        if self.edge[2] <= 0.5 || span.is_nan() || span <= 1.001 {
+            return Average::One;
+        }
+        if span >= 4.1 {
+            return Average::Grid;
+        }
+        if span > 4.0 {
+            return Average::Blend;
+        }
+        // as far as the weights reach either side of the middle (`shape_of`'s second), and so
+        // how many pairs of canvas pixels they cover from the first a side
+        let s = span.clamp(1.0, 7.0);
+        let all = (s + (s - 1.0).min(7.0 - s).max(0.0)) * 0.5;
+        let pairs = (((2.0 * all).ceil() + 1.0) * 0.5).ceil();
+        Average::Exact(pairs.clamp(2.0, 4.0) as u8)
+    }
+}
+
+/// The average the canvas's display takes of the canvas pixels under a target pixel (see
+/// `canvas_at` in display.wgsl), each a pipeline of its own picked for the view's zoom
+/// ([`DisplayUniform::average`]): a pipeline holds only the taps it takes, each written out with
+/// no loop (on an Adreno 750's Vulkan, the same taps read in loops cost three to four times as long).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Average {
+    /// One tap: at 100% or closer, or for a quad drawn exactly.
+    One,
+    /// The exact average by area, of this many by this many taps, each two by two canvas pixels
+    /// (2 to 4: to 2, 3 and 4 canvas pixels a target pixel).
+    Exact(u8),
+    /// The exact average of 4 by 4 taps and the grid, blended (from 4 to 4.1 canvas pixels a
+    /// target pixel).
+    Blend,
+    /// A grid of 4 by 4 taps along the target's pixels (from 4.1).
+    Grid,
+}
+
+impl Average {
+    /// Each of them, a pipeline each.
+    #[cfg(test)]
+    const ALL: [Average; 6] =
+        [Average::One, Average::Exact(2), Average::Exact(3), Average::Exact(4), Average::Blend, Average::Grid];
+
+    /// The display shader's constants for it (`PAIRS`, `GRID`).
+    fn constants(self) -> [(&'static str, f64); 2] {
+        let (pairs, grid) = match self {
+            Average::One => (0, false),
+            Average::Exact(pairs) => (pairs.clamp(2, 4), false),
+            Average::Blend => (4, true),
+            Average::Grid => (0, true),
+        };
+        [("PAIRS", f64::from(pairs)), ("GRID", if grid { 1.0 } else { 0.0 })]
+    }
+}
+
+/// The display's shader with each average's constants as its overrides' own (see [`Average`]),
+/// labelled: for the checks that take a module's overrides as they stand (OpenGL ES's and
+/// Vulkan's), so that they check every pipeline the canvas is shown by.
+#[cfg(test)]
+pub(crate) fn display_sources() -> Vec<(String, String)> {
+    let source = include_str!("shaders/display.wgsl");
+    let (pairs, grid) = ("override PAIRS: u32 = 0u;", "override GRID: bool = false;");
+    assert!(source.contains(pairs) && source.contains(grid), "the display's overrides are not as they were");
+    Average::ALL
+        .into_iter()
+        .map(|average| {
+            let [(_, p), (_, g)] = average.constants();
+            let set = source
+                .replace(pairs, &format!("override PAIRS: u32 = {p}u;"))
+                .replace(grid, &format!("override GRID: bool = {};", g > 0.0));
+            (format!("display, {average:?}"), set)
+        })
+        .collect()
 }
 
 /// The most points a veil's hole has (see [`Canvas::veil_hole`]).
@@ -4058,9 +4152,9 @@ pub(crate) struct Pipelines {
 /// A canvas's own pipelines for drawing to a window, made for each target format as it comes.
 #[derive(Default)]
 struct ScreenPipelines {
-    /// The canvas's own, per target format and whether it goes through a colour table (see
-    /// [`display_pipeline`]).
-    display: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    /// The canvas's own, per target format, whether it goes through a colour table and the
+    /// average it takes (see [`display_pipeline`]).
+    display: HashMap<(wgpu::TextureFormat, bool, Average), wgpu::RenderPipeline>,
     surround: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     surround_picture: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     overlay: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
@@ -14746,22 +14840,22 @@ impl Canvas {
             border: border_pipelines,
             ..
         } = &mut self.screen;
-        let layouts = (display_pipeline_layout, display_lut_layout);
-        let pipeline = display_pipeline(display, device, kept, display_module, layouts, target);
         let (w, h) = (target.size.0.max(1) as f32, target.size.1.max(1) as f32);
         let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
         let m = unit_to_canvas.then(target.to_screen).then(to_clip);
-        let offset = uniforms.push(
-            &DisplayUniform::new(
-                [m.a, m.b, m.c, m.d],
-                [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
-                target.convert,
-                target.lut.is_some(),
-            )
-            .looking(target.look)
-            .smoothed(&m, (w, h)),
-        );
+        let display_uniform = DisplayUniform::new(
+            [m.a, m.b, m.c, m.d],
+            [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
+            target.convert,
+            target.lut.is_some(),
+        )
+        .looking(target.look)
+        .smoothed(&m, (w, h));
+        let layouts = (display_pipeline_layout, display_lut_layout);
+        let average = display_uniform.average((self.width, self.height));
+        let pipeline = display_pipeline(display, device, kept, display_module, layouts, target, average);
+        let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
         let clear =
             wgpu::Color { r: f64::from(surround[0]), g: f64::from(surround[1]), b: f64::from(surround[2]), a: 1.0 };
@@ -15219,8 +15313,6 @@ impl Canvas {
             &*self.pipelines;
         let kept = self.pipelines.cache.as_ref();
         let ScreenPipelines { display, blur, frost, .. } = &mut self.screen;
-        let layouts = (display_pipeline_layout, display_lut_layout);
-        let display = display_pipeline(display, device, kept, display_module, layouts, target);
         let blur = blur.entry(target.format).or_insert_with(|| {
             sampled_pipeline(
                 device,
@@ -15271,16 +15363,18 @@ impl Canvas {
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
         let shrink = Affine { a: 1.0 / k, b: 0.0, c: 0.0, d: 1.0 / k, e: 0.0, f: 0.0 };
         let m = unit_to_canvas.then(target.to_screen).then(shrink).then(to_clip);
-        let offset = uniforms.push(
-            &DisplayUniform::new(
-                [m.a, m.b, m.c, m.d],
-                [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
-                target.convert,
-                target.lut.is_some(),
-            )
-            .looking(target.look)
-            .smoothed(&m, (w, h)),
-        );
+        let display_uniform = DisplayUniform::new(
+            [m.a, m.b, m.c, m.d],
+            [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
+            target.convert,
+            target.lut.is_some(),
+        )
+        .looking(target.look)
+        .smoothed(&m, (w, h));
+        let layouts = (display_pipeline_layout, display_lut_layout);
+        let average = display_uniform.average((self.width, self.height));
+        let display = display_pipeline(display, device, kept, display_module, layouts, target, average);
+        let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
         let clear =
             wgpu::Color { r: f64::from(surround[0]), g: f64::from(surround[1]), b: f64::from(surround[2]), a: 1.0 };
@@ -15369,11 +15463,7 @@ impl Canvas {
         if !panels_redrawn && self.windows_glass.as_ref().is_some_and(|w| w.made == Some(made)) {
             return Some((origin, k));
         }
-        let (Some(display), Some(blur)) =
-            (self.screen.display.get(&(target.format, target.lut.is_some())), self.screen.blur.get(&target.format))
-        else {
-            return None;
-        };
+        let blur = self.screen.blur.get(&target.format)?;
         let w = self.windows_glass.as_mut()?;
         // the scene where the windows are, drawn small as the panels' is
         let srgb = target.format.is_srgb();
@@ -15382,16 +15472,25 @@ impl Canvas {
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
         let there = Affine { a: 1.0 / k, b: 0.0, c: 0.0, d: 1.0 / k, e: -x0 / k, f: -y0 / k };
         let m = unit_to_canvas.then(target.to_screen).then(there).then(to_clip);
-        let offset = uniforms.push(
-            &DisplayUniform::new(
-                [m.a, m.b, m.c, m.d],
-                [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
-                target.convert,
-                target.lut.is_some(),
-            )
-            .looking(target.look)
-            .smoothed(&m, (tw, th)),
+        let display_uniform = DisplayUniform::new(
+            [m.a, m.b, m.c, m.d],
+            [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
+            target.convert,
+            target.lut.is_some(),
+        )
+        .looking(target.look)
+        .smoothed(&m, (tw, th));
+        let Pipelines { display_module, display_pipeline_layout, display_lut_layout, .. } = &*self.pipelines;
+        let display = display_pipeline(
+            &mut self.screen.display,
+            &gpu.device,
+            self.pipelines.cache.as_ref(),
+            display_module,
+            (display_pipeline_layout, display_lut_layout),
+            target,
+            display_uniform.average((self.width, self.height)),
         );
+        let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
         let clear =
             wgpu::Color { r: f64::from(surround[0]), g: f64::from(surround[1]), b: f64::from(surround[2]), a: 1.0 };
@@ -17366,36 +17465,58 @@ const FILTER_PASSES: [&str; 18] = [
 ];
 
 /// A full-screen pipeline (no vertex buffers) with its blending.
-/// The pipeline the canvas is drawn onto `target` with, made once for its format: through a
-/// colour table where the target has one (`with_table`, the table bound third), or else with no
-/// table bound at all (`plain`). Neither reads the composite by the shader's derivatives, nor
-/// works out the canvas's edge by them (see `edge_cover` in display.wgsl): a PowerVR B-Series
+/// The pipeline the canvas is drawn onto `target` with taking `average`, made once for its format:
+/// through a colour table where the target has one (`with_table`, the table bound third), or else
+/// with no table bound at all (`plain`). Neither reads the composite by the shader's derivatives,
+/// nor works out the canvas's edge by them (see `edge_cover` in display.wgsl): a PowerVR B-Series
 /// BXM-8-256 on Vulkan drew nothing of the canvas, the surround and its grid alone showing, while
 /// everything it laid and read back (the layers, the composite, the thumbnails) was right.
 fn display_pipeline<'a>(
-    made: &'a mut HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    made: &'a mut HashMap<(wgpu::TextureFormat, bool, Average), wgpu::RenderPipeline>,
     device: &wgpu::Device,
     kept: Option<&wgpu::PipelineCache>,
     module: &wgpu::ShaderModule,
     (plain, with_table): (&wgpu::PipelineLayout, &wgpu::PipelineLayout),
     target: &Target<'_>,
+    average: Average,
 ) -> &'a wgpu::RenderPipeline {
     let table = target.lut.is_some();
-    made.entry((target.format, table)).or_insert_with(|| {
+    made.entry((target.format, table, average)).or_insert_with(|| {
         let (layout, fs) = if table { (with_table, "fs_display_table") } else { (plain, "fs_display") };
-        // (once an artwork and format: which build a report's log comes from shows by it)
+        // (once an artwork, format and average: which build a report's log comes from shows by it)
         let through = if table { "through a colour table" } else { "no colour table bound" };
-        log::info!("the canvas's display made for {:?}, {through}, its edge from the view", target.format);
+        log::info!("the canvas's display made for {:?}, {through}, its edge from the view, {average:?}", target.format);
         // over the surround, which shows through see-through parts (a hidden background)
-        blended_pipeline(
+        crate::render_pipeline(
             device,
-            kept,
-            layout,
-            module,
-            "display",
-            ("vs_display", fs),
-            target.format,
-            Some(PREMULTIPLIED_OVER),
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("display"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_display"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some(fs),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &average.constants(),
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target.format,
+                        blend: Some(PREMULTIPLIED_OVER),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: kept,
+            },
         )
     })
 }
@@ -19521,6 +19642,98 @@ mod tests {
         assert!(!reads_table("fs_border"), "the line round the canvas reads the table");
         assert!(reads_table("fs_display_table"), "the canvas through a table reads none");
         assert!(reads_table("fs_veil"), "the veil reads no table");
+    }
+
+    /// The canvas's display takes the average its zoom wants, each its own pipeline picked on the
+    /// CPU (`DisplayUniform::average`, the canvas pixels a target pixel spans the same all over
+    /// the quad): one tap to 1.001 canvas pixels a target pixel, the exact average of 4 taps to 2,
+    /// 9 to 3 and 16 to 4 (the fewest whose pairs of canvas pixels reach as far as its weights
+    /// do), both blended to 4.1 and the grid past that; one tap for a quad drawn exactly. The
+    /// further of the two ways counts. Each average's constants are the shader's own overrides,
+    /// and the module takes them for both of the canvas's entry points, each of whose taps is
+    /// written out with no loop.
+    #[test]
+    fn the_canvas_s_display_takes_the_average_its_zoom_wants() {
+        use super::{Average, DisplayUniform};
+        let average = |across: f32, down: f32, smoothed: bool| {
+            let mut shown = DisplayUniform::new([0.0; 4], [0.0; 4], None, false);
+            let size = (4096u32, 2048u32);
+            shown.edge = [across / size.0 as f32, down / size.1 as f32, if smoothed { 1.0 } else { 0.0 }, 0.0];
+            shown.average(size)
+        };
+        let wanted = [
+            (0.25, Average::One),
+            (1.0, Average::One),
+            (1.001, Average::One),
+            (1.002, Average::Exact(2)),
+            (1.5, Average::Exact(2)),
+            (2.0, Average::Exact(2)),
+            (2.001, Average::Exact(3)),
+            (3.0, Average::Exact(3)),
+            (3.001, Average::Exact(4)),
+            (4.0, Average::Exact(4)),
+            (4.001, Average::Blend),
+            (4.099, Average::Blend),
+            (4.1, Average::Grid),
+            (30.0, Average::Grid),
+        ];
+        for (span, want) in wanted {
+            assert_eq!(average(span, span, true), want, "at {span} canvas pixels a target pixel");
+            assert_eq!(average(span, 0.5, true), want, "at {span} across");
+            assert_eq!(average(0.5, span, true), want, "at {span} down");
+            assert_eq!(average(span, span, false), Average::One, "drawn exactly at {span}");
+        }
+        // the fewest pairs that reach as far as the weights do (see `averaged` in display.wgsl):
+        // from the first canvas pixel they touch, at most as many as twice their reach and one
+        for step in 1..=3000 {
+            let span = 1.001 + 2.999 * step as f32 / 3000.0;
+            let Average::Exact(pairs) = average(span, span, true) else {
+                panic!("no exact average at {span}");
+            };
+            let reach = span - 0.5;
+            let needed = (2.0 * reach).ceil() + 1.0;
+            let pairs = f32::from(pairs);
+            assert!(2.0 * pairs >= needed && 2.0 * (pairs - 1.0) < needed, "{pairs} pairs at {span}");
+        }
+        let module = wgpu::naga::front::wgsl::parse_str(include_str!("shaders/display.wgsl")).unwrap();
+        let overrides: Vec<&str> = module.overrides.iter().filter_map(|(_, o)| o.name.as_deref()).collect();
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module).unwrap();
+        // whether anything in `block` runs in a loop
+        fn loops(block: &wgpu::naga::Block) -> bool {
+            use wgpu::naga::Statement;
+            block.iter().any(|statement| match statement {
+                Statement::Loop { .. } => true,
+                Statement::Block(inner) => loops(inner),
+                Statement::If { accept, reject, .. } => loops(accept) || loops(reject),
+                Statement::Switch { cases, .. } => cases.iter().any(|case| loops(&case.body)),
+                _ => false,
+            })
+        }
+        for average in Average::ALL {
+            let constants = average.constants();
+            for (name, _) in constants {
+                assert!(overrides.contains(&name), "{name} is no override of the display's");
+            }
+            let constants: wgpu::naga::back::PipelineConstants =
+                constants.iter().map(|&(name, value)| (name.to_owned(), value)).collect();
+            for entry in ["fs_display", "fs_display_table"] {
+                let entry = Some((wgpu::naga::ShaderStage::Fragment, entry));
+                let made = wgpu::naga::back::pipeline_constants::process_overrides(&module, &info, entry, &constants);
+                let (made, _) = made.unwrap_or_else(|e| panic!("{entry:?} {average:?}: {e:?}"));
+                // each tap written out: on an Adreno 750's Vulkan, taps read in loops cost three to
+                // four times as long (everything the entry point reaches, kept by the override pass)
+                let looped: Vec<_> = made
+                    .functions
+                    .iter()
+                    .map(|(_, f)| f)
+                    .chain(made.entry_points.iter().map(|e| &e.function))
+                    .filter(|f| loops(&f.body))
+                    .map(|f| f.name.clone())
+                    .collect();
+                assert!(looped.is_empty(), "{entry:?} {average:?} runs loops in {looped:?}");
+            }
+        }
     }
 
     /// The round tip's edge, softened as a disc picture's is read through its levels (blend.wgsl's

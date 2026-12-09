@@ -509,12 +509,15 @@ fn every_shaders_image_reads_take_their_images_straight_from_their_variables() {
         faults.extend(f);
         written += w;
     }
-    for (label, source) in [
-        ("drawn copy of floats", crate::stale::drawn_copy_source(false)),
-        ("drawn copy of unsigned integers", crate::stale::drawn_copy_source(true)),
-        ("float reads check", crate::float_reads::CHECK.to_owned()),
-    ] {
-        let (f, w) = faults_of(label, &source);
+    // (and each pipeline the canvas is shown by: its display's shader with each average's
+    // constants)
+    let more = [
+        ("drawn copy of floats".to_owned(), crate::stale::drawn_copy_source(false)),
+        ("drawn copy of unsigned integers".to_owned(), crate::stale::drawn_copy_source(true)),
+        ("float reads check".to_owned(), crate::float_reads::CHECK.to_owned()),
+    ];
+    for (label, source) in more.into_iter().chain(crate::canvas::display_sources()) {
+        let (f, w) = faults_of(&label, &source);
         faults.extend(f);
         written += w;
     }

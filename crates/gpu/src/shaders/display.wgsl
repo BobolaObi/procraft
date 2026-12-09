@@ -18,6 +18,9 @@ struct DisplayUniform {
     l0: vec4<f32>,
     l1: vec4<f32>,
     l2: vec4<f32>,
+    // a target pixel's step in the canvas's 0..1, across (xy) and down (zw), where the edge is
+    // smoothed (zoomed far out, where the average's taps go)
+    pixel: vec4<f32>,
 }
 
 @group(0) @binding(0) var composite: texture_2d<f32>;
@@ -75,98 +78,148 @@ fn edge_cover(uv: vec2<f32>) -> f32 {
     return covered.x * covered.y;
 }
 
+// Which average a display pipeline takes, picked for the view's zoom on the CPU (`Average` in
+// canvas.rs: a target pixel spans as many canvas pixels all over the quad): PAIRS by PAIRS taps of
+// the exact average (2, 3 or 4; 0 none), the grid with GRID, and both, blended, from 4 to 4.1
+// canvas pixels a target pixel. Neither: one tap. Each is a pipeline of its own, holding only the
+// taps it takes, each written out with no loop (see `averaged` and `over_grid`): on an Adreno
+// 750's Vulkan the same taps read in loops cost three to four times as long.
+override PAIRS: u32 = 0u;
+override GRID: bool = false;
+
 // The composite as the target pixel at `uv` shows it. Zoomed out (a target pixel spans more than
-// a canvas pixel), a weighed average of the canvas pixels about it: each by how much of it lies
-// under a target pixel's span (`span`, canvas pixels) widened on each side by half of one less
-// than that (`reach`). A thin line or a fine pattern then neither breaks up nor shimmers as the
-// view moves, upright or turned: the span alone weighs every canvas pixel alike on an upright
-// view, and the widening keeps them within a few hundredths of alike on a turned one (whose
-// target pixels' squares lie across the canvas's). Nothing jumps as the view zooms: the weights
-// change as smoothly as the span, and at one canvas pixel a target pixel they are one tap's own.
-// One tap reads two canvas pixels side by side in their proportion: 4 taps to 2 canvas pixels a
-// target pixel, 9 to 3, 16 to 4, 64 at most (from 8 the widening narrows again, and from 15 the
-// span is the 15 about its middle). Else one tap. The span comes with the quad
-// (du.edge.xy, the same all over it) and the composite is read at its one level, so neither
-// takes the shader's derivatives (see `edge_cover`).
+// a canvas pixel), an average of the canvas pixels about it, of 16 taps at most, so a frame costs
+// no more however far out the view or however large the canvas. To 4 canvas pixels a target pixel
+// the average is taken exactly by area (`averaged`): a thin line or a fine pattern neither breaks
+// up nor shimmers as the view moves, upright or turned. Further out 16 taps can't reach every
+// canvas pixel under a target pixel, and a grid of 4 by 4 along the target's pixels takes over
+// (`over_grid`), blended in from 4 to 4.1 so that nothing jumps (the blend takes both, 32 taps, so
+// it is kept to a sliver of zoom). Else one tap. Which of them is the pipeline's (PAIRS and GRID).
+// The spans and steps come with the quad (du.edge.xy and du.pixel, the same all over it) and the
+// composite is read at its one level, so nothing takes the shader's derivatives (see
+// `edge_cover`).
 fn canvas_at(uv: vec2<f32>) -> vec4<f32> {
+    // (a quad drawn exactly, as the sharper part is with the canvas's pipeline still set, takes
+    // one tap on any of them)
+    if ((PAIRS == 0u && !GRID) || du.edge.z <= 0.5) {
+        return textureSampleLevel(composite, smp, uv, 0.0);
+    }
+    if (PAIRS == 0u) {
+        return over_grid(uv);
+    }
     // the composite's pixels a target pixel spans, across and down
     let size = vec2<f32>(textureDimensions(composite));
     let spans = du.edge.xy * size;
-    // (a little over one: the same to a level, and none of it on a view at 100%)
-    if (du.edge.z <= 0.5 || !(max(spans.x, spans.y) > 1.001)) {
-        return textureSampleLevel(composite, smp, uv, 0.0);
+    let near = averaged(uv, size, spans);
+    if (!GRID) {
+        return near;
     }
-    let across = reach(spans.x);
-    let down = reach(spans.y);
-    // the target pixel's middle, and the first canvas pixel its weights reach (composite pixels,
-    // each from n to n + 1)
+    return mix(near, over_grid(uv), clamp((max(spans.x, spans.y) - 4.0) * 10.0, 0.0, 1.0));
+}
+
+// The average of 4 by 4 taps over the target pixel's square on the canvas, in rows and columns
+// along its sides, each tap written out (as in `averaged`).
+fn over_grid(uv: vec2<f32>) -> vec4<f32> {
+    var sum = grid_row(vec4<f32>(0.0), uv, -0.375);
+    sum = grid_row(sum, uv, -0.125);
+    sum = grid_row(sum, uv, 0.125);
+    sum = grid_row(sum, uv, 0.375);
+    return sum * (1.0 / 16.0);
+}
+
+// `sum` and the grid's four taps along the row `down` of the target pixel down from `uv`.
+fn grid_row(sum: vec4<f32>, uv: vec2<f32>, down: f32) -> vec4<f32> {
+    var row = sum + textureSampleLevel(composite, smp, uv - 0.375 * du.pixel.xy + down * du.pixel.zw, 0.0);
+    row += textureSampleLevel(composite, smp, uv - 0.125 * du.pixel.xy + down * du.pixel.zw, 0.0);
+    row += textureSampleLevel(composite, smp, uv + 0.125 * du.pixel.xy + down * du.pixel.zw, 0.0);
+    row += textureSampleLevel(composite, smp, uv + 0.375 * du.pixel.xy + down * du.pixel.zw, 0.0);
+    return row;
+}
+
+// The canvas pixels about the target pixel at `uv` (spanning `spans` across and down, to 4.1),
+// each weighed by how much of it lies under the target pixel's span widened on each side by half
+// of one less than that (`shape_of`): the span alone weighs every canvas pixel alike on an
+// upright view, and the widening keeps them within a few hundredths of alike on a turned one
+// (whose target pixels' squares lie across the canvas's). The weights change as smoothly as the
+// span, and at one canvas pixel a target pixel they are one tap's own. One tap reads two by two
+// canvas pixels in their proportion, PAIRS by PAIRS of them: 2 to 2 canvas pixels a target pixel
+// (4 taps), 3 to 3 (9), 4 to 4 (16; past 4 the widening narrows to keep within them). The count
+// is the pipeline's constant and each tap is written out, with no loop and nothing picked by an
+// index, so that a GPU's compiler sees every tap and can read them all at once.
+fn averaged(uv: vec2<f32>, size: vec2<f32>, spans: vec2<f32>) -> vec4<f32> {
+    let across = shape_of(spans.x);
+    let down = shape_of(spans.y);
+    // the target pixel's middle, and the first canvas pixel its weights reach from there
+    // (composite pixels, each from n to n + 1)
     let middle = uv * size;
-    let first = floor(middle - vec2<f32>(across.y, down.y));
-    let pairs = u32(ceil((ceil(2.0 * max(across.y, down.y)) + 1.0) * 0.5));
-    var sum = vec4<f32>(0.0);
-    var weight = 0.0;
-    for (var j = 0u; j < pairs; j++) {
-        let y = pair_of(first.y + 2.0 * f32(j) - middle.y, down);
-        if (y.y <= 0.0) {
-            continue;
-        }
-        for (var i = 0u; i < pairs; i++) {
-            let x = pair_of(first.x + 2.0 * f32(i) - middle.x, across);
-            if (x.y <= 0.0) {
-                continue;
-            }
-            let at = vec2<f32>(x.x, y.x) + middle;
-            sum += textureSampleLevel(composite, smp, at / size, 0.0) * (x.y * y.y);
-            weight += x.y * y.y;
-        }
+    let first = floor(middle - vec2<f32>(across.y, down.y)) - middle;
+    let x = pairs_from(first.x, across);
+    let y = pairs_from(first.y, down);
+    // the weights sum to one: all of them lie between the first column and the last
+    var sum = row_of(middle, size, x, y.at.x) * y.weight.x + row_of(middle, size, x, y.at.y) * y.weight.y;
+    if (PAIRS >= 3u) {
+        sum += row_of(middle, size, x, y.at.z) * y.weight.z;
     }
-    return sum / max(weight, 1e-6);
+    if (PAIRS >= 4u) {
+        sum += row_of(middle, size, x, y.at.w) * y.weight.w;
+    }
+    return sum;
+}
+
+// Up to four pairs of canvas pixels side by side one way, the first from `first` (canvas pixels
+// from the target pixel's middle), weighed as `shape` says (see `shape_of`): where between each
+// two's middles one tap reads them in their proportion, and their weight together.
+struct Pairs {
+    at: vec4<f32>,
+    weight: vec4<f32>,
+}
+
+fn pairs_from(first: f32, shape: vec4<f32>) -> Pairs {
+    // the weight before each pair's second pixel and before its end
+    let between = weight_before(first + vec4<f32>(1.0, 3.0, 5.0, 7.0), shape);
+    let end = weight_before(first + vec4<f32>(2.0, 4.0, 6.0, 8.0), shape);
+    let both = end - vec4<f32>(0.0, end.xyz);
+    let at = first + vec4<f32>(0.5, 2.5, 4.5, 6.5) + (end - between) / max(both, vec4<f32>(1e-6));
+    return Pairs(at, both);
+}
+
+// The taps along a row of pairs at `at` down (canvas pixels from the target pixel's `middle`),
+// across as `x` says, each by its weight.
+fn row_of(middle: vec2<f32>, size: vec2<f32>, x: Pairs, at: f32) -> vec4<f32> {
+    var sum = textureSampleLevel(composite, smp, (vec2<f32>(x.at.x, at) + middle) / size, 0.0) * x.weight.x;
+    sum += textureSampleLevel(composite, smp, (vec2<f32>(x.at.y, at) + middle) / size, 0.0) * x.weight.y;
+    if (PAIRS >= 3u) {
+        sum += textureSampleLevel(composite, smp, (vec2<f32>(x.at.z, at) + middle) / size, 0.0) * x.weight.z;
+    }
+    if (PAIRS >= 4u) {
+        sum += textureSampleLevel(composite, smp, (vec2<f32>(x.at.w, at) + middle) / size, 0.0) * x.weight.w;
+    }
+    return sum;
 }
 
 // The weights' shape for a target pixel spanning `span` canvas pixels one way: as far either side
-// of its middle as they stay whole, and as they reach at all (then falling straight to nothing),
-// canvas pixels. Their sum across is the span, the widening one less (to 8: no more than 15 in
-// all), the span no more than 15.
-fn reach(span: f32) -> vec2<f32> {
-    let s = clamp(span, 1.0, 15.0);
-    let widen = max(min(s - 1.0, 15.0 - s), 0.0);
-    return vec2<f32>(s - widen, s + widen) * 0.5;
+// of its middle as they stay whole, as they reach at all (then falling straight to nothing), how
+// tall they stand, and what the square of how far into a fall is taken by (canvas pixels). Their
+// sum across is the span, the widening one less (from 4 what keeps them within 7 in all).
+fn shape_of(span: f32) -> vec4<f32> {
+    let s = clamp(span, 1.0, 7.0);
+    let widen = max(min(s - 1.0, 7.0 - s), 0.0);
+    let whole = (s - widen) * 0.5;
+    let all = (s + widen) * 0.5;
+    let tall = 1.0 / s;
+    return vec4<f32>(whole, all, tall, tall / (2.0 * max(widen, 1e-6)));
 }
 
-// How much of the weight lies before `x` (canvas pixels from the target pixel's middle), the
-// weights shaped as `shape` says (see `reach`): all of it a canvas pixel's in all.
-fn weight_before(x: f32, shape: vec2<f32>) -> f32 {
-    let whole = shape.x;
-    let all = shape.y;
-    let falling = all - whole;
-    let tall = 1.0 / (whole + all);
-    if (x <= -all) {
-        return 0.0;
-    }
-    if (x >= all) {
-        return 1.0;
-    }
-    if (x < -whole) {
-        let r = x + all;
-        return r * r * tall / (2.0 * falling);
-    }
-    if (x <= whole) {
-        return (falling * 0.5 + x + whole) * tall;
-    }
-    let r = all - x;
-    return 1.0 - r * r * tall / (2.0 * falling);
-}
-
-// Two composite pixels side by side from `at` (the first's start, canvas pixels from the target
-// pixel's middle), each weighed as `shape` says: where one tap between their middles reads them in
-// that proportion, and their weight together.
-fn pair_of(at: f32, shape: vec2<f32>) -> vec2<f32> {
-    let start = weight_before(at, shape);
-    let between = weight_before(at + 1.0, shape);
-    let a = between - start;
-    let b = weight_before(at + 2.0, shape) - between;
-    let both = a + b;
-    return vec2<f32>(at + 0.5 + b / max(both, 1e-6), both);
+// How much of the weight lies before each of `x` (canvas pixels from the target pixel's middle),
+// the weights shaped as `shape` says (see `shape_of`): all of it a canvas pixel's in all. (The
+// rise, the flat and the fall each taken as far as `x` reaches into it, with no branch.)
+fn weight_before(x: vec4<f32>, shape: vec4<f32>) -> vec4<f32> {
+    let whole = vec4<f32>(shape.x);
+    let all = vec4<f32>(shape.y);
+    let rise = clamp(x, -all, -whole) + all;
+    let fall = all - clamp(x, whole, all);
+    let flat = clamp(x, -whole, whole) + whole;
+    return shape.z * (flat + (all - whole) * 0.5) + shape.w * (rise * rise - fall * fall);
 }
 
 @fragment
