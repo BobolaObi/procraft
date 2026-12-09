@@ -1,4 +1,4 @@
-"""Draws ProCraft's app icon, a paintbrush in a warm-to-cool blend on black, and writes every size
+"""Draws ProCraft's app icon, a paintbrush in a warm-to-cool blend, in a black outline, on black, and writes every size
 the app and the repository use. Needs Pillow. Run from anywhere:
 
     python tools/app-icon/make_icon.py
@@ -12,7 +12,7 @@ Writes:
   its installer).
 - assets/app-icon/hicolor/<n>x<n>/apps/procraft.png: the tile at the sizes Linux desktops look up
   for the app's menu entry and window (copied as it is into the packages' share/icons/).
-- the Android adaptive icon's layers (108 dp, the tile its middle 72 dp): the brush and its glow
+- the Android adaptive icon's layers (108 dp, the tile its middle 72 dp): the brush, its outline and its glow
   (drawable-*dpi/ic_launcher_foreground.png), the brush alone in white for themed icons
   (drawable-*dpi/ic_launcher_monochrome.png), and a large copy for the About screen
   (drawable-nodpi/procraft_mark.png).
@@ -148,8 +148,7 @@ def pocket(turned):
 
 def main():
     turned = brush()
-    picture = glow(turned)
-    picture.alpha_composite(turned)
+    picture = outlined(turned, 15)
 
     tile = on_tile(picture, INK)
     for size in (1024, 512, 256):
