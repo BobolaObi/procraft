@@ -218,6 +218,39 @@ internal fun pendingBrushFileName(stamp: Long, name: String): String {
     return "$stamp-${kept.ifEmpty { "Imported" }}"
 }
 
+/**
+ * What the name of a brush file waiting for a canvas begins with while it is read (a waiting
+ * file's own name begins with its stamp, never with this): one still so named when the next
+ * canvas opens closed the app as it was read (out of memory, say).
+ */
+internal const val PENDING_BRUSH_READING = "reading-"
+
+/**
+ * The next brush file waiting in [dir] for a canvas (see [pendingBrushFileName]), marked as being
+ * read ([PENDING_BRUSH_READING]) before it is, so that one which closes the app as it is read isn't
+ * read again at every canvas opened after (see [dropUnreadPendingBrushFiles]): the file as it is
+ * now called, and its own name. None if none is waiting; one that can't be marked is let go (none
+ * if it can't be).
+ */
+internal fun takePendingBrushFile(dir: File): Pair<File, String>? {
+    while (true) {
+        val f = dir.listFiles()?.filter { !it.name.startsWith(PENDING_BRUSH_READING) }?.minByOrNull { it.name } ?: return null
+        val marked = File(dir, PENDING_BRUSH_READING + f.name)
+        if (f.renameTo(marked)) return marked to f.name
+        if (!f.delete()) return null
+    }
+}
+
+/** A brush file [takePendingBrushFile] took from its folder put back under its own [name], to wait for the next canvas. */
+internal fun putBackPendingBrushFile(marked: File, name: String) = marked.renameTo(File(marked.parentFile, name))
+
+/**
+ * Lets go of the brush files in [dir] left marked as being read (see [takePendingBrushFile]): each
+ * closed the app as it was read. How many there were.
+ */
+internal fun dropUnreadPendingBrushFiles(dir: File): Int =
+    dir.listFiles()?.filter { it.name.startsWith(PENDING_BRUSH_READING) }?.count { it.delete() || !it.exists() } ?: 0
+
 /** A clip of a picture: one of the kinds of thing it says it holds is an image. */
 private fun isPicture(kinds: android.content.ClipDescription) = (0 until kinds.mimeTypeCount).any { kinds.getMimeType(it).startsWith("image/") }
 
@@ -7531,36 +7564,45 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Brush files kept while no canvas was open, each joining the library once read: off the main
      * thread, as a big set takes seconds. A file stays for the next canvas if this one closes first.
+     * One that closed the app as it was read is let go, not read again at every canvas opened.
      */
     private fun addPendingBrushes() {
         if (pendingBrushesReading?.isActive == true) return
         pendingBrushesReading = viewModelScope.launch {
             var any = false
-            var unread = false
+            // (no other reading of them goes on: one still marked as read closed the app)
+            var unread = withContext(Dispatchers.IO) { dropUnreadPendingBrushFiles(pendingBrushDir) } > 0
             while (session != null) {
-                val f = withContext(Dispatchers.IO) { pendingBrushDir.listFiles()?.minByOrNull { it.name } } ?: break
-                tellMemoryAvailable()
-                val reading = io.github.artcraftandroid.procraft.core.BrushFileReading()
-                val read = withContext(Dispatchers.Default) {
-                    // named after the set, for another app's (kept as .abr by earlier versions); a
-                    // big set read a brush at a time, never whole
-                    runCatching {
-                        io.github.artcraftandroid.procraft.core.readBrushesFile(f.path, f.name.substringAfter('-'), null)
-                            ?.also { r -> session?.makeEngineBrushes(r, reading) }
-                    }.getOrNull()
+                val (f, name) = withContext(Dispatchers.IO) { takePendingBrushFile(pendingBrushDir) } ?: break
+                var done = false
+                try {
+                    tellMemoryAvailable()
+                    val reading = io.github.artcraftandroid.procraft.core.BrushFileReading()
+                    val read = withContext(Dispatchers.Default) {
+                        // named after the set, for another app's (kept as .abr by earlier versions); a
+                        // big set read a brush at a time, never whole
+                        runCatching {
+                            io.github.artcraftandroid.procraft.core.readBrushesFile(f.path, name.substringAfter('-'), null)
+                                ?.also { r -> session?.makeEngineBrushes(r, reading) }
+                        }.getOrNull()
+                    }
+                    // what a plugin's brush engine couldn't do with it is told (what came in is said below)
+                    noticeOf(reading)?.takeIf { it.first != null }?.let { tellImport(it) }
+                    reading.destroy()
+                    if (session == null) break
+                    if (read != null) {
+                        brushesRead += read
+                        addBrushesRead()
+                        any = true
+                    } else {
+                        unread = true
+                    }
+                    done = true
+                    withContext(Dispatchers.IO) { f.delete() }
+                } finally {
+                    // the canvas closed (or the reading was stopped) first: it waits for the next
+                    if (!done) withContext(NonCancellable + Dispatchers.IO) { putBackPendingBrushFile(f, name) }
                 }
-                // what a plugin's brush engine couldn't do with it is told (what came in is said below)
-                noticeOf(reading)?.takeIf { it.first != null }?.let { tellImport(it) }
-                reading.destroy()
-                if (session == null) break
-                if (read != null) {
-                    brushesRead += read
-                    addBrushesRead()
-                    any = true
-                } else {
-                    unread = true
-                }
-                withContext(Dispatchers.IO) { f.delete() }
             }
             if (unread) {
                 message = "A brush file couldn't be read."
