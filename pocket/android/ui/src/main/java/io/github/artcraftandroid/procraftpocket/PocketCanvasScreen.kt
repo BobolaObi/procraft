@@ -71,6 +71,10 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onViewMoved = { vm.refreshView() }
                         v.onViewSettles = { vm.followView() }
                         v.onGuide = { vm.guideTouched() }
+                        v.onTransformMoved = { vm.showTransform(it) }
+                        v.onTransformHeld = { handle, x, y -> vm.holdTransform(handle, x, y) }
+                        v.onTransformLetGo = { handle, x, y -> vm.letGoTransform(handle, x, y) }
+                        v.transforming = { vm.transformBox != null }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -81,6 +85,7 @@ fun PocketCanvas(vm: PocketViewModel) {
             )
         }
         GuideOverlay(vm)
+        TransformOverlay(vm)
         val landscape = maxWidth > maxHeight
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val dir = LocalLayoutDirection.current

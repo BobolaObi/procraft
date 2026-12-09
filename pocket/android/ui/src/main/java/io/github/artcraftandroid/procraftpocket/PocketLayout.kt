@@ -1,10 +1,14 @@
 package io.github.artcraftandroid.procraftpocket
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Pocket's sizes, as measured on the phone (dp = points). */
 object PocketSize {
+    // the phone measured: 390 pt across, upright
+    val ReferenceWidth = 390.dp
+
     // the canvas's tool cluster (top left)
     val ClusterInset = 24.dp
     val ClusterCollapsedWidth = 96.dp
@@ -165,6 +169,42 @@ object PocketSize {
     val DelayRowPitch = 60.dp
 }
 
+/**
+ * How much wider an upright screen is than the measured phone (narrower: less than 0). Pocket lays
+ * out a wider phone by one rule: sheets, cards, bars and rows keep their measured margins and take
+ * the difference in width, things anchored at the right move with the right edge, and buttons,
+ * glyphs and the fixed cards (menus, alerts, Copy & Paste) keep their measured size. A turned
+ * phone's panels are cards of their measured widths, so there it is 0.
+ */
+val LocalWidthExtra = staticCompositionLocalOf { 0.dp }
+
+/** [LocalWidthExtra] for a [width]-wide screen, [turned] on its side or upright. */
+fun widthExtra(width: Dp, turned: Boolean): Dp = if (turned) 0.dp else width - PocketSize.ReferenceWidth
+
+/** A width or a right-anchored x measured on the 390-pt phone, its margins kept on a screen [extra] wider. */
+fun stretched(measured: Dp, extra: Dp): Dp = (measured + extra).coerceAtLeast(0.dp)
+
+/**
+ * The pitch of [count] fixed-size buttons in a row measured at [pitch] on the 390-pt phone, spread
+ * so the row keeps its margins on a screen [extra] wider (never closer than measured).
+ */
+fun spread(pitch: Dp, count: Int, extra: Dp): Dp = if (count < 2) pitch else pitch + extra.coerceAtLeast(0.dp) / (count - 1)
+
+/**
+ * The pitch of [count] [item]-wide buttons across [room] with [margin] at both ends: as measured
+ * ([measured]) where they don't fit (the row then scrolls), spread where there is room.
+ */
+fun spreadPitch(room: Dp, margin: Dp, item: Dp, count: Int, measured: Dp): Dp =
+    if (count < 2) measured else maxOf(measured, (room - margin * 2 - item) / (count - 1))
+
+/**
+ * How far above the screen's foot the gallery's toolbar stands: on the safe area's foot
+ * ([safeBottom], at least 16), or, where a phone keeps a bar of buttons at its foot ([buttons]), on
+ * that bar with a sheet's 8-pt gap, as sheets stand on it.
+ */
+fun galleryToolbarBottom(safeBottom: Dp, buttons: Dp): Dp =
+    if (buttons > 0.dp) buttons + PocketSize.SheetInset else safeBottom.coerceAtLeast(16.dp)
+
 /** Where a turned phone's panel card sits: [x], [y] its top left, [width] by [height]. */
 data class CardFrame(val x: Dp, val y: Dp, val width: Dp, val height: Dp)
 
@@ -217,14 +257,21 @@ fun sideSliderTops(height: Dp): Pair<Dp, Dp> {
 }
 
 /** The gallery's grid on a [width]-wide screen: its columns, each cell's side and where each column starts. */
-data class GalleryGrid(val columns: Int, val cell: Dp, val pitch: Dp, val left: Dp, val thumbBox: Dp)
+data class GalleryGrid(val columns: Int, val cell: Dp, val pitch: Dp, val left: Dp, val thumbBox: Dp, val nameTop: Dp = PocketSize.GalleryNameTop)
 
-/** Two columns upright (cells filling the width between 16-pt margins, 4 apart); three across a turned phone. */
+/**
+ * Two columns upright (cells filling the width between 16-pt margins, 4 apart); three across a
+ * turned phone. Upright on a wider phone the thumbnails' box and the names under it grow with the
+ * cells (as the turned phone's wider cells hold a taller box), so a cell looks as measured, only
+ * larger.
+ */
 fun galleryGrid(width: Dp, landscape: Boolean, sideInset: Dp = 0.dp): GalleryGrid {
     val s = PocketSize
     return if (!landscape) {
         val cell = (width - s.GalleryMargin * 2 - s.GalleryGap) / 2
-        GalleryGrid(2, cell, cell + s.GalleryGap, s.GalleryMargin, s.GalleryThumbBox)
+        val measured = (s.ReferenceWidth - s.GalleryMargin * 2 - s.GalleryGap) / 2
+        val box = s.GalleryThumbBox * (cell / measured)
+        GalleryGrid(2, cell, cell + s.GalleryGap, s.GalleryMargin, box, s.GalleryNameTop + (box - s.GalleryThumbBox))
     } else {
         val room = width - sideInset * 2 - s.GalleryMargin * 2
         val cell = (room - s.GalleryGap * 2) / 3
@@ -248,6 +295,20 @@ fun sheetTop(detent: Detent, height: Dp, top: Dp = 0.dp): Dp = when (detent) {
     Detent.Full -> (top - 5.dp).coerceAtLeast(0.dp)
     Detent.Half -> height * (388f / 844f)
     Detent.Small -> height - (844 - 751).dp
+}
+
+/**
+ * A sheet upright on a [height]-tall screen: its top, its foot and how far its rows keep above that
+ * foot. [buttons] is the bar of buttons a phone may keep at its foot (none with gestures): the sheet
+ * stands on it as on the screen's foot, so nothing in it lies under the buttons; a full sheet still
+ * runs down to the foot, its rows kept above them. [tall] is a sheet's own height, if it has one.
+ */
+data class SheetSpan(val top: Dp, val foot: Dp, val rowsAbove: Dp)
+
+fun sheetSpan(detent: Detent, height: Dp, safeTop: Dp, buttons: Dp, tall: Dp? = null): SheetSpan {
+    val room = height - buttons
+    val top = if (tall != null) (room - tall).coerceAtLeast(safeTop) else sheetTop(detent, room, safeTop)
+    return if (detent == Detent.Full) SheetSpan(top, height, buttons) else SheetSpan(top, room - PocketSize.SheetInset, 0.dp)
 }
 
 /** A slider's value as the brush studio and Prefs show it: None at 0, Max at the top, otherwise a percentage. */

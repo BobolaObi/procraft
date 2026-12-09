@@ -1,10 +1,14 @@
 package io.github.artcraftandroid.procraftpocket
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.Adjustment
@@ -38,6 +44,8 @@ import io.github.artcraftandroid.procraft.core.SelectKind
 import io.github.artcraftandroid.procraft.core.SelectTouch
 import io.github.artcraftandroid.procraft.core.SelectionDisplay
 import io.github.artcraftandroid.procraft.core.SelectionJoin
+import io.github.artcraftandroid.procraft.core.TextAlignment
+import io.github.artcraftandroid.procraft.core.TextInfo
 import io.github.artcraftandroid.procraft.core.TransformAction
 import io.github.artcraftandroid.procraft.core.TransformKind
 import io.github.artcraftandroid.procraft.core.TransformTouch
@@ -112,7 +120,7 @@ fun SelectionSheet(vm: PocketViewModel, session: CanvasSession) {
     }
     DisposableEffect(Unit) { onDispose { session.closeSelectionTool(false) } }
     ToolSheet(vm, tall, { tall = it }) {
-        Segmented(SELECT_KINDS.map { it.second }, kind, if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) { kind = it }
+        Segmented(SELECT_KINDS.map { it.second }, kind, stretched(if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, LocalWidthExtra.current), if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) { kind = it }
         if (tall) {
             ToolIcons(listOf(
                 tool(PcIcons.SelectAdd, true) { removing = false },
@@ -138,22 +146,25 @@ fun TransformSheet(vm: PocketViewModel, session: CanvasSession) {
     var kind by remember { mutableIntStateOf(0) }
     var interpolation by remember { mutableStateOf(Interpolation.BILINEAR) }
     DisposableEffect(Unit) {
-        session.transformBegin()
+        // the box drawn over the canvas; a warp lays its mesh over what began
+        val first = TRANSFORM_KINDS[kind].first
+        vm.showTransform(session.transformBegin()?.let { session.transformSetKind(first) ?: it }, first)
         session.setTouchTransforming(TransformTouch(false))
         onDispose {
             session.setTouchTransforming(null)
             session.transformEnd(true)
+            vm.clearTransform()
             vm.changed()
         }
     }
     fun act(a: TransformAction) {
-        session.transformApply(a)
+        vm.showTransform(session.transformApply(a))
         vm.changed()
     }
     ToolSheet(vm, tall, { tall = it }) {
-        Segmented(TRANSFORM_KINDS.map { it.second }, kind, if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) {
+        Segmented(TRANSFORM_KINDS.map { it.second }, kind, stretched(if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, LocalWidthExtra.current), if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) {
             kind = it
-            session.transformSetKind(TRANSFORM_KINDS[it].first)
+            vm.showTransform(session.transformSetKind(TRANSFORM_KINDS[it].first), TRANSFORM_KINDS[it].first)
         }
         if (tall) {
             ToolIcons(listOf(
@@ -190,7 +201,8 @@ private fun tool(icon: ImageVector, enabled: Boolean, act: () -> Unit) = Triple(
 @Composable
 private fun ToolIcons(icons: List<Triple<ImageVector, Boolean, () -> Unit>>, lit: Int) {
     val c = LocalPocketColors.current
-    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(PocketSize.ToolIconPitch - PocketSize.ToolIconWidth)) {
+    val pitch = spread(PocketSize.ToolIconPitch, icons.size, LocalWidthExtra.current)
+    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(pitch - PocketSize.ToolIconWidth)) {
         icons.forEachIndexed { i, (icon, enabled, act) ->
             Box(Modifier.size(PocketSize.ToolIconWidth, PocketSize.ToolIconHeight).clickable(enabled = enabled, onClick = act), contentAlignment = Alignment.Center) {
                 Icon(icon, null, Modifier.size(36.dp), tint = when {
@@ -219,10 +231,50 @@ sealed class ActionRow(val name: String) {
 /** Actions' tabs, in order. */
 enum class ActionsTab(val label: String) { Add("Add"), Canvas("Canvas"), Share("Share"), Video("Video"), Prefs("Prefs"), Help("Help") }
 
-/** Actions' rows for [tab], in their grouped cards. */
-fun actionGroups(tab: ActionsTab, vm: PocketViewModel, session: CanvasSession?): List<List<ActionRow>> = when (tab) {
+/** What a row of Actions › Add's first card asks the phone for. */
+enum class AddAsk {
+    /** The system's document picker, for the kinds of file in [ADD_FILE_TYPES]. */
+    Document,
+
+    /** The system's photo picker, pictures only. */
+    Photos,
+
+    /** The camera app, writing its picture to [cameraFile]. */
+    Camera,
+
+    /** Nothing: new text is made here. */
+    Text,
+}
+
+/** Actions › Add's first card, in order: each row's name and what it asks for. */
+val ADD_ROWS = listOf("Insert a file" to AddAsk.Document, "Insert a photo" to AddAsk.Photos, "Take a photo" to AddAsk.Camera, "Add text" to AddAsk.Text)
+
+/** What the row (or round button) called [name] asks for, if it is one of Add's. */
+fun addAsk(name: String): AddAsk? = ADD_ROWS.firstOrNull { it.first == name }?.second
+
+/** The kinds of file Insert a file offers: pictures (a moving GIF's frames come in as frames). */
+val ADD_FILE_TYPES = listOf("image/*")
+
+/** Of the text styles [faces] (name, weight, slanted), the upright one nearest medium (500): new text's. */
+fun mediumStyle(faces: List<Triple<String, Int, Boolean>>): String =
+    (faces.filter { !it.third }.ifEmpty { faces }).minByOrNull { kotlin.math.abs(it.second - 500) }?.first ?: "Medium"
+
+/**
+ * New text as Add text makes it, before the core sizes and places it: "Text" in a medium sans
+ * ([style]), centred, in the colour in use ([rgb], 0..1 each).
+ */
+fun newTextInfo(rgb: List<Float>, style: String): TextInfo = TextInfo(
+    text = "Text", font = "sans-serif", style = style, size = 0f,
+    kerning = 0f, tracking = 0f, leading = 0f, baseline = 0f, opacity = 1f,
+    align = TextAlignment.CENTER, underline = false, outline = false, vertical = false, allCaps = false,
+    r = rgb.getOrElse(0) { 0f }, g = rgb.getOrElse(1) { 0f }, b = rgb.getOrElse(2) { 0f },
+    x = 0f, y = 0f, width = 0f, runs = emptyList(),
+)
+
+/** Actions' rows for [tab], in their grouped cards; Add's first card asks for what [add] is given. */
+fun actionGroups(tab: ActionsTab, vm: PocketViewModel, session: CanvasSession?, add: (AddAsk) -> Unit = {}): List<List<ActionRow>> = when (tab) {
     ActionsTab.Add -> listOf(
-        listOf(ActionRow.Plain("Insert a file"), ActionRow.Plain("Insert a photo"), ActionRow.Plain("Take a photo"), ActionRow.Plain("Add text")),
+        ADD_ROWS.map { (name, ask) -> ActionRow.Plain(name) { add(ask) } },
         listOf(
             ActionRow.Plain("Cut") { vm.cut() },
             ActionRow.Plain("Copy") { vm.copy() },
@@ -290,9 +342,25 @@ fun ActionsSheet(vm: PocketViewModel, session: CanvasSession) {
     val c = LocalPocketColors.current
     var detent by remember { mutableStateOf(Detent.Half) }
     var tab by remember { mutableStateOf(ActionsTab.Add) }
+    // Add's pickers and the camera: what comes back goes on a new layer
+    val context = LocalContext.current
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.insertPicture(it) } }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.insertPicture(it) } }
+    val photo = remember { runCatching { cameraUri(context) }.getOrNull() }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> if (taken) photo?.let { vm.insertPicture(it) } }
+    fun add(ask: AddAsk) {
+        when (ask) {
+            AddAsk.Document -> runCatching { pickFile.launch(ADD_FILE_TYPES.toTypedArray()) }
+            AddAsk.Photos -> runCatching { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            AddAsk.Camera -> if (photo == null || runCatching { takePhoto.launch(photo) }.isFailure) vm.say("Take a photo", "no camera app is available")
+            AddAsk.Text -> vm.addText()
+        }
+    }
     PocketSheet(detent, { detent = it }, { vm.open(null) }) {
-        SheetHeader("Actions") { RoundButton(PcIcons.MenuPhoto, "Insert a photo") {} }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(PocketSize.ActionsTabPitch - PocketSize.ActionsTabWidth)) {
+        SheetHeader("Actions") { RoundButton(PcIcons.MenuPhoto, "Insert a photo") { addAsk("Insert a photo")?.let { add(it) } } }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val pitch = spreadPitch(maxWidth, 16.dp, PocketSize.ActionsTabWidth, ActionsTab.entries.size, PocketSize.ActionsTabPitch)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(pitch - PocketSize.ActionsTabWidth)) {
             ActionsTab.entries.forEachIndexed { i, t ->
                 Column(
                     Modifier.size(PocketSize.ActionsTabWidth, PocketSize.ActionsTabHeight).clip(RoundedCornerShape(12.dp))
@@ -304,9 +372,10 @@ fun ActionsSheet(vm: PocketViewModel, session: CanvasSession) {
                 }
             }
         }
+        }
         Spacer(Modifier.height(8.dp))
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            for (group in actionGroups(tab, vm, session)) {
+            for (group in actionGroups(tab, vm, session) { add(it) }) {
                 RowGroup {
                     for (row in group) {
                         when (row) {
@@ -314,7 +383,7 @@ fun ActionsSheet(vm: PocketViewModel, session: CanvasSession) {
                             is ActionRow.Switch -> GroupRow(row.name) { PocketSwitch(row.on) { row.change(it) } }
                             is ActionRow.Value -> GroupRow(row.name, onClick = row.act) { Text(row.value, color = c.accent, fontSize = 17.sp) }
                             is ActionRow.Slider -> Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                                SliderRow(row.name, row.value, width = PocketSize.RowWidth - 32.dp) { row.change(it) }
+                                SliderRow(row.name, row.value, width = Dp.Unspecified) { row.change(it) }
                             }
                         }
                     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,19 +87,26 @@ fun PocketSheet(
             return@BoxWithConstraints
         }
         val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val top = if (height != null) (maxHeight - height).coerceAtLeast(safeTop) else sheetTop(detent, maxHeight, safeTop)
-        val full = detent == Detent.Full
-        val inset = if (full) 0.dp else PocketSize.SheetInset
+        val span = sheetSpan(detent, maxHeight, safeTop, footButtons(), height)
+        val inset = if (detent == Detent.Full) 0.dp else PocketSize.SheetInset
         val shape = RoundedCornerShape(PocketSize.SheetCorner)
         Column(
-            Modifier.offset(y = top).padding(horizontal = inset).padding(bottom = inset).fillMaxWidth().height(maxHeight - top - inset)
-                .clip(shape).background(fill).pointerInput(Unit) { detectTapGestures { } },
+            Modifier.offset(y = span.top).padding(horizontal = inset).fillMaxWidth().height(span.foot - span.top)
+                .clip(shape).background(fill).pointerInput(Unit) { detectTapGestures { } }.padding(bottom = span.rowsAbove),
         ) {
             Grabber(detent, detents, onDetent, onClose)
             content()
         }
     }
 }
+
+/**
+ * The bar of buttons a phone keeps at its foot (back, home, recent), which takes touches: what
+ * sheets and bars stand on, as on the screen's foot. None with gesture navigation, whose strip
+ * only takes swipes from the edge.
+ */
+@Composable
+fun footButtons(): Dp = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
 
 /** Whether the phone is turned on its side (panels then float as cards at the right). */
 @Composable
@@ -215,12 +223,16 @@ fun ValuePill(text: String) {
     }
 }
 
-/** A slider row: its name at the left, its value at the right, a thin track with a blue fill and thumb under them. */
+/**
+ * A slider row: its name at the left, its value at the right, a thin track with a blue fill and
+ * thumb under them. [width] [Dp.Unspecified]: as wide as the row it stands in (a group's rows reach
+ * across a wider phone).
+ */
 @Composable
-fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = PocketSize.StudioRowWidth, onChange: (Float) -> Unit) {
+fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current), onChange: (Float) -> Unit) {
     val c = LocalPocketColors.current
     val change by rememberUpdatedState(onChange)
-    Column(Modifier.width(width).height(PocketSize.StudioRowHeight)) {
+    Column(Modifier.then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).height(PocketSize.StudioRowHeight)) {
         Row(Modifier.fillMaxWidth()) {
             Text(name, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp, maxLines = 1)
             Text(text, color = c.rowText, fontSize = 15.sp)

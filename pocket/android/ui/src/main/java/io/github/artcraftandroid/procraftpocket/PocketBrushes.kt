@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -46,6 +47,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.BrushLibraryInfo
@@ -144,8 +147,11 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int) {
         Text("Search", Modifier.padding(start = 36.dp), color = c.secondaryText, fontSize = 17.sp)
     }
     Spacer(Modifier.height(8.dp))
+    // opened at the brush in use: its set and it in view, one row under the top
+    val density = LocalDensity.current
+    val setsScroll = rememberScrollState(with(density) { libraryScroll(current.set.toInt(), PocketSize.SetPitch).roundToPx() })
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(start = PocketSize.LibraryInset).width(PocketSize.SetPillWidth).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(start = PocketSize.LibraryInset).width(PocketSize.SetPillWidth).verticalScroll(setsScroll)) {
             sets.forEachIndexed { i, s ->
                 val on = i == shown
                 Row(
@@ -160,10 +166,14 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int) {
             }
         }
         Spacer(Modifier.width(23.dp))
-        Column(Modifier.width(PocketSize.BrushRowWidth).verticalScroll(rememberScrollState())) {
+        // the brushes' column takes a wider phone's extra width, the sets' keeps its measured width
+        val rowWidth = stretched(PocketSize.BrushRowWidth, LocalWidthExtra.current)
+        val inUse = if (shown == current.set.toInt()) current.index.toInt() else 0
+        val brushesScroll = key(shown) { rememberScrollState(with(density) { libraryScroll(inUse, PocketSize.BrushPitch).roundToPx() }) }
+        Column(Modifier.width(rowWidth).verticalScroll(brushesScroll)) {
             sets.getOrNull(shown)?.brushes?.forEach { b ->
                 val on = b.set == current.set && b.index == current.index
-                BrushRow(session, b.set, b.index, b.name, on) {
+                BrushRow(session, b.set, b.index, b.name, on, rowWidth) {
                     if (on) vm.open(Panel.Studio) else session.selectBrush(b.set, b.index)
                     vm.changed()
                 }
@@ -173,19 +183,24 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int) {
 }
 
 @Composable
-private fun BrushRow(session: CanvasSession, set: UInt, index: UInt, name: String, on: Boolean, onTap: () -> Unit) {
+private fun BrushRow(session: CanvasSession, set: UInt, index: UInt, name: String, on: Boolean, width: Dp, onTap: () -> Unit) {
     val c = LocalPocketColors.current
-    val preview by produceState<ImageBitmap?>(null, set, index) {
-        value = withContext(Dispatchers.IO) { session.brushPreview(set, index, 398u, 70u)?.toImageBitmap() }
+    // the preview as long as the row, its height kept
+    val previewWidth = (398f * width.value / PocketSize.BrushRowWidth.value).toUInt()
+    val preview by produceState<ImageBitmap?>(null, set, index, previewWidth) {
+        value = withContext(Dispatchers.IO) { session.brushPreview(set, index, previewWidth, 70u)?.toImageBitmap() }
     }
     Column(
-        Modifier.padding(bottom = PocketSize.BrushPitch - PocketSize.BrushRowHeight).size(PocketSize.BrushRowWidth, PocketSize.BrushRowHeight)
+        Modifier.padding(bottom = PocketSize.BrushPitch - PocketSize.BrushRowHeight).size(width, PocketSize.BrushRowHeight)
             .clip(RoundedCornerShape(12.dp)).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent).clickable(onClick = onTap).padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(name, color = if (on) c.onAccent else c.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         preview?.let { Image(it, name, Modifier.fillMaxWidth().weight(1f), colorFilter = if (on || !c.light) ColorFilter.tint(if (on) c.onAccent else c.glyph) else null) }
     }
 }
+
+/** How far a library column opens scrolled to show row [index] ([pitch] apart) one row under its top. */
+fun libraryScroll(index: Int, pitch: Dp): Dp = pitch * (index - 1).coerceAtLeast(0)
 
 /** Which of the studio's two brush places is marked: the part the pages show (a plain brush's first). */
 fun studioPlaceMarked(place: Int, dual: Boolean, second: Boolean): Boolean = if (dual) (place == 1) == second else place == 0
@@ -428,7 +443,7 @@ private fun StudioControl(row: StudioRow, values: Map<String, Float>, session: C
         // its name and switch centred 9 under its top, standing over it
         is StudioRow.Toggle -> Box(Modifier.height(StudioPageSize.ToggleRow)) {
             Row(
-                Modifier.offset(y = StudioPageSize.ToggleMiddle - PocketSize.RowHeight / 2).width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight),
+                Modifier.offset(y = StudioPageSize.ToggleMiddle - PocketSize.RowHeight / 2).width(stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current)).height(PocketSize.RowHeight),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(row.label, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp)
@@ -438,7 +453,7 @@ private fun StudioControl(row: StudioRow, values: Map<String, Float>, session: C
         is StudioRow.Choice -> Column {
             val chosen = kotlin.math.round(values[row.key] ?: 0f).toInt()
             row.options.forEachIndexed { i, o ->
-                Row(Modifier.width(PocketSize.StudioRowWidth).height(StudioPageSize.ChoiceRow).clickable { session.setStudioSetting(row.key, i.toFloat()); changed() }, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current)).height(StudioPageSize.ChoiceRow).clickable { session.setStudioSetting(row.key, i.toFloat()); changed() }, verticalAlignment = Alignment.CenterVertically) {
                     Text(o, Modifier.weight(1f).padding(start = StudioPageSize.ChoiceX), color = if (i == chosen) c.accent else c.rowText, fontSize = 15.sp)
                     if (i == chosen) Icon(PcIcons.Tick, null, Modifier.size(20.dp), tint = c.accent)
                 }
@@ -448,7 +463,7 @@ private fun StudioControl(row: StudioRow, values: Map<String, Float>, session: C
         is StudioRow.Source -> SourceRow(session, row.kind, row.label, tick) { edit(row.kind) }
         is StudioRow.Label -> Text(row.label, Modifier.height(PocketSize.RowHeight).padding(top = 12.dp), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         is StudioRow.Button -> Text(
-            row.label, Modifier.width(PocketSize.StudioRowWidth).height(PocketSize.RowHeight).clickable { row.act(session); changed() }.padding(top = 12.dp),
+            row.label, Modifier.width(stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current)).height(PocketSize.RowHeight).clickable { row.act(session); changed() }.padding(top = 12.dp),
             color = c.accent, fontSize = 17.sp,
         )
     }

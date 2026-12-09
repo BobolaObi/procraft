@@ -104,6 +104,46 @@ class PocketLayoutTest {
     }
 
     @Test
+    fun withGesturesSheetsStandAsMeasured() {
+        // no buttons at the foot: as before, 8 pt above the foot unless full
+        val half = sheetSpan(Detent.Half, 844.dp, 47.dp, 0.dp)
+        near("half top", 388f, half.top)
+        near("half foot", 836f, half.foot)
+        near("half rows above", 0f, half.rowsAbove)
+        val full = sheetSpan(Detent.Full, 844.dp, 47.dp, 0.dp)
+        near("full top", 42f, full.top)
+        near("full foot", 844f, full.foot)
+        near("colours (533 tall)", 311f, sheetSpan(Detent.Half, 844.dp, 47.dp, 0.dp, 533.dp).top)
+    }
+
+    @Test
+    fun sheetsStandOnTheButtonsAtAPhonesFoot() {
+        // a 525 x 1138-pt phone with a 48-pt bar of buttons (back, home, recent) at its foot
+        val buttons = 48.dp
+        val colours = sheetSpan(Detent.Half, 1138.dp, 41.dp, buttons, 533.dp)
+        near("colours top", 1138f - 48f - 533f, colours.top)
+        near("colours foot: 8 over the buttons", 1138f - 48f - 8f, colours.foot)
+        near("colours rows above", 0f, colours.rowsAbove)
+        val small = sheetSpan(Detent.Small, 1138.dp, 41.dp, buttons)
+        near("tool sheet keeps its 93-pt height over the buttons", 93f - 8f, small.foot - small.top)
+        assertTrue("tool sheet clear of the buttons", small.foot <= 1138.dp - buttons)
+        val half = sheetSpan(Detent.Half, 1138.dp, 41.dp, buttons)
+        assertTrue("half sheet clear of the buttons", half.foot <= 1138.dp - buttons)
+        val full = sheetSpan(Detent.Full, 1138.dp, 41.dp, buttons)
+        near("full sheet still runs to the foot", 1138f, full.foot)
+        near("its rows kept above the buttons", 48f, full.rowsAbove)
+        near("full top as without buttons", 36f, full.top)
+    }
+
+    @Test
+    fun theBrushLibraryOpensAtTheBrushInUse() {
+        near("first set: no scroll", 0f, libraryScroll(0, PocketSize.SetPitch))
+        near("second set: no scroll", 0f, libraryScroll(1, PocketSize.SetPitch))
+        near("set 17: 16 rows down", 16f * 62f, libraryScroll(17, PocketSize.SetPitch))
+        near("brush 12: 11 rows down", 11f * 72f, libraryScroll(12, PocketSize.BrushPitch))
+    }
+
+    @Test
     fun theBrushStudiosLeftColumnSitsAsMeasured() {
         // under a 47-pt safe area: the brush 44 × 61 at (8, 46), a second brush's place at 110, the first page at 196
         val top = 47.dp

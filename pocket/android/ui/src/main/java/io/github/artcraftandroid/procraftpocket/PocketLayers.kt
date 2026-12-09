@@ -383,7 +383,7 @@ private fun shareLayers(vm: PocketViewModel, session: CanvasSession, context: Co
 @Composable
 private fun BlendList(session: CanvasSession, l: LayerInfo, modes: List<io.github.artcraftandroid.procraft.core.BlendModeInfo>, changed: () -> Unit) {
     val c = LocalPocketColors.current
-    SliderRow("Opacity", l.opacity, percentText(l.opacity), 334.dp) { session.setLayerOpacity(l.id, it, true); changed() }
+    SliderRow("Opacity", l.opacity, percentText(l.opacity), Dp.Unspecified) { session.setLayerOpacity(l.id, it, true); changed() }
     for (m in modes) {
         val on = m.id == l.blend
         Row(

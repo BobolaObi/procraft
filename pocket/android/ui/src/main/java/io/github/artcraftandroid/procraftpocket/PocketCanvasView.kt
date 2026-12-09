@@ -18,6 +18,9 @@ import io.github.artcraftandroid.procraft.core.PenSample
 import io.github.artcraftandroid.procraft.core.PointerKind
 import io.github.artcraftandroid.procraft.core.TouchCommand
 import io.github.artcraftandroid.procraft.core.TouchMove
+import io.github.artcraftandroid.procraft.core.TransformAction
+import io.github.artcraftandroid.procraft.core.TransformBox
+import io.github.artcraftandroid.procraft.core.TransformHandle
 
 /**
  * The canvas: [session] drawn into this view's surface, and every pen and finger touch handed to
@@ -45,6 +48,17 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     /** A held finger's eyedropper: under window pixel (x, y), then let go (true: its colour taken) or called off. */
     var onPick: (Float, Float) -> Unit = { _, _ -> }
     var onPickEnd: (Boolean) -> Unit = {}
+
+    /**
+     * A transform's touch: the box as it now is (none: as it was); the node held at window pixel
+     * (x, y) (none: nothing held, the pointer went), and the node let go of there.
+     */
+    var onTransformMoved: (TransformBox?) -> Unit = {}
+    var onTransformHeld: (TransformHandle?, Float, Float) -> Unit = { _, _, _ -> }
+    var onTransformLetGo: (TransformHandle, Float, Float) -> Unit = { _, _, _ -> }
+
+    /** Whether a transform is open (an undo then takes back its own last change). */
+    var transforming: () -> Boolean = { false }
 
     private var attached = false
     private var fitted = false
@@ -164,7 +178,12 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
         for (c in out) {
             when (c) {
                 // with an adjustment open, its own changes go back first
-                TouchCommand.Undo -> if (session.adjustmentShown().adjustment != null) session.adjustmentUndo() else onStep(session.undo(), "Undo")
+                TouchCommand.Undo -> when {
+                    session.adjustmentShown().adjustment != null -> session.adjustmentUndo()
+                    // transforming, its own last change goes back (the box with it)
+                    transforming() -> onTransformMoved(session.transformApply(TransformAction.UNDO))
+                    else -> onStep(session.undo(), "Undo")
+                }
                 TouchCommand.Redo -> onStep(session.redo(), "Redo")
                 TouchCommand.CopyPaste -> onCopyPaste()
                 is TouchCommand.Pick -> onPick(c.x, c.y)
@@ -174,6 +193,10 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
                 TouchCommand.ViewMoved -> onViewMoved()
                 TouchCommand.ViewSettles -> onViewSettles()
                 TouchCommand.GuideTouched, TouchCommand.GuideChanged -> onGuide()
+                is TouchCommand.TransformMoved -> onTransformMoved(c.transform)
+                is TouchCommand.TransformHeld -> onTransformHeld(c.handle, c.x, c.y)
+                is TouchCommand.TransformLetGo -> onTransformLetGo(c.handle, c.x, c.y)
+                TouchCommand.CursorGone -> onTransformHeld(null, 0f, 0f)
                 else -> Unit
             }
         }

@@ -259,16 +259,22 @@ object PaletteSize {
     const val CARD_COLUMNS = 5
 }
 
-/** A compact grid's cell [slot] from the card's top-left. */
-fun paletteCell(slot: Int): Pair<Dp, Dp> {
+/** A compact grid's cells across a card [extra] wider than measured: they share the extra width, their height kept. */
+fun paletteCellWidth(extra: Dp = 0.dp): Dp = PaletteSize.Cell + extra / PaletteSize.COLUMNS
+
+/** A compact grid's column pitch on a card [extra] wider than measured. */
+fun paletteCellPitchX(extra: Dp = 0.dp): Dp = PaletteSize.CellPitch + extra / PaletteSize.COLUMNS
+
+/** A compact grid's cell [slot] from the card's top-left (the card [extra] wider than measured). */
+fun paletteCell(slot: Int, extra: Dp = 0.dp): Pair<Dp, Dp> {
     val s = PaletteSize
-    return s.GridX + s.CellPitch * (slot % s.COLUMNS) to s.GridTop + s.CellPitch * (slot / s.COLUMNS)
+    return s.GridX + paletteCellPitchX(extra) * (slot % s.COLUMNS) to s.GridTop + s.CellPitch * (slot / s.COLUMNS)
 }
 
-/** The grid's width and height: the cells and the lines between them. */
-fun paletteGridSize(): Pair<Dp, Dp> {
+/** The grid's width and height: the cells and the lines between them (the card [extra] wider than measured). */
+fun paletteGridSize(extra: Dp = 0.dp): Pair<Dp, Dp> {
     val s = PaletteSize
-    return s.CellPitch * (s.COLUMNS - 1) + s.Cell to s.CellPitch * (s.ROWS - 1) + s.Cell
+    return paletteCellPitchX(extra) * (s.COLUMNS - 1) + paletteCellWidth(extra) to s.CellPitch * (s.ROWS - 1) + s.Cell
 }
 
 /** Where a held swatch's menu (Clear swatch) opens: under the cell, 40 in from its left, on the screen. */
@@ -319,10 +325,12 @@ fun PalettesPage(vm: PocketViewModel, modifier: Modifier) {
             fontSize = PocketSize.SheetTitleSize.value.sp, fontWeight = FontWeight.Bold, maxLines = 1,
         )
         val addAt = remember { AnchorBox() }
-        Box(Modifier.offset(s.CameraX, top + s.ButtonsTop)) {
+        // the buttons keep to the right edge on a wider phone
+        val extra = LocalWidthExtra.current
+        Box(Modifier.offset(stretched(s.CameraX, extra), top + s.ButtonsTop)) {
             RoundButton(PcIcons.MenuCamera, "Create palette from camera", size = s.Button, fill = c.glass) { runCatching { camera.launch(null) } }
         }
-        Box(Modifier.offset(s.AddX, top + s.ButtonsTop).anchored(addAt, density)) {
+        Box(Modifier.offset(stretched(s.AddX, extra), top + s.ButtonsTop).anchored(addAt, density)) {
             RoundButton(PcIcons.Add, "Add palette", size = s.Button, fill = c.glass) {
                 val at = addAt.at ?: return@RoundButton
                 vm.menu = glassMenu(
@@ -355,7 +363,7 @@ fun PalettesPage(vm: PocketViewModel, modifier: Modifier) {
 private fun PaletteModes(cards: Boolean, modifier: Modifier, k: PaletteColors, onChoose: (Boolean) -> Unit) {
     val c = LocalPocketColors.current
     val s = PaletteSize
-    Row(modifier.size(s.ModesWidth, s.ModesHeight).clip(CircleShape).background(k.modes).padding(s.ModesInset)) {
+    Row(modifier.size(stretched(s.ModesWidth, LocalWidthExtra.current), s.ModesHeight).clip(CircleShape).background(k.modes).padding(s.ModesInset)) {
         for ((i, pair) in listOf("Compact" to PcIcons.CardCompact, "Cards" to PcIcons.CardStack).withIndex()) {
             val on = (i == 1) == cards
             Row(
@@ -378,10 +386,11 @@ private fun PaletteCard(vm: PocketViewModel, i: Int, p: Palette, active: Boolean
     val context = LocalContext.current
     val density = LocalDensity.current
     val shape = RoundedCornerShape(s.CardCorner)
-    val (gridWidth, gridHeight) = paletteGridSize()
+    val extra = LocalWidthExtra.current
+    val (gridWidth, gridHeight) = paletteGridSize(extra)
     val tall = if (cards) s.GridTop + cardsGridHeight() + 5.5.dp else s.CardHeight
     val dotsAt = remember { AnchorBox() }
-    Box(Modifier.padding(start = s.CardX).size(s.CardWidth, tall).clip(shape).background(k.card).border(s.Rim, k.rim, shape)) {
+    Box(Modifier.padding(start = s.CardX).size(stretched(s.CardWidth, extra), tall).clip(shape).background(k.card).border(s.Rim, k.rim, shape)) {
         if (active) {
             Box(
                 Modifier.offset(s.CheckCentreX - s.Check / 2, s.HeaderCentreY - s.Check / 2).size(s.Check).clip(CircleShape).background(k.check),
@@ -391,12 +400,12 @@ private fun PaletteCard(vm: PocketViewModel, i: Int, p: Palette, active: Boolean
             }
         }
         Text(
-            p.name, Modifier.offset(if (active) s.NameX else s.NameXUnchecked, s.NameBaseline - 14.dp).width(260.dp), color = k.name,
+            p.name, Modifier.offset(if (active) s.NameX else s.NameXUnchecked, s.NameBaseline - 14.dp).width(stretched(260.dp, extra)), color = k.name,
             fontSize = s.NameSize.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         // "…": a 36 × 40 touch round its dots; its menu opens 3.3 under their middle, or 5.5 over it
         Canvas(
-            Modifier.offset(s.DotsCentreX - s.DotsTouch / 2, s.HeaderCentreY - 20.dp).size(s.DotsTouch, 40.dp).anchored(dotsAt, density).pointerInput(i, active) {
+            Modifier.offset(stretched(s.DotsCentreX, extra) - s.DotsTouch / 2, s.HeaderCentreY - 20.dp).size(s.DotsTouch, 40.dp).anchored(dotsAt, density).pointerInput(i, active) {
                 detectTapGestures {
                     val b = dotsAt.at ?: return@detectTapGestures
                     vm.menu = glassMenu(paletteMenu(vm, context, i, active), dotsAnchor(b), screenHeight)
@@ -407,9 +416,9 @@ private fun PaletteCard(vm: PocketViewModel, i: Int, p: Palette, active: Boolean
             for (d in -1..1) drawCircle(k.dots, r, Offset(size.width / 2 + d * s.DotPitch.toPx(), size.height / 2))
         }
         if (cards) {
-            CardsGrid(vm, i, p, k, Modifier.offset(s.GridX, s.GridTop))
+            CardsGrid(vm, i, p, k, Modifier.offset(s.GridX, s.GridTop), extra)
         } else {
-            CompactGrid(vm, i, p, k, Modifier.offset(s.GridX, s.GridTop).size(gridWidth, gridHeight))
+            CompactGrid(vm, i, p, k, Modifier.offset(s.GridX, s.GridTop).size(gridWidth, gridHeight), extra)
         }
     }
 }
@@ -430,7 +439,7 @@ private fun paletteMenu(vm: PocketViewModel, context: Context, i: Int, active: B
 
 /** The compact grid: 10 × 3 cells, empty ones grey between thin lines; filled ones touching. */
 @Composable
-private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors, modifier: Modifier) {
+private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors, modifier: Modifier, extra: Dp) {
     val s = PaletteSize
     val density = LocalDensity.current
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
@@ -439,7 +448,7 @@ private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColor
         modifier.clip(RoundedCornerShape(s.GridCorner)).anchored(gridAt, density).pointerInput(i, p) {
             fun slotAt(o: Offset): Int? {
                 val pitch = s.CellPitch.toPx()
-                val col = (o.x / pitch).toInt()
+                val col = (o.x / paletteCellPitchX(extra).toPx()).toInt()
                 val row = (o.y / pitch).toInt()
                 return if (col in 0 until s.COLUMNS && row in 0 until s.ROWS) row * s.COLUMNS + col else null
             }
@@ -453,8 +462,8 @@ private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColor
                     val slot = slotAt(o) ?: return@detectTapGestures
                     if (p.colors[slot] == null) return@detectTapGestures
                     val grid = gridAt.at ?: return@detectTapGestures
-                    val (x, y) = paletteCell(slot)
-                    val cell = Anchor(grid.left + x - s.GridX, grid.top + y - s.GridTop, grid.left + x - s.GridX + s.Cell, grid.top + y - s.GridTop + s.Cell)
+                    val (x, y) = paletteCell(slot, extra)
+                    val cell = Anchor(grid.left + x - s.GridX, grid.top + y - s.GridTop, grid.left + x - s.GridX + paletteCellWidth(extra), grid.top + y - s.GridTop + s.Cell)
                     val (mx, my) = swatchMenuOrigin(cell, screenWidth)
                     vm.menu = MenuShown(listOf(listOf(MenuItem("Clear swatch", PcIcons.MenuTrash, danger = true) { vm.palettes.setSwatch(i, slot, null) })), mx, my)
                 },
@@ -464,16 +473,18 @@ private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColor
         drawRect(k.line)
         val cell = s.Cell.toPx()
         val pitch = s.CellPitch.toPx()
+        val cellX = paletteCellWidth(extra).toPx()
+        val pitchX = paletteCellPitchX(extra).toPx()
         for (slot in 0 until s.COLUMNS * s.ROWS) {
             val col = slot % s.COLUMNS
             val row = slot / s.COLUMNS
             val rgb = p.colors[slot]
-            val o = Offset(col * pitch, row * pitch)
+            val o = Offset(col * pitchX, row * pitch)
             if (rgb != null) {
                 // a filled swatch reaches over the line to its right and below, so colours touch
-                drawRect(rgbColour(rgb), o, Size(if (col < s.COLUMNS - 1) pitch else cell, if (row < s.ROWS - 1) pitch else cell))
+                drawRect(rgbColour(rgb), o, Size(if (col < s.COLUMNS - 1) pitchX else cellX, if (row < s.ROWS - 1) pitch else cell))
             } else {
-                drawRect(k.empty, o, Size(cell, cell))
+                drawRect(k.empty, o, Size(cellX, cell))
             }
         }
     }
@@ -481,7 +492,7 @@ private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColor
 
 /** Cards (not measured on the phone): 5 columns of rounded swatches 66 across. */
 @Composable
-private fun CardsGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors, modifier: Modifier) {
+private fun CardsGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors, modifier: Modifier, extra: Dp) {
     Column(modifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(CARDS_GAP)) {
         for (row in 0 until PALETTE_SLOTS / PaletteSize.CARD_COLUMNS) {
             Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(CARDS_GAP)) {
@@ -489,7 +500,7 @@ private fun CardsGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors,
                     val slot = row * PaletteSize.CARD_COLUMNS + col
                     val rgb = p.colors[slot]
                     Box(
-                        Modifier.size(CARDS_CELL).clip(RoundedCornerShape(10.dp)).background(rgb?.let { rgbColour(it) } ?: k.empty).pointerInput(i, slot, rgb) {
+                        Modifier.size(CARDS_CELL + extra / PaletteSize.CARD_COLUMNS, CARDS_CELL).clip(RoundedCornerShape(10.dp)).background(rgb?.let { rgbColour(it) } ?: k.empty).pointerInput(i, slot, rgb) {
                             detectTapGestures(
                                 onTap = { if (rgb != null) vm.useColour(rgb) else vm.session?.let { ss -> vm.palettes.setSwatch(i, slot, rgbOf(ss.color())) } },
                                 onLongPress = { if (rgb != null) vm.palettes.setSwatch(i, slot, null) },

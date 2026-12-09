@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,9 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.CanvasSession
@@ -59,6 +64,7 @@ import io.github.artcraftandroid.procraft.core.colourModelRing
 import io.github.artcraftandroid.procraft.core.colourModelRingHue
 import io.github.artcraftandroid.procraft.core.colourModelRingTurn
 import io.github.artcraftandroid.procraft.core.colourModelSquarePicture
+import io.github.artcraftandroid.procraft.core.colourModelSquareSide
 import io.github.artcraftandroid.procraft.ui.PcIcons
 import io.github.artcraftandroid.procraft.ui.rgbToHsv
 import java.nio.ByteBuffer
@@ -66,6 +72,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Harmony's modes: each the turns (degrees) its other colours sit from the chosen one. */
@@ -145,7 +152,8 @@ private fun ColumnScope.ColourPickers(vm: PocketViewModel, session: CanvasSessio
             vm.changed()
         }
     }
-    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
+    // Value's cards stand 16 in from the screen's sides, the pickers 16 in from the sheet's
+    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (tab == ColourTab.Value) PocketSize.RowInset - PocketSize.SheetInset else 16.dp), contentAlignment = Alignment.TopCenter) {
         when (tab) {
             ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], pick)
             ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], pick)
@@ -182,7 +190,9 @@ private fun ColourTabs(tab: ColourTab, onTab: (ColourTab) -> Unit) {
         }
         return
     }
-    Row(Modifier.padding(start = PocketSize.ColourTabsX - PocketSize.SheetInset, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(PocketSize.ColourTabPitch - PocketSize.ColourTab)) {
+    // spread across a wider phone, their margins kept
+    val pitch = spread(PocketSize.ColourTabPitch, ColourTab.entries.size, LocalWidthExtra.current)
+    Row(Modifier.padding(start = PocketSize.ColourTabsX - PocketSize.SheetInset, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(pitch - PocketSize.ColourTab)) {
         ColourTab.entries.forEachIndexed { i, t ->
             Column(
                 Modifier.size(PocketSize.ColourTab).clip(RoundedCornerShape(14.dp)).background(if (t == tab) c.tabSelected else Color.Transparent).clickable { onTab(t) },
@@ -201,7 +211,8 @@ private fun DiscPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Float)
     val now by rememberUpdatedState(Triple(h, s, v))
     val onPick by rememberUpdatedState(pick)
     val ringColours = remember { colourModelRing(ColourModel.HSB, 361u).map { rgbColour(it.toInt()) } }
-    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
+    // as wide as the sheet, less where the sheet is too short for that (a wide phone)
+    BoxWithConstraints(Modifier.aspectRatio(1f)) {
         val density = LocalDensity.current
         val outer = with(density) { maxWidth.toPx() } / 2f
         val ring = with(density) { PocketSize.DiscRing.toPx() }
@@ -257,9 +268,11 @@ private fun DiscPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Float)
 private fun ClassicPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Float) -> Unit) {
     val hue by rememberUpdatedState(h)
     val onPick by rememberUpdatedState(pick)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.width(340.dp).aspectRatio(1f).clip(RoundedCornerShape(8.dp))) {
-            val side = with(LocalDensity.current) { maxWidth.roundToPx() }
+    // 340 across as measured, wider on a wider phone, less where the sheet is too short for that
+    BoxWithConstraints { Column(Modifier.width(pickerSide(stretched(ClassicSide, LocalWidthExtra.current), maxWidth, maxHeight - ClassicUnder)), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp))) {
+            // the core draws the square at most so many pixels across: drawn stretched to the square
+            val side = colourModelSquareSide(with(LocalDensity.current) { maxWidth.roundToPx() }.coerceAtLeast(1).toUInt()).toInt()
             val square = remember(h, side) { rgbaPicture(colourModelSquarePicture(ColourModel.HSB, h, side.toUInt()), side) }
             Canvas(
                 Modifier.matchParentSize().pointerInput(Unit) {
@@ -268,21 +281,35 @@ private fun ClassicPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Flo
                     detectTapGestures { p -> onPick(hue, (p.x / size.width).coerceIn(0f, 1f), 1f - (p.y / size.height).coerceIn(0f, 1f)) }
                 },
             ) {
-                square?.let { drawImage(it) }
+                square?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low) }
                 drawCircle(Color.White, 14f, Offset(s * size.width, (1f - v) * size.height), style = Stroke(4f))
             }
         }
         Spacer(Modifier.height(16.dp))
         HueTrack(h) { pick(it, s, v) }
-    }
+    } }
 }
+
+/** Classic's square as measured, and what stands under it (the gap and the hue slider). */
+private val ClassicSide = 340.dp
+private val ClassicUnder = 28.dp
+
+/** Harmony's wheel as measured, and what stands round it (the mode, the gaps and the Brightness row). */
+private val HarmonySide = 260.dp
+private val HarmonyAround = 106.dp
+
+/**
+ * A colour picker's side: [wanted] (its measured side, wider on a wider phone), no more than the
+ * [width] it stands in, nor the [height] the sheet leaves it.
+ */
+fun pickerSide(wanted: Dp, width: Dp, height: Dp): Dp = minOf(wanted, width, height).coerceAtLeast(0.dp)
 
 @Composable
 private fun HueTrack(h: Float, onHue: (Float) -> Unit) {
     val hue by rememberUpdatedState(onHue)
     val colours = remember { colourModelRing(ColourModel.HSB, 61u).map { rgbColour(it.toInt()) } }
     Canvas(
-        Modifier.width(340.dp).height(12.dp).clip(CircleShape).pointerInput(Unit) {
+        Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).pointerInput(Unit) {
             detectDragGestures { ch, _ -> hue((ch.position.x / size.width).coerceIn(0f, 1f)) }
         }.pointerInput(Unit) { detectTapGestures { p -> hue((p.x / size.width).coerceIn(0f, 1f)) } },
     ) {
@@ -300,6 +327,9 @@ private fun HarmonyPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Flo
     val ringColours = remember { colourModelRing(ColourModel.HSB, 361u).map { rgbColour(it.toInt()) } }
     val brightness by rememberUpdatedState(v)
     val onPick by rememberUpdatedState(pick)
+    val extra = LocalWidthExtra.current
+    // the wheel 260 across as measured, wider on a wider phone, less where the sheet is too short
+    BoxWithConstraints { val wheel = pickerSide(stretched(HarmonySide, extra), maxWidth, maxHeight - HarmonyAround); val room = maxWidth
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(mode.label, Modifier.clickable { choosing = !choosing }, color = c.accent, fontSize = 15.sp)
         if (choosing) {
@@ -318,7 +348,7 @@ private fun HarmonyPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Flo
         } else {
             Spacer(Modifier.height(8.dp))
             Canvas(
-                Modifier.size(260.dp).pointerInput(Unit) {
+                Modifier.size(wheel).pointerInput(Unit) {
                     detectDragGestures { ch, _ ->
                         val r = size.width / 2f
                         val dx = ch.position.x - r
@@ -338,12 +368,69 @@ private fun HarmonyPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Flo
                 }
             }
             Spacer(Modifier.height(16.dp))
-            SliderRow("Brightness", v, "${(v * 100).toInt()}%", 340.dp) { pick(h, s, it) }
+            SliderRow("Brightness", v, "${(v * 100).toInt()}%", stretched(340.dp, extra).coerceAtMost(room)) { pick(h, s, it) }
         }
+    } }
+}
+
+/** Value's sizes, as measured (pt): cards 16 in from the screen's sides, each line's name, track and value on one line. */
+object ValueSize {
+    val CardHeight = 134.4.dp
+    val CardGap = 16.7.dp
+    val FirstLine = 18.3.dp
+    val LinePitch = 48.9.dp
+    val LineTouch = 36.dp
+    val NameX = 13.3.dp
+    val TrackX = 30.4.dp
+    val TrackEnd = 60.4.dp
+    val Track = 3.5.dp
+    val ThumbWidth = 15.5.dp
+    val ThumbHeight = 8.9.dp
+    val ValueEnd = 13.dp
+    val HexHeight = 32.2.dp
+    val PillWidth = 77.dp
+    val PillHeight = 16.7.dp
+    val PillEnd = 7.8.dp
+}
+
+/** What a Value line's track runs through, from its left end to its right (0xRRGGBB). */
+enum class ValueLine { Saturation, Brightness, Red, Green, Blue }
+
+/**
+ * The colours a Value line's track runs through for the colour [rgb] at hue [h], saturation [s] and
+ * brightness [v], as measured: saturation from a mid grey to the colour at full saturation,
+ * brightness from black to white, red, green and blue each from none of it to all, the other two
+ * kept. (The hue line runs round the hues, as the ring.)
+ */
+fun valueTrack(line: ValueLine, rgb: Int, full: Int): List<Int> {
+    val r = (rgb shr 16) and 0xFF
+    val g = (rgb shr 8) and 0xFF
+    val b = rgb and 0xFF
+    return when (line) {
+        ValueLine.Saturation -> listOf(0x808080, full)
+        ValueLine.Brightness -> listOf(0x000000, 0xFFFFFF)
+        ValueLine.Red -> listOf((g shl 8) or b, 0xFF0000 or (g shl 8) or b)
+        ValueLine.Green -> listOf((r shl 16) or b, (r shl 16) or 0x00FF00 or b)
+        ValueLine.Blue -> listOf((r shl 16) or (g shl 8), (r shl 16) or (g shl 8) or 0xFF)
     }
 }
 
-/** Value: hue, saturation and brightness, then red, green and blue, each on a slider; the hexadecimal under them. */
+/** The colour a track running evenly through [stops] shows at [t] (0..1): what its thumb is filled with. */
+fun trackColourAt(stops: List<Int>, t: Float): Int {
+    if (stops.isEmpty()) return 0
+    if (stops.size == 1) return stops[0]
+    val at = t.coerceIn(0f, 1f) * (stops.size - 1)
+    val i = at.toInt().coerceAtMost(stops.size - 2)
+    val f = at - i
+    fun mix(shift: Int): Int {
+        val a = (stops[i] shr shift) and 0xFF
+        val z = (stops[i + 1] shr shift) and 0xFF
+        return (a + (z - a) * f + 0.5f).toInt().coerceIn(0, 255)
+    }
+    return (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
+}
+
+/** Value: hue, saturation and brightness, then red, green and blue, each a line of its own; the hexadecimal under them. */
 @Composable
 private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, pick: (Float, Float, Float) -> Unit) {
     val c = LocalPocketColors.current
@@ -355,25 +442,36 @@ private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, pick: (Float, Fl
     val r = (rgb shr 16) and 0xFF
     val g = (rgb shr 8) and 0xFF
     val b = rgb and 0xFF
+    val hues = remember { colourModelRing(ColourModel.HSB, 61u).map { it.toInt() } }
+    val full = colourModelRgb(ColourModel.HSB, h, 1f, v).toInt()
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        RowGroup {
-            Column(Modifier.padding(12.dp)) {
-                SliderRow("H", h, "${(h * 360).toInt()}°", 310.dp) { pick(it, s, v) }
-                SliderRow("S", s, "${(s * 100).toInt()}%", 310.dp) { pick(h, it, v) }
-                SliderRow("B", v, "${(v * 100).toInt()}%", 310.dp) { pick(h, s, it) }
-            }
+        ValueCard {
+            ValueLineRow(0, "H", h, "${(h * 360).toInt()}°", hues) { pick(it, s, v) }
+            ValueLineRow(1, "S", s, "${(s * 100).toInt()}%", valueTrack(ValueLine.Saturation, rgb, full)) { pick(h, it, v) }
+            ValueLineRow(2, "B", v, "${(v * 100).toInt()}%", valueTrack(ValueLine.Brightness, rgb, full)) { pick(h, s, it) }
         }
-        RowGroup {
-            Column(Modifier.padding(12.dp)) {
-                SliderRow("R", r / 255f, "$r", 310.dp) { fromRgb((it * 255).toInt(), g, b) }
-                SliderRow("G", g / 255f, "$g", 310.dp) { fromRgb(r, (it * 255).toInt(), b) }
-                SliderRow("B", b / 255f, "$b", 310.dp) { fromRgb(r, g, (it * 255).toInt()) }
-            }
+        Spacer(Modifier.height(ValueSize.CardGap))
+        ValueCard {
+            ValueLineRow(0, "R", r / 255f, "$r", valueTrack(ValueLine.Red, rgb, full)) { fromRgb((it * 255).toInt(), g, b) }
+            ValueLineRow(1, "G", g / 255f, "$g", valueTrack(ValueLine.Green, rgb, full)) { fromRgb(r, (it * 255).toInt(), b) }
+            ValueLineRow(2, "B", b / 255f, "$b", valueTrack(ValueLine.Blue, rgb, full)) { fromRgb(r, g, (it * 255).toInt()) }
         }
-        RowGroup {
-            GroupRow("Hexadecimal", onClick = { typing = if (typing == null) "" else null }) { ValuePill("#" + (typing?.padEnd(6, '·') ?: "%06X".format(rgb))) }
+        Spacer(Modifier.height(ValueSize.CardGap))
+        Box(
+            Modifier.fillMaxWidth().height(ValueSize.HexHeight).clip(RoundedCornerShape(12.dp)).background(c.row)
+                .clickable { typing = if (typing == null) "" else null },
+        ) {
+            Text("Hexadecimal", Modifier.align(Alignment.CenterStart).padding(start = ValueSize.NameX), color = c.rowText, fontSize = 15.sp, maxLines = 1)
+            Box(
+                Modifier.align(Alignment.CenterEnd).padding(end = ValueSize.PillEnd).size(ValueSize.PillWidth, ValueSize.PillHeight)
+                    .clip(RoundedCornerShape(5.dp)).background(c.pill),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("#" + (typing?.padEnd(6, '·') ?: "%06X".format(rgb)), color = c.rowText, fontSize = 12.sp, maxLines = 1)
+            }
         }
         typing?.let { typed ->
+            Spacer(Modifier.height(8.dp))
             HexKeypad { key ->
                 val next = if (key == null) typed.dropLast(1) else (typed + key).take(6)
                 typing = next
@@ -383,6 +481,46 @@ private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, pick: (Float, Fl
                     typing = null
                 }
             }
+        }
+    }
+}
+
+/** A Value card: three lines, 48.9 apart, on a rounded card across the sheet. */
+@Composable
+private fun ValueCard(lines: @Composable () -> Unit) {
+    val c = LocalPocketColors.current
+    Box(Modifier.fillMaxWidth().height(ValueSize.CardHeight).clip(RoundedCornerShape(12.dp)).background(c.row)) { lines() }
+}
+
+/**
+ * The [index]th line of a Value card: its [name] at the left, a track running through [stops] with
+ * a capsule thumb at [value] (filled with the track's colour there), and [text] at the right. A tap
+ * or a slide along the track sets the value.
+ */
+@Composable
+private fun ValueLineRow(index: Int, name: String, value: Float, text: String, stops: List<Int>, onChange: (Float) -> Unit) {
+    val c = LocalPocketColors.current
+    val change by rememberUpdatedState(onChange)
+    val s = ValueSize
+    Box(Modifier.offset(y = s.FirstLine + s.LinePitch * index - s.LineTouch / 2).fillMaxWidth().height(s.LineTouch)) {
+        Text(name, Modifier.align(Alignment.CenterStart).padding(start = s.NameX), color = c.rowText, fontSize = 14.sp, maxLines = 1)
+        Text(text, Modifier.align(Alignment.CenterEnd).padding(end = s.ValueEnd), color = c.rowText, fontSize = 14.sp, maxLines = 1)
+        Canvas(
+            Modifier.padding(start = s.TrackX, end = s.TrackEnd).fillMaxWidth().height(s.LineTouch).pointerInput(Unit) {
+                detectTapGestures { p -> change((p.x / size.width).coerceIn(0f, 1f)) }
+            }.pointerInput(Unit) {
+                detectDragGestures { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
+            },
+        ) {
+            val y = size.height / 2f
+            val track = s.Track.toPx()
+            drawRoundRect(
+                Brush.horizontalGradient(stops.map { rgbColour(it) }), Offset(0f, y - track / 2f), Size(size.width, track), CornerRadius(track / 2f),
+            )
+            val tw = s.ThumbWidth.toPx()
+            val th = s.ThumbHeight.toPx()
+            val x = (size.width - tw) * value.coerceIn(0f, 1f)
+            drawRoundRect(rgbColour(trackColourAt(stops, value)), Offset(x, y - th / 2f), Size(tw, th), CornerRadius(th / 2f))
         }
     }
 }

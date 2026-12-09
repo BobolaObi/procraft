@@ -145,9 +145,9 @@ fun BoxWithConstraintsScope.CropOverlay(vm: PocketViewModel) {
         }
     }
     if (vm.cropTall) {
-        CropCard(vm, crop, k, cardFrame(maxWidth, maxHeight, CardSize.CropHeight))
+        CropCard(vm, crop, k, cardFrame(maxWidth, maxHeight - footButtons(), CardSize.CropHeight))
     } else {
-        CardBar("Crop & Resize", k, cardBarFrame(maxWidth, maxHeight), { vm.cropTall = it }) { vm.endCrop(it) }
+        CardBar("Crop & Resize", k, cardBarFrame(maxWidth, maxHeight - footButtons()), { vm.cropTall = it }) { vm.endCrop(it) }
     }
 }
 

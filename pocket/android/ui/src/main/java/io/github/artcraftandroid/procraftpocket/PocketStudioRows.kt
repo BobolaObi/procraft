@@ -101,17 +101,27 @@ object StudioKindsSize {
     val GlyphGap = 2.5.dp
 }
 
-/** Where a studio slider's thumb is centred, from the track's left, for [v] (−1..1 both ways, else 0..1). */
-fun studioThumbCentre(v: Float, both: Boolean): Dp {
+/**
+ * Where a studio slider's thumb is centred, from the track's left, for [v] (−1..1 both ways, else
+ * 0..1), on a [track]-wide track (measured 262; wider on a wider phone).
+ */
+fun studioThumbCentre(v: Float, both: Boolean, track: Dp = StudioSliderSize.TrackWidth): Dp {
     val place = if (both) (v.coerceIn(-1f, 1f) + 1f) / 2f else v.coerceIn(0f, 1f)
-    return StudioSliderSize.ThumbInset + (StudioSliderSize.TrackWidth - StudioSliderSize.ThumbInset * 2) * place
+    return StudioSliderSize.ThumbInset + (track - StudioSliderSize.ThumbInset * 2) * place
 }
 
-/** The value a touch [x] from the track's left sets: where the thumb's middle would be. */
-fun studioValueAt(x: Dp, both: Boolean): Float {
-    val travel = StudioSliderSize.TrackWidth - StudioSliderSize.ThumbInset * 2
+/** The value a touch [x] from the [track]-wide track's left sets: where the thumb's middle would be. */
+fun studioValueAt(x: Dp, both: Boolean, track: Dp = StudioSliderSize.TrackWidth): Float {
+    val travel = track - StudioSliderSize.ThumbInset * 2
     val place = ((x - StudioSliderSize.ThumbInset) / travel).coerceIn(0f, 1f)
     return if (both) place * 2f - 1f else place
+}
+
+/** A kinds capsule's parts on a [track]-wide capsule of [count]: 125 each on the measured 266. */
+fun studioKindsPart(track: Dp, count: Int): Dp {
+    val k = StudioKindsSize
+    val n = count.coerceAtLeast(1)
+    return (track - k.PartPad * 2 - k.PartGap * (n - 1)) / n
 }
 
 /** The studio rows' own colours: the light ones as measured, the dark ones our own. */
@@ -130,23 +140,27 @@ fun StudioSlider(name: String, value: Float, text: String, both: Boolean, onChan
     val s = studioColors()
     val change by rememberUpdatedState(onChange)
     val twoWays by rememberUpdatedState(both)
-    Box(Modifier.width(StudioSliderSize.TrackX + StudioSliderSize.TrackWidth + StudioSliderSize.ThumbWidth / 2).height(StudioSliderSize.Height)) {
+    // the track and the value's end reach across a wider phone, their margins kept
+    val extra = LocalWidthExtra.current
+    val trackWidth = stretched(StudioSliderSize.TrackWidth, extra)
+    val track by rememberUpdatedState(trackWidth)
+    Box(Modifier.width(StudioSliderSize.TrackX + trackWidth + StudioSliderSize.ThumbWidth / 2).height(StudioSliderSize.Height)) {
         Text(name, Modifier.padding(start = StudioSliderSize.LabelX).paddingFromBaseline(top = StudioSliderSize.Baseline), color = c.rowText, fontSize = 16.sp, maxLines = 1)
-        Box(Modifier.width(StudioSliderSize.ValueEnd), contentAlignment = Alignment.TopEnd) {
+        Box(Modifier.width(stretched(StudioSliderSize.ValueEnd, extra)), contentAlignment = Alignment.TopEnd) {
             Text(text, Modifier.paddingFromBaseline(top = StudioSliderSize.Baseline), color = c.rowText, fontSize = 16.sp, maxLines = 1)
         }
         Canvas(
             Modifier.matchParentSize().pointerInput(Unit) {
-                fun at(x: Float) = studioValueAt((x - StudioSliderSize.TrackX.toPx()).toDp(), twoWays)
+                fun at(x: Float) = studioValueAt((x - StudioSliderSize.TrackX.toPx()).toDp(), twoWays, track)
                 detectTapGestures { p -> change(at(p.x)) }
             }.pointerInput(Unit) {
-                fun at(x: Float) = studioValueAt((x - StudioSliderSize.TrackX.toPx()).toDp(), twoWays)
+                fun at(x: Float) = studioValueAt((x - StudioSliderSize.TrackX.toPx()).toDp(), twoWays, track)
                 detectHorizontalDragGestures(onDragStart = { p -> change(at(p.x)) }) { ch, _ -> change(at(ch.position.x)) }
             },
         ) {
             val y = StudioSliderSize.TrackMid.toPx()
             val from = StudioSliderSize.TrackX.toPx()
-            val w = StudioSliderSize.TrackWidth.toPx()
+            val w = trackWidth.toPx()
             val h = StudioSliderSize.TrackHeight.toPx()
             val round = CornerRadius(h / 2f)
             drawRoundRect(s.track, Offset(from, y - h / 2f), Size(w, h), round)
@@ -156,7 +170,7 @@ fun StudioSlider(name: String, value: Float, text: String, both: Boolean, onChan
                 val tick = Size(StudioSliderSize.TickWidth.toPx(), StudioSliderSize.TickHeight.toPx())
                 drawRect(s.tick, Offset(centre - tick.width / 2f, y - tick.height / 2f), tick)
             }
-            val mid = from + studioThumbCentre(value, both).toPx()
+            val mid = from + studioThumbCentre(value, both, trackWidth).toPx()
             val (l, r) = if (both) minOf(centre, mid) to maxOf(centre, mid) else from to mid
             if (r > l) drawRoundRect(c.accent, Offset(l, y - h / 2f), Size(r - l, h), round)
             val thumb = Size(StudioSliderSize.ThumbWidth.toPx(), StudioSliderSize.ThumbHeight.toPx())
@@ -176,9 +190,12 @@ fun StudioSlider(name: String, value: Float, text: String, both: Boolean, onChan
 fun StudioKinds(options: List<Pair<ImageVector, String>>, chosen: Int, onChoose: (Int) -> Unit) {
     val c = LocalPocketColors.current
     val s = studioColors()
+    // the capsule reaches across a wider phone, its parts sharing it
+    val trackWidth = stretched(StudioKindsSize.TrackWidth, LocalWidthExtra.current)
+    val partWidth = studioKindsPart(trackWidth, options.size)
     Box(Modifier.height(StudioKindsSize.Height)) {
         Row(
-            Modifier.offset(y = StudioKindsSize.TrackTop).size(StudioKindsSize.TrackWidth, StudioKindsSize.TrackHeight).clip(CircleShape).background(s.kindsTrack)
+            Modifier.offset(y = StudioKindsSize.TrackTop).size(trackWidth, StudioKindsSize.TrackHeight).clip(CircleShape).background(s.kindsTrack)
                 .padding(StudioKindsSize.PartPad),
             horizontalArrangement = Arrangement.spacedBy(StudioKindsSize.PartGap),
         ) {
@@ -186,7 +203,7 @@ fun StudioKinds(options: List<Pair<ImageVector, String>>, chosen: Int, onChoose:
                 val on = i == chosen
                 val ink = if (on) c.onAccent else s.kindsText
                 Row(
-                    Modifier.size(StudioKindsSize.PartWidth, StudioKindsSize.PartHeight).clip(CircleShape).background(if (on) c.accent else Color.Transparent).clickable { onChoose(i) },
+                    Modifier.size(partWidth, StudioKindsSize.PartHeight).clip(CircleShape).background(if (on) c.accent else Color.Transparent).clickable { onChoose(i) },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

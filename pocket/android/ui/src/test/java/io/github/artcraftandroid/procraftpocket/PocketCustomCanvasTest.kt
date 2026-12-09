@@ -11,6 +11,16 @@ import org.junit.Test
 /** The custom canvas editor, as measured on a 390 × 844-pt phone under a 47-pt safe area. */
 class PocketCustomCanvasTest {
     private fun near(what: String, want: Float, got: Dp, within: Float = 0.75f) = assertEquals(what, want, got.value, within)
+
+    @Test
+    fun onlyAKeptListIsReadAsOnesOwnPresets() {
+        // nothing kept yet (a new install): no presets of one's own, so the standard ones show once
+        assertEquals(null, keptPresetList(null))
+        assertEquals(null, keptPresetList(""))
+        assertEquals(null, keptPresetList("{\"name\":\"Square\"}"))
+        assertEquals("[]", keptPresetList("[]"))
+        assertEquals(" [{\"name\":\"Mine\"}] ", keptPresetList(" [{\"name\":\"Mine\"}] "))
+    }
     private val safe = 47.dp
 
     @Test

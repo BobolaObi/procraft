@@ -3,6 +3,7 @@ package io.github.artcraftandroid.procraftpocket
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -41,5 +42,18 @@ fun shareFiles(context: Context, files: List<File>) {
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
+/**
+ * Take a photo's picture: the one file the camera app writes, written over each time, in the
+ * [cache] folder's share folder (so the manifest's provider can hand it over).
+ */
+fun cameraFile(cache: File): File = File(File(cache, SHARE_FOLDER), CAMERA_FILE)
+
+/** [cameraFile] as the address the camera app writes to (its folder made first). */
+fun cameraUri(context: Context): Uri {
+    val file = cameraFile(context.cacheDir).apply { parentFile?.mkdirs() }
+    return FileProvider.getUriForFile(context, context.packageName + SHARE_AUTHORITY, file)
+}
+
 private const val SHARE_FOLDER = "shared"
 private const val SHARE_AUTHORITY = ".pocketshare"
+private const val CAMERA_FILE = "camera/photo.jpg"

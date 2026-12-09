@@ -263,7 +263,7 @@ fun BoxWithConstraintsScope.TimeLapseReplay(vm: PocketViewModel) {
         shown?.let { Image(it, "Time-lapse", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         if (count == 0) Text("Nothing recorded yet", Modifier.align(Alignment.Center), color = k.time, fontSize = 17.sp)
     }
-    val f = replayBarFrame(maxWidth, maxHeight)
+    val f = replayBarFrame(maxWidth, maxHeight - footButtons())
     Box(
         Modifier.offset(f.x, f.y).size(f.width, f.height).shadow(10.dp, CircleShape).clip(CircleShape).background(k.bar).border(ReplaySize.Rim, k.rim, CircleShape)
             .pointerInput(Unit) { detectTapGestures { } },

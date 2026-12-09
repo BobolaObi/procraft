@@ -185,19 +185,19 @@ fun BoxWithConstraintsScope.GuideEditor(vm: PocketViewModel) {
     val k = cardColors()
     when {
         vm.symmetryTypeOpen -> {
-            val f = cardFrame(maxWidth, maxHeight, CardSize.SymmetryHeight)
+            val f = cardFrame(maxWidth, maxHeight - footButtons(), CardSize.SymmetryHeight)
             ToolCard(k, f, { if (!it) vm.symmetryTypeOpen = false }, { SymmetryTypeHeader(k) { vm.symmetryTypeOpen = false } }) {
                 SymmetryTypes(vm, g, k, f)
             }
         }
         vm.guideTall -> {
-            val f = cardFrame(maxWidth, maxHeight, CardSize.GuideHeight)
+            val f = cardFrame(maxWidth, maxHeight - footButtons(), CardSize.GuideHeight)
             ToolCard(k, f, { vm.guideTall = it }, { CardHeader("Drawing Guide", k, f) { vm.closeGuideEditor(it) } }) {
                 GuideKinds(vm, g, k, f)
                 GuideRows(vm, g, k, f)
             }
         }
-        else -> CardBar("Drawing Guide", k, cardBarFrame(maxWidth, maxHeight), { vm.guideTall = it }) { vm.closeGuideEditor(it) }
+        else -> CardBar("Drawing Guide", k, cardBarFrame(maxWidth, maxHeight - footButtons()), { vm.guideTall = it }) { vm.closeGuideEditor(it) }
     }
 }
 
@@ -349,7 +349,7 @@ private fun BoxScope.SymmetryTypeRow(t: SymmetryType, k: CardColors, onOpen: () 
     Box(Modifier.offset(y = GuideSize.CapsuleTop - 5.dp).fillMaxWidth().height(GuideSize.CapsuleHeight + 10.dp), contentAlignment = Alignment.Center) {
         Text(symmetryText(t), color = k.glyph, fontSize = 17.sp, maxLines = 1)
     }
-    Icon(PcIcons.ChevronRight, null, Modifier.offset(GuideSize.ChevronX - 5.dp, GuideSize.ChevronTop - 2.dp).size(20.dp), tint = k.glyph)
+    Icon(PcIcons.ChevronRight, null, Modifier.offset(stretched(GuideSize.ChevronX, LocalWidthExtra.current) - 5.dp, GuideSize.ChevronTop - 2.dp).size(20.dp), tint = k.glyph)
 }
 
 /** Type of Symmetry's header: Back at the left, its title in the middle. */

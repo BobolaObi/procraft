@@ -469,6 +469,8 @@ private fun AboutPage(
         }
         // the signature, drawn with a finger over the dashed line
         BoxWithConstraints(Modifier.offset(y = InfoSize.SignatureTop - top).fillMaxWidth().height(InfoSize.SignatureHeight)) {
+            // the line widens on a wider phone, its margins kept
+            val signLine = stretched(InfoSize.SignLineWidth, LocalWidthExtra.current)
             Canvas(
                 Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitEachGesture {
@@ -487,9 +489,9 @@ private fun AboutPage(
                 },
             ) {
                 val y = InfoSize.SignLineY.toPx()
-                val from = (size.width - InfoSize.SignLineWidth.toPx()) / 2f
+                val from = (size.width - signLine.toPx()) / 2f
                 drawLine(
-                    k.signLine, Offset(from, y), Offset(from + InfoSize.SignLineWidth.toPx(), y), 1.dp.toPx(),
+                    k.signLine, Offset(from, y), Offset(from + signLine.toPx(), y), 1.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())),
                 )
                 for (stroke in signature) {
@@ -498,10 +500,10 @@ private fun AboutPage(
                     drawPath(path, k.ink, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
-            val lineStart = (maxWidth - InfoSize.SignLineWidth) / 2
+            val lineStart = (maxWidth - signLine) / 2
             Text("Sign here", Modifier.offset(x = lineStart + 2.dp, y = InfoSize.SignLineY + 6.dp), color = k.signInk, fontSize = 11.sp)
             Box(
-                Modifier.offset(x = lineStart + InfoSize.SignLineWidth - 17.dp, y = InfoSize.SignLineY - 18.dp).size(15.dp).clip(CircleShape).background(k.ink).clickable { signature.clear() },
+                Modifier.offset(x = lineStart + signLine - 17.dp, y = InfoSize.SignLineY - 18.dp).size(15.dp).clip(CircleShape).background(k.ink).clickable { signature.clear() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(PcIcons.Cross, "Clear the signature", Modifier.size(9.dp), tint = k.page)

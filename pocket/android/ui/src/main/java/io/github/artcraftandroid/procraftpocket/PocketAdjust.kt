@@ -342,19 +342,19 @@ fun AdjustmentPanel(vm: PocketViewModel, session: CanvasSession, kind: Adjustmen
         // read here: the card's own box hides the screen's size from what it holds
         val screenHeight = maxHeight
         when {
-            kind == Adjustment.GRADIENT_MAP -> GradientLibrary(vm, session, shown, a, maxHeight, read, done)
+            kind == Adjustment.GRADIENT_MAP -> GradientLibrary(vm, session, shown, a, maxHeight - footButtons(), read, done)
             tall && modes && kind == Adjustment.LIQUIFY -> {
-                val f = cardFrame(maxWidth, maxHeight, AdjustSize.ModesHeight)
+                val f = cardFrame(maxWidth, maxHeight - footButtons(), AdjustSize.ModesHeight)
                 AdjustCardBox(f, k, { if (!it) modes = false }) { LiquifyModes(session, shown, k, f, read) { modes = false } }
             }
             tall && card != null -> {
-                val f = cardFrame(maxWidth, maxHeight, card.height)
+                val f = cardFrame(maxWidth, maxHeight - footButtons(), card.height)
                 AdjustCardBox(f, k, pull) {
                     AdjustHeader(title, if (card.subtitle) adjustSubtitle(kind) else null, k, a, f, done)
                     AdjustControls(vm, session, kind, card, shown, k, a, f, screenHeight, read) { modes = true }
                 }
             }
-            else -> AdjustBar(title, adjustSubtitle(kind), k, a, cardBarFrame(maxWidth, maxHeight), pull, done)
+            else -> AdjustBar(title, adjustSubtitle(kind), k, a, cardBarFrame(maxWidth, maxHeight - footButtons()), pull, done)
         }
     }
 }
@@ -628,7 +628,7 @@ private fun LiquifyButtons(session: CanvasSession, shown: AdjustShown, k: CardCo
     val way = LIQUIFY_WAYS.firstOrNull { it.first == shown.liquifyKind } ?: LIQUIFY_WAYS[0]
     val top = AdjustSize.LiquifyButtonsTop
     Box(
-        Modifier.offset(GuideSize.RowsInset, top).size(AdjustSize.LiquifyWayWidth, AdjustSize.LiquifyButtonHeight).clip(CircleShape).background(a.button).clickable(onClick = openModes),
+        Modifier.offset(GuideSize.RowsInset, top).size(stretched(AdjustSize.LiquifyWayWidth, LocalWidthExtra.current), AdjustSize.LiquifyButtonHeight).clip(CircleShape).background(a.button).clickable(onClick = openModes),
     ) {
         Icon(liquifyIcon(way.first), null, Modifier.align(Alignment.CenterStart).padding(start = AdjustSize.LiquifyGlyphX).size(27.dp), tint = k.ink)
         Text(way.second, Modifier.align(Alignment.Center), color = k.ink, fontSize = 17.sp, maxLines = 1)
@@ -636,7 +636,7 @@ private fun LiquifyButtons(session: CanvasSession, shown: AdjustShown, k: CardCo
     }
     val can = shown.liquified
     Box(
-        Modifier.offset(AdjustSize.LiquifyResetX, top).size(AdjustSize.LiquifyResetWidth, AdjustSize.LiquifyButtonHeight).clip(CircleShape).background(a.button)
+        Modifier.offset(stretched(AdjustSize.LiquifyResetX, LocalWidthExtra.current), top).size(AdjustSize.LiquifyResetWidth, AdjustSize.LiquifyButtonHeight).clip(CircleShape).background(a.button)
             .clickable(enabled = can) { session.adjustmentLiquifyReset(); read() },
         contentAlignment = Alignment.Center,
     ) {
@@ -799,12 +799,12 @@ private fun GradientLibrary(vm: PocketViewModel, session: CanvasSession, shown: 
     val k = cardColors()
     val shape = RoundedCornerShape(CardSize.Corner)
     Box(
-        Modifier.offset(AdjustSize.LibraryInset, screenHeight - AdjustSize.LibraryBottom - AdjustSize.LibraryHeight).size(AdjustSize.LibraryWidth, AdjustSize.LibraryHeight)
+        Modifier.offset(AdjustSize.LibraryInset, screenHeight - AdjustSize.LibraryBottom - AdjustSize.LibraryHeight).size(stretched(AdjustSize.LibraryWidth, LocalWidthExtra.current), AdjustSize.LibraryHeight)
             .shadow(12.dp, shape).clip(shape).background(a.library).pointerInput(Unit) { detectTapGestures { } },
     ) {
         Text("Gradient Library", Modifier.padding(start = AdjustSize.LibraryTitleX).paddingFromBaseline(top = AdjustSize.LibraryTitleBaseline), color = k.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text(ADJUST_HINT, Modifier.padding(start = AdjustSize.LibraryTitleX).paddingFromBaseline(top = AdjustSize.LibrarySubtitleBaseline), color = LocalPocketColors.current.accent, fontSize = 14.sp, maxLines = 1)
-        Box(Modifier.offset(AdjustSize.LibraryAddX, AdjustSize.LibraryButtonTop)) {
+        Box(Modifier.offset(stretched(AdjustSize.LibraryAddX, LocalWidthExtra.current), AdjustSize.LibraryButtonTop)) {
             Box(
                 Modifier.size(AdjustSize.LibraryButton).clip(CircleShape).background(a.libraryButton).clickable {
                     val i = vm.gradients.addAfter(chosen.toUInt())
@@ -817,13 +817,13 @@ private fun GradientLibrary(vm: PocketViewModel, session: CanvasSession, shown: 
                 Icon(PcIcons.Add, "Add", Modifier.size(22.dp), tint = k.ink)
             }
         }
-        Box(Modifier.offset(AdjustSize.LibraryDoneX, AdjustSize.LibraryButtonTop)) { DoneDisc(AdjustSize.LibraryButton, a.libraryButton, k.ink, done) }
+        Box(Modifier.offset(stretched(AdjustSize.LibraryDoneX, LocalWidthExtra.current), AdjustSize.LibraryButtonTop)) { DoneDisc(AdjustSize.LibraryButton, a.libraryButton, k.ink, done) }
         val state = rememberLazyListState()
         LaunchedEffect(chosen, list.size) { if (list.isNotEmpty()) state.animateScrollToItem(chosen) }
         LazyRow(
-            Modifier.offset(AdjustSize.StripX, AdjustSize.StripTop).size(AdjustSize.StripWidth, AdjustSize.StripHeight).clip(RoundedCornerShape(16.dp)).background(a.strip),
+            Modifier.offset(AdjustSize.StripX, AdjustSize.StripTop).size(stretched(AdjustSize.StripWidth, LocalWidthExtra.current), AdjustSize.StripHeight).clip(RoundedCornerShape(16.dp)).background(a.strip),
             state = state,
-            contentPadding = PaddingValues(horizontal = (AdjustSize.StripWidth - AdjustSize.Chosen.width.dp) / 2),
+            contentPadding = PaddingValues(horizontal = (stretched(AdjustSize.StripWidth, LocalWidthExtra.current) - AdjustSize.Chosen.width.dp) / 2),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(AdjustSize.GradientGap),
             verticalAlignment = Alignment.Top,
         ) {

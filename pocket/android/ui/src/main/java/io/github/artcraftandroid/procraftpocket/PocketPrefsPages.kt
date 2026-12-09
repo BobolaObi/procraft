@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.GestureAction
@@ -120,7 +121,7 @@ fun DelaysSheet(vm: PocketViewModel) {
             for (row in DelayRow.entries) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 3.dp).height(PocketSize.DelayRowPitch - 6.dp)) {
                     val v = vm.delays[row]
-                    SliderRow(row.label, delaySlider(row, v), text = delayText(row, v), width = PocketSize.RowWidth - 32.dp) { vm.changeDelay(row, delayAt(row, it)) }
+                    SliderRow(row.label, delaySlider(row, v), text = delayText(row, v), width = Dp.Unspecified) { vm.changeDelay(row, delayAt(row, it)) }
                 }
             }
         }

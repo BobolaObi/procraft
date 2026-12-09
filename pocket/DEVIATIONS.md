@@ -24,6 +24,23 @@ differs on purpose, in plain words.
   formats.
 - **The side bar's lower slider sets the brush's opacity** (as the tablet's does) until the engine
   has a separate finger-pressure setting per brush.
+- **Sheets stand on a phone's back/home buttons.** Where a phone keeps a bar of buttons at its
+  foot (three-button navigation), sheets, tool bars and cards stand on that bar as they would on
+  the screen's foot, so none of their rows lie under the buttons; a full sheet still runs down to
+  the foot, its rows kept above them. With gesture navigation they stand as measured.
+- **One rule for wider phones.** How the phone app lays itself out on its own wider models was not
+  seen, so Pocket uses one rule on every phone wider (or narrower) than the one measured: sheets,
+  cards, bars, rows, tracks and segmented controls keep their measured margins and take the
+  difference in width; buttons, glyphs, switches and tabs keep their size, and rows of them spread
+  out to the same margins; what stands at the right keeps its distance from the right edge. Menus,
+  alerts and the Copy & Paste panel keep their measured size, centred or anchored as measured, and
+  a turned phone's cards keep their measured widths. In the brush library the brushes' column
+  takes the extra width and the sets' column keeps its own. The colour disc, the Classic square and
+  the Harmony wheel widen with the sheet until it is too short for them, then fit its height; the
+  gallery's thumbnails grow with their cells, as on a turned phone.
+- **The gallery's toolbar stands clear of a bar of buttons.** Where a phone keeps back/home buttons
+  at its foot, the toolbar and the new-canvas button stand 8 pt above that bar, the sheets' gap,
+  rather than right on it.
 
 ## Canvas tools
 

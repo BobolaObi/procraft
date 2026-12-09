@@ -191,11 +191,21 @@ val CustomDark = CustomColors(
     swatchRing = Color(0xFF5A5A5A),
 )
 
+/**
+ * The kept presets as read, if they are a list: the core reads anything else as the standard
+ * presets, which the new-canvas sheet lists already, so they would show twice.
+ */
+fun keptPresetList(saved: String?): String? = saved?.takeIf { it.trimStart().startsWith("[") && it.trimEnd().endsWith("]") }
+
 /** Canvas presets made in the editor, and the last made, kept on the phone (the shared core reads and writes them). */
 class PresetStore(context: Context) {
     private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun presets(): List<CanvasPreset> = runCatching { io.github.artcraftandroid.procraft.core.presetsFromJson(prefs.getString(PRESETS, null)) }.getOrDefault(emptyList())
+    /** The presets made in the editor; none before the first (the standard ones are listed apart). */
+    fun presets(): List<CanvasPreset> {
+        val saved = keptPresetList(prefs.getString(PRESETS, null)) ?: return emptyList()
+        return runCatching { io.github.artcraftandroid.procraft.core.presetsFromJson(saved) }.getOrDefault(emptyList())
+    }
 
     /** What the editor opens with: the last canvas made in it, or 2048 × 2048 px at 132 DPI. */
     fun start(): CanvasPreset = io.github.artcraftandroid.procraft.core.customCanvasStart(prefs.getString(LAST, null))

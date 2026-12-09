@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,10 +26,15 @@ import io.github.artcraftandroid.procraft.core.GuideInfo
 import io.github.artcraftandroid.procraft.core.GuideType
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import io.github.artcraftandroid.procraft.core.ToolKind
+import io.github.artcraftandroid.procraft.core.TransformBox
+import io.github.artcraftandroid.procraft.core.TransformHandle
+import io.github.artcraftandroid.procraft.core.TransformKind
+import io.github.artcraftandroid.procraft.core.addSystemTextFonts
 import io.github.artcraftandroid.procraft.core.autoBarsStep
 import io.github.artcraftandroid.procraft.core.convertColor
 import io.github.artcraftandroid.procraft.core.presetHeight
 import io.github.artcraftandroid.procraft.core.presetWidth
+import io.github.artcraftandroid.procraft.core.textStyleFaces
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -482,6 +488,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return
         if (guideEditing || guide?.on == true) guide = s.guide()
         if (crop != null) readCrop()
+        if (transformBox != null) transformView = s.viewMatrix()
     }
 
     private var settling: Job? = null
@@ -689,6 +696,111 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         s.cropEnd(keep)
         followView()
         changed()
+    }
+
+    /**
+     * Transform, while its sheet is open: the box as the core last gave it, the view it is drawn
+     * through (`[a, b, c, d, e, f]`, window pixels) and the kind chosen; the node a touch holds and
+     * where, and the rotate or box-turning node let go away from its place (it springs back).
+     */
+    var transformBox by mutableStateOf<TransformBox?>(null)
+        private set
+    var transformView by mutableStateOf<List<Float>>(emptyList())
+        private set
+    var transformKind by mutableStateOf(TransformKind.FREEFORM)
+        private set
+    var transformHeld by mutableStateOf<Pair<TransformHandle, Offset>?>(null)
+        private set
+    var transformLetGo by mutableStateOf<Pair<TransformHandle, Offset>?>(null)
+
+    /** The box the core gave after a change (begun, a kind chosen, a button, a drag); none keeps the one shown. Only while Transform is open. */
+    fun showTransform(box: TransformBox?, kind: TransformKind = transformKind) {
+        val s = session ?: return
+        if (panel != Panel.Transform) return
+        transformKind = kind
+        if (box != null) transformBox = box
+        transformView = s.viewMatrix()
+    }
+
+    /** A transform's touch holds [handle] at window pixel ([x], [y]); none: nothing held (the pointer went). */
+    fun holdTransform(handle: TransformHandle?, x: Float, y: Float) {
+        if (transformBox == null) return
+        transformHeld = handle?.let { it to Offset(x, y) }
+    }
+
+    /** A transform's touch let go of [handle] at window pixel ([x], [y]): a rotate or box-turning node springs back from there. */
+    fun letGoTransform(handle: TransformHandle, x: Float, y: Float) {
+        transformHeld = null
+        if (transformBox != null && (handle == TransformHandle.Rotate || handle == TransformHandle.TurnBox)) transformLetGo = handle to Offset(x, y)
+    }
+
+    /** Transform's sheet closed: the box goes. */
+    fun clearTransform() {
+        transformBox = null
+        transformHeld = null
+        transformLetGo = null
+    }
+
+    /**
+     * Actions › Add › Insert a file, Insert a photo, Take a photo: the picture at [uri] on a new
+     * layer above the current one, fitted to the canvas, then Transform open on it; a moving GIF's
+     * frames go on the timeline instead. Told on the message bar when it can't be.
+     */
+    fun insertPicture(uri: android.net.Uri) {
+        val s = session ?: return
+        val context: Application = getApplication()
+        open(null)
+        viewModelScope.launch {
+            val type = withContext(Dispatchers.IO) { runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+            val name = withContext(Dispatchers.IO) { providedName(context, uri) }
+            if (isGif(type, name)) {
+                val bytes = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
+                // a still GIF is none: it comes in as a picture
+                val frames = bytes?.takeIf { session === s }?.let { withContext(Dispatchers.Default) { runCatching { s.insertGifFrames(it, false) }.getOrNull() } }
+                if (frames != null) {
+                    changed()
+                    if (frames.added == 0u) say("Insert", if (frames.full) "no room for more layers" else "this picture can't be opened")
+                    else say("Frames", "saved to timeline")
+                    return@launch
+                }
+            }
+            val image = withContext(Dispatchers.IO) { readPicture(context, uri, premultiplied = false, most = INSERT_MOST_SIDE) }
+            if (session !== s) return@launch
+            when {
+                image == null -> say("Insert", "this picture can't be opened")
+                s.insertImage(image, false) == null -> say("Insert", "no room for more layers")
+                else -> {
+                    changed()
+                    open(Panel.Transform)
+                }
+            }
+        }
+    }
+
+    /**
+     * Actions › Add › Add text: "Text" on a new text layer above the current one, in a medium sans
+     * in the colour in use, sized and placed as new text is (the core lays it out once it has the
+     * phone's fonts).
+     */
+    fun addText() {
+        val s = session ?: return
+        open(null)
+        val window = getApplication<Application>().resources.displayMetrics
+        viewModelScope.launch {
+            val style = withContext(Dispatchers.IO) {
+                addTextFontsOnce()
+                mediumStyle(textStyleFaces().map { Triple(it.name, it.weight.toInt(), it.italic) })
+            }
+            if (session !== s) return@launch
+            val info = s.newTextPlaced(newTextInfo(s.color(), style), window.widthPixels.toFloat(), window.heightPixels.toFloat(), window.density)
+            if (s.textBegin(null, info) == null) {
+                say("Add text", "no room for more layers")
+                return@launch
+            }
+            withContext(Dispatchers.Default) { s.drawTextIntoLayer() }
+            s.textEnd(true)
+            changed()
+        }
     }
 
     /** The Copy & Paste panel (three fingers swiped down) is open. */
@@ -1013,5 +1125,16 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         const val THUMBS_AFTER_MS = 150L
         val FRAME_THUMB_SIDE = 132u
         const val SETTLE_MARGIN_NS = 50_000_000L
+    }
+}
+
+private val textFontsLock = Any()
+private var textFontsAdded = false
+
+/** The phone's fonts handed to the core, once a process (text laid out before them shows nothing). */
+private fun addTextFontsOnce() = synchronized(textFontsLock) {
+    if (!textFontsAdded) {
+        addSystemTextFonts()
+        textFontsAdded = true
     }
 }

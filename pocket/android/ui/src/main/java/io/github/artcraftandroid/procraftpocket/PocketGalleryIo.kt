@@ -120,14 +120,25 @@ fun writeArtwork(dir: String, format: String, out: File): Boolean = runCatching 
     }
 }.getOrDefault(false)
 
-/** The picture at [uri] in sRGB, premultiplied, for the core to make an artwork of; null if it can't be read. */
-fun readPicture(context: Context, uri: Uri): ThumbnailImage? = runCatching {
+/** The longest side a picture brought onto the canvas is read at, as the tablet reads one (it is fitted to the canvas). */
+const val INSERT_MOST_SIDE = 4096
+
+/** Whether a file of MIME [type] called [name] is a GIF (a moving one's frames come in as frames). */
+fun isGif(type: String?, name: String?): Boolean =
+    type.equals("image/gif", ignoreCase = true) || name?.trim()?.endsWith(".gif", ignoreCase = true) == true
+
+/**
+ * The picture at [uri] in sRGB, for the core: [premultiplied] to make an artwork of, straight to
+ * bring onto a canvas; read at most [most] pixels on its longest side. Null if it can't be read.
+ */
+fun readPicture(context: Context, uri: Uri, premultiplied: Boolean = true, most: Int = PICTURE_MOST_SIDE): ThumbnailImage? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > PICTURE_MOST_SIDE) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > most) sample *= 2
     val options = BitmapFactory.Options().apply {
         inSampleSize = sample
+        inPremultiplied = premultiplied
         inPreferredConfig = Bitmap.Config.ARGB_8888
         inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
     }

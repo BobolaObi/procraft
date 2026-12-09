@@ -104,10 +104,12 @@ fun PressureCurveRow(session: CanvasSession, tick: Int, changed: () -> Unit) {
     val samples = remember(points) { curveSamples(points.flatMap { listOf(it.x, it.y) }, 129u) }
     val pts by rememberUpdatedState(points)
     val done by rememberUpdatedState(changed)
+    // as tall as measured; across a wider phone it widens, its margins kept
+    val extra = LocalWidthExtra.current
     val side = SourceSize.CurveSquare
-    Box(Modifier.width(PocketSize.StudioRowWidth).height(SourceSize.CurveTop + side + SourceSize.CurveFoot)) {
+    Box(Modifier.width(stretched(PocketSize.StudioRowWidth, extra)).height(SourceSize.CurveTop + side + SourceSize.CurveFoot)) {
         Canvas(
-            Modifier.offset(y = SourceSize.CurveTop).size(side).pointerInput(Unit) {
+            Modifier.offset(y = SourceSize.CurveTop).size(stretched(side, extra), side).pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -178,7 +180,7 @@ fun SourceRow(session: CanvasSession, kind: SourceKind, label: String, tick: Int
     val c = LocalPocketColors.current
     val picture by produceState<ImageBitmap?>(null, tick, kind) { value = withContext(Dispatchers.IO) { greyPicture(session.studioSource(kind)) } }
     Box(
-        Modifier.offset(x = -SourceSize.RowBefore).size(SourceSize.RowWidth, SourceSize.RowHeight).clip(RoundedCornerShape(SourceSize.RowCorner))
+        Modifier.offset(x = -SourceSize.RowBefore).size(stretched(SourceSize.RowWidth, LocalWidthExtra.current), SourceSize.RowHeight).clip(RoundedCornerShape(SourceSize.RowCorner))
             .background(c.row).clickable(onClick = onOpen),
     ) {
         Text(label, Modifier.align(Alignment.CenterStart).padding(start = SourceSize.NameX), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)

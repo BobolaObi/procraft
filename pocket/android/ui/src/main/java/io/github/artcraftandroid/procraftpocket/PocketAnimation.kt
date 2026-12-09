@@ -146,7 +146,7 @@ fun BoxWithConstraintsScope.AssistBar(vm: PocketViewModel) {
     val a = vm.animation ?: return
     val c = LocalPocketColors.current
     val k = cardColors()
-    val f = assistBarFrame(maxWidth, maxHeight)
+    val f = assistBarFrame(maxWidth, maxHeight - footButtons())
     val shape = RoundedCornerShape(AssistSize.BarCorner)
     Box(Modifier.offset(f.x, f.y).size(f.width, f.height).shadow(10.dp, shape).clip(shape).background(k.bar).pointerInput(Unit) { detectTapGestures { } }) {
         if (a.pages) {
@@ -158,16 +158,16 @@ fun BoxWithConstraintsScope.AssistBar(vm: PocketViewModel) {
             ) {
                 PlayGlyph(vm.playingPlace != null, k.barGlyph)
             }
-            AssistButton(PcIcons.More, "Settings", AssistSize.SettingsX, k) {
+            AssistButton(PcIcons.More, "Settings", stretched(AssistSize.SettingsX, LocalWidthExtra.current), k) {
                 vm.frameOptionsOpen = false
                 vm.animationSettingsOpen = !vm.animationSettingsOpen
             }
         }
-        AssistButton(PcIcons.Add, if (a.pages) "New Page" else "Add Frame", AssistSize.AddX, k) { vm.addFrame() }
+        AssistButton(PcIcons.Add, if (a.pages) "New Page" else "Add Frame", stretched(AssistSize.AddX, LocalWidthExtra.current), k) { vm.addFrame() }
         FrameStrip(vm, a.pages, f.width - AssistSize.StripInset * 2, k)
     }
-    if (vm.animationSettingsOpen && !a.pages) AnimationSettingsSheet(vm, a, k, cardFrame(maxWidth, maxHeight, AssistSize.SheetHeight))
-    if (vm.frameOptionsOpen && !a.pages) FrameOptionsSheet(vm, a, k, cardFrame(maxWidth, maxHeight, AssistSize.SheetHeight))
+    if (vm.animationSettingsOpen && !a.pages) AnimationSettingsSheet(vm, a, k, cardFrame(maxWidth, maxHeight - footButtons(), AssistSize.SheetHeight))
+    if (vm.frameOptionsOpen && !a.pages) FrameOptionsSheet(vm, a, k, cardFrame(maxWidth, maxHeight - footButtons(), AssistSize.SheetHeight))
 }
 
 @Composable

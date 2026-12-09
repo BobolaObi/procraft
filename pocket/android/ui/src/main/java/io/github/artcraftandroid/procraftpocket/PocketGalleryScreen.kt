@@ -102,7 +102,8 @@ fun PocketGallery(vm: PocketViewModel) {
                 }
             }
         }
-        val bottom = insets.calculateBottomPadding().coerceAtLeast(16.dp)
+        // on the safe area's foot; on a bar of back/home buttons, standing 8 above it as the sheets do
+        val bottom = galleryToolbarBottom(insets.calculateBottomPadding(), footButtons())
         Row(
             Modifier.align(Alignment.BottomEnd).padding(end = PocketSize.GalleryNewRight, bottom = bottom),
             verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +194,7 @@ private fun GalleryCell(item: GalleryItem, grid: GalleryGrid, selecting: Boolean
     val c = LocalPocketColors.current
     Box(Modifier.size(grid.cell).clickable(onClick = onTap)) {
         val (w, h) = thumbnailFit(item.width, item.height, grid.thumbBox, grid.cell)
-        Box(Modifier.fillMaxWidth().height(PocketSize.GalleryNameTop - 12.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxWidth().height(grid.nameTop - 12.dp), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.padding(bottom = 10.dp).size(w, h).shadow(4.dp, RoundedCornerShape(2.dp))) {
                 Thumbnail(item)
                 if (selecting) {
@@ -206,7 +207,7 @@ private fun GalleryCell(item: GalleryItem, grid: GalleryGrid, selecting: Boolean
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().offset(y = PocketSize.GalleryNameTop - 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().offset(y = grid.nameTop - 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(item.name, color = c.galleryName, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${item.width} × ${item.height}px", color = c.gallerySize, fontSize = 10.5.sp, maxLines = 1)
         }

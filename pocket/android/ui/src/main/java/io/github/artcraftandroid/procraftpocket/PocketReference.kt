@@ -510,7 +510,7 @@ fun BoxWithConstraintsScope.ReferenceWindow(vm: PocketViewModel) {
     val c = LocalPocketColors.current
     val density = LocalDensity.current
     val roomW = maxWidth.value
-    val roomH = maxHeight.value
+    val roomH = (maxHeight - footButtons()).value
     SideEffect { w.place(roomW, roomH, density.density) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { w.importPicture(it) { vm.say("Import", "This picture can't be opened") } }
