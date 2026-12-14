@@ -31,7 +31,8 @@ pub(crate) const HELD_BYTES: usize = 24 << 20;
 const WORK_PER_PIXEL: u64 = 32;
 
 /// How many threads a picture made ahead (not wanted by a brush chosen) is drawn on: the other
-/// cores are left to painting meanwhile (a first start's). One wanted is drawn on all.
+/// cores are left to painting meanwhile (a first start's). One wanted is drawn on all but two
+/// (see `brushes::background_threads`).
 const AHEAD_THREADS: usize = 2;
 
 /// The start of the name of the folder beside the library the pictures are kept in, the rest
@@ -577,7 +578,9 @@ fn make_one(shared: &Shared, big: &Big, folder: Option<&Path>, wanted: bool, mad
     if let Some(picture) = folder.and_then(|f| read(f, big.id)) {
         return Some(picture);
     }
-    let drawn = if wanted { big.drawn() } else { procraft_engine::par::within_threads(AHEAD_THREADS, || big.drawn()) };
+    // (wanted, on all the cores but those left to the interface and the frames)
+    let threads = if wanted { crate::brushes::background_threads() } else { AHEAD_THREADS };
+    let drawn = procraft_engine::par::within_threads(threads, || big.drawn());
     *made += usize::from(drawn.is_some());
     if let (Some((_, pixels)), Some(folder)) = (&drawn, folder) {
         write(folder, big.id, pixels);

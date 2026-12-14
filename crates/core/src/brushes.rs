@@ -335,9 +335,23 @@ pub(crate) fn warm_pictures<'a>(brushes: impl IntoIterator<Item = &'a procraft_e
         return;
     }
     let thread = std::thread::Builder::new().name("procraft-brush-pictures".to_owned());
-    if let Err(e) = thread.spawn(move || draw_side_by_side(&waiting)) {
+    if let Err(e) = thread.spawn(move || draw_in_background(&waiting)) {
         log::warn!("drawing a brush's pictures ahead: {e}");
     }
+}
+
+/// Draws `pictures` side by side in the background: on [`background_threads`] at once at most.
+fn draw_in_background(pictures: &[procraft_engine::brush::Pixels]) {
+    procraft_engine::par::within_threads(background_threads(), || draw_side_by_side(pictures));
+}
+
+/// How many threads a chosen brush's pictures (and big pictures) are drawn on in the background at
+/// once, at most: all the cores but two, left to the interface's thread and the render thread (one
+/// at least). On all of them, each picture's rows shared out again over every core within the
+/// pictures drawn side by side, a brush's first choice took every core, its frames and touches
+/// waiting (#558).
+pub(crate) fn background_threads() -> usize {
+    procraft_engine::par::cores().saturating_sub(2).max(1)
 }
 
 /// `brush` (the library's brush, cloned for its sample stroke) made to draw its shape and grain
@@ -1413,6 +1427,40 @@ mod tests {
     use procraft_engine::brush::Brush;
 
     use crate::CanvasSession;
+
+    /// #558: a chosen brush's pictures drawn in the background (and the next brushes' ahead of
+    /// their rows) run on all the cores but two at once, however their drawing shares itself out
+    /// (each picture's rows side by side within the pictures side by side), so the interface's
+    /// thread and the render thread keep a core each; on more than one where there are four cores
+    /// or more, and drawn all the same. Must fail with them drawn on every core (as they were:
+    /// the pictures side by side on every core, each sharing its rows out again over them all).
+    #[test]
+    fn a_chosen_brush_s_pictures_are_drawn_in_the_background_on_all_the_cores_but_two() {
+        let shelf = crate::brush_library::LibrarySet::shipped(&crate::stock_library::shipped());
+        // undrawn copies of the stock brushes' pictures (others' tests may have drawn theirs)
+        let pictures: Vec<procraft_engine::brush::Pixels> = shelf
+            .iter()
+            .flat_map(|s| &s.brushes)
+            .flat_map(|b| [&b.shape.source, &b.grain.source])
+            .flatten()
+            .filter_map(|source| source.pixels.twin())
+            .take(24)
+            .collect();
+        assert_eq!(pictures.len(), 24);
+        let started = std::time::Instant::now();
+        let ((), most) = procraft_engine::par::counting_threads(|| super::draw_in_background(&pictures));
+        let cores = procraft_engine::par::cores();
+        println!(
+            "24 pictures drawn in the background in {} ms, on {most} threads at once at most ({cores} cores)",
+            started.elapsed().as_millis()
+        );
+        assert!(pictures.iter().all(procraft_engine::brush::Pixels::is_drawn), "every one drawn");
+        assert!(most <= cores.saturating_sub(2).max(1), "{most} threads at once on {cores} cores");
+        if cores >= 4 {
+            assert!(most >= 2, "{most} at once");
+        }
+        assert_eq!(super::background_threads(), cores.saturating_sub(2).max(1));
+    }
 
     /// A 2 GB tablet keeps 97 of the library's 530 x 162 strokes (32 MB), a 3 GB one 146, an 8 GB
     /// one 390; a 1 GB one still a few screens' worth (48), and none past 400.

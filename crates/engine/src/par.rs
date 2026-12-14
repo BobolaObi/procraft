@@ -22,13 +22,99 @@ std::thread_local! {
 }
 
 /// `f`, the work it begins on this thread done side by side on `threads` threads at the most:
-/// work in the background, leaving the other cores to what is drawn meanwhile. What it works out
-/// is the same however many threads share it.
+/// work in the background, leaving the other cores to what is drawn meanwhile. However deep the
+/// work shares itself out (each picture's rows within pictures drawn side by side), the threads
+/// made for it take one of those each while they run, and work that finds none left is done on the
+/// thread that has it; so never more run at once. What it works out is the same however many
+/// threads share it.
 pub fn within_threads<R>(threads: usize, f: impl FnOnce() -> R) -> R {
-    let before = HELD_HERE.with(|held| held.replace(threads.max(1)));
+    let threads = threads.max(1);
+    let pool = Pool::within(threads, POOL.with(|p| p.borrow().clone()));
+    let _back = Back(HELD_HERE.with(|held| held.replace(threads)), POOL.with(|p| p.borrow_mut().replace(pool)));
+    f()
+}
+
+/// Puts this thread's hold back as it was as the work within it ends, however it ends.
+struct Back(usize, Option<Arc<Pool>>);
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        HELD_HERE.with(|held| held.set(self.0));
+        POOL.with(|p| *p.borrow_mut() = self.1.take());
+    }
+}
+
+/// The threads work within [`within_threads`] may still take, and those it is within (whose
+/// threads it takes too); with the threads of it running now, and the most at once (see
+/// [`counting_threads`]).
+struct Pool {
+    left: AtomicUsize,
+    running: AtomicUsize,
+    most: AtomicUsize,
+    within: Option<Arc<Pool>>,
+}
+
+impl Pool {
+    fn within(threads: usize, within: Option<Arc<Pool>>) -> Arc<Pool> {
+        Arc::new(Pool {
+            left: AtomicUsize::new(threads),
+            running: AtomicUsize::new(0),
+            most: AtomicUsize::new(0),
+            within,
+        })
+    }
+
+    /// This pool and those it is within.
+    fn chain(&self) -> impl Iterator<Item = &Pool> {
+        std::iter::successors(Some(self), |p| p.within.as_deref())
+    }
+
+    /// A thread taken from this pool and every one it is within; false, none taken, if one has
+    /// none left.
+    fn take(&self) -> bool {
+        for (k, pool) in self.chain().enumerate() {
+            if pool.left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
+                // (those taken before it given back)
+                for taken in self.chain().take(k) {
+                    taken.left.fetch_add(1, Ordering::SeqCst);
+                }
+                return false;
+            }
+        }
+        for pool in self.chain() {
+            let now = pool.running.fetch_add(1, Ordering::SeqCst) + 1;
+            pool.most.fetch_max(now, Ordering::SeqCst);
+        }
+        true
+    }
+
+    /// A thread taken ([`Pool::take`]) given back.
+    fn give_back(&self) {
+        for pool in self.chain() {
+            pool.running.fetch_sub(1, Ordering::SeqCst);
+            pool.left.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+std::thread_local! {
+    /// The pool this thread's work takes its threads from (see [`within_threads`]): one made for
+    /// work within it has it too.
+    // (already const: clippy 1.99 asks for it again when built for Android)
+    #[allow(clippy::missing_const_for_thread_local)]
+    static POOL: std::cell::RefCell<Option<Arc<Pool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f`, and the most threads made here for its work that ran at once (for tests: see
+/// [`within_threads`]).
+#[doc(hidden)]
+pub fn counting_threads<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    let pool = Pool::within(usize::MAX, POOL.with(|p| p.borrow().clone()));
+    let counted = Arc::clone(&pool);
+    let back = Back(HELD_HERE.with(std::cell::Cell::get), POOL.with(|p| p.borrow_mut().replace(pool)));
     let out = f();
-    HELD_HERE.with(|held| held.set(before));
-    out
+    drop(back);
+    (out, counted.most.load(Ordering::SeqCst))
 }
 
 std::thread_local! {
@@ -158,7 +244,30 @@ pub fn threads_fail(on: bool) {
     NO_THREADS.store(on, Ordering::Relaxed);
 }
 
-/// A thread of `scope`'s running `f`, if one can be made.
+/// Within a pool (see [`within_threads`]), the threads each of `workers` sharing work out may
+/// share its own out over again: its part of those this thread may (one at least). So items side
+/// by side each have some (a brush's two pictures each drawn on three threads of six), not the
+/// first on all and the rest on one. Outside one, none: as it was.
+fn share_of(workers: usize) -> Option<usize> {
+    POOL.with(|p| p.borrow().is_some()).then(|| (cores() / workers.max(1)).max(1))
+}
+
+/// `f`, its work held to `threads` threads at the most (none: as it is held), on this thread.
+fn shared_to<R>(threads: Option<usize>, f: impl FnOnce() -> R) -> R {
+    let Some(threads) = threads else { return f() };
+    /// Puts this thread's hold back as `f` ends, however it ends.
+    struct Put(usize);
+    impl Drop for Put {
+        fn drop(&mut self) {
+            HELD_HERE.with(|held| held.set(self.0));
+        }
+    }
+    let _put = Put(HELD_HERE.with(|held| held.replace(threads)));
+    f()
+}
+
+/// A thread of `scope`'s running `f`, if one can be made: within a pool (see [`within_threads`]),
+/// only if it has one left, which the thread takes while it runs (and its own work after it).
 fn try_spawn<'scope, F: FnOnce() + Send + 'scope>(
     scope: &'scope std::thread::Scope<'scope, '_>,
     f: F,
@@ -166,7 +275,29 @@ fn try_spawn<'scope, F: FnOnce() + Send + 'scope>(
     if NO_THREADS.load(Ordering::Relaxed) {
         return None;
     }
-    std::thread::Builder::new().spawn_scoped(scope, f).ok()
+    let pool = POOL.with(|p| p.borrow().clone());
+    if pool.as_ref().is_some_and(|p| !p.take()) {
+        return None;
+    }
+    /// Gives the pool's thread back as the thread ends, however it ends.
+    struct GiveBack(Arc<Pool>);
+    impl Drop for GiveBack {
+        fn drop(&mut self) {
+            self.0.give_back();
+        }
+    }
+    let theirs = pool.clone();
+    let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
+        let _give_back = theirs.clone().map(GiveBack);
+        POOL.with(|p| *p.borrow_mut() = theirs);
+        f();
+    });
+    if spawned.is_err()
+        && let Some(pool) = pool
+    {
+        pool.give_back();
+    }
+    spawned.ok()
 }
 
 /// Runs `f` on a thread of `scope`'s, or in this one where none can be made.
@@ -218,9 +349,10 @@ pub fn side_by_side_within<T: Sync, R: Send>(items: &[T], each: usize, f: impl F
         });
         done.lock().unwrap_or_else(PoisonError::into_inner).extend(mine);
     };
+    let share = share_of(workers);
     std::thread::scope(|scope| {
         let work = &work;
-        let workers: Vec<_> = (0..workers).filter_map(|_| try_spawn(scope, work)).collect();
+        let workers: Vec<_> = (0..workers).filter_map(|_| try_spawn(scope, move || shared_to(share, work))).collect();
         // where none could be made, this thread does it all
         if workers.is_empty() {
             work();
@@ -260,9 +392,10 @@ pub fn each_part<T: Send>(items: &mut [T], part: usize, f: impl Fn(&mut [T]) + S
             });
         });
     };
+    let share = share_of(workers);
     std::thread::scope(|scope| {
         let work = &work;
-        let spawned = (0..workers).filter_map(|_| try_spawn(scope, work)).count();
+        let spawned = (0..workers).filter_map(|_| try_spawn(scope, move || shared_to(share, work))).count();
         if spawned == 0 {
             work();
         }
@@ -289,6 +422,48 @@ mod tests {
         // another thread is not held
         assert_eq!(within_threads(1, || std::thread::spawn(cores).join().unwrap()), all);
         assert_eq!(cores(), all);
+    }
+
+    /// Work within a few threads that shares itself out again (each item's rows side by side
+    /// within the items side by side) runs on no more at once, however deep it goes, and comes
+    /// out the same; work within that within fewer still, on fewer. Must fail with the threads
+    /// made for each share of it held only at its first (16 to 64 at once here).
+    #[test]
+    fn work_within_a_few_threads_runs_on_no_more_however_deep() {
+        let items: Vec<u64> = (0..16).collect();
+        let deep = |v: &u64| -> u64 {
+            let mut rows = vec![*v; 64];
+            each_part(&mut rows, 4, |piece| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                piece.iter_mut().for_each(|r| *r += 1);
+            });
+            rows.iter().sum()
+        };
+        let whole: Vec<Option<u64>> = items.iter().map(|v| Some(deep(v))).collect();
+        for threads in [1, 2, 3, 6] {
+            let (out, most) = counting_threads(|| within_threads(threads, || side_by_side(&items, deep)));
+            assert_eq!(out, whole, "within {threads}");
+            assert!(most <= threads, "{most} threads at once within {threads}");
+            if threads > 1 && cores() >= threads {
+                assert!(most >= 2, "within {threads}: {most} at once");
+            }
+            // within it, fewer still
+            let (_, inner) =
+                counting_threads(|| within_threads(threads, || within_threads(1, || side_by_side(&items, deep))));
+            assert!(inner <= 1, "{inner} within 1 within {threads}");
+        }
+        // not within any: as it was
+        let (out, _) = counting_threads(|| side_by_side(&items, deep));
+        assert_eq!(out, whole);
+        // two items within six threads: each shares its own out over its part (three), not one
+        // over all that is left and the other over none
+        if cores() >= 6 {
+            let shares = Mutex::new(Vec::new());
+            within_threads(6, || {
+                side_by_side(&[0u8, 1], |_| shares.lock().unwrap_or_else(PoisonError::into_inner).push(cores()))
+            });
+            assert_eq!(shares.into_inner().unwrap_or_else(PoisonError::into_inner), [3, 3]);
+        }
     }
 
     #[test]
