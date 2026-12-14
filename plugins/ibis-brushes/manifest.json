@@ -1,7 +1,7 @@
 {
   "id": "io.github.artcraftandroid.ibis-brushes",
   "name": "ibisPaint brushes",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "minAppVersion": "0.0.8",
   "api": 1,
   "apps": {
@@ -24,7 +24,10 @@
       "accepts": [
         "png",
         "jpg",
-        "jpeg"
+        "jpeg",
+        "webp",
+        "gif",
+        "bmp"
       ],
       "studio": "studio"
     }

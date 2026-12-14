@@ -3284,6 +3284,7 @@ pub(crate) mod tests {
             brushes: vec![named("N"), named("Other")],
             file: Some(("Pens.pens".to_owned(), BrushFileBytes::Memory(bytes.into()))),
             note: None,
+            missed: None,
         }
     }
 
@@ -3320,6 +3321,28 @@ pub(crate) mod tests {
         assert_eq!((running.spent(), running.memory_used()), (0, 2 << 16), "the import went on a copy");
         // a load (drawing) asking the same is refused: it has what it always had
         assert_eq!(running.brush_load(index, b"d"), Err(Stop::Memory));
+    }
+
+    /// What of a file the app couldn't read (a picture's QR codes it saw but couldn't read) is still
+    /// said once an engine has made the file's brushes, after what came in (#572).
+    #[test]
+    fn what_the_app_couldnt_read_is_said_after_what_an_engine_made() {
+        let hooks = pens_on(MAKES, MAKES);
+        let engines = crate::brush_files::BrushEngines::of(Some(Arc::clone(&hooks)));
+        let missed = "1 more QR code in this picture couldn't be read.";
+        let read = match pens_read(b"pens") {
+            crate::ReadBrushes::Set { name, brushes, file, note, .. } => {
+                crate::ReadBrushes::Set { name, brushes, file, note, missed: Some(missed.to_owned()) }
+            }
+            _ => panic!("not a set"),
+        };
+        let reading = crate::BrushFileReading::default();
+        let made = engines.make_within(read, &reading, limits(512 << 20, Duration::from_secs(60)));
+        assert!(matches!(made, crate::ReadBrushes::Set { missed: None, .. }), "said once");
+        assert_eq!(
+            reading.notice().as_deref(),
+            Some(format!("2 brushes imported, 1 drawn by the built-in reader. {missed}").as_str())
+        );
     }
 
     /// An import too big for the memory an import has on this device, a file bigger than that, an

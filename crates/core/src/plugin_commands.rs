@@ -226,9 +226,10 @@ pub(crate) fn inflated(bytes: &[u8], kind: i32) -> Option<Vec<u8>> {
     }
 }
 
-/// A PNG or JPEG decoded: its width, height and pixels, straight RGBA8, rows from the top.
+/// A PNG, JPEG, WebP, GIF (its first frame) or BMP decoded: its width, height and pixels, straight
+/// RGBA8, rows from the top.
 pub(crate) fn decoded_image(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let (w, h, channels, picture) = crate::brush_files::decode_picture(bytes)?;
+    let (w, h, channels, picture) = crate::brush_files::decode_shared_picture(bytes)?;
     if w.checked_mul(h)?.checked_mul(4)? > MOST_ANSWER {
         return None;
     }

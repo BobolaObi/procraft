@@ -485,6 +485,18 @@ pub mod tests {
         assert!(import("x.png", b"not a picture").is_empty());
     }
 
+    /// The engine takes pictures by every ending the app reads codes in: PNG and JPEG, and WebP,
+    /// GIF and BMP as pictures saved from the web or sent on often are (#572).
+    #[test]
+    fn the_engine_takes_pictures_saved_from_the_web() {
+        let manifest: procraft_plugin::serde_json::Value =
+            procraft_plugin::serde_json::from_str(include_str!("../manifest.json")).unwrap();
+        let accepts = manifest["brush_engines"][0]["accepts"].as_array().unwrap();
+        for ending in ["png", "jpg", "jpeg", "webp", "gif", "bmp"] {
+            assert!(accepts.iter().any(|a| a == ending), "{ending}");
+        }
+    }
+
     /// A PNG of RGBA pixels (`alpha`: with its alpha, else RGB), `w` × `h`.
     fn colour_png(w: usize, h: usize, rgba: &[u8], alpha: bool) -> Vec<u8> {
         let mut out = Vec::new();

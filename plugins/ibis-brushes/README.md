@@ -9,8 +9,8 @@ brush as a QR code picture again. It comes with the app, off.
 ## Trying it out
 
 1. Turn it on: Prefs › Plugins in ProCraft, Settings › Plugins in ToonCraft.
-2. Get a brush's QR code as a picture (PNG or JPEG). A screenshot or a photo works if the code is
-   sharp and whole; several codes in one picture all come in.
+2. Get a brush's QR code as a picture (PNG, JPEG, WebP, GIF or BMP). A screenshot or a photo works
+   if the code is sharp and whole; several codes in one picture all come in.
 3. In the brush library, tap **+**, import, and pick the picture. Each code becomes a brush, named
    as its code names it ("Untitled Brush" when it keeps its base brush's name).
 4. Draw. To change a brush, open it in the brush studio: the plugin's own studio opens in place of
@@ -25,6 +25,11 @@ Double, timed ends, opacity by speed, blur, particles, blend modes, pictures). T
 codes only through the plugin.
 
 A picture in which no code can be read says so ("No brush QR codes could be read in this picture").
+One whose codes hold something else (a link, a colour palette) says they aren't brush QR codes, and a
+code whose three corner marks show but that can't be read (blurred, cut off or drawn over) is
+counted and said, after any brushes that came in, with a word to try a sharper, larger picture of it.
+Codes close together are each read on their own too, and a small code in a large photo at more of
+the photo's own size.
 
 ## What it draws
 

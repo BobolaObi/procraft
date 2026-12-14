@@ -26,7 +26,7 @@ pub fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
     answer(usize::try_from(len).ok()?)
 }
 
-/// A PNG or JPEG decoded: its width, height and RGBA pixels.
+/// A PNG, JPEG, WebP, GIF or BMP decoded: its width, height and RGBA pixels.
 pub fn decode_image(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     let size = unsafe { app_decode_image(bytes.as_ptr() as i32, bytes.len() as i32) } as u64;
     let (w, h) = ((size & 0xffff_ffff) as usize, (size >> 32) as usize);

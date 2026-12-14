@@ -482,7 +482,7 @@ module's own code would in the app:
 | Function | Does |
 |---|---|
 | `inflate(from: i32, len: i32, kind: i32) -> i32` | Unpacks the `len` bytes at `from`, raw deflate (`kind` 0) or zlib (1): their length unpacked, -1 if they don't unpack or unpack to more than 256 MiB |
-| `decode_image(from: i32, len: i32) -> i64` | Decodes the PNG or JPEG at `from`: its width, and its height times 2^32; 0 if it isn't one |
+| `decode_image(from: i32, len: i32) -> i64` | Decodes the PNG, JPEG, WebP, GIF (its first frame) or BMP at `from`: its width, and its height times 2^32; 0 if it isn't one |
 | `read_answer(to: i32) -> i32` | Writes what the last of the two made at `to` (unpacked bytes, or the picture as RGBA, 8 bits a channel, not premultiplied, rows from the top): 1 if it did |
 
 What one makes waits for `read_answer` until the next call to either, so a module makes room for it
