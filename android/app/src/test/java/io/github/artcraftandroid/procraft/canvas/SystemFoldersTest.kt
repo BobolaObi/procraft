@@ -20,6 +20,24 @@ class SystemFoldersTest {
     }
 
     @Test
+    fun inTheSystemsDownloadsAFileBeingWrittenOrReplacedIsNamedBesideItsNameNotHidden() {
+        // the media store keeps no hidden file: one made there went as it was written or put in place
+        val downloads = "com.android.providers.downloads.documents"
+        assertFalse(SystemFolders.keepsHidden(downloads))
+        assertFalse(SystemFolders.keepsHidden("com.android.providers.media.documents"))
+        for (other in listOf("com.android.externalstorage.documents", "com.google.android.apps.docs.storage", null)) {
+            assertTrue("$other", SystemFolders.keepsHidden(other))
+        }
+        val hidden = SystemFolders.keepsHidden(downloads)
+        assertEquals("Dragon.procraft.partial", SystemFolders.partialName("Dragon.procraft", hidden))
+        assertEquals("Dragon.procraft.replaced", SystemFolders.asideName("Dragon.procraft", hidden))
+        // the app's own all the same: never listed, so never taken for a package or brought in
+        assertFalse(SystemFolders.listed(SystemFolders.partialName("Dragon.procraft", hidden)))
+        assertFalse(SystemFolders.listed(SystemFolders.asideName("Dragon time-lapse.mp4", hidden)))
+        assertTrue(SystemFolders.listed("Dragon.procraft"))
+    }
+
+    @Test
     fun onlyOneFilesNameIsWritten() {
         for (name in listOf("Dragon.procraft", "Dragon_2.procraft", "Dragon time-lapse 2.mp4", "a.b.c")) {
             assertTrue(name, SystemFolders.plainName(name))

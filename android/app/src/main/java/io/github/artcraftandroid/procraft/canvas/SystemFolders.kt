@@ -31,10 +31,11 @@ class SystemFolders(context: Context) : FolderAccess {
     override fun writeWhole(location: String, name: String, from: String): FolderEntry = reaching(location) { tree ->
         if (!plainName(name)) throw FolderException.Failed(tr("{0} isn't a file's name", name))
         val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val hidden = keepsHidden(tree.authority)
         val before = children(tree)
-        // what an earlier write cut short left: the app's own, hidden
-        before.filter { it.name == partialName(name) || it.name == asideName(name) }.forEach { runCatching { DocumentsContract.deleteDocument(resolver, it.uri) } }
-        val partial = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", partialName(name))
+        // what an earlier write cut short left: the app's own
+        before.filter { it.name == partialName(name, hidden) || it.name == asideName(name, hidden) }.forEach { runCatching { DocumentsContract.deleteDocument(resolver, it.uri) } }
+        val partial = DocumentsContract.createDocument(resolver, parent, "application/octet-stream", partialName(name, hidden))
             ?: throw FolderException.Failed(tr("{0} couldn't be begun", name))
         try {
             resolver.openFileDescriptor(partial, "w")?.use { fd ->
@@ -49,7 +50,7 @@ class SystemFolders(context: Context) : FolderAccess {
             throw failed(e)
         }
         val there = before.firstOrNull { it.name == name }
-        val placed = putInPlace(partial, there, name)
+        val placed = putInPlace(partial, there, name, hidden)
         children(tree).firstOrNull { it.uri == placed || it.name == name }
             ?.let { FolderEntry(it.name, it.size.coerceAtLeast(0).toULong(), it.modified) }
             ?: throw FolderException.Failed(tr("{0} wasn't written", name))
@@ -89,11 +90,12 @@ class SystemFolders(context: Context) : FolderAccess {
 
     /**
      * The whole file written at [partial] put where [there] (the file of that [name] there now, if
-     * any) is: the old one moved aside, the new one named in its place, then the old one let go, so
-     * there is a whole file under its name throughout but for a rename's moment. A provider that
-     * can't rename has the new one copied over the old.
+     * any) is: the old one moved aside (under a [hidden] name where the folder keeps one), the new
+     * one named in its place, then the old one let go, so there is a whole file under its name
+     * throughout but for a rename's moment. A provider that can't rename has the new one copied
+     * over the old.
      */
-    private fun putInPlace(partial: Uri, there: Child?, name: String): Uri {
+    private fun putInPlace(partial: Uri, there: Child?, name: String, hidden: Boolean): Uri {
         if (there != null && there.flags and Document.FLAG_SUPPORTS_RENAME == 0) {
             try {
                 resolver.openOutputStream(there.uri, "wt")?.use { out -> resolver.openInputStream(partial)?.use { it.copyTo(out, 1 shl 16) } }
@@ -104,7 +106,7 @@ class SystemFolders(context: Context) : FolderAccess {
             }
             return there.uri
         }
-        val aside = there?.let { DocumentsContract.renameDocument(resolver, it.uri, asideName(name)) ?: throw FolderException.Failed(tr("{0} couldn't be replaced", name)) }
+        val aside = there?.let { DocumentsContract.renameDocument(resolver, it.uri, asideName(name, hidden)) ?: throw FolderException.Failed(tr("{0} couldn't be replaced", name)) }
         val placed = runCatching { DocumentsContract.renameDocument(resolver, partial, name) }.getOrNull()
         if (placed == null) {
             // the old one back in its place, untouched
@@ -158,14 +160,30 @@ class SystemFolders(context: Context) : FolderAccess {
         /** The permission the app keeps to a folder picked with the system's picker. */
         const val KEPT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-        /** Where a file named [name] is written before it is whole: hidden, beside it. */
-        fun partialName(name: String) = ".$name.partial"
+        /** Where a file named [name] is written before it is whole: beside it, [hidden] where the folder keeps hidden files (see [keepsHidden]). */
+        fun partialName(name: String, hidden: Boolean = true) = if (hidden) ".$name$PARTIAL" else "$name$PARTIAL"
 
-        /** Where the file named [name] waits while its new one takes its name: hidden, beside it. */
-        fun asideName(name: String) = ".$name.replaced"
+        /** Where the file named [name] waits while its new one takes its name: beside it, [hidden] as [partialName] is. */
+        fun asideName(name: String, hidden: Boolean = true) = if (hidden) ".$name$ASIDE" else "$name$ASIDE"
 
-        /** Whether a file named [name] is listed: hidden files (an app's half-written ones among them) aren't. */
-        fun listed(name: String) = name.isNotEmpty() && !name.startsWith(".")
+        /** What the names of a file being written or replaced end with (see [partialName], [asideName]). */
+        private const val PARTIAL = ".partial"
+        private const val ASIDE = ".replaced"
+
+        /**
+         * The providers whose folders' files are the media store's items: the system's Downloads,
+         * where a folder picked there and its files are the media store's (`msf:` documents). The
+         * media store keeps no hidden file (a name starting with a dot): a document made there under
+         * such a name went from under the write as it was closed or put in place ("No item at
+         * content://media/..."), so a storage folder in Downloads kept some saves and refused others.
+         */
+        private val MEDIA_STORE = setOf("com.android.providers.downloads.documents", "com.android.providers.media.documents")
+
+        /** Whether the folders of the provider [authority] keep hidden files: all but the media store's (see [MEDIA_STORE]). */
+        fun keepsHidden(authority: String?) = authority == null || authority !in MEDIA_STORE
+
+        /** Whether a file named [name] is listed: hidden files aren't, nor the app's own being written or replaced. */
+        fun listed(name: String) = name.isNotEmpty() && !name.startsWith(".") && !name.endsWith(PARTIAL) && !name.endsWith(ASIDE)
 
         /** Whether [name] is one file's name in a folder: nothing that reaches out of it. */
         fun plainName(name: String) = name.isNotEmpty() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }
