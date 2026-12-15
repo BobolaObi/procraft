@@ -52,12 +52,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +76,8 @@ import io.github.artcraftandroid.procraft.core.sideSliderLift
 import io.github.artcraftandroid.procraft.core.sideThumbShadow
 
 private val SliderLeft = 5.dp
+/** The smallest the Gallery label is drawn to fit its button, in a language whose word for it is long. */
+internal val GalleryLeast = 11.sp
 private val SizeTrackTop = 6.dp
 private val OpacityTrackTop = 248.dp
 
@@ -172,7 +176,11 @@ private fun ActionButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean)
         // upright, the word reads up the column
         val turned = if (upright) Modifier.requiredSize(Pc.GalleryWidth, Pc.BarButtonHeight).graphicsLayer { rotationZ = -90f } else Modifier.offset(y = (-1).dp)
         Box(turned, contentAlignment = Alignment.CenterStart) {
-            Text(tr("Gallery"), color = Pc.BarText, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            // a word longer than English's drawn smaller to fit, never cut short (Arabic's: discord)
+            Text(
+                tr("Gallery"), color = Pc.BarText, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = GalleryLeast, maxFontSize = 18.sp, stepSize = 0.5.sp),
+            )
         }
     }
     ActionButton(PcIcons.Actions, tr("Actions"), fit.button, selected = vm.panel == Panel.ACTIONS, upright = upright) { vm.toggle(Panel.ACTIONS) }

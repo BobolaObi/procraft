@@ -671,7 +671,9 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
                             val ink = if (selected) Color.White else Pc.PanelTitle
                             // a 40 frame centred 24 in
                             Icon(PcIcons.SetIcons.getOrElse(set.icon.toInt()) { PcIcons.BrushSet }, contentDescription = null, tint = ink, modifier = Modifier.padding(start = 4.dp).requiredSize(40.dp))
-                            val nameModifier = Modifier.padding(start = 1.dp, end = 8.dp)
+                            // all the room beside the icon: a name sized to itself could come out a hair too
+                            // narrow for its last letter, which wrapped (Arabic: discord)
+                            val nameModifier = Modifier.weight(1f).padding(start = 1.dp, end = 8.dp)
                             if (vm.renamingSet == i) {
                                 InlineName(set.name, ink, 14.sp, nameModifier) { vm.renameBrushSet(i, it) }
                             } else {
@@ -1005,7 +1007,7 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
                         lineHeight = 16.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 1.dp, end = 8.dp),
+                        modifier = Modifier.weight(1f).padding(start = 1.dp, end = 8.dp),
                     )
                 }
             }
