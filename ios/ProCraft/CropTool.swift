@@ -515,7 +515,7 @@ private struct RotationSlider: View {
                     Rectangle().fill(muted).frame(width: 1, height: 12).offset(x: w / 2)
                     Capsule().fill(Color.white).frame(width: 16, height: 10).offset(x: x - 8)
                 }
-                .frame(width: w, height: 22)
+                .frame(width: w, height: 22, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     let turn = Float(min(max(drag.location.x / max(w, 1), 0), 1)) * 360 - 180

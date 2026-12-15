@@ -215,7 +215,7 @@ private struct TrackRow: View {
                     Capsule().fill(knobShadow).frame(width: 24, height: 14).offset(x: x - 12, y: 0.5)
                     Capsule().fill(knob).frame(width: 24, height: 14).offset(x: x - 12)
                 }
-                .frame(width: w, height: 24)
+                .frame(width: w, height: 24, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     onChange(Float(min(max(drag.location.x / max(w, 1), 0), 1)))
@@ -584,7 +584,7 @@ struct OptionSlider: View {
                     Capsule().fill(thinKnobShadow).frame(width: 17, height: 11).offset(x: knob - 8.5, y: 0.5)
                     Capsule().fill(Color.white).frame(width: 17, height: 11).offset(x: knob - 8.5)
                 }
-                .frame(width: w, height: 24)
+                .frame(width: w, height: 24, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)

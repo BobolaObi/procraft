@@ -327,7 +327,7 @@ private struct LightSlider: View {
                     Capsule().fill(track).frame(width: max(w - 28, 0), height: 3).offset(x: 14)
                     Capsule().fill(knob).frame(width: 16, height: 10).offset(x: x - 8)
                 }
-                .frame(width: w, height: 24)
+                .frame(width: w, height: 24, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -458,7 +458,7 @@ private struct ExposureSlider: View {
                         .frame(width: 16, height: 9)
                         .offset(x: x - 8)
                 }
-                .frame(width: w, height: 30)
+                .frame(width: w, height: 30, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)

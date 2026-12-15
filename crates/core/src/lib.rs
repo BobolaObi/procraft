@@ -97,6 +97,8 @@ mod import_log;
 mod import_tests;
 mod interface_choice;
 mod interface_size;
+#[cfg(test)]
+mod ipad_layout_tests;
 mod kept_colours;
 mod keys;
 mod lasso_fill;

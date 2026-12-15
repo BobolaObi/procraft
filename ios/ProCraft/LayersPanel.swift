@@ -1434,7 +1434,7 @@ private struct BlendEditor: View {
                 .frame(width: opacityThumb.width, height: opacityThumb.height)
                 .offset(x: x - half)
         }
-        .frame(width: width, height: opacityThumb.height)
+        .frame(width: width, height: opacityThumb.height, alignment: .leading)
         // touched over the slider's whole 30 height
         .frame(height: opacityTouch)
         .contentShape(Rectangle())

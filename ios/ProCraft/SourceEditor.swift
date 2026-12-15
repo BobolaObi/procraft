@@ -475,7 +475,7 @@ private struct RepeatSlider: View {
                         .frame(width: 16, height: 10)
                         .offset(x: (w - 16) * part)
                 }
-                .frame(width: w, height: g.size.height)
+                .frame(width: w, height: g.size.height, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     at = Float(min(max(drag.location.x / max(w, 1), 0), 1))

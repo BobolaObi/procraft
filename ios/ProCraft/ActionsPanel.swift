@@ -794,7 +794,7 @@ struct PcSwitch: View {
                 .frame(width: 37, height: 24)
                 .offset(x: 2 + (on ? 22 : 0))
         }
-        .frame(width: 63, height: 28)
+        .frame(width: 63, height: 28, alignment: .leading)
         .animation(.easeInOut(duration: 0.2), value: on)
     }
 }

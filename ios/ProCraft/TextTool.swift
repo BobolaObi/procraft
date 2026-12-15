@@ -1271,7 +1271,7 @@ private struct DesignRow: View {
                     }
                     Capsule().fill(Color.white).frame(width: 16, height: 10).offset(x: x - 8)
                 }
-                .frame(width: w, height: 20)
+                .frame(width: w, height: 20, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     onChange(Float(min(max(drag.location.x / max(w, 1), 0), 1)))

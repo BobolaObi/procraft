@@ -174,7 +174,7 @@ struct RecolorPanel: View {
                     Capsule().fill(Pc.accent).frame(width: x, height: 2)
                     Capsule().fill(Color.white).frame(width: 17, height: 11).offset(x: knob - 8.5)
                 }
-                .frame(width: w, height: 24)
+                .frame(width: w, height: 24, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     guard drag.translation != .zero else { return }

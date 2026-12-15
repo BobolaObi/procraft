@@ -278,7 +278,7 @@ private struct DelayRow: View {
                         .frame(width: 16, height: 10)
                         .offset(x: x - 8)
                 }
-                .frame(width: w, height: g.size.height)
+                .frame(width: w, height: g.size.height, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     onChange(leastDelay + Float(min(max(drag.location.x / max(w, 1), 0), 1)) * span)

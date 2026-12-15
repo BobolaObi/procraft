@@ -463,7 +463,7 @@ private struct SliderRow: View {
                     .frame(width: 16, height: 10)
                     .offset(x: x - 8)
             }
-            .frame(width: w, height: 36)
+            .frame(width: w, height: 36, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

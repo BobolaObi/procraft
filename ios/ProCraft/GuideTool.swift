@@ -362,7 +362,7 @@ private struct ColorBar: View {
                 Circle().fill(Color.white).frame(width: 14, height: 14).offset(x: x - 7)
                 Circle().fill(Color(argb: shown)).frame(width: 11, height: 11).offset(x: x - 5.5)
             }
-            .frame(width: w, height: 10)
+            .frame(width: w, height: 10, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 onChange(Float(min(max(drag.location.x / max(w, 1), 0), 1)))

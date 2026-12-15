@@ -193,7 +193,10 @@ struct PanelSlider: View {
                         .frame(width: 15, height: 11)
                         .offset(x: x - 7.5)
                 }
-                .frame(width: w, height: 14)
+                // held to the row's leading edge: the stack is only as wide as its longest part (the
+                // blue or the grey), and centred it moved every part over by half what it lacked,
+                // so each row's track began elsewhere (Liquify's four, Discord)
+                .frame(width: w, height: 14, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)

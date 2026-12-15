@@ -690,7 +690,7 @@ private struct ValueSlider: View {
                         .frame(width: 16, height: 10)
                         .offset(x: min(max(x - 8, 0), max(w - 16, 0)))
                 }
-                .frame(width: w, height: 22)
+                .frame(width: w, height: 22, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)

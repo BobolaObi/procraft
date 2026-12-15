@@ -440,7 +440,7 @@ private struct FpsSlider: View {
                         .frame(width: 16, height: 10)
                         .offset(x: x - 8)
                 }
-                .frame(width: w, height: 28)
+                .frame(width: w, height: 28, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -729,7 +729,7 @@ private struct TurntableSlider: View {
                     Capsule().fill(Pc.accent).frame(width: max(x - 16, 0), height: 3).offset(x: 16)
                     Capsule().fill(Color.white).frame(width: 26, height: 16).offset(x: x - 13)
                 }
-                .frame(width: w, height: 28)
+                .frame(width: w, height: 28, alignment: .leading)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
