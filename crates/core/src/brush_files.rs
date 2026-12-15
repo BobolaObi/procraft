@@ -408,15 +408,19 @@ impl BrushEngines {
                         };
                         (title, and_missed(Some(said), missed).unwrap_or_default())
                     }));
-                } else if let Some(said) = and_missed(note, missed) {
+                } else {
                     // no engine on reads it: what the app's own reading left out, said once
-                    reading.told(Some((None, said)));
+                    let title = note.as_ref().map(|_| crate::tr(IBIS_NOTE_TITLE).to_owned());
+                    if let Some(said) = and_missed(note, missed) {
+                        reading.told(Some((title, said)));
+                    }
                 }
                 ReadBrushes::Set { name, brushes, file: None, note: None, missed: None }
             }
             (ReadBrushes::Set { name, brushes, file, note, missed }, _) if note.is_some() || missed.is_some() => {
+                let title = note.as_ref().map(|_| crate::tr(IBIS_NOTE_TITLE).to_owned());
                 if let Some(said) = and_missed(note, missed) {
-                    reading.told(Some((None, said)));
+                    reading.told(Some((title, said)));
                 }
                 ReadBrushes::Set { name, brushes, file, note: None, missed: None }
             }
@@ -1284,8 +1288,15 @@ fn ibis_left_out(i: &procraft_engine::ibis::IbisBrush) -> Vec<&'static str> {
 /// An ibisPaint brush's switch: its particles scattered.
 const IBIS_SCATTER: u32 = 1 << 16;
 
-/// What a picture's ibisPaint brushes use that our engine leaves out (see [`ibis_left_out`]), said
-/// once for them all, with how to draw them as made; none if they use none of it.
+/// The title [`ibis_note`] is said under.
+const IBIS_NOTE_TITLE: &str = crate::message!("Drawn by the built-in reader");
+
+/// What a picture's ibisPaint brushes come in as with no engine of theirs on, said once for them
+/// all, with how to draw them as made: what they use that our engine leaves out (see
+/// [`ibis_left_out`]); using none of it, that the built-in reader drew them on its own round tip
+/// (their base brush's own tip isn't in their code). Said with [`IBIS_NOTE_TITLE`], as an alert:
+/// passing by under the top bar, or not said at all for brushes using none of it, a brush came in
+/// as a hard round one and nothing said why (Discord).
 fn ibis_note(brushes: &[procraft_engine::ibis::IbisBrush]) -> Option<String> {
     let each: Vec<Vec<&str>> = brushes.iter().map(ibis_left_out).collect();
     let using = each.iter().filter(|l| !l.is_empty()).count();
@@ -1297,7 +1308,9 @@ fn ibis_note(brushes: &[procraft_engine::ibis::IbisBrush]) -> Option<String> {
     }
     let features = all.join(", ");
     let note = match (using, brushes.len()) {
-        (0, _) => return None,
+        (_, 0) => return None,
+        (0, 1) => crate::tr("The built-in reader drew this brush on a round tip of its own.").to_owned(),
+        (0, _) => crate::tr("The built-in reader drew these brushes on a round tip of its own.").to_owned(),
         (1, 1) => {
             crate::trf("The built-in reader only approximates these settings in this brush: {0}.", &[("0", &features)])
         }
@@ -1340,7 +1353,9 @@ fn lightness_on_white(px: &[u8]) -> u8 {
 /// from 14.0), its ends thinning and fading (over our pen's own lengths), its jitter and its
 /// colour's jitter (brightness above 0 lighter, below darker) come as ours, and speed thins it
 /// (the code's below 0, thinner when faster). A stroke thicker or more opaque at an end than in its
-/// middle is as its middle there. Left out: its angle (our tip is round), its blur, a water or
+/// middle is as its middle there. Its blur in a stroke's middle softens our tip as far (its blur
+/// at the ends, its blur shape and what moves its blur are left out). Left out: its angle (our tip
+/// is round), a water or
 /// double brush's mixing and second colour (it paints as a plain one), a blend mode other than
 /// normal, its particles and its on/off switches.
 fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
@@ -1348,6 +1363,8 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
     use procraft_engine::geom::Vec2;
     let name = if i.name.trim().is_empty() { crate::tr(IBIS_UNNAMED).to_owned() } else { i.name.trim().to_owned() };
     let mut b = Brush { name, ..Brush::round_pen() };
+    // blurred, the tip is as soft (fully blurred, soft to its middle): a soft brush came in hard
+    b.hardness *= 1.0 - i.blur[1].clamp(0.0, 1.0);
     // (the spacing first: it sets how big it may be)
     b.spacing = Brush::spacing_within_reach(i.spacing);
     b.max_size = i.max_thickness.max(i.thickness).clamp(0.5, b.most_size() * b.size_unit());
@@ -5764,7 +5781,10 @@ mod tests {
             (
                 Some(vec!["XD Line".to_owned()]),
                 Some(
-                    "1 more QR code in this picture couldn't be read. Try a sharper, larger picture of it.".to_owned()
+                    "The built-in reader drew this brush on a round tip of its own. \
+                     Turn on ibisPaint brushes in Prefs › Plugins to use their original settings. \
+                     1 more QR code in this picture couldn't be read. Try a sharper, larger picture of it."
+                        .to_owned()
                 )
             )
         );
@@ -5816,15 +5836,33 @@ mod tests {
             note.ends_with("Turn on ibisPaint brushes in Prefs › Plugins to use their original settings."),
             "{note}"
         );
-        // no engine reading it: said when the brushes come in
+        // no engine reading it: said when the brushes come in, under its title (an alert)
         let reading = BrushFileReading::default();
         let made = BrushEngines::of(None).make_following(read, &reading);
         assert_eq!(reading.notice(), Some(note));
+        assert_eq!(reading.notice_title().as_deref(), Some("Drawn by the built-in reader"));
         assert!(matches!(made, ReadBrushes::Set { note: None, .. }));
-        // a picture of the plain one alone says nothing
+        // Discord: a picture of the plain one alone (its base brush's own tip, no blur) came in as
+        // a hard round brush and said nothing; it says the built-in reader drew it, and how to
+        // draw it as made
         let (w, h, grey) = ibis_picture(&[&xd]);
-        let read = read_any_brushes(&sized_gray_png(w, h, &grey), Some("one.png".into()));
-        assert!(matches!(read, Some(ReadBrushes::Set { note: None, .. })));
+        let read = read_any_brushes(&sized_gray_png(w, h, &grey), Some("one.png".into())).unwrap();
+        let reading = BrushFileReading::default();
+        BrushEngines::of(None).make_following(read, &reading);
+        assert_eq!(
+            reading.notice().as_deref(),
+            Some(
+                "The built-in reader drew this brush on a round tip of its own. \
+                 Turn on ibisPaint brushes in Prefs › Plugins to use their original settings."
+            )
+        );
+        assert_eq!(reading.notice_title().as_deref(), Some("Drawn by the built-in reader"));
+        // two plain ones
+        let plain = procraft_engine::ibis::read_code(&xd).unwrap();
+        assert!(ibis_note(&[plain.clone(), plain]).is_some_and(|n| n.starts_with(
+            "The built-in reader drew these brushes on a round tip of its own. Turn on ibisPaint brushes"
+        )));
+        assert_eq!(ibis_note(&[]), None);
     }
 
     /// With `IBIS_KNOWN=<folder>` (see `procraft_engine::ibis`'s known exports test), each export of
@@ -5922,6 +5960,8 @@ mod tests {
         i.colour_jitter = [0.7, 0.41, -0.59];
         i.blur = [0.31, 0.5, 0.7];
         let b = ibis_brush(&i);
+        // blurred half way in its middle: half as hard as the round tip (a soft brush came in hard)
+        assert!((b.hardness - Brush::round_pen().hardness * 0.5).abs() < 1e-6, "{}", b.hardness);
         let [_, opacity] = b.sliders[0].unwrap();
         assert!((b.opacity(opacity) - 0.5).abs() < 1e-4 && (b.flow - 0.41).abs() < 1e-6);
         assert_eq!((b.pressure_size, b.pressure_opacity), (-1.0, 0.8));

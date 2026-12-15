@@ -853,10 +853,23 @@ pub(crate) fn read_made(record: &[u8], key: &str) -> Vec<MadeBrush> {
 /// `brushes` (as the app read a file) with what engines `made` of it: each such brush joins the one
 /// of its name not yet joined, or comes in on a round brush after them.
 pub(crate) fn join_made(brushes: &mut Vec<Brush>, made: Vec<MadeBrush>) {
+    join_made_shown(brushes, made, crate::tr);
+}
+
+/// [`join_made`], the app's own reading having named a brush as the interface's language shows
+/// its engine's name (`shown`: an unnamed brush's stand-in name, which an engine leaves in English):
+/// in another language than English it joined none, and the brush came in twice, once drawn by
+/// the built-in reader.
+fn join_made_shown(brushes: &mut Vec<Brush>, made: Vec<MadeBrush>, shown: impl Fn(&str) -> &str) {
     let mut joined = vec![false; brushes.len()];
     for m in made {
         let engine = Some(OutsideBrush { engine: m.engine, data: m.data.into() });
-        let at = brushes.iter().zip(&joined).position(|(b, &j)| !j && b.name.trim() == m.name.trim());
+        let name = m.name.trim();
+        let at = brushes
+            .iter()
+            .zip(&joined)
+            .position(|(b, &j)| !j && b.name.trim() == name)
+            .or_else(|| brushes.iter().zip(&joined).position(|(b, &j)| !j && b.name.trim() == shown(name).trim()));
         match at.and_then(|i| brushes.get_mut(i).map(|b| (i, b))) {
             Some((i, b)) => {
                 b.engine = engine;
@@ -3218,6 +3231,42 @@ pub(crate) mod tests {
         assert_eq!(brushes[0].engine.as_ref().map(|e| e.engine.as_str()), Some("a.b.c"));
         assert_eq!(brushes[1].name, "Ink");
         assert!(brushes[1].engine.is_some());
+    }
+
+    /// Discord: an ibisPaint brush without a name of its own, read in German. The app's own reading
+    /// names it in the interface's language ("Unbenannter Pinsel"), its engine in English
+    /// ("Untitled Brush"): the engine's joins it, one brush coming in (it came in twice, the first
+    /// drawn by the built-in reader as a round brush). A name of its own still joins only itself.
+    #[test]
+    fn a_made_brush_joins_the_one_read_under_its_name_as_the_interface_shows_it() {
+        fn german(name: &str) -> &str {
+            if name == "Untitled Brush" { "Unbenannter Pinsel" } else { name }
+        }
+        fn english(name: &str) -> &str {
+            name
+        }
+        let made = |name: &str| MadeBrush { engine: "a.b.c".into(), name: name.into(), data: vec![1], thumbnail: None };
+        let mut brushes = vec![
+            Brush { name: "Unbenannter Pinsel".into(), ..Brush::round_pen() },
+            Brush { name: "Pencil".into(), ..Brush::round_pen() },
+        ];
+        join_made_shown(&mut brushes, vec![made("Untitled Brush"), made("Pencil")], german);
+        assert_eq!(brushes.len(), 2, "{:?}", brushes.iter().map(|b| &b.name).collect::<Vec<_>>());
+        assert!(brushes.iter().all(|b| b.engine.is_some()));
+        assert_eq!(brushes[0].name, "Unbenannter Pinsel");
+        // two unnamed: each joins one
+        let mut brushes = vec![
+            Brush { name: "Unbenannter Pinsel".into(), ..Brush::round_pen() },
+            Brush { name: "Unbenannter Pinsel".into(), ..Brush::round_pen() },
+        ];
+        join_made_shown(&mut brushes, vec![made("Untitled Brush"), made("Untitled Brush")], german);
+        assert_eq!(brushes.len(), 2);
+        assert!(brushes.iter().all(|b| b.engine.is_some()));
+        // as English shows it: as before
+        let mut brushes = vec![Brush { name: "Untitled Brush".into(), ..Brush::round_pen() }];
+        join_made_shown(&mut brushes, vec![made("Untitled Brush")], english);
+        assert_eq!(brushes.len(), 1);
+        assert!(brushes[0].engine.is_some());
     }
 
     /// A Krita tip turned by its angle points where Krita draws it, by the plugin's engine and by the
