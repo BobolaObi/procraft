@@ -1198,24 +1198,38 @@ internal class Kind(val icon: androidx.compose.ui.graphics.vector.ImageVector, v
 /** A toolbar's row of kinds, [width] wide, the [chosen] one blue. */
 @Composable
 internal fun KindsSwitch(width: Dp, kinds: List<Kind>, chosen: Int, onChoose: (Int) -> Unit) {
-    Row(
-        Modifier.size(width, 34.dp).clip(RoundedCornerShape(17.dp)).background(KindsFill).border(1.dp, KindsEdge, RoundedCornerShape(17.dp)).padding(2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        kinds.forEachIndexed { i, kind ->
-            val on = i == chosen
-            Row(
-                Modifier.size(kind.width, 30.dp).clip(RoundedCornerShape(15.dp)).background(if (on) Pc.Accent else Color.Transparent).tap { onChoose(i) },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // drawn in a 50 frame, shown 30 across, the name 2 after
-                Icon(kind.icon, contentDescription = null, tint = if (on) Color.White else ModesText, modifier = Modifier.requiredSize(30.dp))
-                Spacer(Modifier.width(2.dp))
-                Text(kind.label, color = if (on) Color.White else ModesText, fontSize = 14.sp, maxLines = 1)
+    // narrower than its kinds (a phone held upright, or a panel the window narrows): each narrower
+    // by as much, its name drawn smaller to fit rather than cut off
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.size(width, 34.dp)) {
+        val share = kindsShare(minOf(width, maxWidth), kinds.map { it.width })
+        Row(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(17.dp)).background(KindsFill).border(1.dp, KindsEdge, RoundedCornerShape(17.dp)).padding(2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            kinds.forEachIndexed { i, kind ->
+                val on = i == chosen
+                Row(
+                    Modifier.size(kind.width * share, 30.dp).clip(RoundedCornerShape(15.dp)).background(if (on) Pc.Accent else Color.Transparent).tap { onChoose(i) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // drawn in a 50 frame, shown 30 across, the name 2 after
+                    Icon(kind.icon, contentDescription = null, tint = if (on) Color.White else ModesText, modifier = Modifier.requiredSize(30.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        kind.label, color = if (on) Color.White else ModesText, maxLines = 1,
+                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 14.sp, stepSize = 0.5.sp),
+                    )
+                }
             }
         }
     }
+}
+
+/** How much of its width each kind gets in a switch [width] wide (2 in from each side): all of it where they fit. */
+internal fun kindsShare(width: Dp, kinds: List<Dp>): Float {
+    val natural = kinds.fold(0.dp) { sum, k -> sum + k }
+    return if (natural <= 0.dp) 1f else ((width - 4.dp) / natural).coerceIn(0f, 1f)
 }
 
 /** A toolbar's floating panel, [width] × [height], 25 above the bottom. */

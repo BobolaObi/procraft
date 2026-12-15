@@ -357,25 +357,28 @@ private fun GuideToolbar(vm: CanvasViewModel, modifier: Modifier, onChip: () -> 
         }
         return
     }
-    OptionsPanel(652.dp, 199.dp, modifier, 16.dp) {
-        KindsSwitch(546.dp, GUIDE_KINDS.map { (k, label, w) -> Kind(k.icon(), label, w) }, GUIDE_KINDS.indexOfFirst { it.first == g.kind }) {
+    // a window narrower than it (a phone held upright): as wide as the window less 8 each side, its
+    // kinds and its sliders narrower with it (they ran off its sides, Symmetry out of reach: discord)
+    val fit = guideUpright(windowWidth())
+    OptionsPanel(fit.panel, 199.dp, modifier, 16.dp) {
+        KindsSwitch(fit.kinds, GUIDE_KINDS.map { (k, label, w) -> Kind(k.icon(), label, w) }, GUIDE_KINDS.indexOfFirst { it.first == g.kind }) {
             vm.chooseGuideKind(GUIDE_KINDS[it].first)
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.width(620.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            OptionSlider(tr("Opacity"), g.opacity, shown(g.opacity, max = true), 300.dp) { vm.setGuideLook(opacity = it) }
-            OptionSlider(tr("Thickness"), g.thickness, shown(g.thickness, max = true), 300.dp) { vm.setGuideLook(thickness = it) }
+        Row(Modifier.width(fit.row), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            OptionSlider(tr("Opacity"), g.opacity, shown(g.opacity, max = true), fit.half) { vm.setGuideLook(opacity = it) }
+            OptionSlider(tr("Thickness"), g.thickness, shown(g.thickness, max = true), fit.half) { vm.setGuideLook(thickness = it) }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.width(620.dp).height(54.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(fit.row).height(54.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
             when (g.kind) {
                 GuideType.GRID, GuideType.ISOMETRIC -> {
-                    OptionSlider(tr("Grid size"), g.sizeSlider, g.sizeLabel, 300.dp, chip = true, onChip = onChip) { vm.setGuideSizeSlider(it) }
-                    AssistedSwitch(vm, g.assisted)
+                    OptionSlider(tr("Grid size"), g.sizeSlider, g.sizeLabel, fit.half, chip = true, onChip = onChip) { vm.setGuideSizeSlider(it) }
+                    AssistedSwitch(vm, g.assisted, fit.half)
                 }
-                GuideType.PERSPECTIVE -> AssistedSwitch(vm, g.assisted)
+                GuideType.PERSPECTIVE -> AssistedSwitch(vm, g.assisted, fit.half)
                 GuideType.SYMMETRY -> Box(
-                    Modifier.size(300.dp, 40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF303030)).tap { vm.symmetryOptionsOpen = !vm.symmetryOptionsOpen },
+                    Modifier.size(fit.half, 40.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF303030)).tap { vm.symmetryOptionsOpen = !vm.symmetryOptionsOpen },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(tr("Options"), color = GuideLabel, fontSize = 15.sp, maxLines = 1)
@@ -388,9 +391,23 @@ private fun GuideToolbar(vm: CanvasViewModel, modifier: Modifier, onChip: () -> 
 /** A slider's width in the wide guide toolbar: 257, less what a narrower screen would take from its switch. */
 private fun guideSlider(screenWidth: androidx.compose.ui.unit.Dp) = minOf(257.dp, (screenWidth - 328.dp) / 3)
 
+/** The upright guide toolbar's widths: the panel, its kinds' switch, its rows and each half of a row. */
+internal class GuideUpright(val panel: Dp, val kinds: Dp, val row: Dp, val half: Dp)
+
+/**
+ * The upright guide toolbar in a window [window] wide: 652 across as measured (its kinds 546, its
+ * rows 620 of two 300 halves); in a narrower window as wide as the window less 8 each side, its
+ * kinds and rows 16 in from its sides and its halves sharing what the row gave up.
+ */
+internal fun guideUpright(window: Dp): GuideUpright {
+    val panel = toolbarWidth(652.dp, window)
+    val row = minOf(620.dp, panel - 32.dp).coerceAtLeast(0.dp)
+    return GuideUpright(panel, minOf(546.dp, panel - 32.dp).coerceAtLeast(0.dp), row, squeezed(300.dp, 2, 620.dp, row).coerceAtLeast(0.dp))
+}
+
 @Composable
-private fun AssistedSwitch(vm: CanvasViewModel, on: Boolean) {
-    Row(Modifier.width(300.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun AssistedSwitch(vm: CanvasViewModel, on: Boolean, width: Dp = 300.dp) {
+    Row(Modifier.width(width).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tr("Assisted Drawing"), color = GuideLabel, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
         Box(Modifier.tap { vm.setGuideAssisted(!on) }) { Switch(on, enabled = true) }
     }
@@ -404,7 +421,8 @@ private fun SymmetryOptions(vm: CanvasViewModel, screenWidth: androidx.compose.u
     // over the Options button, its arrow at the button's middle: the third of the row when wide
     val wide = screenWidth > screenHeight
     val slider = guideSlider(screenWidth)
-    val buttonMiddle = if (wide) 8.dp + 16.dp + (slider + 19.dp) * 2 + slider / 2 else (screenWidth - 652.dp) / 2 + 16.dp + 150.dp
+    val upright = guideUpright(screenWidth)
+    val buttonMiddle = if (wide) 8.dp + 16.dp + (slider + 19.dp) * 2 + slider / 2 else (screenWidth - upright.panel) / 2 + 16.dp + upright.half / 2
     val left = (buttonMiddle - 150.dp).coerceIn(0.dp, screenWidth - 300.dp)
     MenuPopover(buttonMiddle - left, left, if (wide) screenHeight - 89.dp else screenHeight - 98.dp) {
         MenuTitle(tr("Guide Options"))
