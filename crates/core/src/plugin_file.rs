@@ -101,6 +101,9 @@ pub(crate) const KEPT: &str = "kept";
 /// engine and the brush's data. It goes whenever a version of the plugin is kept (a new one may draw
 /// them otherwise), and with the plugin.
 const LOOKS: &str = "looks";
+/// The folder in a plugin's home where the files on their way to and from the folders granted to it
+/// pass (see `plugin_api.rs`): no version of it, though beside them.
+pub(crate) const PASSING: &str = "passing";
 /// The most bytes of one look kept, and of all a plugin's: past it, those read longest ago go.
 pub(crate) const MOST_LOOK: usize = 64 << 20;
 const MOST_LOOKS: u64 = 256 << 20;
@@ -2418,14 +2421,9 @@ pub(crate) fn read_all(dir: &Path) -> Vec<Manifest> {
         let Ok(versions) = std::fs::read_dir(entry.path()) else { continue };
         let mut newest: Option<Manifest> = None;
         for version in versions.flatten() {
-            // the files picked for its controls and what it keeps, beside its versions; what was
-            // left half written goes
+            // what it keeps beside its versions; what was left half written goes
             let name = version.file_name();
-            if name == CHOSEN || name == KEPT || name == LOOKS {
-                continue;
-            }
-            // what a version 2 plugin keeps beside its versions
-            if name.to_str().is_some_and(|n| crate::plugin_v2::KEPT_BESIDE.contains(&n)) {
+            if name.to_str().is_some_and(beside_versions) {
                 continue;
             }
             if name.to_str().is_some_and(|n| n.starts_with('.')) {
@@ -2459,10 +2457,17 @@ pub(crate) fn has_version(dir: &Path, id: &str) -> bool {
     entries.flatten().any(|entry| {
         let name = entry.file_name();
         // what is kept beside its versions isn't one
-        let beside = |n: &str| n == CHOSEN || n == KEPT || n == LOOKS || crate::plugin_v2::KEPT_BESIDE.contains(&n);
-        name.to_str().is_some_and(|n| valid_version(n) && !beside(n))
+        name.to_str().is_some_and(|n| valid_version(n) && !beside_versions(n))
             && entry.file_type().is_ok_and(|kind| kind.is_dir())
     })
+}
+
+/// Whether `name`, in a plugin's home, is what it keeps beside its versions: the files picked for its
+/// controls, what its code keeps, its brushes' looks, a version 2 plugin's own, and the files passing
+/// to and from its folders. The last, read as a version, was told at each start as a kept plugin that
+/// doesn't hold up (Storage folder's, 0.0.9).
+fn beside_versions(name: &str) -> bool {
+    name == CHOSEN || name == KEPT || name == LOOKS || name == PASSING || crate::plugin_v2::KEPT_BESIDE.contains(&name)
 }
 
 #[cfg(test)]
@@ -3654,6 +3659,29 @@ pub(crate) mod tests {
         let mut manifest = coded("org.example.plugin", &module);
         manifest["controls"] = json!([{ "key": "flag", "type": "switch", "label": "On" }]);
         assert_eq!(refusal(&a_coded_file(&manifest, &module)), Refusal::Code);
+    }
+
+    /// What a plugin keeps beside its versions is never read as one: the files passing to and from
+    /// the folders granted to it among them (Storage folder's `passing`, told at each start as a
+    /// kept plugin that doesn't hold up); left where it is, the plugin read as it was.
+    #[test]
+    fn what_a_plugin_keeps_beside_its_versions_is_no_version_of_it() {
+        for name in [CHOSEN, KEPT, LOOKS, PASSING, crate::plugin_v2::DATA, crate::plugin_v2::STORAGE] {
+            assert!(beside_versions(name), "{name}");
+        }
+        assert!(!beside_versions("1.0.0") && !beside_versions("2.0.2"));
+        let dir = folder("passing");
+        let module = a_module();
+        let package = read_package(&a_coded_file(&coded("org.example.plugin", &module), &module)).unwrap();
+        keep(&dir, &package).unwrap();
+        let passing = dir.join("org.example.plugin").join(PASSING);
+        std::fs::create_dir_all(&passing).unwrap();
+        std::fs::write(passing.join(".passing-1-0"), b"on its way").unwrap();
+        let read = read_all(&dir);
+        assert_eq!(read.iter().map(|m| m.version.as_str()).collect::<Vec<_>>(), ["1.0.0"]);
+        assert!(has_version(&dir, "org.example.plugin"));
+        assert!(passing.join(".passing-1-0").exists(), "what passes is left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1183,7 +1183,7 @@ fn with_folders(state: &HostState, f: impl FnOnce(&craft_plugin_host::folders::F
     let store = state.shared.store.as_deref().ok_or_else(|| ApiError::unsupported("no plugin folder"))?;
     let grants = plugins.folder_grants(&state.shared.id);
     let access = plugins.folder_access().map(crate::folders::HostAccess);
-    let scratch = store.join(&state.shared.id).join("passing");
+    let scratch = store.join(&state.shared.id).join(crate::plugin_file::PASSING);
     let data = data_folder(store, &state.shared.id);
     let at = craft_plugin_host::folders::FolderCall {
         grants: &grants,
