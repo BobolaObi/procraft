@@ -9925,6 +9925,52 @@ fn the_reference_window_follows_a_stroke_as_it_is_drawn() {
     assert_eq!(gpu.errors(), 0);
 }
 
+/// A CMYK canvas's Reference window shows the canvas's colours as the canvas shows them, as its
+/// press prints them: it showed them as they are, a purple the press can't print brighter and bluer
+/// in the window than on the canvas (and so picked by the eyedropper there: discord). An RGB
+/// canvas's window keeps its colours' numbers. Printed: the purple, as the canvas and the window
+/// show it.
+#[test]
+fn a_cmyk_canvas_s_reference_window_shows_its_colours_as_the_canvas_does() {
+    use procraft_engine::profile::Profile;
+    use std::time::Instant;
+    // the purple as the window showed it (sRGB), in the canvas's own colours (Display P3)
+    let purple = Profile::Srgb.convert_rgb(0xD404F2, Profile::DisplayP3);
+    let read = |cmyk: bool| -> Option<(u32, u32)> {
+        let s = session(64, 64)?;
+        if cmyk {
+            assert!(s.set_new_profile(procraft_engine::cmyk::NAME.to_owned()));
+        } else {
+            assert!(s.set_new_profile("Display P3".to_owned()));
+        }
+        let gpu = s.shared.lock().gpu.clone()?;
+        let view = window_view(&s, 64);
+        let [r, g, b] = [16, 8, 0].map(|k| ((purple >> k) & 0xFF) as f32 / 255.0);
+        assert!(s.set_background_color(r, g, b, true));
+        for _ in 0..2 {
+            s.draw(&view, procraft_gpu::wgpu::TextureFormat::Rgba8Unorm, (64, 64), Profile::DisplayP3, Instant::now());
+            gpu.flush();
+        }
+        let picture = s.reference_canvas(32).expect("a picture");
+        let at = ((picture.height / 2 * picture.width + picture.width / 2) * 4) as usize;
+        let px = &picture.rgba[at..at + 4];
+        assert_eq!(px[3], 255);
+        assert_eq!(gpu.errors(), 0);
+        Some(((u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]), s.proof_color(purple)))
+    };
+    let (Some((window, canvas)), Some((rgb_window, _))) = (read(true), read(false)) else { return };
+    let srgb = |c: u32| Profile::DisplayP3.convert_rgb(c, Profile::Srgb);
+    println!(
+        "a purple P3 #{purple:06X} (sRGB #D404F2): a CMYK canvas shows sRGB #{:06X}, its window sRGB #{:06X}",
+        srgb(canvas),
+        srgb(window)
+    );
+    let near = |a: u32, b: u32| [16, 8, 0].iter().all(|k| ((a >> k) & 0xFF).abs_diff((b >> k) & 0xFF) <= 6);
+    assert!(!near(canvas, purple), "the press prints the purple as it is: no test of it");
+    assert!(near(window, canvas), "the window shows #{window:06X}, the canvas #{canvas:06X}");
+    assert_eq!(rgb_window, purple, "an RGB canvas's window keeps its numbers");
+}
+
 /// Watches `s`'s canvas from a thread of its own until `done`: how long each take of it waited, at
 /// most (a touch on the app's thread waits so).
 fn watch_waits(

@@ -149,15 +149,33 @@ pub struct ReferencePictureSize {
     pub height: u32,
 }
 
-/// The size a window keeps a picture `width` x `height` (pixels) at: as it is up to
-/// [`PICTURE_MOST`] on its longer side, else made that big, its shape kept (a pixel at least each
-/// way).
 /// How many times the canvas's composite has been drawn: a stroke under way draws it again as it
 /// goes.
 fn composites(st: &crate::State) -> u64 {
     st.canvas.as_deref().map_or(0, procraft_gpu::Canvas::composites)
 }
 
+/// The table showing a CMYK canvas's colours as its press prints them, in the canvas's own colours
+/// (Display P3), as the canvas shows them; none on an RGB canvas. Made once for each press (the
+/// window reads the canvas many times a second while it is drawn on).
+fn proof_table(doc: &procraft_engine::document::Document) -> Option<Arc<procraft_engine::cms::Lut>> {
+    type Made = Option<(Arc<procraft_engine::cms::IccProfile>, Arc<procraft_engine::cms::Lut>)>;
+    static MADE: std::sync::Mutex<Made> = std::sync::Mutex::new(None);
+    let press = doc.press()?;
+    let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((p, table)) = made.as_ref()
+        && Arc::ptr_eq(p, &press)
+    {
+        return Some(table.clone());
+    }
+    let table = Arc::new(crate::project::proof_table(doc)?);
+    *made = Some((press, table.clone()));
+    Some(table)
+}
+
+/// The size a window keeps a picture `width` x `height` (pixels) at: as it is up to
+/// [`PICTURE_MOST`] on its longer side, else made that big, its shape kept (a pixel at least each
+/// way).
 #[uniffi::export]
 pub fn reference_picture_size(width: u32, height: u32) -> ReferencePictureSize {
     let long = width.max(height);
@@ -295,6 +313,9 @@ impl CanvasSession {
     /// A stroke under way is in it as far as it has been drawn: the picture is read anew whenever
     /// the canvas has been drawn again since (see [`CanvasSession::reference_canvas_changed`]),
     /// not only once the stroke ends (the window showed a stroke only after it: discord).
+    ///
+    /// A CMYK canvas's colours are in it as the canvas shows them, as its press prints them (it
+    /// showed them as they are, brighter than the canvas shows them: discord).
     pub fn reference_canvas(&self, max_side: u32) -> Option<crate::ThumbnailImage> {
         let edits = self.edits();
         {
@@ -305,13 +326,14 @@ impl CanvasSession {
                 return Some(picture.as_ref().clone());
             }
         }
-        let (pending, laid, drawn) = {
+        let (pending, laid, drawn, proof) = {
             let (mut guard, laid) = self.shared.lock_beside_frames();
             let st = &mut *guard;
             // (none rather than a composite never made: a canvas made anew, its first frame to come)
             if !laid && !st.composite_shown() {
                 return None;
             }
+            let proof = proof_table(&st.doc);
             let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) else { return None };
             let pending = if laid {
                 canvas.start_composite_thumbnail_without(gpu, &mut st.doc, max_side, &[])
@@ -319,9 +341,12 @@ impl CanvasSession {
                 canvas.start_composite_thumbnail_as_laid(gpu, max_side)
             };
             // (what it read: the composite as drawn up to now)
-            (pending, laid, canvas.composites())
+            (pending, laid, canvas.composites(), proof)
         };
-        let t = pending.pixels().ok()?;
+        let mut t = pending.pixels().ok()?;
+        if let Some(table) = proof {
+            table.apply_rgba(&mut t.rgba, true);
+        }
         let picture = crate::ThumbnailImage { width: t.width, height: t.height, rgba: t.rgba };
         if laid {
             self.shared.lock().reference_canvas = Some((edits, drawn, max_side, Arc::new(picture.clone())));

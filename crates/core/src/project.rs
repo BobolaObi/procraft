@@ -2482,7 +2482,7 @@ pub fn write_photo(dir: String, bytes: Vec<u8>) -> Result<(), MobileError> {
 
 /// The table showing a CMYK canvas's colours as its press prints them (in Display P3, as its
 /// pictures carry), if it is one.
-fn proof_table(doc: &Document) -> Option<procraft_engine::cms::Lut> {
+pub(crate) fn proof_table(doc: &Document) -> Option<procraft_engine::cms::Lut> {
     use procraft_engine::cms::{Lut, builtin};
     let press = doc.press()?;
     Some(Lut::build(&doc.rgb_profile(), &builtin(procraft_engine::profile::Profile::DisplayP3), Some(&press), 33))
