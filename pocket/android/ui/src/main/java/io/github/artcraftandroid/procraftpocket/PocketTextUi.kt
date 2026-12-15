@@ -131,7 +131,8 @@ fun TextEditLayer(vm: PocketViewModel) {
     val info = t.info ?: return
     val s = vm.session ?: return
     val c = LocalPocketColors.current
-    val m = remember(info, vm.viewTick) { s.viewMatrix() }
+    // the text's own space on the window: where a transform left it, through the view
+    val m = remember(info, vm.viewTick, t.matrix) { t.onWindow(s.viewMatrix()) }
     val matrix by rememberUpdatedState(m)
     val box = remember(info, m) { windowBox(textBox(info), m) }
     val boxNow by rememberUpdatedState(box)

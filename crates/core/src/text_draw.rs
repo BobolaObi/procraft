@@ -16,6 +16,8 @@ use cosmic_text::{
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::{Angle, Format, Stroke, Transform, Vector};
 
+use procraft_engine::geom::{Affine, IRect, Vec2};
+
 use crate::text::{TextAlignment, TextInfo};
 
 /// The bundled face, as text layers name it.
@@ -743,18 +745,13 @@ fn glyph_image(
 /// Where `info`'s letters may reach on the canvas: its laid-out box and each letter where it
 /// lands (tight kerning or tracking can take letters out of the box), with a letter's height
 /// around them (slanted and overhanging letters, the underline, an outline).
-pub(crate) fn text_reach(info: &TextInfo) -> procraft_engine::geom::IRect {
+pub(crate) fn text_reach(info: &TextInfo) -> IRect {
     let laid = lay_out(&mut fonts(), info);
     let (left, top) = (info.x, info.y - info.baseline * info.size);
     let margin = laid.looks.iter().map(|l| l.size).fold(info.size.abs(), f32::max) + 4.0;
     let n = |v: f32| if v.is_finite() { v.clamp(-1e9, 1e9) as i32 } else { 0 };
     let around = |x0: f32, y0: f32, x1: f32, y1: f32| {
-        procraft_engine::geom::IRect::new(
-            n((x0 - margin).floor()),
-            n((y0 - margin).floor()),
-            n((x1 + margin).ceil()),
-            n((y1 + margin).ceil()),
-        )
+        IRect::new(n((x0 - margin).floor()), n((y0 - margin).floor()), n((x1 + margin).ceil()), n((y1 + margin).ceil()))
     };
     let mut reach = around(left, top, left + laid.width, top + laid.height);
     for line in &laid.lines {
@@ -769,9 +766,35 @@ pub(crate) fn text_reach(info: &TextInfo) -> procraft_engine::geom::IRect {
     reach
 }
 
-/// The text drawn over transparency within `region` of the canvas: that region's pixels only,
-/// premultiplied RGBA8.
-pub(crate) fn draw_text_within(info: &TextInfo, region: procraft_engine::geom::IRect) -> Vec<u8> {
+/// Where `info`'s letters may reach on the canvas with its own space carried there by `matrix`
+/// (where a transform has the text): [`text_reach`]'s box, carried, and the box around that.
+pub(crate) fn text_reach_on_canvas(info: &TextInfo, matrix: Affine) -> IRect {
+    let reach = text_reach(info);
+    if matrix == Affine::IDENTITY {
+        return reach;
+    }
+    carried_box(reach, matrix)
+}
+
+/// The box around `rect` carried by `m`, a pixel more round it (as a picture filtered through it
+/// can reach).
+fn carried_box(rect: IRect, m: Affine) -> IRect {
+    let (x0, y0, x1, y1) = (rect.x0 as f32, rect.y0 as f32, rect.x1 as f32, rect.y1 as f32);
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| m.apply(Vec2::new(x, y)));
+    let (lo, hi) =
+        corners.iter().fold((Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| {
+            (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y)))
+        });
+    let n = |v: f32| if v.is_finite() { v.clamp(-1e9, 1e9) as i32 } else { 0 };
+    IRect::new(n(lo.x.floor()) - 1, n(lo.y.floor()) - 1, n(hi.x.ceil()) + 1, n(hi.y.ceil()) + 1)
+}
+
+/// The text drawn over transparency within `region` of the canvas, its own space carried there by
+/// `matrix` (where a transform has it, still text): that region's pixels only, premultiplied RGBA8.
+pub(crate) fn draw_text_within(info: &TextInfo, matrix: Affine, region: IRect) -> Vec<u8> {
+    if matrix != Affine::IDENTITY {
+        return draw_carried(info, matrix, region);
+    }
     let mut out = Picture::new(region.width(), region.height());
     let mut guard = fonts();
     let f = &mut *guard;
@@ -779,6 +802,131 @@ pub(crate) fn draw_text_within(info: &TextInfo, region: procraft_engine::geom::I
     let (left, top) = (info.x - region.x0 as f32, info.y - info.baseline * info.size - region.y0 as f32);
     letters(f, &laid, &mut out, (left, top), |_, _| true);
     out.rgba
+}
+
+/// The most pixels the letters of transformed text are drawn in before they are carried onto the
+/// canvas (64 MB): bigger than that, they are drawn coarser.
+const CARRIED_MOST: f32 = 16.0 * 1024.0 * 1024.0;
+/// The tallest a letter is drawn before it is carried: larger, it is drawn smaller and enlarged.
+const CARRIED_TALLEST: f32 = 4096.0;
+/// The smallest: smaller, it is drawn larger and reduced (the layout keeps a pixel's least).
+const CARRIED_SMALLEST: f32 = 8.0;
+/// The four looks into each pixel of transformed text, a quarter of it in from its corners.
+const CARRIED_LOOKS: [(f32, f32); 4] = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+
+/// `info` with its letters, box and place `s` times as big: laid out alike (its spacing and raise
+/// are in sizes).
+fn scaled(info: &TextInfo, s: f32) -> TextInfo {
+    let mut t = info.clone();
+    t.size *= s;
+    t.x *= s;
+    t.y *= s;
+    t.width *= s;
+    for r in &mut t.runs {
+        r.size *= s;
+    }
+    t
+}
+
+/// A premultiplied picture `w` × `h` (RGBA8, rows) looked at (x, y) of it: filtered between its
+/// four nearest pixels, each channel 0..255.
+fn looked(picture: &[u8], w: i32, h: i32, x: f32, y: f32) -> [f32; 4] {
+    let (x, y) = (x - 0.5, y - 0.5);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (x0, y0) = (x0 as i32, y0 as i32);
+    let mut sum = [0.0f32; 4];
+    let corners = [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)];
+    for (dx, dy, weight) in corners {
+        let (px, py) = (x0.saturating_add(dx), y0.saturating_add(dy));
+        if weight <= 0.0 || px < 0 || py < 0 || px >= w || py >= h {
+            continue;
+        }
+        let at = (py as usize * w as usize + px as usize) * 4;
+        if let Some(p) = picture.get(at..at + 4) {
+            for (v, &byte) in sum.iter_mut().zip(p) {
+                *v += weight * f32::from(byte);
+            }
+        }
+    }
+    sum
+}
+
+/// [`draw_text_within`] for text a transform has turned, scaled, sheared or mirrored. Only scaled
+/// evenly (and moved), its letters are drawn as big as that, where they go; otherwise drawn
+/// upright at twice the most the map enlarges them (so they are as sharp carried as drawn where
+/// they lie), then each pixel of the region a mean of four looks back through the map.
+fn draw_carried(info: &TextInfo, matrix: Affine, region: IRect) -> Vec<u8> {
+    let k = matrix.a;
+    let even = k > 0.0
+        && (matrix.d - k).abs() <= k * 1e-6
+        && matrix.b.abs() <= k * 1e-6
+        && matrix.c.abs() <= k * 1e-6
+        && info.each_run().iter().map(|r| r.size).chain([info.size]).all(|size| size * k <= CARRIED_TALLEST);
+    if even {
+        let mut big = scaled(info, k);
+        big.x += matrix.e;
+        big.y += matrix.f;
+        return draw_text_within(&big, Affine::IDENTITY, region);
+    }
+    let (w, h) = (region.width(), region.height());
+    let mut out = vec![0u8; (w as usize).saturating_mul(h as usize).saturating_mul(4)];
+    let Some(back) = matrix.inverse() else { return out };
+    // the part of the text's own space the region shows, where its letters are
+    let within = carried_box(region, back).intersect(text_reach(info));
+    if within.is_empty() || out.is_empty() {
+        return out;
+    }
+    // the most the map stretches a length: its linear part's larger singular value
+    let (a, b, c, d) = (matrix.a, matrix.b, matrix.c, matrix.d);
+    let sum = a * a + b * b + c * c + d * d;
+    let det = a * d - b * c;
+    let stretch = ((sum + (sum * sum - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+    let sizes: Vec<f32> = info.each_run().iter().map(|r| r.size.max(1.0)).chain([info.size.max(1.0)]).collect();
+    let (tallest, smallest) = sizes.iter().fold((1.0f32, f32::MAX), |(t, s), &v| (t.max(v), s.min(v)));
+    let area = within.width() as f32 * within.height() as f32;
+    let s = (2.0 * stretch)
+        .min((CARRIED_MOST / area.max(1.0)).sqrt())
+        .min(CARRIED_TALLEST / tallest)
+        .max(CARRIED_SMALLEST / smallest)
+        .clamp(1.0e-3, 1.0e3);
+    if !s.is_finite() {
+        return out;
+    }
+    let big = scaled(info, s);
+    let n = |v: f32| if v.is_finite() { v.clamp(-1e9, 1e9) as i32 } else { 0 };
+    let picture = IRect::new(
+        n((within.x0 as f32 * s).floor()) - 1,
+        n((within.y0 as f32 * s).floor()) - 1,
+        n((within.x1 as f32 * s).ceil()) + 1,
+        n((within.y1 as f32 * s).ceil()) + 1,
+    );
+    if picture.is_empty() || picture.width() as f32 * picture.height() as f32 > 4.0 * CARRIED_MOST {
+        return out;
+    }
+    let drawn = draw_text_within(&big, Affine::IDENTITY, picture);
+    let (pw, ph) = (picture.width() as i32, picture.height() as i32);
+    let (ox, oy) = (picture.x0 as f32, picture.y0 as f32);
+    // drawn no finer than the canvas shows it (a picture too big to draw finer): one look a pixel
+    let looks: &[(f32, f32)] = if s >= 1.5 * stretch { &CARRIED_LOOKS } else { &[(0.5, 0.5)] };
+    for (row, line) in out.chunks_exact_mut(w as usize * 4).enumerate() {
+        let y = region.y0 as f32 + row as f32;
+        for (col, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = region.x0 as f32 + col as f32;
+            let mut total = [0.0f32; 4];
+            for &(lx, ly) in looks {
+                let p = back.apply(Vec2::new(x + lx, y + ly));
+                let got = looked(&drawn, pw, ph, p.x * s - ox, p.y * s - oy);
+                for (v, g) in total.iter_mut().zip(got) {
+                    *v += g;
+                }
+            }
+            for (v, t) in px.iter_mut().zip(total) {
+                *v = (t / looks.len() as f32).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 /// The text drawn over transparency on a picture `width` × `height`, as the canvas is:
@@ -1413,5 +1561,55 @@ mod tests {
         assert_eq!(blues.into_iter().collect::<Vec<_>>(), [(0, 0, 255)]);
         // raised half the size (40): 20 pixels up
         assert!((red_top as i32 - blue_top as i32 - 20).abs() <= 1, "{red_top} {blue_top}");
+    }
+
+    /// Two premultiplied pictures alike: their mean difference a channel, and their alphas' totals.
+    fn apart(a: &[u8], b: &[u8]) -> (f64, u64, u64) {
+        assert_eq!(a.len(), b.len());
+        let mean = a.iter().zip(b).map(|(x, y)| f64::from(x.abs_diff(*y))).sum::<f64>() / a.len() as f64;
+        let alpha = |p: &[u8]| p.as_chunks::<4>().0.iter().map(|px| u64::from(px[3])).sum::<u64>();
+        (mean, alpha(a), alpha(b))
+    }
+
+    #[test]
+    fn text_carried_by_a_map_draws_where_the_map_takes_it_as_sharp_as_drawn_there() {
+        use procraft_engine::geom::{Affine, IRect};
+        inter();
+        let info = TextInfo { x: 30.0, y: 40.0, ..text("Hi there", 0.0) };
+        let whole = IRect::from_size(400, 400);
+        // twice as big: drawn as big as that, where the map takes it
+        let doubled = super::draw_text_within(&info, Affine::scale(2.0), whole);
+        let big = TextInfo { size: 80.0, x: 60.0, y: 80.0, ..info.clone() };
+        assert_eq!(doubled, super::draw_text_within(&big, Affine::IDENTITY, whole));
+        // the same through the looks back (a shear too small to see): as sharp, its letters the same
+        let sheared = super::draw_text_within(&info, Affine { c: 1e-4, ..Affine::scale(2.0) }, whole);
+        let (mean, a, b) = apart(&sheared, &doubled);
+        println!("sheared: {mean:.3} a channel apart, alpha {a} against {b}");
+        assert!(mean < 1.0 && a.abs_diff(b) * 50 < b, "{mean} {a} {b}");
+        // a quarter turn about the canvas's corner, moved back on: the letters drawn upright, turned
+        let plain = super::draw_text_within(&info, Affine::IDENTITY, whole);
+        let turn = Affine { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 400.0, f: 0.0 };
+        let turned = super::draw_text_within(&info, turn, whole);
+        // pixel (x, y) of the upright drawing lands on (399 - y, x)
+        let mut upright_turned = vec![0u8; plain.len()];
+        for y in 0..400usize {
+            for x in 0..400usize {
+                let (from, to) = ((y * 400 + x) * 4, (x * 400 + (399 - y)) * 4);
+                upright_turned[to..to + 4].copy_from_slice(&plain[from..from + 4]);
+            }
+        }
+        let (mean, a, b) = apart(&turned, &upright_turned);
+        println!("turned: {mean:.3} a channel apart, alpha {a} against {b}");
+        assert!(mean < 1.0 && a.abs_diff(b) * 50 < b, "{mean} {a} {b}");
+        assert!(b > 0, "letters drawn");
+        // where it reaches on the canvas holds every letter drawn there
+        let reach = super::text_reach_on_canvas(&info, turn);
+        for (i, px) in turned.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = ((i % 400) as i32, (i / 400) as i32);
+            assert!(px[3] == 0 || (x >= reach.x0 && x < reach.x1 && y >= reach.y0 && y < reach.y1), "{x} {y}");
+        }
+        // a map that squashes it flat draws nothing
+        let flat = super::draw_text_within(&info, Affine { a: 1.0, b: 1.0, c: 1.0, d: 1.0, e: 0.0, f: 0.0 }, whole);
+        assert!(flat.iter().all(|&v| v == 0));
     }
 }

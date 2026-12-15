@@ -106,6 +106,11 @@ final class TextTool {
     /// on only when all of them have it), or for what is typed next at the caret.
     private(set) var look: TextRunInfo?
 
+    /// How the text's own space (where its box, caret and letters are laid out) lies on the canvas,
+    /// as six numbers as the view's: a transform turned or scaled it, still text. The identity for
+    /// text never turned.
+    @ObservationIgnored private var matrix: [CGFloat] = [1, 0, 0, 1, 0, 0]
+
     /// The text as it was when the style sheet opened, for its Cancel.
     @ObservationIgnored private var beforeStyle: TextInfo?
     @ObservationIgnored private let queue = DispatchQueue(label: "text", qos: .userInitiated)
@@ -118,6 +123,8 @@ final class TextTool {
 
     private func start(_ next: TextInfo, keyboard wanted: Bool = true) {
         keyboard = wanted
+        let m = model.session.editingText().map { model.session.textMatrix(id: $0).map { CGFloat($0) } } ?? []
+        matrix = m.count == 6 ? m : [1, 0, 0, 1, 0, 0]
         info = next
         field = next.text
         selection = NSRange(location: 0, length: (next.text as NSString).length)
@@ -364,6 +371,26 @@ final class TextTool {
         refreshLook()
     }
 
+    /// A point of the text's own space (its box, its caret) on the window, in its points: where the
+    /// text's map has it on the canvas, through the view.
+    func toWindow(_ p: CGPoint) -> CGPoint {
+        let m = matrix
+        return model.canvasToWindow(CGPoint(x: m[0] * p.x + m[2] * p.y + m[4], y: m[1] * p.x + m[3] * p.y + m[5]))
+    }
+
+    /// The text's map, to draw in its own space.
+    var transform: CGAffineTransform {
+        CGAffineTransform(a: matrix[0], b: matrix[1], c: matrix[2], d: matrix[3], tx: matrix[4], ty: matrix[5])
+    }
+
+    /// A move `by` across the canvas, as far across the text's own space (its origin's move).
+    private func inText(_ by: CGSize) -> CGSize {
+        let m = matrix
+        let det = m[0] * m[3] - m[1] * m[2]
+        guard abs(det) > 1e-12 else { return by }
+        return CGSize(width: (m[3] * by.width - m[2] * by.height) / det, height: (m[0] * by.height - m[1] * by.width) / det)
+    }
+
     /// The text's box on the window in UIKit's own points, the smallest upright rectangle around it:
     /// what the Pencil writes into.
     func boxOnWindow() -> CGRect? {
@@ -372,7 +399,7 @@ final class TextTool {
         let corners = [
             CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
             CGPoint(x: b.maxX, y: b.maxY), CGPoint(x: b.minX, y: b.maxY),
-        ].map { model.canvasToWindow($0) }
+        ].map { toWindow($0) }
         let xs = corners.map(\.x)
         let ys = corners.map(\.y)
         guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return nil }
@@ -384,9 +411,11 @@ final class TextTool {
         let pixels = model.pixels
         guard let a = model.windowToCanvas(CGPoint(x: from.x * pixels, y: from.y * pixels)),
               let b = model.windowToCanvas(CGPoint(x: to.x * pixels, y: to.y * pixels)) else { return }
+        // (in the text's own space, turned and scaled as it is)
+        let by = inText(CGSize(width: b.x - a.x, height: b.y - a.y))
         change {
-            $0.x += Float(b.x - a.x)
-            $0.y += Float(b.y - a.y)
+            $0.x += Float(by.width)
+            $0.y += Float(by.height)
         }
     }
 
@@ -624,7 +653,7 @@ struct TextEditing: View {
         return [
             CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
             CGPoint(x: b.maxX, y: b.maxY), CGPoint(x: b.minX, y: b.maxY),
-        ].map { model.canvasToWindow($0) }
+        ].map { tool.toWindow($0) }
     }
 
     private func touched(_ drag: DragGesture.Value, _ tool: TextTool, _ info: TextInfo) {
@@ -863,7 +892,7 @@ private struct TextBox: View {
             // vertical text spreads its letters apart, so it shows none of this
             guard !info.vertical else { return }
             func spot(_ caret: [Float]?, bottom: Bool) -> CGPoint? {
-                caret.map { model.canvasToWindow(CGPoint(x: CGFloat($0[0]), y: CGFloat(bottom ? $0[2] : $0[1]))) }
+                caret.map { tool.toWindow(CGPoint(x: CGFloat($0[0]), y: CGFloat(bottom ? $0[2] : $0[1]))) }
             }
             func bar(_ a: CGPoint, _ b: CGPoint) {
                 var line = Path()
@@ -881,6 +910,8 @@ private struct TextBox: View {
                 var canvas = context
                 canvas.scaleBy(x: 1 / pixels, y: 1 / pixels)
                 canvas.concatenate(CGAffineTransform(a: view[0], b: view[1], c: view[2], d: view[3], tx: view[4], ty: view[5]))
+                // in the text's own space, turned and scaled as it is
+                canvas.concatenate(tool.transform)
                 canvas.draw(image, in: CGRect(x: CGFloat(p.x), y: CGFloat(p.y), width: CGFloat(p.width), height: CGFloat(p.height)))
             }
             guard let top = spot(caretStart, bottom: false), let bottom = spot(caretEnd, bottom: true),

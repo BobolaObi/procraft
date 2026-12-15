@@ -2345,7 +2345,7 @@ fn operation_cost() {
     s.transform_grab(TransformHandle::Move, 800.0, 800.0);
     steps("transform drag", 20, &|i| _ = s.transform_drag(800.0 + i as f32 * 5.0, 800.0 + i as f32 * 3.0));
     s.transform_release();
-    timed("transform kept", &|| s.transform_end(true));
+    timed("transform kept", &|| _ = s.transform_end(true));
     // one-off steps the apps call as a button is tapped
     let current = || s.layers().iter().find(|l| l.current).map_or(0, |l| l.id);
     // a stroke across most of the canvas let go: its undo copy kept

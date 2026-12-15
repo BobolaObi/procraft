@@ -115,6 +115,8 @@ pub struct Transform {
     let_go: Option<(TransformHandle, Pos2, Instant)>,
     /// A node's numbers being typed.
     numeric: Option<Numeric>,
+    /// What its end said (text it distorted or warped rasterized), to tell once.
+    told: Option<String>,
 }
 
 impl Default for Transform {
@@ -130,6 +132,7 @@ impl Default for Transform {
             held: None,
             let_go: None,
             numeric: None,
+            told: None,
         }
     }
 }
@@ -154,7 +157,7 @@ impl Transform {
         if !self.on {
             return;
         }
-        session.transform_end(commit);
+        self.told = session.transform_end(commit);
         session.set_touch_transforming(None);
         self.on = false;
         self.shown = None;
@@ -162,6 +165,11 @@ impl Transform {
         self.held = None;
         self.let_go = None;
         self.numeric = None;
+    }
+
+    /// What the transform's end said, once (text it distorted or warped rasterized).
+    pub fn take_told(&mut self) -> Option<String> {
+        self.told.take()
     }
 
     /// A touch came down on the box: its popover closes.

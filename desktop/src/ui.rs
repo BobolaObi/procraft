@@ -647,6 +647,10 @@ impl Interface {
         if let Some(why) = session.take_failure() {
             self.overlays.notice(why, true);
         }
+        // text a transform distorted or warped, rasterized as it ended
+        if let Some(said) = self.transform.take_told() {
+            self.overlays.notice(said, true);
+        }
         if self.colours.palettes.take_failure().is_some() {
             self.overlays.notice(tr("The palettes couldn't be kept."), true);
         }

@@ -6940,8 +6940,27 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether the keyboard is wanted for the text being edited (a touch on the text asks for it). */
     var textKeyboard by mutableStateOf(true)
 
+    /**
+     * How the text's own space (where its box, caret and letters are laid out) lies on the canvas,
+     * six numbers as [viewMatrix]'s: a transform turned or scaled it, still text. The identity for
+     * text never turned.
+     */
+    var textMatrix by mutableStateOf(listOf(1f, 0f, 0f, 1f, 0f, 0f))
+        private set
+
+    /** A point of the text's own space on the canvas, through [textMatrix]. */
+    fun textToCanvas(p: Offset): Offset {
+        val m = textMatrix
+        return Offset(m[0] * p.x + m[2] * p.y + m[4], m[1] * p.x + m[3] * p.y + m[5])
+    }
+
+    /** A point of the text's own space on the window. */
+    fun textToWindow(p: Offset): Offset = canvasToWindow(textToCanvas(p))
+
     private fun startText(info: TextInfo, keyboard: Boolean = true) {
         textKeyboard = keyboard
+        textMatrix = session?.let { s -> s.editingText()?.let { s.textMatrix(it) } }?.takeIf { it.size == 6 }
+            ?: listOf(1f, 0f, 0f, 1f, 0f, 0f)
         textInfo = info
         textField = TextFieldValue(info.text, TextRange(0, info.text.length))
         textStyleOpen = false
@@ -7016,7 +7035,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun moveText(from: Offset, to: Offset) {
         val a = windowToCanvas(from) ?: return
         val b = windowToCanvas(to) ?: return
-        changeText { it.copy(x = it.x + b.x - a.x, y = it.y + b.y - a.y) }
+        // as far across the text's own space (turned and scaled as it is)
+        val m = textMatrix
+        val det = m[0] * m[3] - m[1] * m[2]
+        val (dx, dy) = (b.x - a.x) to (b.y - a.y)
+        val (tx, ty) = if (kotlin.math.abs(det) > 1e-12f) ((m[3] * dx - m[2] * dy) / det) to ((m[0] * dy - m[1] * dx) / det) else dx to dy
+        changeText { it.copy(x = it.x + tx, y = it.y + ty) }
     }
 
     /** The side of the text box whose dot is within [reach] pixels of window point [p], if any. */
@@ -10476,7 +10500,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Ends transform: [commit] keeps the change as one undo step, otherwise the layer goes back. */
     fun endTransform(commit: Boolean) {
         if (!transforming) return
-        session?.transformEnd(commit)
+        // text it distorted or warped is rasterized, and said so
+        session?.transformEnd(commit)?.let { showNotice(it, warning = true) }
         transforming = false
         transformBox = null
         transformPopup = TransformPopup.NONE

@@ -294,7 +294,8 @@ fun TransformSheet(vm: PocketViewModel, session: CanvasSession) {
         session.setTouchTransforming(TransformTouch(vm.advancedMesh))
         onDispose {
             session.setTouchTransforming(null)
-            session.transformEnd(true)
+            // text it distorted or warped is rasterized, and said so
+            session.transformEnd(true)?.let { vm.say(it, "") }
             vm.clearTransform()
             vm.changed()
         }

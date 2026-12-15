@@ -248,6 +248,28 @@ fn matrix(session: &CanvasSession) -> [f32; 6] {
     v.get(..6).and_then(|m| <[f32; 6]>::try_from(m).ok()).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
 }
 
+/// How the text being edited lies on the canvas, as [`CanvasSession::text_matrix`] gives it: a
+/// transform turned or scaled it, still text (the identity for text never turned).
+fn text_matrix(session: &CanvasSession) -> [f32; 6] {
+    session
+        .editing_text()
+        .map(|id| session.text_matrix(id))
+        .and_then(|m| m.get(..6).and_then(|m| <[f32; 6]>::try_from(m).ok()))
+        .unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+}
+
+/// Map `t`, then `v`: a point of the text's own space through its map, then through the view.
+fn text_then_view([ta, tb, tc, td, te, tf]: [f32; 6], [va, vb, vc, vd, ve, vf]: [f32; 6]) -> [f32; 6] {
+    [
+        va * ta + vc * tb,
+        vb * ta + vd * tb,
+        va * tc + vc * td,
+        vb * tc + vd * td,
+        va * te + vc * tf + ve,
+        vb * te + vd * tf + vf,
+    ]
+}
+
 /// Canvas pixel (x, y) in the window (points).
 fn to_window([a, b, c, d, e, f]: [f32; 6], ppp: f32, x: f32, y: f32) -> Pos2 {
     pos2(a * x + c * y + e, b * x + d * y + f) / ppp
@@ -530,7 +552,10 @@ impl TextEditor {
     fn canvas_part(&mut self, ctx: &egui::Context, session: &CanvasSession) -> Option<Said> {
         let info = self.info.clone()?;
         let ppp = ctx.pixels_per_point();
-        let m = matrix(session);
+        // the text's own space (its box, caret and letters) on the window: through its map (as a
+        // transform left it), then the view
+        let text_map = text_matrix(session);
+        let m = text_then_view(text_map, matrix(session));
         let (start, end) = (self.chosen.0.min(self.chosen.1), self.chosen.0.max(self.chosen.1));
         let key = (info.clone(), (start, end));
         if self.geometry.as_ref().is_none_or(|g| g.key != key) {
@@ -682,10 +707,15 @@ impl TextEditor {
                         u32::from(i.pointer.button_clicked(button))
                     }
                 });
+                // (the core takes the click on the canvas, where the text's map has it)
                 if !press.moving
                     && taps > 0
                     && let Some((x, y)) = to_canvas(m, ppp, press.from)
-                    && let Some([start, end]) = session.text_tap(x, y, taps).as_deref()
+                    && let Some([start, end]) = {
+                        let [a, b, c, d, e, f] = text_map;
+                        session.text_tap(a * x + c * y + e, b * x + d * y + f, taps)
+                    }
+                    .as_deref()
                 {
                     self.chosen = (*start as usize, *end as usize);
                     self.told = self.chosen;

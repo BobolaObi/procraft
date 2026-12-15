@@ -342,7 +342,7 @@ fun RasterizePrompt(vm: CanvasViewModel) {
 /** The text's box in the window, as the smallest upright rectangle around it. */
 private fun windowBox(vm: CanvasViewModel, info: TextInfo): androidx.compose.ui.geometry.Rect {
     val b = TextRenderer.bounds(info)
-    val corners = listOf(Offset(b.left, b.top), Offset(b.right, b.top), Offset(b.right, b.bottom), Offset(b.left, b.bottom)).map(vm::canvasToWindow)
+    val corners = listOf(Offset(b.left, b.top), Offset(b.right, b.top), Offset(b.right, b.bottom), Offset(b.left, b.bottom)).map(vm::textToWindow)
     return androidx.compose.ui.geometry.Rect(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
 }
 
@@ -350,7 +350,7 @@ private fun windowBox(vm: CanvasViewModel, info: TextInfo): androidx.compose.ui.
 @Composable
 private fun TextBox(vm: CanvasViewModel, info: TextInfo) {
     val box = remember(info) { TextRenderer.bounds(info) }
-    val corners = listOf(Offset(box.left, box.top), Offset(box.right, box.top), Offset(box.right, box.bottom), Offset(box.left, box.bottom)).map(vm::canvasToWindow)
+    val corners = listOf(Offset(box.left, box.top), Offset(box.right, box.top), Offset(box.right, box.bottom), Offset(box.left, box.bottom)).map(vm::textToWindow)
     val selection = vm.textField.selection
     val length = info.text.length
     val (start, end) = selection.min.coerceIn(0, length) to selection.max.coerceIn(0, length)
@@ -375,8 +375,13 @@ private fun TextBox(vm: CanvasViewModel, info: TextInfo) {
         // the core lays it out; vertical text spreads its letters apart, so it shows none)
         if (info.vertical) return@Canvas
         val m = vm.viewMatrix
-        val toWindow = android.graphics.Matrix().apply { setValues(floatArrayOf(m[0], m[2], m[4], m[1], m[3], m[5], 0f, 0f, 1f)) }
-        fun at(caret: FloatArray?, bottom: Boolean): Offset? = caret?.let { vm.canvasToWindow(Offset(it[0], if (bottom) it[2] else it[1])) }
+        val t = vm.textMatrix
+        // the text's own space onto the canvas (turned and scaled as a transform left it), then the view
+        val toWindow = android.graphics.Matrix().apply {
+            setValues(floatArrayOf(m[0], m[2], m[4], m[1], m[3], m[5], 0f, 0f, 1f))
+            preConcat(android.graphics.Matrix().apply { setValues(floatArrayOf(t[0], t[2], t[4], t[1], t[3], t[5], 0f, 0f, 1f)) })
+        }
+        fun at(caret: FloatArray?, bottom: Boolean): Offset? = caret?.let { vm.textToWindow(Offset(it[0], if (bottom) it[2] else it[1])) }
         if (start == end) {
             val (top, bottom) = (at(caretStart, false) ?: return@Canvas) to (at(caretStart, true) ?: return@Canvas)
             drawLine(BoxLine, top, bottom, 2.dp.toPx())

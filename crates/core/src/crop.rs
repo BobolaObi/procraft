@@ -232,6 +232,11 @@ impl CanvasSession {
         if failed.is_some() {
             return failed;
         }
+        // text a transform rasterized as it ended, when its end wasn't asked for (another change
+        // kept it first): told here
+        if std::mem::take(&mut st.transform_told) {
+            return Some(crate::tr(crate::transform::rasterized_said()).to_owned());
+        }
         // the plugins' list can wait on a plugin at work: asked with the canvas let go, so this
         // poll (every few seconds) never holds up a touch meanwhile
         let hooks = st.hooks.clone();

@@ -492,8 +492,8 @@ fn shown_turns(orientation: i64) -> u32 {
 }
 
 /// A text layer's text (`text`), its pixels kept as they came: the words with the first run's
-/// look (font, size, colour, alignment) for all of them, its box placed as shown. None if the
-/// layer has none, or its box is turned or scaled on the canvas (it stays its pixels alone).
+/// look (font, size, colour, alignment) for all of them, its box placed as shown, turned, scaled
+/// or mirrored with it (still text). None if the layer has none.
 fn layer_text(canvas: &Canvas<'_>, item: &Object<'_>) -> Option<LayerText> {
     let t = item.object("text")?;
     let (words, attrs) = attributed(&t.object("attributedString")?)?;
@@ -508,17 +508,26 @@ fn layer_text(canvas: &Canvas<'_>, item: &Object<'_>) -> Option<LayerText> {
     let [a, b, c, d, tx, ty] = <[f64; 6]>::try_from(m).ok()?;
     let h = f64::from(canvas.h);
     let on_canvas = |x: f64, y: f64| canvas.shown([a * x + c * y + tx, h - (b * x + d * y + ty)]);
-    // shown unturned and unscaled: one along the box goes one right, one down it one down
+    // where one along the box and one down it go as shown: the text's own space is laid out from
+    // the box's corner, then turned and scaled about it as the box is (unturned and unscaled, it
+    // is only placed there)
     let (origin, right, down) = (on_canvas(0.0, 0.0), on_canvas(1.0, 0.0), on_canvas(0.0, -1.0));
-    let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3;
-    if !near(right, [origin[0] + 1.0, origin[1]]) || !near(down, [origin[0], origin[1] + 1.0]) {
-        return None;
-    }
+    let (across, downward) = ([right[0] - origin[0], right[1] - origin[1]], [down[0] - origin[0], down[1] - origin[1]]);
+    let [ox, oy] = origin;
+    let transform = [
+        across[0],
+        across[1],
+        downward[0],
+        downward[1],
+        ox - (across[0] * ox + downward[0] * oy),
+        oy - (across[1] * ox + downward[1] * oy),
+    ];
     Some(
         LayerText {
             text: words,
             origin: origin.map(|v| v as f32),
             width: t.real("width").unwrap_or(0.0) as f32,
+            transform: transform.map(|v| v as f32),
             ..text_look(canvas, &attrs)
         }
         .sanitized(),
@@ -1282,7 +1291,10 @@ fn layer_record(
     let text = match r.text {
         Some((t, profile)) => {
             let painted = r.bounds.map_or(0.0, |[_, _, width, _]| width);
-            text_object(b, t, profile, h, if t.width > 0.0 { f64::from(t.width) } else { painted })
+            // (in the text's own space: text a transform scaled is painted as much wider)
+            let m = t.matrix();
+            let along = f64::from(m.a.hypot(m.b)).max(1e-6);
+            text_object(b, t, profile, h, if t.width > 0.0 { f64::from(t.width) } else { painted / along })
         }
         None => Builder::null(),
     };
@@ -1332,11 +1344,17 @@ fn layer_record(
 
 /// A text layer's text as the archive keeps it (see [`layer_text`]): the words with one run of
 /// attributes (alignment, typeface by its PostScript name, size, colour in sRGB, upright or
-/// vertical), the box `width` wide, its top left placed on a canvas `h` high as kept, y up.
+/// vertical), the box `width` wide, its top left placed on a canvas `h` high as kept, y up, and
+/// turned, scaled or mirrored as a transform left it.
 fn text_object(b: &mut Builder, t: &LayerText, profile: Profile, h: u32, width: f64) -> Value {
     let attributed = attributed_string(b, &t.text, t, profile);
-    let [x, y] = t.origin.map(f64::from);
-    let transform = b.string(&format!("[1, 0, 0, 1, {x}, {}]", f64::from(h) - y));
+    // the box's own space (y up) onto the canvas as kept (y up): its corner where the text's map
+    // takes the origin, along and down it as the map turns them (y the other way)
+    let m = t.matrix();
+    let corner = m.apply(crate::geom::Vec2::new(t.origin[0], t.origin[1]));
+    let [a, b_, c, d] = [m.a, -m.b, -m.c, m.d].map(|v| f64::from(v) + 0.0);
+    let (x, y) = (f64::from(corner.x), f64::from(h) - f64::from(corner.y));
+    let transform = b.string(&format!("[{a}, {b_}, {c}, {d}, {x}, {y}]"));
     b.object(
         &["ValkyrieText", "NSObject"],
         vec![("attributedString", attributed), ("width", Value::Real(width)), ("transform", transform)],
@@ -2042,9 +2060,61 @@ mod tests {
             // an sRGB canvas: the colour past sRGB clipped to it
             assert_eq!(t.color, [1.0, 0.5, 0.2]);
         }
-        // turned on the canvas: kept as its pixels alone
+        // turned on the canvas: still text, its own space turned onto the canvas about the box's
+        // corner (a quarter turn back: along the box goes up the canvas, down it goes right)
         let back = read(&text_package("[0, 1, -1, 0, 1000, 1000]", 1, 2048)).unwrap();
-        assert!(back.document.layers().iter().all(|l| l.text.is_none()));
+        let t = back.document.layers().iter().find_map(|l| l.text.clone()).expect("turned text stays text");
+        assert_eq!(t.origin, [1000.0, 1048.0]);
+        assert_eq!(t.transform, [0.0, -1.0, 1.0, 0.0, -48.0, 2048.0]);
+        let corner = t.matrix().apply(crate::geom::Vec2::new(1000.0, 1048.0));
+        assert_eq!((corner.x, corner.y), (1000.0, 1048.0));
+    }
+
+    #[test]
+    fn a_transformed_text_layer_written_reads_back_turned_and_scaled_alike() {
+        let mut doc = Document::new(400, 300);
+        // turned a sixth of a turn and made half as big again about a point, as a transform leaves it
+        let (sin, cos) = (std::f32::consts::FRAC_PI_6.sin() * 1.5, std::f32::consts::FRAC_PI_6.cos() * 1.5);
+        let text = LayerText {
+            text: "Turned".to_owned(),
+            font: "Helvetica Neue".to_owned(),
+            style: "Medium".to_owned(),
+            size: 40.0,
+            origin: [30.0, 40.0],
+            width: 200.0,
+            transform: [cos, sin, -sin, cos, 12.0, -7.0],
+            ..LayerText::default()
+        };
+        let id = doc.add_text_layer(text.clone());
+        let mut pixels = HashMap::new();
+        pixels.insert(id, painted(400, 300, |_, _| [0; 4]));
+        let composite = vec![255u8; 400 * 300 * 4];
+        let export = Export {
+            document: &doc,
+            pixels: &pixels,
+            composite: &composite,
+            thumbnail_png: &[],
+            name: "Turned",
+            author: "",
+            strokes: 0,
+            tracked_seconds: 0.0,
+            seed: 7,
+            time_lapse: None,
+            reference: None,
+            reference_picture: None,
+            turns: 0,
+        };
+        let back = read(&write(&export)).unwrap();
+        let t = back.document.layers().iter().find_map(|l| l.text.clone()).unwrap();
+        // the same text where it shows: its box's corners land where they did
+        let (was, now) = (text.matrix(), t.matrix());
+        for (x, y) in [(30.0, 40.0), (230.0, 40.0), (30.0, 90.0), (230.0, 90.0)] {
+            let a = was.apply(crate::geom::Vec2::new(x, y));
+            let b =
+                now.apply(crate::geom::Vec2::new(x - text.origin[0] + t.origin[0], y - text.origin[1] + t.origin[1]));
+            assert!((a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3, "{a:?} {b:?}");
+        }
+        assert_eq!((t.text.as_str(), t.size, t.width), ("Turned", 40.0, 200.0));
     }
 
     #[test]

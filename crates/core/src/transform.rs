@@ -146,6 +146,21 @@ const TAKEN_EDGE: f32 = 2.0;
 /// content to count as moved flat, by one transform.
 const FLAT_WITHIN: f32 = 0.01;
 
+/// The text layers an open transform moves, and whether a selection cuts out what it takes of
+/// them. As it ends, text it only moved, scaled, turned, sheared or mirrored (as one map does)
+/// stays text, its letters drawn again where the map takes them; text it distorted, warped or cut
+/// is rasterized, as it shows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TextMoved {
+    layers: Vec<LayerId>,
+    cut: bool,
+}
+
+/// What a transform's end tells when it rasterized text layers (one or more alike).
+pub(crate) fn rasterized_said() -> &'static str {
+    crate::message!("Text Layers Rasterized")
+}
+
 /// The smallest rectangle (x, y, width, height) holding every pixel with any alpha in
 /// premultiplied RGBA8 `pixels` (`width` wide), and the convex hull of those pixels' corners;
 /// none when all are clear.
@@ -364,6 +379,7 @@ impl State {
     /// laid again exactly.
     pub(crate) fn end_transform(&mut self, mut commit: bool) {
         self.snap_pending = None;
+        let texts = std::mem::take(&mut self.transform_texts);
         if let Some((layer, ids, laid)) = self.transform_items.take()
             && let Some(t) = self.transform.take()
         {
@@ -395,7 +411,39 @@ impl State {
             }
             return;
         }
-        let within = if commit && self.transform.is_some() { self.changed_since_begin() } else { None };
+        let mut within = if commit && self.transform.is_some() { self.changed_since_begin() } else { None };
+        // text moved: kept as text where the transform leaves it, its letters drawn again there, or
+        // rasterized as it shows (a change to the document, undone with the pixels)
+        let mut text_before = None;
+        let text_moved = self.transform.as_ref().and_then(|t| {
+            // a warp's mesh still laid evenly over the box bends nothing
+            let unbent = t.warp().is_none_or(|mesh| mesh == warp::over_quad(t.content()));
+            let (source, content) = (t.source(), t.content());
+            let flat = unbent
+                && corners_affine(source, content)
+                    .is_some_and(|m| m.apply(source[2]).distance(content[2]) < FLAT_WITHIN);
+            let moved = !unbent || t.placed() != source;
+            moved.then(|| (corners_affine(source, t.placed()).filter(|_| flat && !texts.cut), quad_box(t.placed())))
+        });
+        if commit
+            && !texts.layers.is_empty()
+            && let Some((kept, shown)) = text_moved
+        {
+            let before = self.doc.clone();
+            match kept {
+                Some(m) => {
+                    let drawn = self.carry_texts(&texts.layers, m, shown);
+                    within = within.map(|w| drawn.map_or(w, |d| w.union(d)));
+                }
+                None => {
+                    let rasterized = texts.layers.iter().filter(|&&id| self.doc.rasterize(id)).count();
+                    self.transform_told |= rasterized > 0;
+                }
+            }
+            if self.doc != before {
+                text_before = Some(before);
+            }
+        }
         if let Some(t) = self.transform.take()
             && let Some(canvas) = self.canvas.as_mut()
         {
@@ -426,6 +474,11 @@ impl State {
                     commit = false;
                 }
             }
+            // put back after all: its text too
+            if !commit && let Some(before) = text_before.take() {
+                self.doc = before;
+                self.transform_told = false;
+            }
             if commit {
                 canvas.name_next_step(match self.transform_mode {
                     procraft_engine::transform::TransformMode::Freeform => crate::message!("non-uniform transform"),
@@ -434,11 +487,40 @@ impl State {
                     procraft_engine::transform::TransformMode::Warp => crate::message!("warp transform"),
                 });
             }
-            match within {
-                Some(within) => canvas.end_transform_within(commit, within),
-                None => canvas.end_transform(commit),
+            match (within, text_before) {
+                (within, Some(before)) if commit => canvas.end_transform_changing(within, before),
+                (Some(within), _) => canvas.end_transform_within(commit, within),
+                (None, _) => canvas.end_transform(commit),
             }
         }
+    }
+
+    /// Text layers `layers`, moved by a transform as map `m` does (canvas pixels to canvas
+    /// pixels), kept as text there: each text's map takes `m` on, and its letters are drawn again
+    /// where it now is, over where the transform showed them (`shown`), sharp at any size and
+    /// turn. Where on the canvas they were drawn; none if nowhere.
+    fn carry_texts(&mut self, layers: &[LayerId], m: Affine, shown: IRect) -> Option<IRect> {
+        let full = IRect::from_size(self.doc.width(), self.doc.height());
+        let mut drawn: Option<IRect> = None;
+        for &id in layers {
+            let Some(text) = self.doc.layer(id).and_then(|l| l.text.clone()) else { continue };
+            let moved = text.transformed(m);
+            let (info, matrix) = (crate::text::TextInfo::from(&moved), moved.matrix());
+            if !self.doc.set_text(id, moved) {
+                continue;
+            }
+            let region = shown.union(crate::text_draw::text_reach_on_canvas(&info, matrix)).intersect(full);
+            if region.is_empty() {
+                continue;
+            }
+            let pixels = crate::text_draw::draw_text_within(&info, matrix, region);
+            if let Some(canvas) = self.canvas.as_mut() {
+                let (x, y) = (region.x0.max(0) as u32, region.y0.max(0) as u32);
+                canvas.put_layer_region(id, x, y, region.width(), region.height(), pixels);
+            }
+            drawn = Some(drawn.map_or(region, |d| d.union(region)));
+        }
+        drawn
     }
 
     /// Where the open transform or adjustment changed its layers, all it drew done first: the box
@@ -546,6 +628,16 @@ impl CanvasSession {
     }
 }
 
+/// The box of whole pixels around quad `q`, three pixels more round it (as far as the widest
+/// filter, bicubic, spreads the pixels drawn into it).
+fn quad_box(q: [Vec2; 4]) -> IRect {
+    let (lo, hi) = q.iter().fold((Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN)), |(lo, hi), p| {
+        (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y)))
+    });
+    let n = |v: f32| if v.is_finite() { v.clamp(-1e9, 1e9) as i32 } else { 0 };
+    IRect::new(n(lo.x.floor()) - 3, n(lo.y.floor()) - 3, n(hi.x.ceil()) + 3, n(hi.y.ceil()) + 3)
+}
+
 /// Whether `p` is on the box `q`: inside it (a box is convex until distorted past that, and then
 /// this is near enough for a finger).
 fn on_quad([a, b, c, d]: [Vec2; 4], p: Vec2) -> bool {
@@ -608,11 +700,19 @@ impl CanvasSession {
                 taken_pixels = Some(pixels);
             }
         }
-        let targets = st.edited_layers_but(|id| st.transform_items.as_ref().is_some_and(|(items, ..)| *items == id));
+        // text layers too (kept as text as it ends, while it only moves, scales or turns them)
+        let text =
+            |id: LayerId| st.doc.layer(id).is_some_and(|l| l.text.is_some() && l.visible) && !st.doc.is_locked(id);
+        let targets =
+            st.edited_layers_but(|id| st.transform_items.as_ref().is_some_and(|(items, ..)| *items == id) || text(id));
         if targets.is_empty() {
             st.transform_items = None;
             return None;
         }
+        st.transform_texts = TextMoved {
+            layers: targets.iter().copied().filter(|&id| text(id)).collect(),
+            cut: st.selection.is_some() || taken_pixels.is_some(),
+        };
         st.flush();
         if let Some((layer, ..)) = st.transform_items {
             let laid = st.laid_current(layer);
@@ -677,14 +777,12 @@ impl CanvasSession {
     }
 
     /// Why a transform didn't begin ([`CanvasSession::transform_begin`] gave none), as the message
-    /// says it: a text layer must be rasterized first, a selection holds nothing of the layer, or
-    /// the layer is empty.
+    /// says it: a plugin's layer must be rasterized first, a selection holds nothing of the layer,
+    /// or the layer is empty.
     pub fn transform_refusal(&self) -> String {
         let st = self.shared.lock();
         let current = st.doc.layer(st.doc.current());
-        if current.is_some_and(|l| l.text.is_some()) {
-            "Rasterize the text to transform it"
-        } else if current.is_some_and(|l| l.plugin.is_some()) {
+        if current.is_some_and(|l| l.plugin.is_some()) {
             "Rasterize the layer to transform it"
         } else if st.selection.is_some() {
             "Nothing is selected on this layer"
@@ -843,7 +941,9 @@ impl CanvasSession {
 
     /// Ends the transform: `commit` keeps it as one undo step, otherwise the layer is put back.
     /// Kept, it ends the selection too, in the same step (undoing it brings the selection back).
-    pub fn transform_end(&self, commit: bool) {
+    /// Text it moved, scaled, turned or mirrored stays text; text it distorted, warped or cut out
+    /// of is rasterized, and what to tell of that is given ("Text Layers Rasterized"), once.
+    pub fn transform_end(&self, commit: bool) -> Option<String> {
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
@@ -864,6 +964,7 @@ impl CanvasSession {
             st.scene_back_from_tool();
             self.shared.frame(st);
         }
+        std::mem::take(&mut st.transform_told).then(|| crate::tr(rasterized_said()).to_owned())
     }
 
     /// The view as six numbers `[a, b, c, d, e, f]`: canvas pixel (x, y) is shown at window pixel

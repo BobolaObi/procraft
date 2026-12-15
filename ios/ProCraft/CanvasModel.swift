@@ -1502,7 +1502,10 @@ final class CanvasModel {
     /// Ends transform: `commit` keeps the change as one undo step, otherwise the layer goes back.
     func endTransform(commit: Bool) {
         guard transforming else { return }
-        session.transformEnd(commit: commit)
+        // text it distorted or warped is rasterized, and said so
+        if let said = session.transformEnd(commit: commit) {
+            showNotice(said, warning: true)
+        }
         transforming = false
         transform.ended()
         refresh()

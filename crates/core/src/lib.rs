@@ -1165,6 +1165,11 @@ pub(crate) struct State {
     /// moved as items as it ends; and whether its pixels were as its items were last laid as it
     /// began (the transform puts them back so before they move).
     transform_items: Option<(procraft_engine::document::LayerId, Vec<u32>, bool)>,
+    /// The text layers the open transform moves, and whether a selection cuts out what it takes
+    /// of them (see [`transform::TextMoved`]); and whether a transform ended up rasterizing text
+    /// layers, to tell once.
+    transform_texts: transform::TextMoved,
+    transform_told: bool,
     transform_mode: procraft_engine::transform::TransformMode,
     interpolation: transform::Interpolation,
     transform_guides: transform::GuideSettings,
@@ -3514,6 +3519,8 @@ impl CanvasSession {
             transform_visible: procraft_engine::geom::IRect::EMPTY,
             keep_off_canvas: false,
             transform_items: None,
+            transform_texts: transform::TextMoved::default(),
+            transform_told: false,
             transform_mode: procraft_engine::transform::TransformMode::Freeform,
             interpolation: transform::Interpolation::Bilinear,
             transform_guides: transform::GuideSettings::default(),

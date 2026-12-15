@@ -227,6 +227,35 @@ class PocketTextTest {
         assertNull(windowBox(listOf(1f), m))
     }
 
+    @Test
+    fun aTransformedTextsBoxIsDrawnWhereItsMapAndTheViewTakeIt() {
+        // text a transform turned a quarter and doubled, still text (discord): its own space goes
+        // onto the canvas by its map, then through the view
+        val text = listOf(0f, 2f, -2f, 0f, 300f, 40f)
+        val view = listOf(1.5f, 0f, 0f, 1.5f, 10f, 20f)
+        val both = textThenView(text, view)
+        for (p in listOf(Offset(0f, 0f), Offset(100f, 30f), Offset(-7f, 55f))) {
+            val canvas = canvasToWindow(p.x, p.y, text)
+            val want = canvasToWindow(canvas.x, canvas.y, view)
+            val got = canvasToWindow(p.x, p.y, both)
+            assertEquals(want.x, got.x, 1e-3f)
+            assertEquals(want.y, got.y, 1e-3f)
+            // a touch on the window finds its place in the text's own space again
+            val back = assertNotNullReturn(windowToCanvas(got.x, got.y, both))
+            assertEquals(p.x, back.x, 1e-3f)
+            assertEquals(p.y, back.y, 1e-3f)
+        }
+        // never turned: the view alone
+        assertEquals(view, textThenView(listOf(1f, 0f, 0f, 1f, 0f, 0f), view))
+        assertEquals(view, textThenView(emptyList(), view))
+        // the edit layer draws the box, the caret and the ring through both, and a tap goes back to
+        // the canvas through the text's map before the core finds the letter there
+        val ui = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketTextUi.kt").readText()
+        assertTrue(ui.contains("t.onWindow(s.viewMatrix())"))
+        val edit = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketText.kt").readText()
+        assertTrue(edit.substringAfter("fun tap(").substringBefore("fun move(").contains("s.textTap(c.x, c.y"))
+    }
+
     private fun <T> assertNotNullReturn(v: T?): T {
         assertNotNull(v)
         return v!!

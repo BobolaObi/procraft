@@ -3630,6 +3630,7 @@ enum Op {
     TransformEnd {
         commit: bool,
         within: Option<IRect>,
+        before: Option<Box<Document>>,
     },
 }
 
@@ -9523,13 +9524,22 @@ impl Canvas {
 
     /// Ends the transform: `commit` keeps it as one undo step, otherwise the layer is put back.
     pub fn end_transform(&mut self, commit: bool) {
-        self.ops.push(Op::TransformEnd { commit, within: None });
+        self.ops.push(Op::TransformEnd { commit, within: None, before: None });
     }
 
     /// Ends the transform as [`Canvas::end_transform`] does, the layers changed only inside
     /// `within`: an undo step keeps only that part of them.
     pub fn end_transform_within(&mut self, commit: bool, within: IRect) {
-        self.ops.push(Op::TransformEnd { commit, within: Some(within) });
+        self.ops.push(Op::TransformEnd { commit, within: Some(within), before: None });
+    }
+
+    /// Keeps the transform as [`Canvas::end_transform_within`] does (all of its layers when
+    /// `within` is none), the document changed with it (text kept as text where the transform
+    /// left it, or rasterized): one undo step, back to the pixels and to `before` (the document as
+    /// it was).
+    pub fn end_transform_changing(&mut self, within: Option<IRect>, before: Document) {
+        self.ops.push(Op::TransformEnd { commit: true, within, before: Some(Box::new(before)) });
+        self.invalidate();
     }
 
     /// Whether a transform is open, counting queued work.
@@ -9576,7 +9586,9 @@ impl Canvas {
                 | Op::Over { layer: id, .. } => {
                     ids.push(*id);
                 }
-                Op::Release { before: Some(d), .. } => ids.extend(d.pixel_layer_ids()),
+                Op::Release { before: Some(d), .. } | Op::TransformEnd { before: Some(d), .. } => {
+                    ids.extend(d.pixel_layer_ids())
+                }
                 _ => {}
             }
             if let Op::Duplicate { pairs, .. } = op {
@@ -9643,7 +9655,8 @@ impl Canvas {
             | Op::ApplyMask { before: d, .. }
             | Op::Flatten { before: d, .. }
             | Op::Release { before: Some(d), .. }
-            | Op::Write { before: Some(d), .. } = op
+            | Op::Write { before: Some(d), .. }
+            | Op::TransformEnd { before: Some(d), .. } = op
             {
                 keep.extend(d.layer_ids());
             }
@@ -11185,9 +11198,13 @@ impl Canvas {
                     }
                 }
                 Op::LiquifyForget => self.kept_liquify = None,
-                Op::TransformEnd { commit, within } => {
+                Op::TransformEnd { commit, within, before } => {
                     let outside = std::mem::take(&mut self.outside_changed);
-                    let before_doc = (commit && !outside.is_empty()).then(|| Box::new(doc.clone()));
+                    // the document as it was, when the transform changed it (its text, or the
+                    // paint it keeps off the canvas)
+                    let before_doc = before
+                        .filter(|_| commit)
+                        .or_else(|| (commit && !outside.is_empty()).then(|| Box::new(doc.clone())));
                     let mut stores = Vec::new();
                     if commit {
                         for (id, paint) in outside {
@@ -15077,7 +15094,7 @@ impl Canvas {
             | Op::LiquifyKeep
             | Op::LiquifyResume
             | Op::LiquifyForget
-            | Op::TransformEnd { .. } => transformed_live(),
+            | Op::TransformEnd { before: None, .. } => transformed_live(),
             Op::Release { before: None, .. } => self.held.as_ref().is_none_or(|h| live.contains(&h.layer)),
             Op::Write { layers, before: None } => layers.iter().all(|(id, ..)| live.contains(id)),
             _ => false,
