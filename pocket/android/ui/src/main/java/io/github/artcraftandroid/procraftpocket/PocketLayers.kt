@@ -63,10 +63,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import io.github.artcraftandroid.procraft.core.LayerInfo
+import io.github.artcraftandroid.procraft.core.LayerOption
+import io.github.artcraftandroid.procraft.core.LayerOptionRow
 import io.github.artcraftandroid.procraft.core.LayerType
 import io.github.artcraftandroid.procraft.core.PluginPlace
 import io.github.artcraftandroid.procraft.core.ShownRow
+import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import io.github.artcraftandroid.procraft.core.blendModes
 import io.github.artcraftandroid.procraft.core.rowHoldSeconds
 import io.github.artcraftandroid.procraft.ui.PcIcons
@@ -95,6 +99,87 @@ val LAYER_OPTIONS: List<Pair<String, (CanvasSession, LayerInfo) -> Unit>> = list
 
 /** A text layer's options, in the phone's order (Edit Text and Rasterize are the app's to do). */
 val TEXT_LAYER_OPTIONS = listOf(message("Rename"), message("Select"), message("Copy"), message("Mask"), message("Clipping Mask"), message("Edit Text"), message("Rasterize"), message("Reference"), message("Merge Down"), message("Combine Down"))
+
+/**
+ * A filter layer's options, in the phone's order: it has no paint to select, copy, fill, clear or
+ * invert, and Filter Settings opens its filter's settings again (the app's to do).
+ */
+val FILTER_LAYER_OPTIONS = listOf(message("Rename"), message("Filter Settings"), message("Mask"), message("Clipping Mask"), message("Merge Down"), message("Combine Down"))
+
+/** The options a layer's tap offers: a text layer's ([text]), a filter layer's ([filter]), else a layer's own. */
+fun layerOptionNames(text: Boolean, filter: Boolean): List<String> = when {
+    text -> TEXT_LAYER_OPTIONS
+    filter -> FILTER_LAYER_OPTIONS
+    else -> LAYER_OPTIONS.map { it.first }
+}
+
+/**
+ * A plugin's layer's options: the core's rows for it ([rows], as `layerOptions` gives them), in its order and
+ * labelled as it labels them, Reference as Pocket's other menus call it; a row that can't be chosen is left out.
+ * Its pixels come from its strokes, so the core offers no Fill Layer, Alpha Lock or Invert, but Clear, Recolour,
+ * Apply Brush and Rasterize; locked (its plugin off) only what leaves its strokes as they are.
+ */
+fun pluginLayerOptions(rows: List<LayerOptionRow>): List<Pair<LayerOption, String>> =
+    rows.filter { it.enabled }.map { r -> r.option to if (r.option == LayerOption.REFERENCE) tr("Reference") else r.label }
+
+/** What the sheet does once a layer's option has run on the canvas ([layerOptionCommand]). */
+sealed interface LayerOptionAfter {
+    /** The canvas changed: what reads it reads again. */
+    data object Changed : LayerOptionAfter
+
+    /** The layer's name is edited in its row. */
+    data object Rename : LayerOptionAfter
+
+    /** What was copied ([image], none if nothing was), kept to paste. */
+    data class Copied(val image: ThumbnailImage?) : LayerOptionAfter
+
+    /** Its text opens to edit. */
+    data object EditText : LayerOptionAfter
+
+    /** Its filter's settings open. */
+    data object FilterSettings : LayerOptionAfter
+}
+
+/**
+ * Runs the option [o] of layer [l] (the layer in use) on the canvas [s] by the core's commands, as the Full
+ * interface's options do: Recolour gives the strokes the selection takes (every one with nothing selected) the paint
+ * colour, Apply Brush the paint brush with its size and opacity.
+ */
+fun layerOptionCommand(o: LayerOption, s: CanvasSessionInterface, l: LayerInfo): LayerOptionAfter {
+    when (o) {
+        LayerOption.RENAME -> return LayerOptionAfter.Rename
+        LayerOption.COPY -> return LayerOptionAfter.Copied(s.copyLayer())
+        LayerOption.EDIT_TEXT -> return LayerOptionAfter.EditText
+        LayerOption.FILTER_SETTINGS -> return LayerOptionAfter.FilterSettings
+        LayerOption.UNGROUP -> s.ungroup(l.id)
+        LayerOption.FLATTEN -> s.flattenGroup(l.id)
+        LayerOption.SELECT -> s.selectLayerContents(l.id)
+        LayerOption.FILL -> s.fillLayer(l.id)
+        LayerOption.CLEAR -> {
+            s.selectLayer(l.id)
+            s.clearLayer()
+        }
+        LayerOption.ALPHA_LOCK -> s.setLayerAlphaLock(l.id, !l.alphaLock)
+        LayerOption.MASK -> s.addMask(l.id)
+        LayerOption.CLIPPING_MASK -> s.setLayerClipped(l.id, !l.clipped)
+        LayerOption.DRAWING_ASSIST -> s.setGuideAssisted(!l.assisted)
+        LayerOption.INVERT -> s.invertLayer(l.id)
+        LayerOption.REFERENCE -> s.setLayerReference(l.id, !l.reference)
+        LayerOption.RASTERIZE -> s.rasterizeLayer(l.id)
+        LayerOption.RECOLOUR -> {
+            s.selectLayer(l.id)
+            s.restylePluginItems(true, false, false, false)
+        }
+        LayerOption.APPLY_BRUSH -> {
+            s.selectLayer(l.id)
+            s.restylePluginItems(false, true, true, true)
+        }
+        LayerOption.MERGE_DOWN -> s.mergeDown(l.id)
+        LayerOption.COMBINE_DOWN -> s.combineDown(l.id)
+        LayerOption.MERGE_MASK -> s.mergeMask(l.id)
+    }
+    return LayerOptionAfter.Changed
+}
 
 /** A blend mode's letter on a layer's row (Normal shows N). */
 fun blendLetter(name: String): String = name.firstOrNull()?.uppercase() ?: "N"
@@ -316,23 +401,30 @@ fun LayersSheet(vm: PocketViewModel, session: CanvasSession) {
                                 swiped != null -> swiped = null
                                 l.current && !several -> {
                                     val a = box.at ?: return@LayerLine
-                                    val names = if (group) GROUP_OPTIONS else if (l.text) TEXT_LAYER_OPTIONS else LAYER_OPTIONS.map { it.first }
+                                    // a plugin's layer: the core's options for its strokes (Recolour, Apply Brush, Rasterize...)
+                                    val coreRows = if (!group && l.pluginKind != null) pluginLayerOptions(session.layerOptions(l.id)) else null
+                                    val names = coreRows?.map { it.second } ?: if (group) GROUP_OPTIONS else layerOptionNames(l.text, l.filter != null)
                                     // the plugins' actions for a layer follow its own options
                                     val extra = if (group) emptyList() else pluginMenuItems(vm, PluginPlace.LAYER)
                                     val (x, y) = plainMenuOrigin(LayerListSize.RowsX, a.centreY, names.size + extra.size, screenHeight, safeTop)
-                                    val items = if (group) {
+                                    val items = if (coreRows != null) {
+                                        coreRows.map { (option, label) ->
+                                            MenuItem(label) { vm.layerOptionDone(l, layerOptionCommand(option, session, l)) { renaming = l.id } }
+                                        }
+                                    } else if (group) {
                                         listOf(
                                             MenuItem(tr("Rename")) { renaming = l.id },
                                             MenuItem(tr("Ungroup")) { session.ungroup(l.id); changed() },
                                             MenuItem(tr("Flatten")) { session.flattenGroup(l.id); changed() },
                                         )
-                                    } else if (l.text) {
+                                    } else if (l.text || l.filter != null) {
                                         val acts = LAYER_OPTIONS.toMap()
-                                        TEXT_LAYER_OPTIONS.map { name ->
+                                        names.map { name ->
                                             MenuItem(tr(name)) {
                                                 when (name) {
                                                     "Rename" -> renaming = l.id
                                                     "Edit Text" -> vm.editText(l)
+                                                    "Filter Settings" -> vm.openFilterLayerSettings(l.id) // i18n: literal
                                                     "Rasterize" -> {
                                                         session.rasterizeLayer(l.id)
                                                         changed()
@@ -408,7 +500,8 @@ private fun addLayerRow(vm: PocketViewModel, session: CanvasSession, row: NewLay
         is NewLayerRow.Kind -> session.addPluginLayer(row.key)
         NewLayerRow.Filter -> {
             val sections = filterLayerSections(vm.plugins.plugins)
-            if (sections.isNotEmpty()) vm.menu = glassMenu(sections.map { s -> s.map { (id, label) -> MenuItem(label) { session.addFilterLayer(id); vm.changed() } } }, at, screenHeight)
+            // the filter picked: its layer added, and its settings opened at once
+            if (sections.isNotEmpty()) vm.menu = glassMenu(sections.map { s -> s.map { (id, label) -> MenuItem(label) { vm.addFilterLayer(id) } } }, at, screenHeight)
             return
         }
     }

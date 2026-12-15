@@ -997,6 +997,69 @@ fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * A panel a plugin draws itself, while it shows: floating under the bar at the right as its panels
+ * of rows do, its title and Done, then its picture ([DrawnPicture]), its touches and the size it is
+ * laid out at told to the plugin.
+ */
+@Composable
+fun DrawnPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
+    val panel = vm.drawnPanel ?: return
+    Popover(panel.width.dp + 20.dp, 0.dp, modifier, side = ArrowSide.NONE) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(panel.title, color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(tr("Done"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1, modifier = Modifier.clickable { vm.closePluginPanel() })
+        }
+        Box(Modifier.padding(10.dp)) {
+            DrawnPicture(panel, { asset -> vm.drawnPanelImage(panel.plugin, asset) }, vm::sizeDrawnPanel, vm::touchDrawnPanel)
+        }
+    }
+}
+
+/**
+ * A panel of a plugin's own page, while it shows: floating under the bar at the right as its panels
+ * of rows do, its title and Done, then the page ([WebPanelPage]), its requests, navigation and
+ * messages through the view model.
+ */
+@Composable
+fun WebPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
+    val panel = vm.webPanel ?: return
+    val host = remember(vm) { webPanelHostOf(vm) }
+    Popover(panel.width.dp + 20.dp, 0.dp, modifier, side = ArrowSide.NONE) {
+        Box {
+            // touches on the panel around the page go nowhere else; the page's own reach the WebView
+            // (a parent consuming them would take them from it)
+            Box(Modifier.matchParentSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+            Column {
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(panel.title, color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text(tr("Done"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1, modifier = Modifier.clickable { vm.closePluginPanel() })
+                }
+                Box(Modifier.padding(10.dp)) { WebPanelPage(host, panel) }
+            }
+        }
+    }
+}
+
+/** The view model's side of a web panel's page. */
+private fun webPanelHostOf(vm: CanvasViewModel) = object : WebPanelHost {
+    override fun request(url: String) = vm.webPanelRequest(url)
+
+    override fun navigates(url: String) = vm.webPanelNavigates(url)
+
+    override fun loading() = vm.webPanelLoading()
+
+    override fun loaded() = vm.webPanelLoaded()
+
+    override fun message(text: String) = vm.webPanelMessage(text)
+
+    override var runs: ((List<String>) -> Unit)?
+        get() = vm.webPanelRuns
+        set(value) {
+            vm.webPanelRuns = value
+        }
+}
+
 /** A slider on a plugin's panel: its value whole with whole steps, else to two places, then its unit. */
 @Composable
 private fun PanelSliderRow(row: PanelRow.Slider, onSet: (Float) -> Unit) {

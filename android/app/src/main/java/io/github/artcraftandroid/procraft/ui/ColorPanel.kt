@@ -787,7 +787,7 @@ private fun ClassicMenuButton(menu: ClassicMenu, modifier: Modifier) {
                         .border(1.dp, Pc.GlassMenuEdge, RoundedCornerShape(17.dp)).padding(6.dp),
                 ) {
                     for (choice in menu.choices) {
-                        val icon = remember(choice.icon) { choiceIcon(choice.icon) }
+                        val icon = remember(choice.icon) { pluginChoiceIcon(choice.icon) }
                         Box(
                             Modifier.size(48.dp, 44.dp).clip(RoundedCornerShape(11.dp))
                                 .background(if (choice.chosen) Pc.Accent.copy(alpha = 0.18f) else Color.Transparent)
@@ -805,16 +805,6 @@ private fun ClassicMenuButton(menu: ClassicMenu, modifier: Modifier) {
         }
     }
 }
-
-/** A plugin's menu choice's icon: its path data on the icons' 24-unit grid, filled even-odd, tinted where it shows. */
-private fun choiceIcon(d: String): ImageVector =
-    ImageVector.Builder(name = "plugin choice", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-        .addPath(
-            pathData = androidx.compose.ui.graphics.vector.addPathNodes(d),
-            pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd,
-            fill = androidx.compose.ui.graphics.SolidColor(Color.White),
-        )
-        .build()
 
 /** Puts a popup above the anchor, [gap] over it, its left edge at the anchor's, inside the window. */
 private class Above(private val gap: Int) : androidx.compose.ui.window.PopupPositionProvider {

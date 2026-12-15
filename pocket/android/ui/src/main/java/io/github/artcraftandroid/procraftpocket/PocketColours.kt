@@ -1,5 +1,10 @@
 package io.github.artcraftandroid.procraftpocket
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalConfiguration
+import io.github.artcraftandroid.procraft.core.PluginChoice
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.Bitmap
@@ -214,6 +219,8 @@ fun ColoursSheet(vm: PocketViewModel, session: CanvasSession) {
     var tab by remember { mutableStateOf(ColourTab.Disc) }
     val rev = vm.revision
     val rgb = remember(rev) { rgbOf(session.color()) }
+    // the colour as the panel opened, for a plugin's swatch of the colour before
+    val opened = remember { rgbOf(session.color()) }
     val hsv = remember(rgb) { rgbToHsv(rgb) }
     // a grey keeps the hue it was given
     var keptHue by remember { mutableFloatStateOf(hsv[0]) }
@@ -234,7 +241,7 @@ fun ColoursSheet(vm: PocketViewModel, session: CanvasSession) {
         detents = if (renaming) listOf(Detent.Full) else if (tab == ColourTab.Palettes) listOf(Detent.Small) else listOf(Detent.Small, Detent.Half),
         height = if (renaming) null else if (tall) tab.expandedHeight else tab.sheetHeight, cardWidth = PocketSize.ColourCardWidth,
     ) {
-        if (tab == ColourTab.Palettes) PalettesPage(vm, Modifier.weight(1f)) else ColourPickers(vm, session, tab, rgb, hue, hsv, ::pick)
+        if (tab == ColourTab.Palettes) PalettesPage(vm, Modifier.weight(1f)) else ColourPickers(vm, session, tab, rgb, opened, hue, hsv, ::pick)
         if (tall) HistoryBlock(vm, tab.expandedHeight - tab.sheetHeight)
         ColourTabs(tab) { tab = it }
     }
@@ -258,9 +265,19 @@ fun colourTabFillSpan(): Pair<Dp, Dp> {
 
 /** The Colors header (the colour in use and the secondary: a tap swaps them) over the tab's picker. */
 @Composable
-private fun ColumnScope.ColourPickers(vm: PocketViewModel, session: CanvasSession, tab: ColourTab, rgb: Int, hue: Float, hsv: FloatArray, pick: (Float, Float, Float) -> Unit) {
+private fun ColumnScope.ColourPickers(vm: PocketViewModel, session: CanvasSession, tab: ColourTab, rgb: Int, opened: Int, hue: Float, hsv: FloatArray, pick: (Float, Float, Float) -> Unit) {
+    val before = remember(vm.plugins.list) { colourBefore(vm.plugins.plugins) }
+    val steps = remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }
     SheetHeader(tr("Colors"), titleX = PocketSize.SheetTitleX - PocketSize.SheetInset) {
-        Swatch(rgbColour(rgb)) {}
+        // a plugin's: the colour before (a tap goes back to it) beside the colour now
+        if (before) {
+            BeforeSwatch(rgbColour(opened), rgbColour(rgb)) {
+                session.setColor(((opened shr 16) and 0xFF) / 255f, ((opened shr 8) and 0xFF) / 255f, (opened and 0xFF) / 255f)
+                vm.changed()
+            }
+        } else {
+            Swatch(rgbColour(rgb)) {}
+        }
         Swatch(rgbColour(vm.secondary)) {
             val was = rgb
             val s = vm.secondary
@@ -274,9 +291,12 @@ private fun ColumnScope.ColourPickers(vm: PocketViewModel, session: CanvasSessio
     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = pickerSideInset(tab)), contentAlignment = Alignment.TopCenter) {
         when (tab) {
             ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], pick)
-            ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, session::pickerPicture) }, pick)
+            ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, session::pickerPicture) }, pick) {
+                // plugins' menus at its corner
+                ClassicMenuButton(vm, remember(vm.plugins.list) { classicMenuChoices(vm.plugins.plugins) })
+            }
             ColourTab.Harmony -> HarmonyPicker(hue, hsv[1], hsv[2], pick)
-            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], pick)
+            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], steps, pick)
             ColourTab.Palettes -> Unit
         }
     }
@@ -294,6 +314,17 @@ private fun Swatch(colour: Color, onTap: () -> Unit) {
     val c = LocalPocketColors.current
     val shape = SmoothCornerShape(PocketSize.SwatchCorner)
     Box(Modifier.size(PocketSize.SwatchWidth, PocketSize.SwatchHeight).clip(shape).background(colour).border(1.dp, c.glyphDim, shape).clickable(onClick = onTap))
+}
+
+/** The swatch a plugin splits: the colour before at the left (a tap there goes back to it), the colour now at the right. */
+@Composable
+private fun BeforeSwatch(before: Color, now: Color, onBefore: () -> Unit) {
+    val c = LocalPocketColors.current
+    val shape = SmoothCornerShape(PocketSize.SwatchCorner)
+    Row(Modifier.size(PocketSize.SwatchWidth, PocketSize.SwatchHeight).clip(shape).border(1.dp, c.glyphDim, shape)) {
+        Box(Modifier.weight(1f).fillMaxHeight().background(before).clickable(onClick = onBefore))
+        Box(Modifier.weight(1f).fillMaxHeight().background(now))
+    }
 }
 
 @Composable
@@ -417,7 +448,7 @@ fun OwnColourPickers(vm: PocketViewModel, rgb: Int, tab: ColourTab, modifier: Mo
             ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], pick)
             ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, { h, n -> vm.session?.pickerPicture(h, n) }) }, pick)
             ColourTab.Harmony -> HarmonyPicker(hue, hsv[1], hsv[2], pick)
-            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], pick)
+            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }, pick)
             ColourTab.Palettes -> androidx.compose.runtime.CompositionLocalProvider(LocalSwatchPick provides { picked(it) }) { PalettesPage(vm, Modifier.fillMaxSize()) }
         }
     }
@@ -506,7 +537,7 @@ private fun DiscPicker(h: Float, s: Float, v: Float, pick: (Float, Float, Float)
  * hue's knob on its ring, a touch starting there moving the hue.
  */
 @Composable
-private fun ClassicPicker(h: Float, s: Float, v: Float, plugin: ClassicSquare?, pick: (Float, Float, Float) -> Unit) {
+private fun ClassicPicker(h: Float, s: Float, v: Float, plugin: ClassicSquare?, pick: (Float, Float, Float) -> Unit, corner: @Composable BoxScope.() -> Unit = {}) {
     val hue by rememberUpdatedState(h)
     val saturation by rememberUpdatedState(s)
     val brightness by rememberUpdatedState(v)
@@ -543,12 +574,41 @@ private fun ClassicPicker(h: Float, s: Float, v: Float, plugin: ClassicSquare?, 
                 val (kx, ky) = classicKnob(plugin, s, v)
                 drawCircle(Color.White, 14f, Offset(kx * size.width, ky * size.height), style = Stroke(4f))
             }
+            corner()
         }
         if (!ringed) {
             Spacer(Modifier.height(16.dp))
             HueTrack(h) { pick(it, s, v) }
         }
     } }
+}
+
+/**
+ * Plugins' menus at Classic's corner, while any has one ([choices]): three dots on a dark disc in the
+ * square's lower left corner, opening the phone's menu of their choices, the ones that stand now in
+ * the accent; picking one sets what it sets on its plugin, as its card would.
+ */
+@Composable
+private fun BoxScope.ClassicMenuButton(vm: PocketViewModel, choices: List<PluginChoice>) {
+    if (choices.isEmpty()) return
+    val k = ClassicMenuSize
+    val at = remember { AnchorBox() }
+    val density = LocalDensity.current
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    Box(
+        Modifier.align(Alignment.BottomStart).padding(start = k.Inset - (k.Touch - k.Disc) / 2, bottom = k.Inset - (k.Touch - k.Disc) / 2).size(k.Touch)
+            .anchored(at, density).clip(CircleShape).clickable {
+                val a = at.at ?: return@clickable
+                vm.menu = glassMenu(listOf(classicMenuItems(choices) { vm.plugins.choose(it) }), a, screenHeight)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(k.Disc).clip(CircleShape).background(k.Fill).drawBehind {
+                for (i in -1..1) drawCircle(Color.White, k.Dot.toPx(), center + Offset(i * k.DotPitch.toPx(), 0f))
+            },
+        )
+    }
 }
 
 /** Classic's square as measured, and what stands under it (the gap and the hue slider). */
@@ -695,7 +755,7 @@ fun trackColourAt(stops: List<Int>, t: Float): Int {
 
 /** Value: hue, saturation and brightness, then red, green and blue, each a line of its own; the hexadecimal under them. */
 @Composable
-private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, pick: (Float, Float, Float) -> Unit) {
+private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, steps: Boolean, pick: (Float, Float, Float) -> Unit) {
     val c = LocalPocketColors.current
     var typing by remember { mutableStateOf<String?>(null) }
     // Back: the keypad closes untyped, as a second tap on Hexadecimal does; the sheet stays
@@ -712,15 +772,16 @@ private fun ValuePicker(rgb: Int, h: Float, s: Float, v: Float, pick: (Float, Fl
     Box {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             ValueCard {
-                ValueLineRow(0, "H", h, "${(h * 360).toInt()}°", hues) { pick(it, s, v) }
-                ValueLineRow(1, "S", s, "${(s * 100).toInt()}%", valueTrack(ValueLine.Saturation, rgb, full)) { pick(h, it, v) }
-                ValueLineRow(2, "B", v, "${(v * 100).toInt()}%", valueTrack(ValueLine.Brightness, rgb, full)) { pick(h, s, it) }
+                // rounded, so a step a plugin has a tap take always shows
+                ValueLineRow(0, "H", h, "${(h * 360).roundToInt()}°", hues, HUE_STEP, steps) { pick(it, s, v) }
+                ValueLineRow(1, "S", s, "${(s * 100).roundToInt()}%", valueTrack(ValueLine.Saturation, rgb, full), PERCENT_STEP, steps) { pick(h, it, v) }
+                ValueLineRow(2, "B", v, "${(v * 100).roundToInt()}%", valueTrack(ValueLine.Brightness, rgb, full), PERCENT_STEP, steps) { pick(h, s, it) }
             }
             Spacer(Modifier.height(ValueSize.CardGap))
             ValueCard {
-                ValueLineRow(0, "R", r / 255f, "$r", valueTrack(ValueLine.Red, rgb, full)) { fromRgb((it * 255).toInt(), g, b) }
-                ValueLineRow(1, "G", g / 255f, "$g", valueTrack(ValueLine.Green, rgb, full)) { fromRgb(r, (it * 255).toInt(), b) }
-                ValueLineRow(2, "B", b / 255f, "$b", valueTrack(ValueLine.Blue, rgb, full)) { fromRgb(r, g, (it * 255).toInt()) }
+                ValueLineRow(0, "R", r / 255f, "$r", valueTrack(ValueLine.Red, rgb, full), LEVEL_STEP, steps) { fromRgb((it * 255f).roundToInt(), g, b) }
+                ValueLineRow(1, "G", g / 255f, "$g", valueTrack(ValueLine.Green, rgb, full), LEVEL_STEP, steps) { fromRgb(r, (it * 255f).roundToInt(), b) }
+                ValueLineRow(2, "B", b / 255f, "$b", valueTrack(ValueLine.Blue, rgb, full), LEVEL_STEP, steps) { fromRgb(r, g, (it * 255f).roundToInt()) }
             }
             Spacer(Modifier.height(ValueSize.CardGap))
             Box(
@@ -781,22 +842,49 @@ private fun ValueCard(lines: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().height(ValueSize.CardHeight).clip(SmoothCornerShape(12.dp)).background(c.row)) { lines() }
 }
 
+/** A unit a Value line steps by while a plugin has a tap at either end step: a degree of hue, a percent, a level of red, green or blue. */
+const val HUE_STEP = 1f / 360f
+const val PERCENT_STEP = 0.01f
+const val LEVEL_STEP = 1f / 255f
+
+/** How far in from either end of a Value line's track a tap steps it, while a plugin has it step (as the Full interface has it). */
+val ValueStepEnd = 18.dp
+
+/**
+ * What a tap at [x] along a Value track [width] wide sets its value (now [value]) to: where it lands;
+ * while a plugin has the lines step ([steps]), a tap within [end] of either end steps it one [unit]
+ * that way instead, from the unit it is nearest, kept within 0..1.
+ */
+fun valueTap(x: Float, width: Float, value: Float, steps: Boolean, end: Float, unit: Float): Float {
+    val at = if (width > 0f) (x / width).coerceIn(0f, 1f) else 0f
+    if (!steps || unit <= 0f) return at
+    val side = when {
+        x < end -> -1
+        x > width - end -> 1
+        else -> return at
+    }
+    return ((Math.round(value / unit) + side) * unit).coerceIn(0f, 1f)
+}
+
 /**
  * The [index]th line of a Value card: its [name] at the left, a track running through [stops] with
  * a capsule thumb at [value] (filled with the track's colour there), and [text] at the right. A tap
- * or a slide along the track sets the value.
+ * or a slide along the track sets the value; while a plugin has it step ([steps]), a tap at either
+ * end steps it one [unit] ([valueTap]).
  */
 @Composable
-private fun ValueLineRow(index: Int, name: String, value: Float, text: String, stops: List<Int>, onChange: (Float) -> Unit) {
+private fun ValueLineRow(index: Int, name: String, value: Float, text: String, stops: List<Int>, unit: Float, steps: Boolean, onChange: (Float) -> Unit) {
     val c = LocalPocketColors.current
     val change by rememberUpdatedState(onChange)
+    val now by rememberUpdatedState(value)
+    val stepping by rememberUpdatedState(steps)
     val s = ValueSize
     Box(Modifier.offset(y = s.FirstLine + s.LinePitch * index - s.LineTouch / 2).fillMaxWidth().height(s.LineTouch)) {
         Text(name, Modifier.align(Alignment.CenterStart).padding(start = s.NameX), color = c.rowText, fontSize = 14.sp, maxLines = 1)
         Text(text, Modifier.align(Alignment.CenterEnd).padding(end = s.ValueEnd), color = c.rowText, fontSize = 14.sp, maxLines = 1)
         Canvas(
             Modifier.padding(start = s.TrackX, end = s.TrackEnd).fillMaxWidth().height(s.LineTouch).pointerInput(Unit) {
-                detectTapGestures { p -> change((p.x / size.width).coerceIn(0f, 1f)) }
+                detectTapGestures { p -> change(valueTap(p.x, size.width.toFloat(), now, stepping, ValueStepEnd.toPx(), unit)) }
             }.pointerInput(Unit) {
                 detectDragGestures { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
             },

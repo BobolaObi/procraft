@@ -92,15 +92,15 @@ one is on in the other, with its settings. What reaches each:
 | `interface_colour` | yes | partly: the canvas surround, not the accent |
 | Folders (`artwork_saved`, `gallery_opened`, `video_exported`, `folder` controls) | yes | yes |
 | `reference_windows` | yes | no: one Reference window |
-| Colour panel (`picker`, `colour_triangle`, `colour_panel`, `floating_picker_only`, the Classic picker's menu) | yes | partly: Classic's square as a picker plugin draws it, or the triangle; no slider steps, floating window or Classic's menu |
-| Brush studio (`randomise_brush`, rows in the brush studio) and `stroke_sound` | yes | partly: Randomise beside Cancel and plugin rows at the foot of Properties; no stroke sounds |
-| `brush_preview_colour`, `layer_label`, `inbetween` | yes | partly: layer labels and In-between; no brush preview colours |
+| Colour panel (`picker`, `colour_triangle`, `colour_panel`, `floating_picker_only`, the Classic picker's menu) | yes | partly: Classic's square as a picker plugin draws it, or the triangle, and Classic's menu at its corner; Value's lines step and the swatch shows the colour before; no floating window |
+| Brush studio (`randomise_brush`, rows in the brush studio) and `stroke_sound` | yes | yes: Randomise beside Cancel, plugin rows at the foot of Properties, and the strokes' sound while the canvas shows (recordings imported on its card) |
+| `brush_preview_colour`, `layer_label`, `inbetween` | yes | yes: the library's sample strokes, layer labels and In-between |
 | `hide_notices`, `hide_undo_notice` | yes | yes: the message bar's |
 | The tablet's layout and size (`floating_panels`, `pin_panels`, `panel_layout`, `interface_scale`, `interface_part_scale`, `keep_clear`, `slider_look`) | yes | no: Pocket has no such parts |
 | Keys (`key_shortcut`, `press` on controls and actions, `AppCommand.Key`) | yes | no: no hardware keys |
 | Brush engines | yes | yes: brushes draw, come in by the library's + › Import from Files, Share or Open with, and open their plugin's own studio |
-| Kinds of layer and filter layers | yes | yes: Layers' + turns into a menu of them, each beside its badge, as their layers' thumbnails show it |
-| Kinds of artwork | yes | no |
+| Kinds of layer and filter layers | yes | yes: Layers' + turns into a menu of them, each beside its badge, as their layers' thumbnails show it; a filter layer's settings open as it is added, and from its options' Filter Settings; a plugin's layer's options are the ones for its strokes (Clear, Recolour, Apply Brush, Rasterize) |
+| Kinds of artwork | yes | yes: in the gallery's New canvas, the screen's size; one opens with its plugin, and Share Image offers SVG |
 | Filters | yes | yes: in Adjustments, a group under the app's own |
 | Actions: on the card and in the Canvas tab | yes | yes |
 | Actions: Adjustments | yes | yes: in the filters' group |
@@ -108,12 +108,12 @@ one is on in the other, with its settings. What reaches each:
 | Actions: frame options | yes | yes |
 | Actions at the pen (`pen`) | yes | no: no pen buttons |
 | The card: switches, sliders, choices, features | yes | yes |
-| The card: `file` and `texture` controls | yes | no |
-| Panels of rows | yes | partly: text, sliders, switches, choices and buttons; rows of colours, brushes and keys show only their label; `control` rows don't show |
-| Rings, drawn panels and web panels | yes | no |
+| The card: `file` and `texture` controls | yes | yes: `file` controls (a picture or a sound: Import, Clear), folders, and textures picked in a Textures sheet (the app's grains, the plugin's pictures, one more added) |
+| Panels of rows | yes | partly: text, sliders, switches, choices, buttons and keys; rows of colours and brushes as discs on lines of their own under the row's label; `control` rows show texture controls as the card does |
+| Rings, drawn panels and web panels | yes | yes, in sheets: a drawn panel and a web panel's page as wide as the phone allows (a drawn panel's plugin told the size), a ring's rows as a panel's |
 | Version 2: doors, values held, events, commands | yes | yes, but of the app's commands Pocket runs only QuickMenu's |
 | Version 2: `files.pick_folder`, `files.pick`, timers, storage, network | yes | yes |
-| Exports of its own (`session.pluginExports`) | yes | no |
+| Exports of its own (`session.pluginExports`) | yes | yes: at the foot of Share Image |
 | `app.interface` (see [`plugins/v2.md`](plugins/v2.md#interface)) | `"full"` | `"pocket"` |
 
 ### Will my plugin work in Pocket?

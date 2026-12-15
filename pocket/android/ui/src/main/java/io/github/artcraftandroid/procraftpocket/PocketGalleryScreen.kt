@@ -786,6 +786,19 @@ private fun NewCanvasSheet(vm: PocketViewModel, screenWidth: Int, screenHeight: 
             RowGroup {
                 for (p in presets + vm.userPresets) PresetRow(p) { vm.newCanvas(p) }
             }
+            // the kinds of artwork the plugins on make, each the screen's size
+            val kinds = remember { artworkKinds(vm.plugins.plugins) }
+            if (kinds.isNotEmpty()) {
+                RowGroup {
+                    for (kind in kinds) {
+                        GroupRow(kind.label, onClick = { vm.newKindCanvas(kind.key, screenWidth, screenHeight) }) {
+                            ValuePill("sRGB") // i18n: literal
+                            Spacer(Modifier.size(6.dp))
+                            ValuePill("$sw × ${sh}px")
+                        }
+                    }
+                }
+            }
         }
     }
 }

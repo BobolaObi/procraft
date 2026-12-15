@@ -13,6 +13,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
@@ -21,6 +25,12 @@ import io.github.artcraftandroid.procraft.core.PluginBadge
 
 // How both interfaces show what plugins make of layers: a kind's badge on its layers' thumbnails and beside the kind in
 // the Layers' +, and the colour a plugin labels a layer with down the left edge of its row.
+
+/** A plugin's menu choice's icon: its path data on the icons' 24-unit grid, filled even-odd, tinted where it shows. */
+fun pluginChoiceIcon(d: String): ImageVector =
+    ImageVector.Builder(name = "plugin choice", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f) // i18n: literal
+        .addPath(pathData = addPathNodes(d), pathFillType = PathFillType.EvenOdd, fill = SolidColor(Color.White))
+        .build()
 
 /** How wide the colour a plugin labels a layer with shows, down the left edge of its row. */
 val LayerLabelWidth = 5.dp

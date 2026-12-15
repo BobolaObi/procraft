@@ -72,6 +72,8 @@ import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.canvas.VideoWriter
 import io.github.artcraftandroid.procraft.core.BrushFileWriting
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
+import io.github.artcraftandroid.procraft.core.PluginExport
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import io.github.artcraftandroid.procraft.core.exportFpsAt
 import io.github.artcraftandroid.procraft.core.exportFpsFraction
@@ -150,10 +152,16 @@ enum class AnimatedFormat(private val source: String, val extension: String, val
     val title get() = tr(source)
 }
 
-/** A row of Actions › Share: a still export or an animated one. */
+/** A row of Actions › Share: a still export, an animated one, or a file a plugin makes of the artwork. */
 sealed class ShareRow(val label: String) {
     class Still(val kind: StillExport) : ShareRow(kind.label)
     class Moving(val format: AnimatedFormat) : ShareRow(format.title)
+
+    /** A file a plugin makes of the artwork's layers of a kind it adds, under the plugin's own name for it. */
+    class Plugin(val export: PluginExport) : ShareRow(export.label)
+
+    /** A plugin's artwork as an SVG picture, its shapes kept. */
+    class Svg : ShareRow(tr("SVG"))
 }
 
 /** Actions › Share: each section's header and its rows. */
@@ -162,12 +170,32 @@ val SHARE_SECTIONS: List<Pair<String, List<ShareRow>>> by localized { listOf(
     tr("Share Layers") to listOf(ShareRow.Still(StillExport.LayersPdf), ShareRow.Still(StillExport.LayerPngs)) + AnimatedFormat.entries.map { ShareRow.Moving(it) },
 ) }
 
-/** A Share row tapped: a PDF asks its quality first, the other stills export at once, an animated one opens its screen. */
+/**
+ * Actions › Share's sections as the open artwork has them: Share Image ends with SVG for a plugin's artwork ([svg]),
+ * then the files plugins make of it ([exports]).
+ */
+fun shareSections(exports: List<PluginExport>, svg: Boolean = false): List<Pair<String, List<ShareRow>>> =
+    SHARE_SECTIONS.mapIndexed { i, (header, rows) ->
+        header to (if (i == 0) rows + listOfNotNull(ShareRow.Svg().takeIf { svg }) + exports.map { ShareRow.Plugin(it) } else rows)
+    }
+
+/** Whether [session] shows a plugin's artwork, which shares as SVG too; not while it fails to say. */
+fun exportsSvgOf(session: CanvasSessionInterface?): Boolean = runCatching { session?.exportsSvg() }.getOrNull() == true
+
+/** The files plugins make of [session]'s artwork (of its layers of kinds they add); none while none does, or one fails to say. */
+fun pluginExportsOf(session: CanvasSessionInterface?): List<PluginExport> = runCatching { session?.pluginExports() }.getOrNull().orEmpty()
+
+/** The file a plugin's export [e] of an artwork called [name] writes: its name with underscores for spaces, and the plugin's extension. */
+fun pluginExportFileName(name: String, e: PluginExport): String = sharedArtworkName(name) + "." + e.extension.trimStart('.').ifEmpty { "bin" }
+
+/** A Share row tapped: a PDF asks its quality first, the other stills and a plugin's file export at once, an animated one opens its screen. */
 fun shareRow(vm: PocketViewModel, session: CanvasSession?, row: ShareRow) {
     val s = session ?: return
     when (row) {
         is ShareRow.Still -> if (row.kind.asksQuality) vm.exports.pdfFor = row.kind else vm.exports.shareStill(s, row.kind)
         is ShareRow.Moving -> vm.exports.animated = row.format
+        is ShareRow.Plugin -> vm.exports.sharePlugin(s, row.export)
+        is ShareRow.Svg -> vm.exports.shareSvg(s)
     }
 }
 
@@ -499,6 +527,20 @@ class PocketExports(private val scope: CoroutineScope, private val app: Applicat
         run(s, kind.label, { s.exportProgress() }) { folder -> writeStill(s, kind, quality.jpeg, folder) }
     }
 
+    /** The file plugin export [e] makes of [s], shared as the kind of file the plugin says it is. */
+    fun sharePlugin(s: CanvasSession, e: PluginExport) {
+        run(s, e.label, { s.exportProgress() }, mime = e.mime) { folder ->
+            listOf(File(folder, pluginExportFileName(s.name(), e)).also { s.exportPlugin(e.key, it.path) })
+        }
+    }
+
+    /** [s], a plugin's artwork, written as an SVG picture (its shapes kept) and shared as one. */
+    fun shareSvg(s: CanvasSession) {
+        run(s, tr("SVG"), { s.exportProgress() }, mime = "image/svg+xml") { folder -> // i18n: literal
+            listOf(File(folder, sharedArtworkName(s.name()) + ".svg").also { s.exportSvg(it.path) }) // i18n: literal
+        }
+    }
+
     /** [format] of [s] with [settings] exported and shared; its screen closes once it is made. */
     fun shareAnimation(s: CanvasSession, format: AnimatedFormat, settings: AnimatedSettings) {
         videoDone = 0f
@@ -549,6 +591,7 @@ class PocketExports(private val scope: CoroutineScope, private val app: Applicat
         onMade: () -> Unit = {},
         ring: Boolean = false,
         stop: () -> Unit = { s.cancelExport() },
+        mime: String? = null,
         work: (File) -> List<File>,
     ) {
         if (busy) {
@@ -583,7 +626,7 @@ class PocketExports(private val scope: CoroutineScope, private val app: Applicat
                 return@launch
             }
             onMade()
-            runCatching { shareFiles(app, files) }.onFailure { say(what, tr("no app can take it")) }
+            runCatching { shareFiles(app, files, mime) }.onFailure { say(what, tr("no app can take it")) }
         }
     }
 

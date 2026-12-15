@@ -82,6 +82,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.artcraftandroid.procraft.core.BrushLibraryInfo
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import io.github.artcraftandroid.procraft.core.PluginBrushControl
 import io.github.artcraftandroid.procraft.core.SourceKind
 import io.github.artcraftandroid.procraft.core.ThumbnailImage
@@ -164,6 +165,7 @@ private fun LibraryCard(session: CanvasSession, place: Int, lib: BrushLibraryInf
     val shape = SmoothCornerShape(k.Corner)
     val shownSet = libraryCardSet(lib, inUse)
     val brushes = lib.sets.getOrNull(shownSet)?.brushes.orEmpty()
+    val tints = remember(session) { previewTints(session) }
     val shownBrush = inUse?.takeIf { it.first == shownSet }?.second ?: lib.sets.getOrNull(shownSet)?.chosen?.toInt() ?: 0
     val seen = k.ColumnsBottom - k.ColumnsTop
     val setsFirst = k.SetTop - k.ColumnsTop
@@ -201,7 +203,7 @@ private fun LibraryCard(session: CanvasSession, place: Int, lib: BrushLibraryInf
                 val b = brushes[r]
                 val on = inUse != null && inUse.first == b.set.toInt() && inUse.second == b.index.toInt()
                 key(b.set, b.index) {
-                    CardBrushRow(session, place, b.set, b.index, b.name, on, Modifier.offset(k.BrushX, brushesFirst - brushesScroll + k.BrushPitch * r))
+                    CardBrushRow(session, place, b.set, b.index, b.name, on, tints, Modifier.offset(k.BrushX, brushesFirst - brushesScroll + k.BrushPitch * r))
                 }
             }
         }
@@ -235,7 +237,7 @@ fun libraryCardSet(lib: BrushLibraryInfo, inUse: Pair<Int, Int>?): Int =
 
 /** A brush's row on a library's card: its page row's stroke and name at the card's scale. */
 @Composable
-private fun CardBrushRow(session: CanvasSession, place: Int, set: UInt, index: UInt, name: String, on: Boolean, modifier: Modifier) {
+private fun CardBrushRow(session: CanvasSession, place: Int, set: UInt, index: UInt, name: String, on: Boolean, tints: Pair<Color?, Color?>, modifier: Modifier) {
     val c = LocalPocketColors.current
     val k = LibraryCardSize
     val density = LocalDensity.current.density
@@ -246,7 +248,7 @@ private fun CardBrushRow(session: CanvasSession, place: Int, set: UInt, index: U
     }
     Box(modifier.size(k.BrushWidth, k.BrushHeight).clip(SmoothCornerShape(k.BrushCorner)).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent)) {
         preview?.let {
-            Image(it, name, Modifier.align(Alignment.Center).requiredSize(wide, k.StrokeTall), colorFilter = ColorFilter.tint(previewInk(c, on)))
+            Image(it, name, Modifier.align(Alignment.Center).requiredSize(wide, k.StrokeTall), colorFilter = ColorFilter.tint(libraryInk(c, on, tints)))
         }
         NameChip(if (on) c.accent else if (c.light) c.sheet else c.row, k.ChipBottom, k.ChipPastName, k.ChipCorner) {
             Text(
@@ -349,6 +351,8 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
     val libraries = remember(rev) { session.brushLibraries() }
     val sets = remember(rev) { session.brushLibrary() }
     val current = remember(rev) { session.currentBrush() }
+    // the strokes in the colour a plugin gives them by the colour now, if one does
+    val tints = remember(rev, vm.plugins.list) { previewTints(session) }
     var shown by remember(rev) { mutableIntStateOf(current.set.toInt()) }
     var query by remember { mutableStateOf("") }
     var swiped by remember { mutableStateOf<Pair<UInt, UInt>?>(null) }
@@ -434,7 +438,7 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
                 val on = b.set == current.set && b.index == current.index
                 val place = b.set to b.index
                 BrushRow(
-                    session, b.set, b.index, b.name, on, rowWidth, open = swiped == place,
+                    session, b.set, b.index, b.name, on, tints, rowWidth, open = swiped == place,
                     onOpen = { open -> swiped = brushSwiped(swiped, place, open) },
                     onAct = { i ->
                         swiped = null
@@ -472,7 +476,7 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
  */
 @Composable
 private fun BrushRow(
-    session: CanvasSession, set: UInt, index: UInt, name: String, on: Boolean, width: Dp,
+    session: CanvasSession, set: UInt, index: UInt, name: String, on: Boolean, tints: Pair<Color?, Color?>, width: Dp,
     open: Boolean, onOpen: (Boolean) -> Unit, onAct: (Int) -> Unit, onTap: () -> Unit,
 ) {
     val c = LocalPocketColors.current
@@ -505,7 +509,7 @@ private fun BrushRow(
                 .clip(SmoothCornerShape(12.dp)).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent).clickable(onClick = onTap),
         ) {
             preview?.let {
-                Image(it, name, Modifier.align(Alignment.Center).requiredSize(wide, tall), colorFilter = ColorFilter.tint(previewInk(c, on)))
+                Image(it, name, Modifier.align(Alignment.Center).requiredSize(wide, tall), colorFilter = ColorFilter.tint(libraryInk(c, on, tints)))
             }
             NameChip(if (on) c.accent else c.sheet, BrushPreviewSize.ChipBottom, BrushPreviewSize.ChipPastName, BrushPreviewSize.ChipCorner) {
                 Text(
@@ -576,6 +580,20 @@ fun previewInk(c: PocketColors, chosen: Boolean): androidx.compose.ui.graphics.C
     c.light -> androidx.compose.ui.graphics.Color.Black
     else -> c.glyph
 }
+
+/** A colour a plugin gives (0xRRGGBB) as the library tints with it, opaque; none while it gives none. */
+fun previewTint(colour: UInt?): Color? = colour?.let { Color(0xFF000000L or (it.toLong() and 0xFFFFFFL)) }
+
+/**
+ * What the library's sample strokes are tinted with as a plugin colours them by the colour now
+ * ([CanvasSessionInterface.brushPreviewColour]): each brush's, then the brush in use's (on the
+ * accent); none, as the interface draws them, while no plugin does or one fails to say.
+ */
+fun previewTints(session: CanvasSessionInterface?): Pair<Color?, Color?> =
+    runCatching { previewTint(session?.brushPreviewColour(false)) to previewTint(session?.brushPreviewColour(true)) }.getOrDefault(null to null)
+
+/** The ink a library's sample stroke shows in: the tint a plugin gives ([tints]: others', the chosen's), else [previewInk]. */
+fun libraryInk(c: PocketColors, chosen: Boolean, tints: Pair<Color?, Color?>): Color = (if (chosen) tints.second else tints.first) ?: previewInk(c, chosen)
 
 /** The studio's strokes as drawn (white) on the dark interface, black on the light one. */
 fun studioInk(c: PocketColors): ColorFilter? = if (c.light) ColorFilter.tint(androidx.compose.ui.graphics.Color.Black) else null

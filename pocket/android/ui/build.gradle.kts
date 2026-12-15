@@ -52,6 +52,14 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/AndroidPluginPlatform.kt",
     "io/github/artcraftandroid/procraft/canvas/PluginFilePicks.kt",
     "io/github/artcraftandroid/procraft/ui/PluginBadges.kt",
+    // the picture of a panel a plugin draws itself
+    "io/github/artcraftandroid/procraft/ui/DrawnPanel.kt",
+    // the WebView of a panel of a plugin's own page
+    "io/github/artcraftandroid/procraft/ui/WebPanel.kt",
+    // the strokes' sound a plugin makes, played on a thread of its own
+    "io/github/artcraftandroid/procraft/canvas/StrokeSound.kt",
+    // a sound picked for a plugin's file control, read into the one kind the plugins take
+    "io/github/artcraftandroid/procraft/canvas/SoundDecode.kt",
 )
 
 androidComponents {
@@ -76,5 +84,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    // a web panel's page put before its own scripts (WebPanel.kt)
+    implementation(libs.androidx.webkit)
     testImplementation(libs.junit)
 }

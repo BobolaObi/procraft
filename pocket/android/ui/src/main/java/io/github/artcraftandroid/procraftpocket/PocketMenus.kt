@@ -47,7 +47,7 @@ import io.github.artcraftandroid.procraft.ui.badgeDrawing
  * A menu's row: its name, its glyph (none in the plain menus) or a plugin's [badge] in the glyph's place (a kind of
  * layer's in Layers' +), red when it deletes.
  */
-data class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val badge: PluginBadge? = null, val act: () -> Unit)
+data class MenuItem(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val badge: PluginBadge? = null, val chosen: Boolean = false, val act: () -> Unit)
 
 /**
  * A menu open over the screen: its rows in sections (a gap with a line between them), where it
@@ -251,7 +251,8 @@ fun MenuLayer(menu: MenuShown, close: () -> Unit) {
                             .clickable { close(); item.act() },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val ink = if (item.danger) k.danger else k.ink
+                        // the choice that stands now (a plugin's menu) in the accent
+                        val ink = if (item.danger) k.danger else if (item.chosen) LocalPocketColors.current.accent else k.ink
                         if (menu.plain) {
                             Spacer(Modifier.width(12.dp))
                         } else {

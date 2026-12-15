@@ -54,6 +54,12 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     /** After every touch (and a crop's frame moved by the touches' timers). */
     var onTouched: () -> Unit = {}
 
+    /** A finger or pen went down: the strokes' sound (a plugin's) wakes if it rests. */
+    var onDown: () -> Unit = {}
+
+    /** Whether a hovering pen tells the canvas where it is: while a plugin makes the strokes' sound (a spray can rattles shaken above it). */
+    var hoverHeard: () -> Boolean = { false }
+
     /** Whether QuickMenu is on: a finger's second quick tap then opens it ([onDoubleTap]) and paints nothing. */
     var quickMenuOn: () -> Boolean = { false }
     var onDoubleTap: () -> Unit = {}
@@ -167,6 +173,7 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
         val out = when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex
+                onDown()
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) palms.clear()
                 // what the shared touches still hold of a pointer no longer down lost its lift
                 val lost = s.touchPointers((0 until e.pointerCount).map { e.getPointerId(it).toULong() })
@@ -213,6 +220,12 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) onChanged()
         scheduleTouchTick()
         return true
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        val over = e.actionMasked == MotionEvent.ACTION_HOVER_ENTER || e.actionMasked == MotionEvent.ACTION_HOVER_MOVE
+        if (over && hoverHeard()) session.soundHover(e.x, e.y)
+        return super.onHoverEvent(e)
     }
 
     private fun isPalm(e: MotionEvent, i: Int, kind: PointerKind): Boolean =

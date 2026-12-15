@@ -2,26 +2,60 @@ package io.github.artcraftandroid.procraftpocket
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.artcraftandroid.procraft.core.PanelBrush
 import io.github.artcraftandroid.procraft.core.PanelRow
 import io.github.artcraftandroid.procraft.core.PluginBadge
+import io.github.artcraftandroid.procraft.core.PluginChoice
+import io.github.artcraftandroid.procraft.core.PluginMenuPlace
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.PluginInfo
 import io.github.artcraftandroid.procraft.core.PluginKind
 import io.github.artcraftandroid.procraft.core.PluginPanel
+import io.github.artcraftandroid.procraft.core.PluginPicture
+import io.github.artcraftandroid.procraft.core.PluginTexture
 import io.github.artcraftandroid.procraft.core.PluginPlace
 import io.github.artcraftandroid.procraft.core.PluginSlider
 import io.github.artcraftandroid.procraft.core.Plugins
@@ -30,6 +64,9 @@ import io.github.artcraftandroid.procraft.core.pluginKindBadge
 import io.github.artcraftandroid.procraft.core.trianglePicture
 import io.github.artcraftandroid.procraft.core.trianglePoint
 import io.github.artcraftandroid.procraft.core.triangleSv
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The plugins' rows for [place] in an Actions tab: their actions, and their switches there, while they are on. */
 fun pluginRows(vm: PocketViewModel, place: PluginPlace): List<ActionRow> {
@@ -150,6 +187,29 @@ fun classicTouch(square: ClassicSquare?, x: Float, y: Float, ring: Boolean, h: F
 /** Whether a touch starting at ([x], [y]) of Classic's square is on [square]'s own hue ring. */
 fun classicRing(square: ClassicSquare?, x: Float, y: Float): Boolean = square?.hue?.invoke(x, y) != null
 
+/** The choices plugins' menus offer at Classic's corner: none while none has a menu there, or one fails to say. */
+fun classicMenuChoices(p: Plugins): List<PluginChoice> = runCatching { p.menuChoices(PluginMenuPlace.CLASSIC) }.getOrDefault(emptyList())
+
+/**
+ * Classic's menu's rows: each choice by its label beside its icon ([icon]: none where its path can't be
+ * read), the ones that stand now in the accent; a tap [choose]s it.
+ */
+fun classicMenuItems(
+    choices: List<PluginChoice>,
+    icon: (String) -> androidx.compose.ui.graphics.vector.ImageVector? = { d -> runCatching { io.github.artcraftandroid.procraft.ui.pluginChoiceIcon(d) }.getOrNull() },
+    choose: (String) -> Unit,
+): List<MenuItem> = choices.map { ch -> MenuItem(ch.label, icon(ch.icon), chosen = ch.chosen) { choose(ch.key) } }
+
+/** The button for plugins' menus at Classic's corner: three white dots on a dark disc 26 across, its touch 36 across, 8 in. */
+object ClassicMenuSize {
+    val Touch = 36.dp
+    val Disc = 26.dp
+    val Dot = 1.6.dp
+    val DotPitch = 5.5.dp
+    val Inset = 8.dp
+    val Fill = Color.Black.copy(alpha = 0.45f)
+}
+
 /** A row plugins add to a frame's options: In-between (a frame drawn between it and the next), or an action of theirs for the frame. */
 sealed interface FramePluginRow {
     val label: String
@@ -171,6 +231,17 @@ fun framePluginRows(p: Plugins, beforeLast: Boolean): List<FramePluginRow> =
 
 /** The frame options card's height with [rows] more under Duplicate and Delete, each a line and a row. */
 fun frameOptionsHeight(rows: Int): Dp = AssistSize.SheetHeight + (GuideSize.Line + AssistSize.SwitchRow) * rows
+
+/**
+ * What Adjustments shows for a filter layer's settings once the core opened them, as the core says
+ * [adjustment] is open: its filter's card under the plugin's name for it ([pluginName]), or Curves or
+ * Gradient Map for a filter they edit; none while nothing opened.
+ */
+fun filterLayerOpened(adjustment: io.github.artcraftandroid.procraft.core.Adjustment?, pluginName: String?): Pair<io.github.artcraftandroid.procraft.core.Adjustment, String>? = when (adjustment) {
+    null -> null
+    io.github.artcraftandroid.procraft.core.Adjustment.PLUGIN -> io.github.artcraftandroid.procraft.core.Adjustment.PLUGIN to (pluginName ?: tr("Filter Layer"))
+    else -> ADJUSTMENT_GROUPS.flatten().firstOrNull { it.first == adjustment }
+}
 
 /** The filter layers on offer, a section for each of their groups. */
 fun filterLayerSections(p: Plugins): List<List<Pair<String, String>>> =
@@ -257,8 +328,191 @@ private fun ControlRow(vm: PocketViewModel, control: PluginControl) {
     when (control) {
         is PluginControl.Switch -> GroupRow(control.control.label) { PocketSwitch(control.control.on) { on -> vm.plugins.setSwitch(control.control.key, on) } }
         is PluginControl.Slider -> PluginSliderRow(control.control) { vm.plugins.setSlider(control.control, it) }
-        // files, folders and textures are picked on the Full interface's page for now
-        else -> Unit
+        is PluginControl.File -> PluginFileRow(vm, control.control)
+        is PluginControl.Folder -> PluginFolderRow(vm, control.control)
+        is PluginControl.Texture -> PluginTextureRow(vm, control.control)
+    }
+}
+
+/** Every control of the plugins [list]: their cards' tops, their own and their features'. */
+fun allPluginControls(list: List<PluginInfo>): List<PluginControl> = list.flatMap { p -> p.top + p.controls + p.features.flatMap { it.controls } }
+
+/** The plugins' texture control [key], as it is now (a picture added or deleted changes what it offers); none if no plugin has it. */
+fun pluginTexture(list: List<PluginInfo>, key: String): PluginTexture? =
+    allPluginControls(list).filterIsInstance<PluginControl.Texture>().firstOrNull { it.control.key == key }?.control
+
+/** What the picture picked for a plugin's file control [key] is called; none while none is. */
+fun pluginPictureName(list: List<PluginInfo>, key: String): String? =
+    allPluginControls(list).filterIsInstance<PluginControl.File>().firstOrNull { it.control.key == key }?.control?.chosen
+
+/**
+ * What texture control [control] has chosen, in words: a grain's name of the app's [grains] (nothing while they are
+ * still being read), the name of one of the plugin's own pictures ([pictureName]), or None.
+ */
+fun textureName(control: PluginTexture, grains: List<String>, pictureName: (String) -> String?): String {
+    val v = control.value
+    if (v > 0 && grains.isEmpty()) return ""
+    val named = when {
+        v > 0 -> grains.getOrNull(v)
+        v < 0 -> control.own.getOrNull(-1 - v)?.let(pictureName)
+        else -> null
+    }
+    return named ?: tr("None")
+}
+
+/** A tile of the Textures sheet: its name, the value it sets (none: the tile that adds a picture), and the plugin's file control its picture is kept by. */
+data class TextureTile(val name: String, val value: Int?, val file: String?)
+
+/**
+ * The Textures sheet's tiles for texture control [control]: the app's [grains] (the first, Blank, for none), then the
+ * pictures picked for the plugin's own file controls it offers ([pictureName]; those with none passed over), then,
+ * while one of them has none, the tile that adds a picture.
+ */
+fun textureTiles(control: PluginTexture, grains: List<String>, pictureName: (String) -> String?): List<TextureTile> = buildList {
+    grains.forEachIndexed { n, name -> add(TextureTile(name, n, null)) }
+    control.own.forEachIndexed { at, file -> pictureName(file)?.let { add(TextureTile(it, -1 - at, file)) } }
+    if (textureFreeFile(control, pictureName) != null) add(TextureTile(tr("Add a picture"), null, null))
+}
+
+/** Where a picture added for [control] goes: the first of its own file controls with none picked, and the value that chooses it; none while all have one. */
+fun textureFreeFile(control: PluginTexture, pictureName: (String) -> String?): Pair<String, Int>? =
+    control.own.indexOfFirst { pictureName(it) == null }.takeIf { it >= 0 }?.let { at -> control.own[at] to -1 - at }
+
+/** A plugin's picture (RGBA rows, not premultiplied) as Compose shows one; none if its size and pixels don't agree. */
+fun pluginPictureBitmap(p: PluginPicture): ImageBitmap? {
+    val (w, h) = p.width.toInt() to p.height.toInt()
+    if (w <= 0 || h <= 0 || p.pixels.size != w * h * 4) return null
+    val argb = IntArray(w * h) { i ->
+        val o = i * 4
+        val c = { k: Int -> p.pixels[o + k].toInt() and 0xFF }
+        (c(3) shl 24) or (c(0) shl 16) or (c(1) shl 8) or c(2)
+    }
+    return android.graphics.Bitmap.createBitmap(argb, w, h, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+/** A plugin's texture control, on its card and its panels: its label, the texture chosen in the accent at its end; a tap opens the Textures sheet. */
+@Composable
+private fun PluginTextureRow(vm: PocketViewModel, texture: PluginTexture) {
+    val c = LocalPocketColors.current
+    LaunchedEffect(Unit) { vm.readTextureGrains() }
+    val name = textureName(texture, vm.textureGrains.map { it.first }) { pluginPictureName(vm.plugins.list, it) }
+    GroupRow(texture.label, onClick = { vm.texturesFor = texture.key }) {
+        Text(name, Modifier.padding(start = 12.dp), color = c.accent, fontSize = 17.sp, maxLines = 1)
+    }
+}
+
+/** The Textures sheet's tiles: three to a line, 12 apart, each a square picture over its name. */
+object TextureSheetSize {
+    const val PerLine = 3
+    val Gap = 12.dp
+    val Corner = 9.dp
+    val ChosenEdge = 3.dp
+    val Edge = 1.dp
+}
+
+/**
+ * The Textures sheet texture control [key] opens: the app's grains, then the pictures picked for the plugin's own picture
+ * controls it offers, then a tile that picks another into the first of them with none (and chooses it). A tap chooses
+ * one and closes it; holding one of the plugin's pictures asks to delete it. It goes with the control.
+ */
+@Composable
+fun TexturesSheet(vm: PocketViewModel, key: String) {
+    val c = LocalPocketColors.current
+    val control = pluginTexture(vm.plugins.list, key)
+    LaunchedEffect(Unit) { vm.readTextureGrains() }
+    LaunchedEffect(control == null) { if (control == null) vm.texturesFor = null }
+    InnerBack(true, vm) { vm.texturesFor = null }
+    if (control == null) return
+    val pictureName = { file: String -> pluginPictureName(vm.plugins.list, file) }
+    val grains = vm.textureGrains
+    val tiles = textureTiles(control, grains.map { it.first }, pictureName)
+    val free = textureFreeFile(control, pictureName)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && free != null) {
+            vm.pickPluginTexture(control.key, free.first, free.second, uri)
+            vm.texturesFor = null
+        }
+    }
+    PocketSheet(Detent.Full, {}, { vm.texturesFor = null }, detents = listOf(Detent.Full)) {
+        SheetHeader(tr("Textures"))
+        LazyVerticalGrid(
+            GridCells.Fixed(TextureSheetSize.PerLine), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(TextureSheetSize.Gap), verticalArrangement = Arrangement.spacedBy(TextureSheetSize.Gap),
+        ) {
+            items(tiles.size) { k ->
+                val tile = tiles[k]
+                val chosen = tile.value != null && tile.value == control.value
+                val own by produceState<ImageBitmap?>(null, tile.file, tile.name) {
+                    value = tile.file?.let { f -> withContext(Dispatchers.IO) { vm.plugins.pictureThumbnail(f)?.let(::pluginPictureBitmap) } }
+                }
+                val image = tile.value?.takeIf { it >= 0 }?.let { grains.getOrNull(it)?.second } ?: own
+                Column(
+                    Modifier.pointerInput(tile) {
+                        detectTapGestures(
+                            onTap = {
+                                when (val value = tile.value) {
+                                    null -> runCatching { picker.launch(arrayOf("image/*")) }
+                                    else -> {
+                                        vm.plugins.setTexture(control.key, value)
+                                        vm.texturesFor = null
+                                    }
+                                }
+                            },
+                            onLongPress = {
+                                val file = tile.file ?: return@detectTapGestures
+                                vm.alert = deleteAlert(tr("Delete this picture?"), tr("It goes from the plugin's textures.")) { vm.plugins.clearFile(file) }
+                            },
+                        )
+                    },
+                ) {
+                    val shape = SmoothCornerShape(TextureSheetSize.Corner)
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(Color.Black)
+                            .border(if (chosen) TextureSheetSize.ChosenEdge else TextureSheetSize.Edge, if (chosen) c.accent else c.secondaryText, shape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            image != null -> Image(image, tile.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            tile.value == null -> Text("+", color = c.accent, fontSize = 40.sp) // i18n: literal
+                        }
+                    }
+                    Text(tile.name, Modifier.padding(start = 3.dp, top = 5.dp), color = c.rowText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+/** What a file or folder control's row shows at its end: the name of what is picked, and what a tap there does (Clear), or what a tap on the row does (Import, Choose). */
+fun pickedRowEnd(chosen: String?, folder: Boolean): Pair<String?, String> =
+    if (chosen != null) chosen to tr("Clear") else null to if (folder) tr("Choose") else tr("Import")
+
+/** The files a file control's picker offers: pictures, or sounds. */
+fun pickedFileTypes(file: io.github.artcraftandroid.procraft.core.PluginFile): Array<String> =
+    arrayOf(if (file.accepts == io.github.artcraftandroid.procraft.core.PluginFileKind.PICTURE) "image/*" else "audio/*")
+
+/** A picture or a sound picked for a plugin: its label, then Import, or the file's name and Clear; a tap opens the system's picker. */
+@Composable
+private fun PluginFileRow(vm: PocketViewModel, file: io.github.artcraftandroid.procraft.core.PluginFile) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.pickPluginFile(file, it) } }
+    PickedRow(file.label, file.chosen, folder = false, onPick = { runCatching { picker.launch(pickedFileTypes(file)) } }) { vm.plugins.clearFile(file.key) }
+}
+
+/** A folder picked for a plugin: its label, then Choose, or the folder's name and Clear; a tap opens the system's folder picker. */
+@Composable
+private fun PluginFolderRow(vm: PocketViewModel, folder: io.github.artcraftandroid.procraft.core.PluginFolder) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree -> tree?.let { vm.pickPluginFolder(folder.key, it) } }
+    PickedRow(folder.label, folder.chosen, folder = true, onPick = { runCatching { picker.launch(null) } }) { vm.plugins.clearFile(folder.key) }
+}
+
+@Composable
+private fun PickedRow(label: String, chosen: String?, folder: Boolean, onPick: () -> Unit, onClear: () -> Unit) {
+    val c = LocalPocketColors.current
+    val (name, act) = pickedRowEnd(chosen, folder)
+    GroupRow(label, onClick = onPick) {
+        if (name != null) Text(name, Modifier.padding(start = 12.dp).weight(1f, fill = false), color = c.secondaryText, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text(act, Modifier.padding(start = 12.dp).then(if (name != null) Modifier.clickable(onClick = onClear) else Modifier), color = c.accent, fontSize = 17.sp, maxLines = 1)
     }
 }
 
@@ -292,10 +546,11 @@ fun PluginPanelSheet(vm: PocketViewModel, panel: PluginPanel) {
                             Text(row.options.getOrElse(row.chosen.toInt()) { "" }, color = c.accent, fontSize = 17.sp)
                         }
                         is PanelRow.Button -> GroupRow(row.label, onClick = { vm.touchPluginPanel(i, 1f) }) {}
-                        is PanelRow.Colours -> GroupRow(row.label) {}
-                        is PanelRow.Brushes -> GroupRow(row.label) {}
-                        is PanelRow.Keys -> GroupRow(row.label) {}
-                        is PanelRow.Control -> Unit
+                        is PanelRow.Colours -> PanelColoursRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
+                        is PanelRow.Brushes -> PanelBrushesRow(vm, row) { vm.touchPluginPanel(i, it.toFloat()) }
+                        is PanelRow.Keys -> PanelKeysRow(row) { vm.touchPluginPanel(i, 1f) }
+                        // one of its texture controls, as its card shows it (others show nothing)
+                        is PanelRow.Control -> pluginTexture(vm.plugins.list, row.key)?.let { PluginTextureRow(vm, it) }
                     }
                 }
             }
@@ -304,5 +559,140 @@ fun PluginPanelSheet(vm: PocketViewModel, panel: PluginPanel) {
     }
 }
 
+/**
+ * A panel a plugin draws itself, as a sheet: its title, its picture (as wide as the sheet allows, the plugin told the
+ * size it is laid out at), its touches told to the plugin, and Done; dragged away, it closes.
+ */
+@Composable
+fun DrawnPanelSheet(vm: PocketViewModel, panel: io.github.artcraftandroid.procraft.core.DrawnPanel) {
+    val c = LocalPocketColors.current
+    PocketSheet(Detent.Half, {}, { vm.plugins.closePanel() }, detents = listOf(Detent.Half, Detent.Full)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (panel.title.isNotEmpty()) Text(panel.title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
+                val room = maxWidth.value
+                io.github.artcraftandroid.procraft.ui.DrawnPicture(
+                    panel, { asset -> vm.plugins.drawnImage(panel.plugin, asset) }, vm.plugins::sizeDrawn, vm.plugins::touchDrawn,
+                    width = pluginPanelWidth(panel.width, room).dp,
+                )
+            }
+            GroupRow(tr("Done"), onClick = { vm.plugins.closePanel() }) {}
+        }
+    }
+}
+
+/**
+ * A panel of a plugin's own page, as a sheet: its title, the page in a WebView (as wide and tall as the sheet allows,
+ * the page scrolling itself), and Done; dragged away, it closes.
+ */
+@Composable
+fun WebPanelSheet(vm: PocketViewModel, panel: io.github.artcraftandroid.procraft.core.WebPanel) {
+    val c = LocalPocketColors.current
+    PocketSheet(Detent.Full, {}, { vm.plugins.closePanel() }, detents = listOf(Detent.Full)) {
+        if (panel.title.isNotEmpty()) Text(panel.title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = 4.dp), contentAlignment = Alignment.TopCenter) {
+            val (wide, tall) = maxWidth.value to maxHeight.value
+            io.github.artcraftandroid.procraft.ui.WebPanelPage(vm.plugins.webHost, panel, pluginPanelWidth(panel.width, wide).dp, pluginPanelWidth(panel.height, tall).dp)
+        }
+        GroupRow(tr("Done"), onClick = { vm.plugins.closePanel() }) {}
+    }
+}
+
 /** The choice after [chosen] of [count], round to the first. */
 fun nextChoice(chosen: Int, count: Int): Int = if (count <= 0) 0 else (chosen + 1) % count
+
+/** A disc of a plugin panel's row of colours: its colour, made opaque, and whether it is the one chosen (ringed). */
+data class PanelDisc(val colour: Color, val chosen: Boolean)
+
+/** [row]'s colours as discs, in order, the one at its `chosen` ringed (none while it names none there). */
+fun panelDiscs(row: PanelRow.Colours): List<PanelDisc> =
+    row.colours.mapIndexed { at, colour -> PanelDisc(Color(0xFF000000L or (colour.toLong() and 0xFFFFFFL)), row.chosen?.toInt() == at) }
+
+/** A plugin panel's discs: a colour 24 across in a box 30 across (the tap's), as the Full interface has them; a brush's sample 34 across, 4 apart. */
+object PanelDiscSize {
+    val Colour = 24.dp
+    val ColourBox = 30.dp
+    val Ring = 2.dp
+    val RingGap = 4.dp
+    val Brush = 34.dp
+    val BrushGap = 4.dp
+}
+
+/**
+ * How many discs [pitch] apart a line [room] wide holds: at least one. A phone's panel holds the
+ * eight colours of a label on one line under their row's label; more go on to the next.
+ */
+fun discsPerLine(room: Dp, pitch: Dp): Int = if (pitch.value > 0f) (room.value / pitch.value).toInt().coerceAtLeast(1) else 1
+
+/** A row of colours on a plugin's panel: its label, then the discs on lines of their own under it, the one chosen ringed; a tap picks one. */
+@Composable
+private fun PanelColoursRow(row: PanelRow.Colours, onPick: (Int) -> Unit) {
+    val c = LocalPocketColors.current
+    val discs = panelDiscs(row)
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 11.dp, bottom = 7.dp)) {
+        Text(row.label, color = c.rowText, fontSize = 17.sp, maxLines = 1)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            val perLine = discsPerLine(maxWidth, PanelDiscSize.ColourBox)
+            Column {
+                discs.withIndex().chunked(perLine).forEach { line ->
+                    Row {
+                        for ((at, disc) in line) {
+                            Box(Modifier.size(PanelDiscSize.ColourBox).clip(CircleShape).clickable { onPick(at) }, contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier.size(PanelDiscSize.Colour).clip(CircleShape)
+                                        .then(if (disc.chosen) Modifier.border(PanelDiscSize.Ring, c.rowText, CircleShape).padding(PanelDiscSize.RingGap) else Modifier)
+                                        .clip(CircleShape).background(disc.colour),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A row of brushes on a plugin's panel: its label, then each brush's sample stroke in a disc on lines under it, the one chosen on the accent; a tap picks one. */
+@Composable
+private fun PanelBrushesRow(vm: PocketViewModel, row: PanelRow.Brushes, onPick: (Int) -> Unit) {
+    val c = LocalPocketColors.current
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 11.dp, bottom = 10.dp)) {
+        Text(row.label, color = c.rowText, fontSize = 17.sp, maxLines = 1)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            val perLine = discsPerLine(maxWidth + PanelDiscSize.BrushGap, PanelDiscSize.Brush + PanelDiscSize.BrushGap)
+            Column(verticalArrangement = Arrangement.spacedBy(PanelDiscSize.BrushGap)) {
+                row.brushes.withIndex().chunked(perLine).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(PanelDiscSize.BrushGap)) {
+                        for ((at, b) in line) PanelBrushDisc(vm, b, row.chosen?.toInt() == at) { onPick(at) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A brush's sample stroke in a disc (the library's, cropped to the middle), on the accent while it is the one chosen. */
+@Composable
+private fun PanelBrushDisc(vm: PocketViewModel, b: PanelBrush, chosen: Boolean, onTap: () -> Unit) {
+    val c = LocalPocketColors.current
+    val density = LocalDensity.current.density
+    val tall = PanelDiscSize.Brush
+    val pixels = Pair((tall.value * BrushPreviewSize.Wide.value / BrushPreviewSize.Tall.value * density).roundToInt().toUInt(), (tall.value * density).roundToInt().toUInt())
+    val session = vm.session
+    val preview by produceState<ImageBitmap?>(null, session, b.set, b.index, pixels) {
+        value = session?.let { s -> withContext(Dispatchers.IO) { runCatching { s.brushPreview(b.set, b.index, pixels.first, pixels.second)?.toImageBitmap() }.getOrNull() } }
+    }
+    Box(
+        Modifier.size(tall).clip(CircleShape).background(if (chosen) c.accent else c.roundButton).clickable(onClick = onTap).semantics { contentDescription = b.name },
+        contentAlignment = Alignment.Center,
+    ) {
+        preview?.let { Image(it, null, Modifier.size(tall), contentScale = ContentScale.Crop, colorFilter = ColorFilter.tint(previewInk(c, chosen))) }
+    }
+}
+
+/** A row of keys on a plugin's panel: its label, the keys at its end in grey; tapped as a button is. */
+@Composable
+private fun PanelKeysRow(row: PanelRow.Keys, onClick: () -> Unit) {
+    val c = LocalPocketColors.current
+    GroupRow(row.label, onClick = onClick) { Text(row.keys, Modifier.padding(start = 12.dp), color = c.secondaryText, fontSize = 15.sp, maxLines = 1) }
+}

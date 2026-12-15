@@ -52,6 +52,9 @@ object PluginValues {
 
     fun keepSwitch(prefs: SharedPreferences, key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
+    /** A texture control's value as it landed. */
+    fun keepTexture(prefs: SharedPreferences, key: String, value: Int) = prefs.edit().putInt(key, value).apply()
+
     /** A slider's value as it landed: a count kept as a whole number. */
     fun keepSlider(prefs: SharedPreferences, slider: io.github.artcraftandroid.procraft.core.PluginSlider, landed: Float) {
         val edit = prefs.edit()

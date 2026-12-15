@@ -88,6 +88,8 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onPick = { x, y -> vm.pickAt(x, y) }
                         v.onPickEnd = { taken -> if (taken) vm.finishPick() else vm.cancelPick() }
                         v.onTouched = { vm.followTouch() }
+                        v.onDown = { vm.canvasTouched() }
+                        v.hoverHeard = { vm.strokeSoundOn }
                         v.onCursor = { x, y, r -> vm.showCursor(x, y, r, v.resources.displayMetrics.density) }
                         v.quickMenuOn = { vm.quickMenu }
                         v.onDoubleTap = { vm.openQuickMenu() }
@@ -159,6 +161,9 @@ fun PocketCanvas(vm: PocketViewModel) {
         if (panel == Panel.Actions && vm.delaysOpen) DelaysSheet(vm)
         if (panel == Panel.Actions && vm.pluginsOpen) PluginsSheet(vm)
         vm.plugins.panel?.let { PluginPanelSheet(vm, it) }
+        vm.plugins.drawnPanel?.let { DrawnPanelSheet(vm, it) }
+        vm.plugins.webPanel?.let { WebPanelSheet(vm, it) }
+        vm.texturesFor?.let { TexturesSheet(vm, it) }
         if (panel == Panel.Actions && vm.brushScalingOpen) BrushScalingMenu(vm)
         vm.picking?.let { EyedropperRing(it, vm) }
         if (vm.copyPasteOpen) CopyPastePanel(vm)
