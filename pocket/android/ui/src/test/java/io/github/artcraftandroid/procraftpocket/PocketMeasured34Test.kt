@@ -79,9 +79,10 @@ class PocketMeasured34Test {
         assertEquals(16.sp, p.bodyLarge.fontSize)
         assertEquals(24.sp, p.bodyLarge.lineHeight)
         assertTrue(File("$dir/PocketTheme.kt").readText().contains("MaterialTheme(colorScheme = scheme, typography = PocketTypography)"))
-        // the tablet app's theme is its own: untouched
+        // the tablet app's theme is its own: untouched (its tracking kept to the scripts it was
+        // measured in)
         val tablet = File("../../../android/app/src/main/java/io/github/artcraftandroid/procraft/ui/Type.kt").readText()
-        assertTrue(tablet.contains("TextStyle(fontFamily = family, letterSpacing = TRACKING.em, platformStyle = PlatformTextStyle(includeFontPadding = false))"))
+        assertTrue(tablet.contains("TextStyle(fontFamily = family, letterSpacing = if (tracked) TRACKING.em else 0.em, platformStyle = PlatformTextStyle(includeFontPadding = false))"))
         assertFalse(tablet.contains("PocketTypography"))
     }
 
