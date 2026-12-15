@@ -98,6 +98,8 @@ fun BoxScope.ReferenceWindow(vm: CanvasViewModel) {
                 ReferenceWindowContent(vm, w)
                 // faded out: a hidden window lets its picture go
                 androidx.compose.runtime.DisposableEffect(w) { onDispose { w.gone() } }
+                // showing, it follows the canvas as it is drawn
+                androidx.compose.runtime.LaunchedEffect(w) { w.follow() }
             }
         }
     }

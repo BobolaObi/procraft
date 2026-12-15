@@ -152,6 +152,12 @@ pub struct ReferencePictureSize {
 /// The size a window keeps a picture `width` x `height` (pixels) at: as it is up to
 /// [`PICTURE_MOST`] on its longer side, else made that big, its shape kept (a pixel at least each
 /// way).
+/// How many times the canvas's composite has been drawn: a stroke under way draws it again as it
+/// goes.
+fn composites(st: &crate::State) -> u64 {
+    st.canvas.as_deref().map_or(0, procraft_gpu::Canvas::composites)
+}
+
 #[uniffi::export]
 pub fn reference_picture_size(width: u32, height: u32) -> ReferencePictureSize {
     let long = width.max(height);
@@ -285,17 +291,21 @@ impl CanvasSession {
     /// Frames still laying the stroke's end after a while ([`crate::FRAMES_LAY_MOST`]) are left to
     /// it: the picture is the canvas as it last showed, not kept for the edits it reads (none if it
     /// has never shown).
+    ///
+    /// A stroke under way is in it as far as it has been drawn: the picture is read anew whenever
+    /// the canvas has been drawn again since (see [`CanvasSession::reference_canvas_changed`]),
+    /// not only once the stroke ends (the window showed a stroke only after it: discord).
     pub fn reference_canvas(&self, max_side: u32) -> Option<crate::ThumbnailImage> {
         let edits = self.edits();
         {
             let st = self.shared.lock();
-            if let Some((at, side, picture)) = &st.reference_canvas
-                && (*at, *side) == (edits, max_side)
+            if let Some((at, drawn, side, picture)) = &st.reference_canvas
+                && (*at, *drawn, *side) == (edits, composites(&st), max_side)
             {
                 return Some(picture.as_ref().clone());
             }
         }
-        let (pending, laid) = {
+        let (pending, laid, drawn) = {
             let (mut guard, laid) = self.shared.lock_beside_frames();
             let st = &mut *guard;
             // (none rather than a composite never made: a canvas made anew, its first frame to come)
@@ -308,14 +318,25 @@ impl CanvasSession {
             } else {
                 canvas.start_composite_thumbnail_as_laid(gpu, max_side)
             };
-            (pending, laid)
+            // (what it read: the composite as drawn up to now)
+            (pending, laid, canvas.composites())
         };
         let t = pending.pixels().ok()?;
         let picture = crate::ThumbnailImage { width: t.width, height: t.height, rgba: t.rgba };
         if laid {
-            self.shared.lock().reference_canvas = Some((edits, max_side, Arc::new(picture.clone())));
+            self.shared.lock().reference_canvas = Some((edits, drawn, max_side, Arc::new(picture.clone())));
         }
         Some(picture)
+    }
+
+    /// Whether the canvas has been drawn anew since the Reference windows last read it
+    /// ([`CanvasSession::reference_canvas`]): an edit, or a stroke under way drawn further. The apps
+    /// ask it every frame or so while a window shows the canvas and read it again when it has, so
+    /// the window follows the canvas as it is drawn.
+    pub fn reference_canvas_changed(&self) -> bool {
+        let edits = self.edits();
+        let st = self.shared.lock();
+        st.reference_canvas.as_ref().is_none_or(|(at, drawn, ..)| (*at, *drawn) != (edits, composites(&st)))
     }
 
     /// How many Reference windows the artwork has: its own (shown or not), then those opened

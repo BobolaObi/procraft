@@ -30,8 +30,8 @@ private let bars = topBarHeight + bottomBarHeight
 /// The side a model's picture is read at for the window.
 private let modelPixels: UInt32 = 720
 /// How long between reads of the canvas for the window (each at the size the window shows it: the
-/// core's referenceCanvasSide).
-private let readEvery = 0.3
+/// core's referenceCanvasSide): twenty a second, following a stroke as it is drawn.
+private let readEvery = 0.05
 /// The window the eyedropper shows, points across.
 private let pickWindow: CGFloat = 54
 /// How far down and right of the window it was opened from another opens.
@@ -442,6 +442,25 @@ final class ReferencePane: Identifiable {
         model.pickFromReference(around, rgb: Self.rgb(of: image, x: x, y: y), at: at, pen: pen)
     }
 
+    /// While the window shows the canvas: reads it again whenever the core says it has been drawn
+    /// anew since (a stroke under way, drawn further), so the window follows the canvas as it is
+    /// drawn rather than catching up as the stroke ends (discord). Runs until its task is cancelled.
+    @MainActor
+    func follow() async {
+        let session = model.session
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(Int(readEvery * 1000)))
+            guard on, mode == .canvas else { continue }
+            // (asked off the main thread: it waits on the canvas while a frame is drawn)
+            let changed: Bool = await withCheckedContinuation { done in
+                DispatchQueue.global(qos: .utility).async { done.resume(returning: session.referenceCanvasChanged()) }
+            }
+            if changed {
+                refresh()
+            }
+        }
+    }
+
     /// Reads the canvas again for the window, at most every so often while changes come.
     func refresh() {
         guard on, mode == .canvas || mode == .model else { return }
@@ -750,6 +769,12 @@ struct ReferenceWindow: View {
         .offset(x: at.x, y: at.y)
         .onAppear { tool.place(on: screen) }
         .onChange(of: screen) { _, screen in tool.place(on: screen) }
+        // showing, it follows the canvas as it is drawn
+        .task(id: tool.on) {
+            if tool.on {
+                await tool.follow()
+            }
+        }
         .photosPicker(isPresented: $choosing, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }

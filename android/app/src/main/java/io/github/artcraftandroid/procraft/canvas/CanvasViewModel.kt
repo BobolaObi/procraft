@@ -6659,6 +6659,20 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             if (on && mode == ReferenceMode.CANVAS && readSide != 0 && canvasSide(s) != readSide) refresh()
         }
 
+        /**
+         * While the window shows the canvas: reads it again whenever the core says it has been drawn
+         * anew since (a stroke under way, drawn further), so the window follows the canvas as it is
+         * drawn rather than catching up as the stroke ends (discord). Runs as long as the window shows.
+         */
+        suspend fun follow() {
+            while (true) {
+                kotlinx.coroutines.delay(REFERENCE_INTERVAL_MS)
+                val s = session ?: continue
+                // (asked off the main thread: it waits on the canvas while a frame is drawn)
+                if (on && mode == ReferenceMode.CANVAS && withContext(Dispatchers.Default) { s.referenceCanvasChanged() }) refresh()
+            }
+        }
+
         /** Reads the canvas again for the window, at most every so often while changes come. */
         fun refresh() {
             if (!on || (mode != ReferenceMode.CANVAS && mode != ReferenceMode.MODEL)) return
@@ -11584,7 +11598,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         const val REFERENCE_WIDTH_DP = 350f
         const val REFERENCE_HEIGHT_DP = 423f
         const val REFERENCE_TOP_DP = 582f
-        const val REFERENCE_INTERVAL_MS = 300L
+        /** How often, at most, a Reference window reads the canvas as it changes: twenty times a second, following a stroke as it is drawn. */
+        const val REFERENCE_INTERVAL_MS = 50L
         /** How far down and right of the window it is opened from another Reference window opens (dp). */
         const val REFERENCE_STEP_DP = 24f
 

@@ -1073,9 +1073,9 @@ pub(crate) struct State {
     pub(crate) plugin_values: std::collections::BTreeMap<String, f32>,
     /// The Reference windows opened besides the artwork's own, kept with it as its own is.
     pub(crate) more_references: Vec<crate::reference_window::MoreReference>,
-    /// The picture the Reference windows showed of the canvas last: the edits and the size it was
-    /// read at, and it ([`CanvasSession::reference_canvas`]).
-    pub(crate) reference_canvas: Option<(u64, u32, Arc<crate::ThumbnailImage>)>,
+    /// The picture the Reference windows showed of the canvas last: the edits, the composites
+    /// drawn and the size it was read at, and it ([`CanvasSession::reference_canvas`]).
+    pub(crate) reference_canvas: Option<(u64, u64, u32, Arc<crate::ThumbnailImage>)>,
     /// The eyedropper picks from the current layer alone, not the canvas as composited.
     /// Where the middle of one of the surround grid's lines is, across and down (window pixels);
     /// none given, half a point in from the top-left corner.

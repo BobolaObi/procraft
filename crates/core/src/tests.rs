@@ -9878,6 +9878,53 @@ fn the_reference_windows_read_of_the_canvas_leaves_a_strokes_end_to_the_frames()
     assert_eq!(gpu.errors(), 0);
 }
 
+/// The Reference window follows a stroke as it is drawn, not only once it ends (it showed a stroke's
+/// line late: discord): the canvas drawn further mid-stroke says it changed, and is read anew with
+/// the stroke so far in it; read, and drawn no further, it says nothing changed.
+#[test]
+fn the_reference_window_follows_a_stroke_as_it_is_drawn() {
+    use std::time::Instant;
+    let Some(s) = session(512, 512) else { return };
+    let gpu = s.shared.lock().gpu.clone().unwrap();
+    let view = window_view(&s, 512);
+    let frame = || {
+        let format = procraft_gpu::wgpu::TextureFormat::Rgba8Unorm;
+        s.draw(&view, format, (512, 512), procraft_engine::profile::Profile::Srgb, Instant::now());
+        gpu.flush();
+    };
+    frame();
+    let blank = s.reference_canvas(256).expect("a picture");
+    assert!(!s.reference_canvas_changed(), "read: nothing new");
+    let at = |i: usize| {
+        let x = 40.0 + i as f32 * 7.0;
+        PenSample { pressure: 0.6, ..sample(x, 200.0 + (x / 40.0).sin() * 60.0, i as f64 * 8.0) }
+    };
+    s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
+    for i in 1..30 {
+        s.stroke_add(vec![at(i)]);
+    }
+    frame();
+    assert!(s.reference_canvas_changed(), "drawn further mid-stroke");
+    let midway = s.reference_canvas(256).expect("a picture mid-stroke");
+    assert_ne!(midway.rgba, blank.rgba, "the stroke so far is in it");
+    assert!(!s.reference_canvas_changed(), "read mid-stroke, drawn no further");
+    for i in 30..60 {
+        s.stroke_add(vec![at(i)]);
+    }
+    frame();
+    assert!(s.reference_canvas_changed());
+    let further = s.reference_canvas(256).expect("a picture further on");
+    assert_ne!(further.rgba, midway.rgba, "the stroke drawn further is in it");
+    s.stroke_end(vec![]);
+    for _ in 0..4 {
+        frame();
+    }
+    assert!(s.reference_canvas_changed(), "the stroke's end");
+    let ended = s.reference_canvas(256).expect("a picture");
+    assert_eq!(s.canvas_thumbnail(256).map(|t| t.rgba), Some(ended.rgba));
+    assert_eq!(gpu.errors(), 0);
+}
+
 /// Watches `s`'s canvas from a thread of its own until `done`: how long each take of it waited, at
 /// most (a touch on the app's thread waits so).
 fn watch_waits(

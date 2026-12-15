@@ -50,8 +50,8 @@ const FIRST_TOP: f32 = 50.0 + 532.0;
 /// How far down and right of the window it is opened from another window opens (points).
 const ANOTHER_STEP: f32 = 24.0;
 /// The canvas is read again at most this often while it changes (at the size the window shows it:
-/// the core's `reference_canvas_side`).
-const REFRESH: Duration = Duration::from_millis(300);
+/// the core's `reference_canvas_side`): twenty times a second, following a stroke as it is drawn.
+const REFRESH: Duration = Duration::from_millis(50);
 /// How often the window looks whether a read on its way has come.
 const READ_LOOK: Duration = Duration::from_millis(16);
 /// Held by a read of the windows' picture while it is made.
@@ -402,7 +402,10 @@ impl Reference {
         let model = self.mode == Mode::Model;
         // as sharp as the window shows it, zoomed as it is: read again once that is another size
         let side = if model { MODEL_PIXELS } else { self.canvas_side(ctx, session) };
-        if self.canvas_edits == Some(edits) && (model || self.canvas_side == side) {
+        // (a stroke under way, drawn further, is read too: the window follows it as it is drawn)
+        if self.canvas_edits == Some(edits)
+            && (model || (self.canvas_side == side && !session.reference_canvas_changed()))
+        {
             return;
         }
         if let Some(at) = self.read_at
