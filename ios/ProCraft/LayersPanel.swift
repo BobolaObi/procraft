@@ -41,6 +41,9 @@ private let swipeDelete = Color(argb: 0xFFFF_473D)
 private let pickReach: CGFloat = 72
 /// The options never go higher than this from the screen's top (the top bar and a gap).
 private let optionsTop: CGFloat = 57
+/// The panel's own space: where its rows are in it, for what opens beside them in a window of its
+/// own.
+private let layersSpace = "layers"
 /// The layer's blend list: nine rows showing, its glyphs a darker grey than its names.
 private let blendRowHeight: CGFloat = 38.8
 private let blendListHeight: CGFloat = 349
@@ -143,8 +146,9 @@ private final class LayersUi {
     var aside: [UInt64: CGFloat] = [:]
     var heldTarget: UInt64?
     var squeeze: Squeeze?
-    /// Where each row is on the screen.
+    /// Where each row is on the screen, and in the panel.
     @ObservationIgnored var rows: [UInt64: CGRect] = [:]
+    @ObservationIgnored var panelRows: [UInt64: CGRect] = [:]
     /// The list on the screen, and the scroll view under it.
     @ObservationIgnored var listBox: CGRect = .zero
     @ObservationIgnored weak var scroller: UIScrollView?
@@ -356,6 +360,14 @@ private struct LayerFrames: PreferenceKey {
     }
 }
 
+/// Where each row is in the panel's own space (`layersSpace`).
+private struct LayerPanelFrames: PreferenceKey {
+    static let defaultValue: [UInt64: CGRect] = [:]
+    static func reduce(value: inout [UInt64: CGRect], nextValue: () -> [UInt64: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 /// The layers panel: top layer first (a closed group's left out), each its thumbnail, name, blend
 /// mode's letters and visibility box, and the background colour's row under them. Tap a layer to
 /// make it current, tap the current one for its options, tap the blend letter for blend mode and
@@ -464,6 +476,7 @@ struct LayersPanel: View {
                 FloatingBottomStrip()
             }
         }
+        .coordinateSpace(.named(layersSpace))
         // hanging from its button, its grabber tears it off into a window of its own, while a plugin
         // lets it
         .overlay(alignment: .top) {
@@ -481,9 +494,10 @@ struct LayersPanel: View {
             ui.rows = $0
             HeldLayers.shared.panelRows = $0
         }
+        .onPreferenceChange(LayerPanelFrames.self) { ui.panelRows = $0 }
         // a model's meshes are pictured as the model is seen when the panel opens
         .onAppear { model.scene.refreshMeshThumbnails() }
-        .overlay(alignment: .topLeading) { LayersMenus(model: model, ui: ui, maxHeight: maxHeight) }
+        .overlay(alignment: .topLeading) { LayersMenus(model: model, ui: ui, maxHeight: maxHeight, floating: floating != nil) }
         .sheet(isPresented: Binding(get: { ui.filterList != nil }, set: { if !$0 { ui.filterList = nil } })) {
             FilterLayerList(filters: ui.filterList ?? [], onPick: { id in
                 ui.filterList = nil
@@ -625,7 +639,9 @@ private struct LayerItem: View {
         .offset(y: (dragging ? ui.dragOffset : (ui.squeeze?.offset(l.id) ?? 0) + (ui.aside[l.id] ?? 0)) / Interface.shared.scale)
         .opacity(ui.blendAt >= 0 && ui.blendAt < index ? ui.belowShown : 1)
         .background(GeometryReader { g in
-            Color.clear.preference(key: LayerFrames.self, value: [l.id: g.frame(in: .global)])
+            Color.clear
+                .preference(key: LayerFrames.self, value: [l.id: g.frame(in: .global)])
+                .preference(key: LayerPanelFrames.self, value: [l.id: g.frame(in: .named(layersSpace))])
         })
         .zIndex(dragging || ui.squeeze?.upper == l.id ? 1 : 0)
     }
@@ -917,6 +933,8 @@ private struct LayersMenus: View {
     let model: CanvasModel
     let ui: LayersUi
     let maxHeight: CGFloat
+    /// In a window of its own (a plugin lets it float), not hanging from its button.
+    let floating: Bool
 
     private func closeAll() {
         withAnimation(Motion.menuClose) {
@@ -975,7 +993,7 @@ private struct LayersMenus: View {
             }
             if let id = ui.options, let l = model.layers.first(where: { $0.id == id }), let row = ui.rows[id] {
                 MenuDismissal { closeAll() }
-                LayerOptionsMenu(model: model, ui: ui, layer: l, rowY: row.midY, maxHeight: maxHeight) { closeAll() }
+                LayerOptionsMenu(model: model, ui: ui, layer: l, row: row, panelRow: floating ? ui.panelRows[id] : nil, maxHeight: maxHeight) { closeAll() }
             }
         }
     }
@@ -1035,10 +1053,28 @@ private struct LayerOptionsMenu: View {
     let model: CanvasModel
     let ui: LayersUi
     let layer: LayerInfo
-    /// The row's middle on the screen.
-    let rowY: CGFloat
+    /// The row on the screen, and in the panel while it floats in a window of its own.
+    let row: CGRect
+    let panelRow: CGRect?
     let maxHeight: CGFloat
     let onDone: () -> Void
+
+    /// How far down the panel the options' top goes, `tall` as they are: centred on the row, kept
+    /// below the top bar and on the screen. Hanging, the panel's top is the bar's foot; in a window
+    /// of its own, where the window has it (at the floating windows' size), as its row tells.
+    private func top(_ tall: CGFloat) -> CGFloat {
+        guard let local = panelRow, local.height > 0 else {
+            // the panel hangs from the bar: its own top is the bar's height down the screen
+            let top = optionsTop - Pc.barHeight
+            return min(max(row.midY - Pc.barHeight - tall / 2, top), max(maxHeight - tall, top))
+        }
+        // the window's points to a point of the panel, and the panel's top on the window
+        let k = row.height / local.height
+        let panelTop = row.midY - k * local.midY
+        let least = (optionsTop * Interface.shared.scale - panelTop) / k
+        let most = (Interface.shared.window.height - panelTop) / k - tall
+        return min(max(local.midY - tall / 2, least), max(most, least))
+    }
 
     private func act(_ option: LayerOption) {
         let l = layer
@@ -1094,9 +1130,7 @@ private struct LayerOptionsMenu: View {
         let actions = model.panelPluginActions(.layer)
         let shape = RoundedRectangle(cornerRadius: 24, style: .circular)
         let tall = max(CGFloat(rows.count + actions.count) * 38 + 14, 64)
-        // the panel hangs from the bar: its own top is the bar's height down the screen
-        let top = optionsTop - Pc.barHeight
-        let y = min(max(rowY - Pc.barHeight - tall / 2, top), max(maxHeight - tall, top))
+        let y = top(tall)
         VStack(spacing: 0) {
             ForEach(rows, id: \.option) { r in
                 let ink = r.enabled ? Pc.menuInk : Pc.menuDisabled

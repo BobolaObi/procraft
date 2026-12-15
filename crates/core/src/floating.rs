@@ -259,4 +259,36 @@ mod tests {
         let stopped = floating_resized(panel, near, 400.0, 400.0, ROOM, 1.0);
         assert_eq!(stopped, window(1280.0, 600.0, 320.0, 400.0));
     }
+
+    /// The iPad app's floating windows, as its source has them: each window's body, from its
+    /// `struct` to the next one.
+    fn ipad_window(name: &str) -> String {
+        let source = include_str!("../../../ios/ProCraft/FloatingPanels.swift");
+        let start = source.find(&format!("struct {name}: View")).unwrap_or_else(|| panic!("{name} is gone"));
+        let rest = &source[start..];
+        let end = ["\nstruct ", "\nprivate struct "]
+            .iter()
+            .filter_map(|next| rest[1..].find(next))
+            .min()
+            .map_or(rest.len(), |e| e + 1);
+        rest[..end].to_owned()
+    }
+
+    #[test]
+    fn what_a_floating_window_opens_beside_it_on_the_ipad_takes_touches() {
+        // a floating Layers panel's options (and the menus of the panels floating) open outside
+        // the window; a hit-testing shape given the window itself cut their touches off, and the
+        // canvas under them took the taps as strokes (discord): the window stands on a backing
+        for name in ["FloatingPanelWindow", "FloatingPopoverWindow"] {
+            let body = ipad_window(name);
+            let after_frame = body
+                .split(".frame(width: frame.width, height: frame.height, alignment: .top)")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name}: its frame is gone"));
+            let window_end = after_frame.find(".offset(x: CGFloat(window.x)").unwrap_or(after_frame.len());
+            let modifiers = &after_frame[..window_end];
+            assert!(!modifiers.contains(".contentShape("), "{name} cuts touches to its frame:\n{modifiers}");
+            assert!(modifiers.contains(".background(FloatingBacking())"), "{name} lets the canvas take touches");
+        }
+    }
 }

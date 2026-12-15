@@ -469,9 +469,9 @@ private struct FloatingPopoverWindow: View {
             }
         }
         .frame(width: frame.width, height: frame.height, alignment: .top)
-        // the canvas under it takes no touch
-        .contentShape(Rectangle())
-        .onTapGesture {}
+        // the canvas under it takes no touch: a backing as big as the window, not a shape cut to it,
+        // so what the panel opens beside it (a layer's options, a menu) takes touches there too
+        .background(FloatingBacking())
         .scaleEffect(CGFloat(window.scale), anchor: .topLeading)
         .offset(x: CGFloat(window.x), y: CGFloat(window.y))
     }
@@ -615,6 +615,17 @@ struct FloatsAtBottom: ViewModifier {
     }
 }
 
+/// What a floating window stands on: it takes the touches on the window that nothing in it takes,
+/// so the canvas under it takes none. (A shape given the window itself would cut off the touches of
+/// what its panel opens outside it.)
+private struct FloatingBacking: View {
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {}
+    }
+}
+
 /// One panel's window: laid out at its own size, shown as big as the layout says, at its place.
 private struct FloatingPanelWindow: View {
     let model: CanvasModel
@@ -649,9 +660,9 @@ private struct FloatingPanelWindow: View {
             FloatingCorner(frame: frame)
         }
         .frame(width: frame.width, height: frame.height, alignment: .top)
-        // the canvas under it takes no touch
-        .contentShape(Rectangle())
-        .onTapGesture {}
+        // the canvas under it takes no touch: a backing as big as the window, not a shape cut to it,
+        // so what the panel opens beside it (a layer's options, a menu) takes touches there too
+        .background(FloatingBacking())
         .scaleEffect(CGFloat(window.scale), anchor: .topLeading)
         .offset(x: CGFloat(window.x), y: CGFloat(window.y))
     }
