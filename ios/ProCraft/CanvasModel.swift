@@ -2805,6 +2805,13 @@ final class CanvasModel {
         pendingPick = nil
         if let rgb = picking?.rgb {
             setRgb(rgb)
+            // a colour taken, the paint tool is the tool (from the eraser or smudge too), the
+            // panels closing as it changes
+            let next = toolAfterPick(tool: tool, taken: true)
+            if next != tool {
+                closePanels()
+                select(next)
+            }
         }
         picking = nil
     }

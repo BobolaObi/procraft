@@ -337,7 +337,7 @@ pub use gallery::{
 pub use gestures::{
     GestureOption, GesturePurpose, GestureSettings, KeptGestures, MAX_DELAY_S, MIN_DELAY_S, ModifyTap, Trigger,
     gesture_options, gesture_purpose_heading, gesture_purpose_title, gesture_purposes, gesture_trigger_label,
-    modify_lit,
+    modify_lit, tool_after_pick,
 };
 pub use gradients::{GradientInfo, GradientStop, Gradients};
 pub use guide::{GuideInfo, GuideType, GuideUnit, SymmetryType};

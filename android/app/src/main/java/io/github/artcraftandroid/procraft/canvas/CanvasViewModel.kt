@@ -8586,6 +8586,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             setRgb(it)
             // the colour it replaced is the one the colour button's hold goes back to
             colourHistory.chose(before.toUInt(), colorRgb().toUInt(), onMask)
+            // a colour taken, the paint tool is the tool (from the eraser or smudge too), the
+            // panels closing as it changes
+            val next = io.github.artcraftandroid.procraft.core.toolAfterPick(tool, true)
+            if (next != tool) {
+                closePanels()
+                select(next)
+            }
         }
         picking = null
     }

@@ -1609,6 +1609,7 @@ impl Interface {
                 TouchCommand::PickDone => {
                     if let Some(rgb) = self.overlays.finish_pick() {
                         self.colours.picked(session, rgb);
+                        self.pick_takes_tool(session);
                     }
                 }
                 TouchCommand::PickCancel => self.overlays.picking = None,
@@ -3055,6 +3056,19 @@ impl Interface {
             self.library.tool_changed();
         }
         self.overlays.done(tr("Previous colour"), false);
+    }
+
+    /// The eyedropper took a colour: the paint tool is the tool (from the eraser or smudge too),
+    /// the panels closing as it changes.
+    fn pick_takes_tool(&mut self, session: &CanvasSession) {
+        let tool = session.info().tool;
+        let next = procraft_core::tool_after_pick(tool, true);
+        if next != tool {
+            self.open = None;
+            self.end_recolor(session);
+            session.set_tool(next);
+            self.library.tool_changed();
+        }
     }
 
     fn toggle(&mut self, session: &CanvasSession, popover: Popover) {
