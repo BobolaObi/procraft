@@ -87,6 +87,33 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** Prefs › Plugins is open over Actions. */
     var pluginsOpen by mutableStateOf(false)
 
+    /** The plugin store (Prefs › Plugins › Browse plugins): its downloads offered on the import question a file gets, installed as an import is. */
+    val pluginBrowse = io.github.artcraftandroid.procraft.canvas.PluginBrowse(
+        io.github.artcraftandroid.procraft.canvas.PluginStore.registry(app),
+        viewModelScope,
+        tell = { tell(it) },
+        offered = { o -> alert = AlertShown(o.name, o.message, tr("Install"), danger = false) { acceptStorePlugin() } },
+        installed = { plugins.filesKept() },
+    )
+
+    /** Browse plugins is open over Prefs › Plugins. */
+    var pluginBrowseOpen by mutableStateOf(false)
+
+    /** The store's download offered, accepted: installed (off), and shows at once. */
+    fun acceptStorePlugin() {
+        pluginBrowse.accept()?.let { tell(it) }
+    }
+
+    /** A plugin's switch on its store page: as on its card. */
+    fun setStorePluginOn(id: String, on: Boolean) {
+        plugins.list.firstOrNull { it.id == id }?.let { plugins.setOn(it, on) }
+    }
+
+    /** Remove on a plugin's store page: asked as on its card. */
+    fun askRemoveStorePlugin(id: String) {
+        plugins.list.firstOrNull { it.id == id }?.let { askRemovePlugin(this, it) }
+    }
+
     /** Version 2 plugins' asks for a file (files.pick): the system's file picker (the activity sets its opener), one at a time, each answered once. */
     val pluginFiles = io.github.artcraftandroid.procraft.canvas.PluginFilePicks<android.net.Uri> { plugin, request, uri -> answerPluginFile(plugin, request, uri) }
 
@@ -117,6 +144,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             }
             followStrokeSound()
             referenceWindowsAllowed = referenceWindowsLet(plugins.plugins)
+            // the plugin store's cards and page say whether each is installed, and on
+            pluginBrowse.changed()
         }
         plugins.plugins.usePlatform(
             io.github.artcraftandroid.procraft.canvas.AndroidPluginPlatform(
@@ -844,6 +873,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         delaysOpen = false
         pluginsOpen = false
         texturesFor = null
+        pluginBrowseOpen = false
+        pluginBrowse.closePage()
         brushScalingOpen = false
     }
 

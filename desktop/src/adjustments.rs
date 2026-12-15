@@ -666,6 +666,7 @@ mod tests {
             features: Vec::new(),
             top: Vec::new(),
             api: 0,
+            core: false,
         }
     }
 

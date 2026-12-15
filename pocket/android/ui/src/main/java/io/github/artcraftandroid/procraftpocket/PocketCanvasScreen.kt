@@ -160,6 +160,8 @@ fun PocketCanvas(vm: PocketViewModel) {
         TextStyleSheet(vm)
         if (panel == Panel.Actions && vm.delaysOpen) DelaysSheet(vm)
         if (panel == Panel.Actions && vm.pluginsOpen) PluginsSheet(vm)
+        if (panel == Panel.Actions && vm.pluginsOpen && vm.pluginBrowseOpen) PluginBrowseSheet(vm)
+        if (panel == Panel.Actions && vm.pluginsOpen && vm.pluginBrowseOpen) PluginPageSheet(vm)
         vm.plugins.panel?.let { if (it.ring) PluginRingPanel(vm, it) else PluginPanelSheet(vm, it) }
         vm.plugins.drawnPanel?.let { DrawnPanelSheet(vm, it) }
         vm.plugins.webPanel?.let { WebPanelSheet(vm, it) }

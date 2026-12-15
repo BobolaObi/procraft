@@ -115,7 +115,7 @@ private class Heading(val label: String) : ActionRow
 private class Slide(val label: String, val value: String, val fraction: Float, val tall: Dp = 63.dp, val onDone: () -> Unit = {}, val onChange: (Float) -> Unit) : ActionRow
 
 /** The pages the panel shows: its tabs, or a page of settings reached from one of them. */
-private enum class ActionsPage { TABS, PRESSURE, CURSOR, PLUGINS, PEN_BUTTONS }
+private enum class ActionsPage { TABS, PRESSURE, CURSOR, PLUGINS, PEN_BUTTONS, PLUGIN_BROWSE, PLUGIN_PAGE }
 
 private val CurveFill get() = if (Pc.light) Color(0xFFE7E7E9) else Color(0xFF262626)
 
@@ -371,7 +371,8 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
     Popover(ActionsWidth, arrowX, modifier) {
         androidx.compose.animation.AnimatedContent(
             page,
-            transitionSpec = { Motion.panelPage(forward = targetState != ActionsPage.TABS) },
+            // (the pages go deeper in their order: Plugins, Browse, a plugin's page)
+            transitionSpec = { Motion.panelPage(forward = targetState.ordinal > initialState.ordinal) },
             label = "page",
         ) { shown ->
             Column {
@@ -384,7 +385,26 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                     return@Column
                 }
                 if (shown == ActionsPage.PLUGINS) {
-                    PluginsPage(vm, onRemove = { removingPlugin = it }) { page = ActionsPage.TABS }
+                    PluginsPage(vm, onRemove = { removingPlugin = it }, onBrowse = { page = ActionsPage.PLUGIN_BROWSE }) { page = ActionsPage.TABS }
+                    return@Column
+                }
+                if (shown == ActionsPage.PLUGIN_BROWSE) {
+                    PluginBrowsePage(vm.pluginBrowse, onBack = { page = ActionsPage.PLUGINS }) { id ->
+                        vm.pluginBrowse.openPage(id)
+                        page = ActionsPage.PLUGIN_PAGE
+                    }
+                    return@Column
+                }
+                if (shown == ActionsPage.PLUGIN_PAGE) {
+                    PluginStorePage(
+                        vm.pluginBrowse,
+                        onBack = {
+                            vm.pluginBrowse.closePage()
+                            page = ActionsPage.PLUGIN_BROWSE
+                        },
+                        onTurn = { id, on -> vm.pluginList.firstOrNull { it.id == id }?.let { vm.setPluginOn(it, on) } },
+                        onRemove = { id -> vm.pluginList.firstOrNull { it.id == id }?.let { removingPlugin = it } },
+                    )
                     return@Column
                 }
                 if (shown == ActionsPage.PEN_BUTTONS) {
@@ -498,6 +518,18 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         onAction = { vm.answerPurge(true) },
         icon = PcIcons.AlertQuestion,
         cancel = tr("Don't Purge"),
+    )
+    // Install from URL, asked from Browse: a repository or a plugin file's address
+    Alert(
+        if (vm.pluginBrowse.askingUrl) Unit else null,
+        title = { tr("Install from URL") },
+        message = { tr("A GitHub repository (owner/name or its address), or the https address of a plugin file.") },
+        action = tr("Install"),
+        onCancel = vm.pluginBrowse::cancelUrl,
+        onAction = { vm.pluginBrowse.installUrl() },
+        destructive = false,
+        field = vm.pluginBrowse.urlText,
+        onField = { vm.pluginBrowse.urlText = it },
     )
     // asked from the Plugins page, over the whole screen as the panel's other alerts are (one placed
     // in the page's scrolled cards was centred on its card, partly off the screen: on some devices
@@ -703,7 +735,7 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
  * it was; let go over another card, it takes that one's place. Remove asks first.
  */
 @Composable
-private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onBack: () -> Unit) {
+private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
     val importer = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
@@ -741,9 +773,8 @@ private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onB
             Modifier.kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 13.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp),
         ) {
-            RestrictedModeCard(vm)
-            if (shown.isEmpty()) Text(tr("Nothing imported yet. Import a .procraft-plugin file to add one."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
-            for (plugin in shown) androidx.compose.runtime.key(plugin.id) {
+            // a card, wherever it is: core plugins (those the app comes with) first, then the community's
+            val cardFor: @Composable (PluginInfo) -> Unit = { plugin -> androidx.compose.runtime.key(plugin.id) {
                 val id = plugin.id
                 // gone from the list, it is nowhere: where it last was may be under another card
                 androidx.compose.runtime.DisposableEffect(id) {
@@ -788,7 +819,21 @@ private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onB
                     },
                     onRemove = { onRemove(plugin) },
                 )
+            } }
+            val core = shown.filter { it.core }
+            val community = shown.filter { !it.core }
+            val removed = vm.removedCore
+            if (core.isNotEmpty() || removed.isNotEmpty()) {
+                PluginsSection(tr("Core plugins"))
+                core.forEach { cardFor(it) }
+                RemovedCoreCard(removed, vm::restoreCore)
             }
+            PluginsSection(tr("Community plugins"))
+            RestrictedModeCard(vm)
+            // the plugin store: its list, each plugin's page, Install from URL, and updates
+            BrowsePluginsRow(vm.pluginBrowse, onBrowse)
+            if (community.isEmpty()) Text(tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
+            community.forEach { cardFor(it) }
         }
         // the dragged card follows the finger: its name and what it does
         dragged?.let { id ->

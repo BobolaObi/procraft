@@ -37,6 +37,14 @@ object PluginStore {
         val app = context.applicationContext
         keptPlugins(app, prefs(app)).also { it.useFolderAccess(SystemFolders(app), File(app.cacheDir, "folders").path) }
     }
+
+    private val registryOnce = Once<io.github.artcraftandroid.procraft.core.PluginRegistry>()
+
+    /** The plugin store's list and downloads over [plugins] (Browse on the Plugins page), its files in `filesDir/plugin-store`; one for the process, as the plugins are. */
+    fun registry(context: Context): io.github.artcraftandroid.procraft.core.PluginRegistry = registryOnce.get {
+        val app = context.applicationContext
+        io.github.artcraftandroid.procraft.core.PluginRegistry(plugins(app), File(app.filesDir, "plugin-store").path, AndroidRegistryNetwork)
+    }
 }
 
 /** A thing made once, the first time it is asked for, then the same one every time. */

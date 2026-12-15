@@ -11,8 +11,10 @@
 > [Values of the app's own features](plugins/v2.md#values-of-the-apps-own-features) and
 > [Doors](plugins/v2.md#doors-the-app-asking-a-plugin-on-its-own-paths).
 
-A plugin is a `.procraft-plugin` file. Someone imports it on the Plugins page, and it has a card there
-with Turn on, Turn off and Remove. With none on, the app is as it always was.
+A plugin is a `.procraft-plugin` file. Someone imports it on the Plugins page, or installs it from
+the plugin store there ([`plugin-store.md`](plugin-store.md)), and it has a card there with Turn on,
+Turn off and Remove. With none on, the app is as it always was. The plugins the app comes with are
+its core plugins, at the top of the page; they can be removed too, and restored from there.
 
 Making one doesn't change the app or its code here, and needs no access to this repository: you
 build the file on your own computer (see [Building it](#building-it)) and share the file itself.

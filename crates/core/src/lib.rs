@@ -167,6 +167,9 @@ mod plugin_layers;
 #[cfg(test)]
 mod plugin_migrate_tests;
 mod plugin_panel;
+mod plugin_registry;
+#[cfg(test)]
+mod plugin_registry_tests;
 mod plugin_run;
 mod plugin_v2;
 mod plugin_work;
@@ -312,6 +315,7 @@ pub use colour_models::{
 };
 pub use colour_press::{ColourPress, PressTurn};
 pub use commands::{AppCommand, CommandInfo};
+pub use craft_plugin_host::registry::Sources as RegistrySources;
 pub use crop_edit::{CropReadout, CropShown};
 pub use cursor_edge::outline_edges;
 pub use cursor_turn::{CursorHover, CursorPen};
@@ -378,13 +382,17 @@ pub use plugin_canvas::{BadgeLine, PluginBadge, PluginCanvas, PluginExport, Plug
 pub use plugin_file::read_plugin_file;
 pub use plugin_filter::PluginFilterShown;
 pub use plugin_panel::{PanelBrush, PanelPoint, PanelRow, PluginPanel};
+pub use plugin_registry::{
+    PluginRegistry, ReadmeBlock, RegistryCard, RegistryList, RegistryNetwork, RegistryOffer, RegistryPage,
+    RegistrySort, registry_sort_names,
+};
 pub use plugin_run::set_memory_available;
 pub use plugins::{
     DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING, InterfacePart, NoticeKind,
     PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader, PluginInfo,
     PluginMenuPlace, PluginOffer, PluginPart, PluginPicture, PluginPlace, PluginPlatform, PluginPressed, PluginRequest,
-    PluginResponse, PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SliderLook,
-    WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes, plugin_slider_along, plugin_slider_at,
+    PluginResponse, PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, RemovedCore, SafeModeOffer,
+    SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes, plugin_slider_along, plugin_slider_at,
     plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
 };
 pub use presets::{

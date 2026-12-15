@@ -180,6 +180,8 @@ pub struct Interface {
     /// Layer Select's list: where (points) and the layers drawn there, top first.
     layer_choice: Option<(egui::Pos2, Vec<u64>)>,
     actions_panel: Actions,
+    /// The plugin screen asks about one of the plugin store's downloads (else a file's).
+    store_offered: bool,
     /// A plugin's panel's slider being moved: its row, and where it is.
     plugin_panel_held: Option<(usize, f32)>,
     /// A panel a plugin draws itself: its images and the touch on it.
@@ -346,6 +348,7 @@ impl Interface {
             copy_paste: false,
             layer_choice: None,
             actions_panel: Actions::default(),
+            store_offered: false,
             plugin_panel_held: None,
             drawn: crate::drawn::Drawn::default(),
             web_view: crate::web_view::WebView::default(),
@@ -2775,7 +2778,38 @@ impl Interface {
         if let Some(said) = self.prefs.plugins.take_moved_notice() {
             self.plugin_alert.tell(tr("Now a plugin"), &said, None);
         }
+        // the plugin store's: what to tell, and a download to ask about as a file is asked about
+        self.actions_panel.store.poll();
+        if let Some(said) = self.actions_panel.store.take_told() {
+            self.plugin_alert.tell(tr("Plugin store"), &said, None);
+        }
+        if let Some(offer) = self.actions_panel.store.take_offer() {
+            self.plugin_file = None;
+            self.store_offered = true;
+            self.plugin_alert.ask(Asking {
+                title: offer.name,
+                message: offer.message,
+                action: tr("Install").to_owned(),
+                icon: None,
+                destructive: false,
+                extra: None,
+                first: None,
+                alone: false,
+            });
+        }
         let Some(answer) = self.plugin_alert.show(ctx, &mut self.look) else { return };
+        if std::mem::take(&mut self.store_offered) {
+            let plugins = Arc::clone(&self.prefs.plugins);
+            if answer != Answer::Action {
+                self.actions_panel.store.decline(&plugins);
+                return;
+            }
+            match self.actions_panel.store.accept(&plugins) {
+                Some(why) => self.plugin_alert.tell(tr("Can't install this plugin"), &why, None),
+                None => self.prefs.keep(),
+            }
+            return;
+        }
         let Some(bytes) = self.plugin_file.take().filter(|_| answer == Answer::Action) else { return };
         match self.prefs.plugins.install(bytes) {
             Some(why) => self.plugin_alert.tell(tr("Can't import this plugin"), &why, None),

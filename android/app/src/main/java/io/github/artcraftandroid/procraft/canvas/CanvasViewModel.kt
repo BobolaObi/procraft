@@ -734,6 +734,18 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { it.setInterface(io.github.artcraftandroid.procraft.core.PluginInterface.FULL) }
     }
 
+    /** The plugin store (Plugins › Browse plugins): its downloads offered on the import screen a file gets, installed as an import is. */
+    val pluginBrowse = PluginBrowse(
+        PluginStore.registry(app),
+        viewModelScope,
+        tell = { message = it },
+        offered = { offer ->
+            offeredPlugin = null
+            pluginOffer = offer
+        },
+        installed = { pluginsChanged() },
+    )
+
     private val pluginReaches = HashMap<String, String?>()
 
     /** The line a plugin's card shows for how much of it this interface has: only one made for the other interface alone says anything. */
@@ -743,6 +755,16 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
     var pluginList by mutableStateOf(plugins.plugins())
         private set
+
+    /** The core plugins removed (the app comes with them), for the Plugins page to restore. */
+    var removedCore by mutableStateOf(runCatching { plugins.removedCore() }.getOrDefault(emptyList()))
+        private set
+
+    /** Restores the core plugin [id] removed: back as the app comes with it, off. */
+    fun restoreCore(id: String) {
+        plugins.restoreCore(id)?.let { message = it }
+        pluginsChanged()
+    }
 
     /** Version 2 plugins' asks for a file (files.pick): the system's file picker (MainActivity sets its opener), one at a time, every ask answered once. */
     val pluginFiles = PluginFilePicks<android.net.Uri> { plugin, request, uri -> answerPluginFile(plugin, request, uri) }
@@ -1114,12 +1136,18 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun declinePlugin() {
+        if (pluginBrowse.offering) pluginBrowse.decline()
         offeredPlugin = null
         pluginOffer = null
     }
 
-    /** Imports the file asked about; it shows at once. */
+    /** Imports the file asked about (or installs the plugin store's download); it shows at once. */
     fun acceptPlugin() {
+        if (pluginBrowse.offering) {
+            pluginOffer = null
+            message = pluginBrowse.accept()
+            return
+        }
         val bytes = offeredPlugin
         declinePlugin()
         message = bytes?.let(plugins::install)
@@ -1142,6 +1170,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val edit = interfacePrefs.edit()
         forget.forEach(edit::remove)
         edit.apply()
+        pluginBrowse.removed(plugin.id)
         pluginsChanged()
     }
 
@@ -1385,6 +1414,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The list as it stands: a plugin may have stopped on a stroke since it was read. */
     fun readPlugins() {
         pluginList = plugins.plugins()
+        removedCore = runCatching { plugins.removedCore() }.getOrDefault(emptyList())
         penActionKeys = plugins.actionsIn(io.github.artcraftandroid.procraft.core.PluginPlace.PEN).map { it.key }.toSet()
         followPluginLooks()
         followLayout()
@@ -1393,6 +1423,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** What the plugins do now; one nothing answers to does nothing. */
     private fun pluginsChanged() {
         readPlugins()
+        // the plugin store's cards and page say whether each is installed, and on
+        pluginBrowse.changed()
         session?.let { s ->
             applyPlugins(s)
             // what they show changes with them: the layers' rows (a label a plugin gives), and the

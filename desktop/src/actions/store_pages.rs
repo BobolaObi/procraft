@@ -1,0 +1,927 @@
+//! The plugin store on the desktop's Plugins page (`docs/plugin-store.md`), as on the Android app:
+//! Browse (a search, the order, Show installed only, a card for each plugin, Install from URL) and a
+//! plugin's page (what it is, Install, Update, its switch, Remove, what it can do, its README), over
+//! the core's [`PluginRegistry`]. The calls that wait for the network are made on a thread of their
+//! own, and the window is drawn again when one is done.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use procraft_core::{
+    PluginOffer, PluginRegistry, Plugins, ReadmeBlock, RegistryCard, RegistryList, RegistryOffer, RegistryPage,
+    RegistrySort, RegistrySources, RemovedCore, registry_sort_names,
+};
+
+use super::{
+    ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Act, Actions, GROUP_GAP, PLUGIN_INSET, Page,
+    ROW_HEIGHT, SLIDE_VALUE, TAB_IDLE, Tapped,
+};
+use crate::look::{Look, Weight, argb, pc, text, text_width, wrapped};
+use crate::panel::PANEL_TITLE;
+use crate::scroll::ScrollArea;
+use procraft_core::tr;
+
+/// A section's heading on the Plugins page, and the Community section's card into the store (its
+/// Browse row and Check for updates).
+pub(super) const SECTION_HEIGHT: f32 = 32.0;
+pub(super) const BROWSE_HEIGHT: f32 = 52.0 + 1.0 + ROW_HEIGHT;
+
+/// What a thread of the store's came back with.
+enum Done {
+    List(RegistryList),
+    Page(String, Option<Box<RegistryPage>>),
+    Offer(RegistryOffer),
+    Checked(String, RegistryList),
+    Updates(u32),
+}
+
+/// The plugin store's state on the desktop: the core's store (made the first time it is needed),
+/// what Browse and a plugin's page show, and what the threads came back with.
+#[derive(Default)]
+pub(crate) struct StoreUi {
+    registry: Option<Arc<PluginRegistry>>,
+    /// Where the store keeps its files (the app's data folder's `plugin-store` unless set), and
+    /// where it reads (GitHub unless set): tests set both.
+    pub folder: Option<PathBuf>,
+    pub sources: Option<RegistrySources>,
+    pub list: Option<RegistryList>,
+    pub query: String,
+    pub page: Option<RegistryPage>,
+    pub reading: bool,
+    pub fetching: bool,
+    pub url: String,
+    pub updates: u32,
+    pub choosing_sort: bool,
+    /// The updates known have been counted, once the Plugins page first showed.
+    pub counted: bool,
+    done: Arc<Mutex<Vec<Done>>>,
+    offered: Option<PluginOffer>,
+    told: Option<String>,
+}
+
+impl StoreUi {
+    fn registry(&mut self, plugins: &Arc<Plugins>) -> Arc<PluginRegistry> {
+        if let Some(registry) = &self.registry {
+            return Arc::clone(registry);
+        }
+        let folder = self.folder.clone().unwrap_or_else(|| crate::files::app_dir().join("plugin-store"));
+        let network = Arc::new(crate::store_net::CurlNetwork { work: folder.join("work") });
+        let at = folder.to_string_lossy().into_owned();
+        let registry = match self.sources.clone() {
+            Some(sources) => PluginRegistry::reading_from(Arc::clone(plugins), at, network, sources),
+            None => PluginRegistry::new(Arc::clone(plugins), at, network),
+        };
+        self.registry = Some(Arc::clone(&registry));
+        registry
+    }
+
+    /// `job` run on a thread of its own; the window drawn again once it is done.
+    fn spawn(
+        &mut self,
+        ctx: &egui::Context,
+        plugins: &Arc<Plugins>,
+        job: impl FnOnce(&PluginRegistry) -> Done + Send + 'static,
+    ) {
+        let registry = self.registry(plugins);
+        let (done, ctx) = (Arc::clone(&self.done), ctx.clone());
+        std::thread::spawn(move || {
+            let came = job(&registry);
+            done.lock().unwrap_or_else(|e| e.into_inner()).push(came);
+            ctx.request_repaint();
+        });
+    }
+
+    fn shown(&mut self, list: RegistryList) {
+        self.query.clone_from(&list.query);
+        self.updates = list.updates;
+        self.list = Some(list);
+    }
+
+    /// What the threads came back with, taken in.
+    pub fn poll(&mut self) {
+        let came = std::mem::take(&mut *self.done.lock().unwrap_or_else(|e| e.into_inner()));
+        for done in came {
+            match done {
+                Done::List(list) => {
+                    self.reading = false;
+                    self.shown(list);
+                }
+                Done::Page(id, page) => {
+                    if self.page.as_ref().is_some_and(|p| p.card.id == id) {
+                        self.page = page.map(|p| *p).or(self.page.take());
+                    }
+                }
+                Done::Offer(offer) => {
+                    self.fetching = false;
+                    match offer.offer.refused {
+                        Some(why) => self.told = Some(why),
+                        None => self.offered = Some(offer.offer),
+                    }
+                }
+                Done::Checked(said, list) => {
+                    self.reading = false;
+                    self.shown(list);
+                    self.told = Some(said);
+                }
+                Done::Updates(n) => self.updates = n,
+            }
+        }
+    }
+
+    /// Browse opened: the list kept at once, then read again if it's over an hour old.
+    pub fn open(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        let list = self.registry(plugins).list();
+        self.shown(list);
+        self.refresh(ctx, plugins, false);
+    }
+
+    pub fn refresh(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, force: bool) {
+        if !self.reading {
+            self.reading = true;
+            self.spawn(ctx, plugins, move |r| Done::List(r.refresh(force)));
+        }
+    }
+
+    /// Check for updates: the list and the installed plugins' releases read again, and how many
+    /// updates there are told.
+    pub fn check_updates(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        if !self.reading {
+            self.reading = true;
+            self.spawn(ctx, plugins, |r| {
+                let said = r.check_updates();
+                Done::Checked(said, r.list())
+            });
+        }
+    }
+
+    /// The updates known, counted on a thread of its own, the first time the Plugins page shows
+    /// (a test's page without a folder of its own reads none, rather than the app's).
+    pub fn count_updates(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        if std::mem::replace(&mut self.counted, true) || (cfg!(test) && self.folder.is_none()) {
+            return;
+        }
+        self.spawn(ctx, plugins, |r| Done::Updates(r.updates_known()));
+    }
+
+    pub fn search(&mut self, plugins: &Arc<Plugins>) {
+        let query = self.query.clone();
+        let list = self.registry(plugins).search(query);
+        self.shown(list);
+    }
+
+    pub fn sort_by(&mut self, plugins: &Arc<Plugins>, sort: RegistrySort) {
+        let list = self.registry(plugins).sort_by(sort);
+        self.shown(list);
+    }
+
+    pub fn show_installed_only(&mut self, plugins: &Arc<Plugins>, only: bool) {
+        let list = self.registry(plugins).show_installed_only(only);
+        self.shown(list);
+    }
+
+    /// Plugin `id`'s page: what is kept at once, then its release and README read again.
+    pub fn open_page(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
+        self.page = self.registry(plugins).page(id.clone());
+        self.spawn(ctx, plugins, move |r| {
+            let page = r.load_page(id.clone()).map(Box::new);
+            Done::Page(id, page)
+        });
+    }
+
+    /// A listed plugin's newest release downloaded, to be offered on the import screen.
+    pub fn install(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
+        if !self.fetching {
+            self.fetching = true;
+            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer(id)));
+        }
+    }
+
+    /// What Install from URL was given, downloaded, to be offered on the import screen.
+    pub fn install_url(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        if !self.fetching && !self.url.trim().is_empty() {
+            self.fetching = true;
+            let url = self.url.clone();
+            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer_url(url)));
+        }
+    }
+
+    /// A download to ask about on the import screen, once.
+    pub fn take_offer(&mut self) -> Option<PluginOffer> {
+        self.offered.take()
+    }
+
+    /// What to tell (why a download can't come in, what Check for updates found), once.
+    pub fn take_told(&mut self) -> Option<String> {
+        self.told.take()
+    }
+
+    /// The import screen accepted the store's download: installed (off, unless an update of one on).
+    pub fn accept(&mut self, plugins: &Arc<Plugins>) -> Option<String> {
+        let said = self.registry(plugins).install();
+        self.changed(plugins);
+        said
+    }
+
+    pub fn decline(&mut self, plugins: &Arc<Plugins>) {
+        self.registry(plugins).decline();
+    }
+
+    /// Plugin `id` removed: the store forgets where it came from.
+    pub fn removed(&mut self, plugins: &Arc<Plugins>, id: String) {
+        self.registry(plugins).forget(id);
+        self.changed(plugins);
+    }
+
+    /// A plugin installed, turned on or off or removed: Browse and the page read again.
+    pub fn changed(&mut self, plugins: &Arc<Plugins>) {
+        if self.registry.is_none() {
+            return;
+        }
+        let registry = self.registry(plugins);
+        if self.list.is_some() {
+            self.shown(registry.list());
+        }
+        if let Some(id) = self.page.as_ref().map(|p| p.card.id.clone()) {
+            self.page = registry.page(id).or(self.page.take());
+        }
+    }
+}
+
+/// A section's heading (Core plugins, Community plugins): bold, small, over its cards.
+pub(super) fn section(ui: &mut Ui, title: &str) {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), SECTION_HEIGHT), Sense::hover());
+    text(
+        ui.painter(),
+        pos2(area.left() + 13.0, area.bottom() - 6.0),
+        Align2::LEFT_BOTTOM,
+        title,
+        14.0,
+        Weight::Bold,
+        argb(PANEL_TITLE),
+    );
+}
+
+/// A card of rows of blue words (red for Remove), a line between; which was clicked.
+fn button_rows(ui: &mut Ui, rows: &[(&str, bool, bool)], id: &str) -> Option<usize> {
+    let width = ui.available_width();
+    let height = rows.len() as f32 * (ROW_HEIGHT + 1.0) - 1.0;
+    let (area, _) = ui.allocate_exact_size(vec2(width, height.max(0.0)), Sense::hover());
+    let painter = ui.painter().clone();
+    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
+    let mut clicked = None;
+    for (i, (label, red, enabled)) in rows.iter().enumerate() {
+        let top = area.top() + i as f32 * (ROW_HEIGHT + 1.0);
+        if i > 0 {
+            painter.rect_filled(
+                Rect::from_min_size(pos2(area.left(), top - 1.0), vec2(width, 1.0)),
+                0,
+                argb(ACTIONS_SEPARATOR),
+            );
+        }
+        let row = Rect::from_min_size(pos2(area.left(), top), vec2(width, ROW_HEIGHT));
+        let ink = if !enabled {
+            argb(ACTIONS_DISABLED)
+        } else if *red {
+            Color32::from_rgb(0xFF, 0x45, 0x3A)
+        } else {
+            argb(pc::ACCENT)
+        };
+        text(
+            &painter,
+            pos2(row.left() + PLUGIN_INSET, row.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            17.0,
+            Weight::Regular,
+            ink,
+        );
+        if *enabled && ui.interact(row, ui.scope_id().with((id, i)), Sense::click()).clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// The Community section's card into the store: Browse plugins (and the updates known), Check for
+/// updates. Which was clicked: 0 Browse, 1 Check.
+pub(super) fn browse_card(ui: &mut Ui, look: &mut Look, store: &StoreUi) -> Option<usize> {
+    let width = ui.available_width();
+    let (area, _) = ui.allocate_exact_size(vec2(width, BROWSE_HEIGHT), Sense::hover());
+    let painter = ui.painter().clone();
+    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
+    let browse = Rect::from_min_size(area.min, vec2(width, 52.0));
+    text(
+        &painter,
+        pos2(browse.left() + PLUGIN_INSET, browse.center().y),
+        Align2::LEFT_CENTER,
+        tr("Browse plugins"),
+        17.0,
+        Weight::SemiBold,
+        argb(PANEL_TITLE),
+    );
+    look.icon(ui, &crate::icons::CHEVRON_RIGHT, pos2(browse.right() - 22.0, browse.center().y), 20.0, argb(TAB_IDLE));
+    if store.updates > 0 {
+        let words = if store.updates == 1 {
+            tr("1 update").to_owned()
+        } else {
+            procraft_core::trf("{0} updates", &[("0", &store.updates)])
+        };
+        text(
+            &painter,
+            pos2(browse.right() - 40.0, browse.center().y),
+            Align2::RIGHT_CENTER,
+            &words,
+            15.0,
+            Weight::Regular,
+            argb(pc::ACCENT),
+        );
+    }
+    painter.rect_filled(
+        Rect::from_min_size(pos2(area.left(), browse.bottom()), vec2(width, 1.0)),
+        0,
+        argb(ACTIONS_SEPARATOR),
+    );
+    let check = Rect::from_min_size(pos2(area.left(), browse.bottom() + 1.0), vec2(width, ROW_HEIGHT));
+    let words = if store.reading { tr("Checking…") } else { tr("Check for updates") };
+    let ink = if store.reading { argb(ACTIONS_DISABLED) } else { argb(pc::ACCENT) };
+    text(
+        &painter,
+        pos2(check.left() + PLUGIN_INSET, check.center().y),
+        Align2::LEFT_CENTER,
+        words,
+        17.0,
+        Weight::Regular,
+        ink,
+    );
+    if ui.interact(browse, ui.scope_id().with("browse-plugins"), Sense::click()).clicked() {
+        return Some(0);
+    }
+    (!store.reading && ui.interact(check, ui.scope_id().with("check-for-updates"), Sense::click()).clicked())
+        .then_some(1)
+}
+
+/// The core plugins removed, each with Restore; the id of the one whose Restore was clicked.
+pub(super) fn removed_core_card(ui: &mut Ui, removed: &[RemovedCore]) -> Option<String> {
+    let width = ui.available_width();
+    let head = 12.0 + 21.0 + 4.0;
+    let (area, _) = ui.allocate_exact_size(vec2(width, removed_core_height(removed)), Sense::hover());
+    let painter = ui.painter().clone();
+    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
+    text(
+        &painter,
+        pos2(area.left() + PLUGIN_INSET, area.top() + 12.0),
+        Align2::LEFT_TOP,
+        tr("Removed core plugins"),
+        17.0,
+        Weight::SemiBold,
+        argb(PANEL_TITLE),
+    );
+    let mut restore = None;
+    for (i, r) in removed.iter().enumerate() {
+        let row = Rect::from_min_size(
+            pos2(area.left(), area.top() + head + i as f32 * (ROW_HEIGHT + 1.0)),
+            vec2(width, ROW_HEIGHT),
+        );
+        painter.rect_filled(
+            Rect::from_min_size(row.min - vec2(0.0, 1.0), vec2(width, 1.0)),
+            0,
+            argb(ACTIONS_SEPARATOR),
+        );
+        text(
+            &painter,
+            pos2(row.left() + PLUGIN_INSET, row.center().y),
+            Align2::LEFT_CENTER,
+            &r.name,
+            17.0,
+            Weight::Regular,
+            argb(ACTIONS_ROW),
+        );
+        text(
+            &painter,
+            pos2(row.right() - PLUGIN_INSET, row.center().y),
+            Align2::RIGHT_CENTER,
+            tr("Restore"),
+            17.0,
+            Weight::Regular,
+            argb(pc::ACCENT),
+        );
+        if ui.interact(row, ui.scope_id().with(("restore-core", i)), Sense::click()).clicked() {
+            restore = Some(r.id.clone());
+        }
+    }
+    restore
+}
+
+/// How tall the card of core plugins removed is (none: nothing).
+pub(super) fn removed_core_height(removed: &[RemovedCore]) -> f32 {
+    if removed.is_empty() { 0.0 } else { 12.0 + 21.0 + 4.0 + removed.len() as f32 * (ROW_HEIGHT + 1.0) }
+}
+
+/// A small download mark (an arrow into a tray), our own, its top left at `at`.
+fn download_mark(painter: &egui::Painter, at: Pos2, ink: Color32) {
+    let stroke = egui::Stroke::new(1.4, ink);
+    let (x, s) = (at.x + 6.5, 13.0);
+    painter.line_segment([pos2(x, at.y + 1.0), pos2(x, at.y + 8.6)], stroke);
+    painter.line_segment([pos2(x - 3.4, at.y + 5.2), pos2(x, at.y + 8.6)], stroke);
+    painter.line_segment([pos2(x + 3.4, at.y + 5.2), pos2(x, at.y + 8.6)], stroke);
+    painter.line_segment([pos2(at.x + 1.3, at.y + s * 0.92), pos2(at.x + s - 1.3, at.y + s * 0.92)], stroke);
+}
+
+/// "Installed" in a small pill at `at` (its left, centred on the line); how wide it is.
+fn installed_flair(painter: &egui::Painter, at: Pos2) -> f32 {
+    let words = tr("Installed");
+    let w = text_width(painter, words, 11.0, Weight::SemiBold) + 12.0;
+    let pill = Rect::from_center_size(pos2(at.x + w / 2.0, at.y), vec2(w, 17.0));
+    painter.rect_filled(pill, 6, argb(TAB_IDLE).gamma_multiply(0.22));
+    text(painter, pill.center(), Align2::CENTER_CENTER, words, 11.0, Weight::SemiBold, argb(pc::ACCENT));
+    w
+}
+
+/// A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was
+/// updated and what it does; an update's badge at its corner. Whether it was clicked.
+fn store_card(ui: &mut Ui, card: &RegistryCard) -> bool {
+    let width = ui.available_width();
+    let inside = width - 2.0 * PLUGIN_INSET;
+    let said = wrapped(ui.painter(), &card.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
+    let lines = 2.0 + f32::from(u8::from(card.updated_text.is_some()));
+    let height = 12.0 + 24.0 + lines * 18.0 + 6.0 + said.size().y + 12.0;
+    let (area, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let painter = ui.painter().clone();
+    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
+    let left = area.left() + PLUGIN_INSET;
+    let mut y = area.top() + 12.0;
+    let name = text(&painter, pos2(left, y), Align2::LEFT_TOP, &card.name, 17.0, Weight::SemiBold, argb(PANEL_TITLE));
+    if card.installed.is_some() {
+        installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
+    }
+    if card.update {
+        let words = tr("Update");
+        let w = text_width(&painter, words, 12.0, Weight::SemiBold) + 16.0;
+        let badge = Rect::from_min_size(pos2(area.right() - 12.0 - w, area.top() + 12.0), vec2(w, 20.0));
+        painter.rect_filled(badge, 9, argb(pc::ACCENT));
+        text(&painter, badge.center(), Align2::CENTER_CENTER, words, 12.0, Weight::SemiBold, Color32::WHITE);
+    }
+    y += 24.0;
+    text(&painter, pos2(left, y), Align2::LEFT_TOP, &card.author_line, 13.0, Weight::Regular, argb(TAB_IDLE));
+    y += 18.0;
+    download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
+    text(
+        &painter,
+        pos2(left + 17.0, y),
+        Align2::LEFT_TOP,
+        &card.downloads_count,
+        13.0,
+        Weight::Regular,
+        argb(TAB_IDLE),
+    );
+    y += 18.0;
+    if let Some(updated) = &card.updated_text {
+        text(&painter, pos2(left, y), Align2::LEFT_TOP, updated, 13.0, Weight::Regular, argb(TAB_IDLE));
+        y += 18.0;
+    }
+    crate::look::draw_layout(&painter, pos2(left, y + 6.0), said, argb(ACTIONS_ROW));
+    response.clicked()
+}
+
+/// Words wrapped `width` wide at `left`, from `y`; how far down they go.
+fn words_at(ui: &mut Ui, words: &str, size: f32, weight: Weight, ink: Color32, left: f32, y: f32, width: f32) -> f32 {
+    let laid = wrapped(ui.painter(), words, size, weight, ink, width);
+    let h = laid.size().y;
+    crate::look::draw_layout(ui.painter(), pos2(left, y), laid, ink);
+    h
+}
+
+/// A README's blocks, as the page shows them (words only).
+fn readme(ui: &mut Ui, blocks: &[ReadmeBlock]) {
+    let width = ui.available_width();
+    for block in blocks {
+        let (size, weight, ink, indent, mark, gap) = match block {
+            ReadmeBlock::Heading { level, .. } => (
+                match level {
+                    1 => 22.0,
+                    2 => 19.0,
+                    _ => 17.0,
+                },
+                Weight::Bold,
+                argb(PANEL_TITLE),
+                0.0,
+                None,
+                12.0,
+            ),
+            ReadmeBlock::Paragraph { .. } => (15.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0),
+            ReadmeBlock::Item { depth, number, .. } => (
+                15.0,
+                Weight::Regular,
+                argb(ACTIONS_ROW),
+                f32::from(*depth) * 16.0 + 24.0,
+                Some(number.map_or_else(|| "\u{2022}".to_owned(), |n| format!("{n}."))),
+                4.0,
+            ),
+            ReadmeBlock::Quote { .. } => (15.0, Weight::Regular, argb(ACTIONS_ROW), 13.0, None, 8.0),
+            ReadmeBlock::Code { .. } | ReadmeBlock::Rule => (13.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0),
+        };
+        match block {
+            ReadmeBlock::Rule => {
+                let (area, _) = ui.allocate_exact_size(vec2(width, 17.0), Sense::hover());
+                ui.painter().rect_filled(
+                    Rect::from_min_size(pos2(area.left(), area.center().y), vec2(width, 1.0)),
+                    0,
+                    argb(TAB_IDLE).gamma_multiply(0.4),
+                );
+            }
+            ReadmeBlock::Code { text: code } => {
+                let galley = ui.painter().layout(code.clone(), egui::FontId::monospace(13.0), ink, width - 20.0);
+                let (area, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 20.0 + gap), Sense::hover());
+                let fill = Rect::from_min_size(area.min, vec2(width, galley.size().y + 20.0));
+                ui.painter().rect_filled(fill, 8, Color32::from_white_alpha(14));
+                ui.painter().galley(fill.min + vec2(10.0, 10.0), galley, ink);
+            }
+            ReadmeBlock::Heading { text: words, .. }
+            | ReadmeBlock::Paragraph { text: words }
+            | ReadmeBlock::Item { text: words, .. }
+            | ReadmeBlock::Quote { text: words } => {
+                let laid = wrapped(ui.painter(), words, size, weight, ink, width - indent);
+                let h = laid.size().y;
+                let (area, _) = ui.allocate_exact_size(vec2(width, h + gap), Sense::hover());
+                if let Some(mark) = &mark {
+                    text(
+                        ui.painter(),
+                        pos2(area.left() + indent - 24.0, area.top()),
+                        Align2::LEFT_TOP,
+                        mark,
+                        size,
+                        weight,
+                        ink,
+                    );
+                }
+                if matches!(block, ReadmeBlock::Quote { .. }) {
+                    ui.painter().rect_filled(Rect::from_min_size(area.min, vec2(3.0, h)), 0, argb(TAB_IDLE));
+                }
+                crate::look::draw_layout(ui.painter(), pos2(area.left() + indent, area.top()), laid, ink);
+            }
+        }
+    }
+}
+
+impl Actions {
+    /// A store page's head: back (to `back`), the title, and a word at the right; whether that
+    /// word was clicked.
+    fn store_head(
+        &mut self,
+        ui: &Ui,
+        look: &mut Look,
+        body: Rect,
+        title: &str,
+        back: Page,
+        action: Option<&str>,
+    ) -> bool {
+        let tapped = self.page_header(ui, look, body, title);
+        if tapped {
+            self.page = back;
+        }
+        let Some(action) = action else { return false };
+        let button = Rect::from_min_size(pos2(body.right() - 12.0 - 100.0, body.top() + 12.0 + 5.0), vec2(100.0, 34.0));
+        text(
+            ui.painter(),
+            pos2(button.right() - 4.0, button.center().y),
+            Align2::RIGHT_CENTER,
+            action,
+            17.0,
+            Weight::Regular,
+            argb(pc::ACCENT),
+        );
+        !tapped && ui.interact(button, ui.scope_id().with("store-action"), Sense::click()).clicked()
+    }
+
+    /// Plugins › Browse plugins.
+    pub(super) fn browse_page(
+        &mut self,
+        ui: &mut Ui,
+        look: &mut Look,
+        body: Rect,
+        plugins: &Arc<Plugins>,
+    ) -> Option<Tapped> {
+        let ctx = ui.ctx().clone();
+        self.store.poll();
+        if self.store.list.is_none() {
+            self.store.open(&ctx, plugins);
+        }
+        let action = if self.store.reading { tr("Reading…") } else { tr("Refresh") };
+        if self.store_head(ui, look, body, tr("Browse plugins"), Page::Plugins, Some(action)) {
+            self.store.refresh(&ctx, plugins, true);
+        }
+        let list = Rect::from_min_max(
+            pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
+            pos2(body.right() - 12.0, body.bottom()),
+        );
+        let mut open = None;
+        let names = registry_sort_names();
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            ScrollArea::vertical()
+                .id_salt("plugin-store")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let width = ui.available_width();
+                    // the search field
+                    let (field, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
+                    ui.painter().rect_filled(field, 10, Color32::from_rgba_unmultiplied(0x76, 0x76, 0x80, 0x1F));
+                    let typed = egui::TextEdit::singleline(&mut self.store.query)
+                        .font(Weight::Regular.font(17.0))
+                        .text_color(argb(PANEL_TITLE))
+                        .hint_text(
+                            egui::RichText::new(tr("Search plugins"))
+                                .color(Color32::from_rgba_unmultiplied(0xEB, 0xEB, 0xF5, 0x4D)),
+                        )
+                        .frame(egui::Frame::NONE)
+                        .margin(vec2(0.0, 0.0))
+                        .desired_width(width - 32.0)
+                        .char_limit(200)
+                        .show(&mut ui.new_child(UiBuilder::new().max_rect(field.shrink2(vec2(16.0, 9.0)))));
+                    if typed.response.changed() {
+                        self.store.search(plugins);
+                    }
+                    ui.add_space(12.0);
+                    // the order, and Show installed only
+                    let sort = self.store.list.as_ref().map_or(RegistrySort::Downloads, |l| l.sort);
+                    let only = self.store.list.as_ref().is_some_and(|l| l.installed_only);
+                    let shown_sort = names.get(sort as usize).cloned().unwrap_or_default();
+                    let mut rows: Vec<String> = vec![format!("{}: {shown_sort}", tr("Sort by"))];
+                    let order =
+                        [RegistrySort::Downloads, RegistrySort::Updated, RegistrySort::Listed, RegistrySort::Name];
+                    if self.store.choosing_sort {
+                        rows.extend(order.iter().enumerate().map(|(i, by)| {
+                            let name = names.get(i).cloned().unwrap_or_default();
+                            if *by == sort { format!("\u{2713} {name}") } else { format!("    {name}") }
+                        }));
+                    }
+                    rows.push(if only {
+                        format!("\u{2713} {}", tr("Show installed only"))
+                    } else {
+                        tr("Show installed only").to_owned()
+                    });
+                    let shown: Vec<(&str, bool, bool)> = rows.iter().map(|r| (r.as_str(), false, true)).collect();
+                    match button_rows(ui, &shown, "store-controls") {
+                        Some(0) => self.store.choosing_sort = !self.store.choosing_sort,
+                        Some(i) if self.store.choosing_sort && i <= order.len() => {
+                            self.store.choosing_sort = false;
+                            if let Some(by) = order.get(i - 1) {
+                                self.store.sort_by(plugins, *by);
+                            }
+                        }
+                        Some(_) => self.store.show_installed_only(plugins, !only),
+                        None => {}
+                    }
+                    ui.add_space(12.0);
+                    let inside = width - 8.0;
+                    if let Some(listed) = self.store.list.clone() {
+                        if let Some(note) = &listed.note {
+                            let h = words_at(
+                                ui,
+                                note,
+                                14.0,
+                                Weight::Regular,
+                                argb(SLIDE_VALUE),
+                                ui.min_rect().left() + 4.0,
+                                ui.next_widget_position().y,
+                                inside,
+                            );
+                            ui.add_space(h + 8.0);
+                        }
+                        if listed.cards.is_empty() {
+                            let words = if self.store.reading {
+                                tr("Reading the plugin list…")
+                            } else {
+                                listed.empty.as_str()
+                            };
+                            let h = words_at(
+                                ui,
+                                words,
+                                15.0,
+                                Weight::Regular,
+                                argb(ACTIONS_ROW),
+                                ui.min_rect().left() + 16.0,
+                                ui.next_widget_position().y + 8.0,
+                                inside - 24.0,
+                            );
+                            ui.add_space(h + 24.0);
+                        } else {
+                            let h = words_at(
+                                ui,
+                                &listed.summary,
+                                13.0,
+                                Weight::Regular,
+                                argb(TAB_IDLE),
+                                ui.min_rect().left() + 4.0,
+                                ui.next_widget_position().y,
+                                inside,
+                            );
+                            ui.add_space(h + 8.0);
+                        }
+                        for card in &listed.cards {
+                            if store_card(ui, card) {
+                                open = Some(card.id.clone());
+                            }
+                            ui.add_space(12.0);
+                        }
+                    }
+                    // Install from URL: a repository or a file's address, and Install
+                    let (field, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
+                    ui.painter().rect_filled(field, 22, argb(ACTIONS_GROUP));
+                    egui::TextEdit::singleline(&mut self.store.url)
+                        .font(Weight::Regular.font(15.0))
+                        .text_color(argb(PANEL_TITLE))
+                        .hint_text(egui::RichText::new(tr("owner/name or https://…")).color(argb(TAB_IDLE)))
+                        .frame(egui::Frame::NONE)
+                        .margin(vec2(0.0, 0.0))
+                        .desired_width(width - 32.0)
+                        .char_limit(2000)
+                        .show(&mut ui.new_child(UiBuilder::new().max_rect(field.shrink2(vec2(16.0, 12.0)))));
+                    ui.add_space(8.0);
+                    let words = if self.store.fetching { tr("Downloading…") } else { tr("Install from URL") };
+                    let ready = !self.store.fetching && !self.store.url.trim().is_empty();
+                    if button_rows(ui, &[(words, false, ready)], "install-from-url") == Some(0) {
+                        self.store.install_url(&ctx, plugins);
+                    }
+                    ui.add_space(13.0);
+                });
+        });
+        if let Some(id) = open {
+            self.store.open_page(&ctx, plugins, id);
+            self.page = Page::PluginDetail;
+        }
+        None
+    }
+
+    /// A plugin's page in the store.
+    pub(super) fn store_page(
+        &mut self,
+        ui: &mut Ui,
+        look: &mut Look,
+        body: Rect,
+        plugins: &Arc<Plugins>,
+    ) -> Option<Tapped> {
+        let ctx = ui.ctx().clone();
+        self.store.poll();
+        let Some(page) = self.store.page.clone() else {
+            self.page = Page::PluginBrowse;
+            return None;
+        };
+        let card = page.card.clone();
+        if self.store_head(ui, look, body, &card.name, Page::PluginBrowse, None) {
+            self.store.page = None;
+            return None;
+        }
+        let list = Rect::from_min_max(
+            pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
+            pos2(body.right() - 12.0, body.bottom()),
+        );
+        let mut changed = false;
+        let mut remove = None;
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            ScrollArea::vertical()
+                .id_salt("plugin-store-page")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let width = ui.available_width();
+                    let inside = width - 2.0 * PLUGIN_INSET;
+                    // what it is
+                    let mut lines: Vec<(String, f32, Weight, Color32)> = Vec::new();
+                    lines.push((card.downloads_count.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                    if let Some(v) = &page.version_line {
+                        lines.push((v.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                    }
+                    lines.push((card.author_line.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                    let repo_at = lines.len();
+                    lines.push((
+                        format!("{}{}", tr("Repository: "), page.repo_line),
+                        14.0,
+                        Weight::Regular,
+                        argb(pc::ACCENT),
+                    ));
+                    if let Some(u) = &page.updated_line {
+                        lines.push((u.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                    }
+                    lines.push((card.description.clone(), 15.0, Weight::Regular, argb(PANEL_TITLE)));
+                    for note in [&page.restricted_note, &page.note].into_iter().flatten() {
+                        lines.push((note.clone(), 14.0, Weight::Medium, argb(SLIDE_VALUE)));
+                    }
+                    let laid: Vec<_> =
+                        lines.iter().map(|(t, s, w, c)| wrapped(ui.painter(), t, *s, *w, *c, inside)).collect();
+                    let height = 12.0 + 30.0 + laid.iter().map(|l| l.size().y + 4.0).sum::<f32>() + 12.0;
+                    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                    let painter = ui.painter().clone();
+                    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
+                    let left = area.left() + PLUGIN_INSET;
+                    let name = text(
+                        &painter,
+                        pos2(left, area.top() + 12.0),
+                        Align2::LEFT_TOP,
+                        &card.name,
+                        19.0,
+                        Weight::SemiBold,
+                        argb(PANEL_TITLE),
+                    );
+                    if card.installed.is_some() {
+                        installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
+                    }
+                    let mut y = area.top() + 12.0 + 30.0;
+                    for (i, (l, (_, _, _, ink))) in laid.into_iter().zip(&lines).enumerate() {
+                        let h = l.size().y;
+                        if i == 0 {
+                            download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
+                            crate::look::draw_layout(&painter, pos2(left + 17.0, y), l, *ink);
+                        } else {
+                            crate::look::draw_layout(&painter, pos2(left, y), l, *ink);
+                        }
+                        if i == repo_at {
+                            let link = Rect::from_min_size(pos2(left, y), vec2(inside, h));
+                            if ui.interact(link, ui.scope_id().with("repository"), Sense::click()).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(page.repo_url.clone()));
+                            }
+                        }
+                        y += h + 4.0;
+                    }
+                    ui.add_space(GROUP_GAP);
+                    // Install or Update, the switch and Remove
+                    let busy = self.store.fetching;
+                    let mut rows: Vec<(&str, bool, bool)> = Vec::new();
+                    match page.on {
+                        None => rows.push((if busy { tr("Downloading…") } else { tr("Install") }, false, !busy)),
+                        Some(on) => {
+                            if card.update {
+                                rows.push((if busy { tr("Downloading…") } else { tr("Update") }, false, !busy));
+                            }
+                            rows.push((if on { tr("Turn off") } else { tr("Turn on") }, false, true));
+                            rows.push((tr("Remove"), true, true));
+                        }
+                    }
+                    let clicked = button_rows(ui, &rows, "store-buttons").and_then(|i| rows.get(i).map(|r| r.0));
+                    if clicked == Some(tr("Install")) || clicked == Some(tr("Update")) {
+                        self.store.install(&ctx, plugins, card.id.clone());
+                    } else if clicked == Some(tr("Turn on")) || clicked == Some(tr("Turn off")) {
+                        changed |= plugins.set_on(card.id.clone(), clicked == Some(tr("Turn on")));
+                    } else if clicked == Some(tr("Remove")) {
+                        remove = plugins.plugins().into_iter().find(|p| p.id == card.id);
+                    }
+                    // what it can do, what's new, and its README
+                    if let Some(can_do) = &page.can_do {
+                        ui.add_space(GROUP_GAP);
+                        let said = wrapped(ui.painter(), can_do, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
+                        let (area, _) =
+                            ui.allocate_exact_size(vec2(width, 12.0 + 22.0 + said.size().y + 12.0), Sense::hover());
+                        ui.painter().rect_filled(area, 22, argb(ACTIONS_GROUP));
+                        text(
+                            ui.painter(),
+                            pos2(area.left() + PLUGIN_INSET, area.top() + 12.0),
+                            Align2::LEFT_TOP,
+                            tr("What it can do"),
+                            15.0,
+                            Weight::SemiBold,
+                            argb(PANEL_TITLE),
+                        );
+                        crate::look::draw_layout(
+                            ui.painter(),
+                            pos2(area.left() + PLUGIN_INSET, area.top() + 34.0),
+                            said,
+                            argb(ACTIONS_ROW),
+                        );
+                    }
+                    if !page.notes.is_empty() {
+                        ui.add_space(GROUP_GAP);
+                        section(ui, tr("What's new"));
+                        readme(ui, &page.notes);
+                    }
+                    ui.add_space(GROUP_GAP);
+                    let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+                    ui.painter().rect_filled(rule, 0, argb(TAB_IDLE).gamma_multiply(0.3));
+                    ui.add_space(12.0);
+                    if let Some(none) = &page.no_readme {
+                        let h = words_at(
+                            ui,
+                            none,
+                            14.0,
+                            Weight::Regular,
+                            argb(TAB_IDLE),
+                            ui.min_rect().left() + 4.0,
+                            ui.next_widget_position().y,
+                            inside,
+                        );
+                        ui.add_space(h);
+                    }
+                    readme(ui, &page.readme);
+                    ui.add_space(13.0);
+                });
+        });
+        if let Some(plugin) = remove {
+            self.ask_remove(&plugin);
+        }
+        if changed {
+            self.store.changed(plugins);
+            return Some(Tapped::Act(Act::Prefs));
+        }
+        None
+    }
+}

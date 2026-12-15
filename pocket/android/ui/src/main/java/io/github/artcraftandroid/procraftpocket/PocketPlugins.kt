@@ -125,6 +125,19 @@ class PocketPlugins(
     var list by mutableStateOf(plugins.plugins())
         private set
 
+    /** The core plugins removed (the app comes with them), for the page to restore. */
+    var removedCore by mutableStateOf(readRemovedCore())
+        private set
+
+    private fun readRemovedCore(): List<io.github.artcraftandroid.procraft.core.RemovedCore> = runCatching { plugins.removedCore() }.getOrDefault(emptyList())
+
+    /** Restores the core plugin [id] removed: back as the app comes with it, off. What to say if it couldn't be. */
+    fun restoreCore(id: String): String? {
+        val said = runCatching { plugins.restoreCore(id) }.getOrElse { it.message }
+        after()
+        return said
+    }
+
     /** Restricted mode: while it's on, plugins from outside the app don't run. */
     var restricted by mutableStateOf(plugins.restricted())
         private set
@@ -203,6 +216,7 @@ class PocketPlugins(
     /** The list read again: a plugin may have stopped on a stroke since. */
     fun read() {
         list = plugins.plugins()
+        removedCore = readRemovedCore()
     }
 
     private fun after() {

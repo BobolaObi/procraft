@@ -3,6 +3,9 @@
 
 // no console window behind the app on Windows (a debug build keeps it, for the log)
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// (whether the core's plugin store may go to a thread of its own is a deep question for the
+// compiler: the core's plugins reach the GPU's types, as in the core itself)
+#![recursion_limit = "256"]
 
 use procraft_core::tr;
 
@@ -72,6 +75,7 @@ mod shortcuts;
 mod sound;
 mod source_editor;
 mod startup;
+mod store_net;
 mod stroke_sound;
 mod studio;
 mod system_clipboard;

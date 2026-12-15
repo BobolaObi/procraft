@@ -7,6 +7,7 @@ use procraft_core::tr;
 
 use crate::scroll::ScrollArea;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Align2, Color32, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -24,6 +25,9 @@ use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, 
 use crate::menu::{Glass, Menu};
 use crate::panel::{self, PANEL_TITLE};
 use crate::prefs::{CursorShows, CursorStyle, Prefs, RAPID_UNDO_MAX_S, RAPID_UNDO_MIN_S};
+
+mod store_pages;
+pub(crate) use store_pages::StoreUi;
 
 const ACTIONS_WIDTH: f32 = 390.0;
 const TAB_IDLE: Themed = Themed(0xFFA3A3A3, 0xFF404040);
@@ -146,6 +150,21 @@ pub enum Page {
     Plugins,
     /// What the pen's side buttons do.
     PenButtons,
+    /// The plugin store's list, and a plugin's page in it.
+    PluginBrowse,
+    PluginDetail,
+}
+
+impl Page {
+    /// How deep the page is: a deeper one pushes in, a shallower one goes back.
+    fn depth(self) -> u8 {
+        match self {
+            Page::Tabs => 0,
+            Page::Pressure | Page::Cursor | Page::Plugins | Page::PenButtons => 1,
+            Page::PluginBrowse => 2,
+            Page::PluginDetail => 3,
+        }
+    }
 }
 
 /// The settings a slider row sets.
@@ -595,6 +614,8 @@ pub struct Actions {
     card_press: Option<CardPress>,
     /// Where each card was last drawn, by its place on the page, for a lifted card to land.
     card_rects: Vec<(usize, Rect)>,
+    /// The plugin store: Browse and a plugin's page.
+    pub(crate) store: StoreUi,
 }
 
 /// A press on a plugin card's head, followed until let go: whose card (its place and id), where and
@@ -756,10 +777,23 @@ impl Actions {
                         let cards: f32 = list.iter().map(|p| plugin_height(&painter, p, ACTIONS_WIDTH - 24.0)).sum();
                         let gaps = GROUP_GAP * list.len().saturating_sub(1) as f32;
                         let rows = if list.is_empty() { PLUGINS_EMPTY } else { cards + gaps };
-                        // Restricted mode's card above them
+                        // Restricted mode's card and the store's above them, under the Community heading;
+                        // the core plugins' section above that
                         let restricted = restricted_height(&painter, prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
-                        header + 8.0 + (restricted + GROUP_GAP + rows + 13.0).min(MOST_ROWS)
+                        let community = store_pages::SECTION_HEIGHT
+                            + restricted
+                            + GROUP_GAP
+                            + store_pages::BROWSE_HEIGHT
+                            + GROUP_GAP;
+                        let removed = store_pages::removed_core_height(&prefs.plugins.removed_core());
+                        let core = if list.iter().any(|p| p.core) || removed > 0.0 {
+                            store_pages::SECTION_HEIGHT + removed + GROUP_GAP
+                        } else {
+                            0.0
+                        };
+                        header + 8.0 + (core + community + rows + 13.0).min(MOST_ROWS)
                     }
+                    Page::PluginBrowse | Page::PluginDetail => header + MOST_ROWS,
                 }
         };
         // a page pushed in slides in from the right as the one it covers slides off to the left;
@@ -894,7 +928,7 @@ impl Actions {
         }
         // another page: it slides in
         if self.page != self.last_page {
-            self.page_move = Some((self.last_page, Instant::now(), self.page != Page::Tabs));
+            self.page_move = Some((self.last_page, Instant::now(), self.page.depth() > self.last_page.depth()));
             self.last_page = self.page;
             ctx.request_repaint();
         }
@@ -919,6 +953,8 @@ impl Actions {
             Page::Pressure => self.pressure_page(ui, look, body, prefs),
             Page::Plugins => self.plugins_page(ui, look, body, prefs),
             Page::PenButtons => self.pen_buttons_page(ui, look, body, prefs),
+            Page::PluginBrowse => self.browse_page(ui, look, body, &Arc::clone(&prefs.plugins)),
+            Page::PluginDetail => self.store_page(ui, look, body, &Arc::clone(&prefs.plugins)),
         }
     }
 
@@ -1093,7 +1129,9 @@ impl Actions {
         match self.removing.show(ctx, look) {
             Some(Answer::Action) => {
                 let Some(id) = self.remove_what.take() else { return false };
-                if prefs.plugins.remove(id).is_some() {
+                if prefs.plugins.remove(id.clone()).is_some() {
+                    // the plugin store forgets where it came from
+                    self.store.removed(&Arc::clone(&prefs.plugins), id);
                     return true;
                 }
                 crate::files::say(tr("This couldn't be removed."));
@@ -1196,6 +1234,8 @@ impl Actions {
         let lifted = self.card_press.clone().filter(|p| p.lifted);
         let mut card_rects = Vec::new();
         let mut head_heights = Vec::new();
+        let removed = prefs.plugins.removed_core();
+        let (mut store_click, mut restore) = (None, None);
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
                 .id_salt("plugin cards")
@@ -1207,37 +1247,27 @@ impl Actions {
                 })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    // Restricted mode, at the top: on, it turns off only once its warning is answered
-                    if restricted_card(ui, &prefs.plugins) {
-                        if prefs.plugins.restricted() {
-                            let warning = prefs.plugins.full_access_warning();
-                            self.restricting.open(
-                                procraft_core::tr("Turn off Restricted mode?"),
-                                &warning,
-                                procraft_core::tr("Turn Off"),
-                                None,
-                            );
-                        } else {
-                            prefs.plugins.set_restricted(true);
-                            changed = true;
-                        }
+                    // core plugins (those the app comes with) first, then the community's: each card
+                    // keeps its place in the list (`g`), which a lifted card lands by
+                    let core: Vec<usize> = shown.iter().enumerate().filter(|(_, p)| p.core).map(|(g, _)| g).collect();
+                    let community: Vec<usize> =
+                        shown.iter().enumerate().filter(|(_, p)| !p.core).map(|(g, _)| g).collect();
+                    let core_shows = !core.is_empty() || !removed.is_empty();
+                    if core_shows {
+                        store_pages::section(ui, tr("Core plugins"));
                     }
-                    ui.add_space(GROUP_GAP);
-                    if shown.is_empty() {
-                        let width = ui.available_width();
-                        let (area, _) = ui.allocate_exact_size(vec2(width, PLUGINS_EMPTY), Sense::hover());
-                        let words = tr("Nothing imported yet. Import a .procraft-plugin file to add one.");
-                        let inside = width - 2.0 * PLUGIN_INSET;
-                        let said = wrapped(ui.painter(), words, 15.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-                        crate::look::draw_layout(
-                            ui.painter(),
-                            area.min + vec2(PLUGIN_INSET, 8.0),
-                            said,
-                            argb(ACTIONS_ROW),
-                        );
-                    }
-                    for (g, plugin) in shown.iter().enumerate() {
-                        if g > 0 {
+                    let order: Vec<usize> = core.iter().chain(&community).copied().collect();
+                    for (n, &g) in order.iter().enumerate() {
+                        let Some(plugin) = shown.get(g) else { continue };
+                        if n == core.len() {
+                            let (head_changed, store, restore_id) =
+                                self.community_head(ui, look, prefs, &removed, core_shows);
+                            changed |= head_changed;
+                            store_click = store_click.or(store);
+                            if restore_id.is_some() {
+                                restore = restore_id;
+                            }
+                        } else if n > 0 {
                             ui.add_space(GROUP_GAP);
                         }
                         // a lifted card is faint where it was
@@ -1279,12 +1309,35 @@ impl Actions {
                             });
                         }
                     }
+                    if community.is_empty() {
+                        let (head_changed, store, restore_id) =
+                            self.community_head(ui, look, prefs, &removed, core_shows);
+                        changed |= head_changed;
+                        store_click = store_click.or(store);
+                        if restore_id.is_some() {
+                            restore = restore_id;
+                        }
+                        let width = ui.available_width();
+                        let (area, _) = ui.allocate_exact_size(vec2(width, PLUGINS_EMPTY), Sense::hover());
+                        let words =
+                            tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file.");
+                        let inside = width - 2.0 * PLUGIN_INSET;
+                        let said = wrapped(ui.painter(), words, 15.0, Weight::Regular, argb(ACTIONS_ROW), inside);
+                        crate::look::draw_layout(
+                            ui.painter(),
+                            area.min + vec2(PLUGIN_INSET, 8.0),
+                            said,
+                            argb(ACTIONS_ROW),
+                        );
+                    }
                     ui.add_space(13.0);
                 });
             // the lifted card follows the pointer, over the list: its name and what it does
+            let at_card = |g: usize| card_rects.iter().position(|(c, _)| *c == g);
             if let Some(p) = &lifted
+                && let Some(at) = at_card(p.card)
                 && let (Some(plugin), Some(&(_, area)), Some(&height)) =
-                    (shown.get(p.card), card_rects.get(p.card), head_heights.get(p.card))
+                    (shown.get(p.card), card_rects.get(at), head_heights.get(at))
             {
                 let at = Rect::from_min_size(p.last - p.grab, vec2(area.width(), height));
                 let painter = ui.painter_at(list);
@@ -1307,6 +1360,18 @@ impl Actions {
         {
             changed |= prefs.plugins.set_slider(key, value).is_some();
         }
+        if let Some(id) = restore {
+            if let Some(why) = prefs.plugins.restore_core(id) {
+                crate::files::say(&why);
+            }
+            changed = true;
+        }
+        let plugins = Arc::clone(&prefs.plugins);
+        match store_click {
+            Some(0) => self.page = Page::PluginBrowse,
+            Some(_) => self.store.check_updates(ui.ctx(), &plugins),
+            None => {}
+        }
         if import {
             return Some(Tapped::Act(Act::ImportPlugin));
         }
@@ -1314,6 +1379,50 @@ impl Actions {
             return Some(Tapped::Act(Act::PluginAction));
         }
         changed.then_some(Tapped::Act(Act::Prefs))
+    }
+
+    /// The end of the Core plugins section (its removed plugins, with Restore) and the head of the
+    /// Community section: its heading, Restricted mode (on, it turns off only once its warning is
+    /// answered) and the plugin store's card. Whether a value changed, which of the store's rows was
+    /// clicked, and the core plugin to restore.
+    fn community_head(
+        &mut self,
+        ui: &mut Ui,
+        look: &mut Look,
+        prefs: &mut Prefs,
+        removed: &[procraft_core::RemovedCore],
+        core_shows: bool,
+    ) -> (bool, Option<usize>, Option<String>) {
+        let mut restore = None;
+        if core_shows {
+            if !removed.is_empty() {
+                ui.add_space(GROUP_GAP);
+                restore = store_pages::removed_core_card(ui, removed);
+            }
+            ui.add_space(GROUP_GAP);
+        }
+        store_pages::section(ui, tr("Community plugins"));
+        let mut changed = false;
+        if restricted_card(ui, &prefs.plugins) {
+            if prefs.plugins.restricted() {
+                let warning = prefs.plugins.full_access_warning();
+                self.restricting.open(
+                    procraft_core::tr("Turn off Restricted mode?"),
+                    &warning,
+                    procraft_core::tr("Turn Off"),
+                    None,
+                );
+            } else {
+                prefs.plugins.set_restricted(true);
+                changed = true;
+            }
+        }
+        ui.add_space(GROUP_GAP);
+        self.store.poll();
+        self.store.count_updates(&ui.ctx().clone(), &Arc::clone(&prefs.plugins));
+        let clicked = store_pages::browse_card(ui, look, &self.store);
+        ui.add_space(GROUP_GAP);
+        (changed, clicked, restore)
     }
 
     /// Pen buttons: what the pen's first and second side buttons do, a QuickMenu action each or, as
@@ -3020,13 +3129,42 @@ mod tests {
         /// Each card's top and bottom on the page, below Restricted mode's card.
         fn cards(&self) -> Vec<(f32, f32)> {
             let painter = self.ctx.layer_painter(egui::LayerId::background());
-            let restricted = restricted_height(&painter, self.prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
-            let mut top = body().top() + 12.0 + 44.0 + 8.0 + restricted + GROUP_GAP;
-            let mut cards = Vec::new();
-            for plugin in self.list() {
-                let bottom = top + plugin_height(&painter, &plugin, ACTIONS_WIDTH - 24.0);
-                cards.push((top, bottom));
-                top = bottom + GROUP_GAP;
+            let width = ACTIONS_WIDTH - 24.0;
+            let list = self.list();
+            let removed = self.prefs.plugins.removed_core();
+            let mut top = body().top() + 12.0 + 44.0 + 8.0;
+            let mut cards = vec![(0.0, 0.0); list.len()];
+            // the core plugins first, under their heading, then the plugins removed
+            let core_shows = list.iter().any(|p| p.core) || !removed.is_empty();
+            if core_shows {
+                top += store_pages::SECTION_HEIGHT;
+            }
+            let mut first = true;
+            for (g, plugin) in list.iter().enumerate().filter(|(_, p)| p.core) {
+                if !first {
+                    top += GROUP_GAP;
+                }
+                first = false;
+                cards[g] = (top, top + plugin_height(&painter, plugin, width));
+                top = cards[g].1;
+            }
+            if core_shows {
+                if !removed.is_empty() {
+                    top += GROUP_GAP + store_pages::removed_core_height(&removed);
+                }
+                top += GROUP_GAP;
+            }
+            // the Community section's heading, Restricted mode and the store's card, then its plugins
+            let restricted = restricted_height(&painter, self.prefs.plugins.restricted(), width);
+            top += store_pages::SECTION_HEIGHT + restricted + GROUP_GAP + store_pages::BROWSE_HEIGHT + GROUP_GAP;
+            let mut first = true;
+            for (g, plugin) in list.iter().enumerate().filter(|(_, p)| !p.core) {
+                if !first {
+                    top += GROUP_GAP;
+                }
+                first = false;
+                cards[g] = (top, top + plugin_height(&painter, plugin, width));
+                top = cards[g].1;
             }
             cards
         }
@@ -3503,6 +3641,7 @@ mod tests {
             features: Vec::new(),
             top: Vec::new(),
             api: 0,
+            core: false,
             brush_controls: Vec::new(),
             actions: Vec::new(),
             kinds: Vec::new(),
@@ -3574,5 +3713,319 @@ mod tests {
         }
         assert_eq!(moved.map(|m| m.0), Some("someone.stranger.slider".to_owned()));
         assert_eq!(plugins.plugins(), before);
+    }
+
+    /// A frame of the page the panel shows now (the Plugins page, Browse or a plugin's page): what
+    /// it asked of the app, and what it drew.
+    fn run_shown(page: &mut Page, events: Vec<Event>) -> (Option<Act>, Vec<egui::epaint::ClippedShape>) {
+        page.time += 1.0 / 60.0;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1600.0))),
+            time: Some(page.time),
+            events,
+            ..RawInput::default()
+        };
+        let Page { ctx, look, actions, prefs, .. } = page;
+        let mut asked = None;
+        let mut output = ctx.clone().run_ui(raw, |ui| {
+            let plugins = Arc::clone(&prefs.plugins);
+            let tapped = match actions.page {
+                super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
+                super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
+                _ => actions.plugins_page(ui, look, body(), prefs),
+            };
+            if let Some(Tapped::Act(act)) = tapped {
+                asked = Some(act);
+            }
+            if actions.remove_question(&ui.ctx().clone(), look, prefs) {
+                asked = Some(Act::Prefs);
+            }
+        });
+        output.textures_delta.clear();
+        (asked, output.shapes)
+    }
+
+    /// A tap at `at` on the page shown now.
+    fn tap_shown(page: &mut Page, at: Pos2) -> Option<Act> {
+        run_shown(page, vec![Event::PointerMoved(at)]);
+        let pressed = run_shown(page, vec![press(at, true)]).0;
+        let lifted = run_shown(page, vec![press(at, false)]).0;
+        pressed.or(lifted).or(run_shown(page, Vec::new()).0)
+    }
+
+    /// Frames until `ok` (the store's threads come back), up to two minutes (a PC busy with builds
+    /// can take long to start curl); what the last drew.
+    fn frames_until(page: &mut Page, what: &str, ok: impl Fn(&Page) -> bool) -> Vec<egui::epaint::ClippedShape> {
+        let started = Instant::now();
+        loop {
+            let shapes = run_shown(page, Vec::new()).1;
+            if ok(page) {
+                return shapes;
+            }
+            let state = (
+                page.actions.store.reading,
+                page.actions.store.fetching,
+                page.actions.store.list.as_ref().map(|l| l.cards.len()),
+            );
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "waited too long for: {what} (reading, fetching, cards: {state:?})"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// The plugin store's list, served on this computer: one listed plugin, `code_file()` as
+    /// `example/plugin`'s newest release, with its README.
+    fn store_served(dir: &std::path::Path) -> procraft_core::RegistrySources {
+        let file = code_file();
+        let base = crate::store_net::fixture::serve_paths(vec![
+            (
+                "/plugins.json".to_owned(),
+                br#"{"schema": 1, "plugins": [{"id": "org.example.plugin", "name": "A plugin", "author": "Someone",
+                    "description": "Changes the app.", "repo": "example/plugin", "apps": ["procraft"]}]}"#
+                    .to_vec(),
+            ),
+            (
+                "/stats.json".to_owned(),
+                br#"{"plugins": {"org.example.plugin": {"downloads": 4321, "updated": "2026-12-01T10:00:00Z"}}}"#
+                    .to_vec(),
+            ),
+            (
+                "/raw/example/plugin/HEAD/README.md".to_owned(),
+                b"# A plugin\n\nIt **changes** the app.\n\n- one\n- two".to_vec(),
+            ),
+            ("/file/plugin.craft-plugin".to_owned(), file.clone()),
+        ]);
+        let release = format!(
+            r#"{{"tag_name": "v1.0.0", "published_at": "2026-12-01T10:00:00Z", "body": "First.", "assets": [{{"name": "plugin.craft-plugin",
+            "browser_download_url": "{base}/file/plugin.craft-plugin", "size": {}}}]}}"#,
+            file.len()
+        );
+        crate::store_net::fixture::add_path(&base, "/api/repos/example/plugin/releases/latest", release.into_bytes());
+        let _ = dir;
+        procraft_core::RegistrySources {
+            list: format!("{base}/plugins.json"),
+            stats: format!("{base}/stats.json"),
+            api: format!("{base}/api"),
+            raw: format!("{base}/raw"),
+            hosts: vec!["127.0.0.1".to_owned()],
+        }
+    }
+
+    /// The Plugins page with the store reading from this computer, its files in a folder of their own.
+    fn with_served_store(name: &str) -> (Page, std::path::PathBuf) {
+        let (mut page, dir) = with_store(name);
+        page.actions.store.folder = Some(dir.join("plugin-store"));
+        page.actions.store.sources = Some(store_served(&dir));
+        page.actions.page = super::Page::Plugins;
+        (page, dir)
+    }
+
+    #[test]
+    fn the_plugins_page_has_the_community_section_with_the_store_and_no_core_section_without_core_plugins() {
+        let (mut page, dir) = with_store("sections");
+        assert_eq!(page.prefs.plugins.install(code_file()), None);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Core plugins").is_none());
+        let community = drawn(&shapes, "Community plugins").expect("its heading");
+        let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
+        let card = drawn(&shapes, "A plugin").expect("its card");
+        assert!(community.y < browse.y && browse.y < card.y, "{community:?} {browse:?} {card:?}");
+        assert!(drawn(&shapes, "Check for updates").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_core_plugin_is_removed_listed_to_restore_and_restored_off() {
+        let dir = std::env::temp_dir().join(format!("procraft-actions-core-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut page = Page::new();
+        page.prefs.plugins = Plugins::with_bundled(dir.to_string_lossy().into_owned());
+        let first = page.list().into_iter().find(|p| p.core).expect("the app comes with core plugins");
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let (core, community) = (drawn(&shapes, "Core plugins").unwrap(), drawn(&shapes, "Community plugins").unwrap());
+        assert!(core.y < community.y);
+        // every core plugin removed: each listed with Restore, under the section's heading
+        let core: Vec<_> = page.list().into_iter().filter(|p| p.core).collect();
+        for plugin in &core {
+            assert!(page.prefs.plugins.remove(plugin.id.clone()).is_some());
+        }
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Core plugins").is_some());
+        assert!(drawn(&shapes, "Removed core plugins").is_some());
+        let restore = drawn_all(&shapes, "Restore");
+        assert_eq!(restore.len(), core.len());
+        // the first one's Restore, on its row
+        let row = drawn_all(&shapes, &first.name)[0];
+        let at = restore.into_iter().min_by(|a, b| (a.y - row.y).abs().total_cmp(&(b.y - row.y).abs())).unwrap();
+        assert_eq!(tap_shown(&mut page, at), Some(Act::Prefs));
+        let back = page.list().into_iter().find(|p| p.id == first.id).expect("restored");
+        assert!(back.core && !back.on);
+        assert_eq!(page.prefs.plugins.removed_core().len(), core.len() - 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browse_lists_the_store_s_plugins_from_a_server_opens_one_and_installs_it_off() {
+        if std::process::Command::new("curl").arg("--version").output().is_err() {
+            return eprintln!("no curl here: skipped");
+        }
+        let (mut page, dir) = with_served_store("browse");
+        // the Plugins page's row into the store
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let browse = drawn_all(&shapes, "Browse plugins");
+        assert_eq!(tap_shown(&mut page, browse[0]), None);
+        assert_eq!(page.actions.page, super::Page::PluginBrowse);
+        // the list read from the server: a card, by whom, its downloads
+        let shapes =
+            frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| !l.cards.is_empty()));
+        let shapes = if drawn(&shapes, "A plugin").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
+        let card = drawn_all(&shapes, "A plugin");
+        assert!(drawn(&shapes, "By Someone").is_some());
+        assert!(drawn(&shapes, "4,321").is_some());
+        assert!(drawn(&shapes, "Showing 1 plugin").is_some());
+        // its page, with its README
+        tap_shown(&mut page, card[0]);
+        assert_eq!(page.actions.page, super::Page::PluginDetail);
+        let shapes = frames_until(&mut page, "its page", |p| {
+            p.actions.store.page.as_ref().is_some_and(|p| !p.readme.is_empty())
+        });
+        let shapes = if drawn(&shapes, "Install").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
+        assert!(drawn(&shapes, "Repository: github.com/example/plugin").is_some());
+        // Install: downloaded, checked and offered first; installed off once accepted
+        let install = drawn_all(&shapes, "Install");
+        tap_shown(&mut page, install[0]);
+        frames_until(&mut page, "the download", |p| !p.actions.store.fetching);
+        let offer = page.actions.store.take_offer().expect("offered on the import screen");
+        assert_eq!(page.actions.store.take_told(), None);
+        assert!(offer.message.ends_with("From github.com/example/plugin."), "{}", offer.message);
+        assert!(page.list().is_empty(), "nothing kept before it is accepted");
+        let plugins = Arc::clone(&page.prefs.plugins);
+        assert_eq!(page.actions.store.accept(&plugins), None);
+        let installed = page.list().into_iter().find(|p| p.id == "org.example.plugin").expect("installed");
+        assert!(!installed.on);
+        assert_eq!(page.actions.store.page.as_ref().and_then(|p| p.on), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_plugin_store_pages() {
+        use procraft_gpu::wgpu;
+        let Ok(out) = std::env::var("PROCRAFT_DUMP") else { return };
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        let dir = std::env::temp_dir().join(format!("procraft-actions-store-dump-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut page = Page::new();
+        page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
+        page.actions.store.folder = Some(dir.join("plugin-store"));
+        page.actions.store.sources = Some(store_served(&dir));
+        // a core plugin removed, to show it can be restored; one from the store installed
+        let core: Vec<_> = page.list().into_iter().filter(|p| p.core).collect();
+        if let Some(last) = core.last() {
+            assert!(page.prefs.plugins.remove(last.id.clone()).is_some());
+        }
+        let shots = [
+            ("plugins-page", super::Page::Plugins),
+            ("browse", super::Page::PluginBrowse),
+            ("plugin-page", super::Page::PluginDetail),
+        ];
+        for (name, shown) in shots {
+            page.actions.page = shown;
+            if shown == super::Page::PluginBrowse {
+                frames_until(&mut page, "the list", |p| {
+                    p.actions.store.list.as_ref().is_some_and(|l| !l.cards.is_empty())
+                });
+            }
+            if shown == super::Page::PluginDetail {
+                let plugins = Arc::clone(&page.prefs.plugins);
+                let ctx = page.ctx.clone();
+                page.actions.store.open_page(&ctx, &plugins, "org.example.plugin".to_owned());
+                frames_until(&mut page, "the page", |p| {
+                    p.actions.store.page.as_ref().is_some_and(|p| !p.readme.is_empty())
+                });
+            }
+            // drawn afresh at 2 pixels a point, keeping every texture the frames make (its fonts', and
+            // its icons', made again for this context)
+            let scale = 2.0;
+            page.look = Look::default();
+            let ctx = egui::Context::default();
+            crate::look::install_fonts(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let (mut textures, mut shapes) = (Vec::new(), Vec::new());
+            for _ in 0..4 {
+                page.time += 1.0 / 60.0;
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1600.0))),
+                    time: Some(page.time),
+                    ..RawInput::default()
+                };
+                let Page { look, actions, prefs, .. } = &mut page;
+                let mut output = ctx.clone().run_ui(raw, |ui| {
+                    let plugins = Arc::clone(&prefs.plugins);
+                    let _ = match actions.page {
+                        super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
+                        super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
+                        _ => actions.plugins_page(ui, look, body(), prefs),
+                    };
+                });
+                textures.extend(std::mem::take(&mut output.textures_delta.set));
+                shapes = output.shapes;
+            }
+            let size = [(1200.0 * scale) as u32, (1600.0 * scale) as u32];
+            let format = wgpu::TextureFormat::Rgba8Unorm;
+            let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("store"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
+            for (id, deltas) in &textures {
+                for delta in deltas {
+                    renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+                }
+            }
+            let jobs = ctx.tessellate(shapes, scale);
+            let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: scale };
+            let mut encoder =
+                gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("store") });
+            let uploads = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+            {
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("store"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                renderer.render(&mut pass.forget_lifetime(), &jobs, &screen);
+            }
+            gpu.queue.submit(uploads.into_iter().chain([encoder.finish()]));
+            let pixels = procraft_gpu::read_texture(&gpu, &target, size[0], size[1]).unwrap();
+            let picture = image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap();
+            let (x, y) = (((body().left() - 8.0) * scale) as u32, ((body().top() - 8.0) * scale) as u32);
+            let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, ((900.0) * scale) as u32);
+            let shot = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
+            let path = std::path::Path::new(&out).join(format!("store-{name}.png"));
+            shot.save(&path).unwrap();
+            println!("{}", path.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

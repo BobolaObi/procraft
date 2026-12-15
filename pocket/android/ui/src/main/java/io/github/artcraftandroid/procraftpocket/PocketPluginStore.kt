@@ -1,0 +1,186 @@
+package io.github.artcraftandroid.procraftpocket
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.artcraftandroid.procraft.canvas.PluginBrowse
+import io.github.artcraftandroid.procraft.core.RegistryCard
+import io.github.artcraftandroid.procraft.core.RegistrySort
+import io.github.artcraftandroid.procraft.core.registrySortNames
+import io.github.artcraftandroid.procraft.tr
+import io.github.artcraftandroid.procraft.ui.ReadmeView
+import io.github.artcraftandroid.procraft.ui.openWebPage
+
+/** The words Prefs › Plugins' Browse row shows at its end: how many updates are known, if any. */
+fun browseRowEnd(updates: Int): String? = when {
+    updates <= 0 -> null
+    updates == 1 -> tr("1 update")
+    else -> tr("{0} updates", updates)
+}
+
+/** A plugin's lines under its name in Browse: who made it, its downloads, and when it was updated if known. */
+fun storeCardLines(card: RegistryCard): List<String> =
+    listOfNotNull(card.authorLine, card.downloadsText, card.updatedText)
+
+/** A text field on a row: [hint] while it's empty. */
+@Composable
+private fun FieldRow(text: String, hint: String, onText: (String) -> Unit, url: Boolean = false) {
+    val c = LocalPocketColors.current
+    Box(Modifier.fillMaxWidth().height(PocketSize.RowHeight).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+        if (text.isEmpty()) Text(hint, color = c.secondaryText, fontSize = 17.sp, maxLines = 1)
+        BasicTextField(
+            text,
+            onText,
+            singleLine = true,
+            textStyle = TextStyle(color = c.rowText, fontSize = 17.sp),
+            cursorBrush = SolidColor(c.accent),
+            keyboardOptions = KeyboardOptions(keyboardType = if (url) KeyboardType.Uri else KeyboardType.Text, imeAction = if (url) ImeAction.Go else ImeAction.Search),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun Badge(card: RegistryCard) {
+    val c = LocalPocketColors.current
+    val badge = card.badge ?: return
+    Box(Modifier.clip(RoundedCornerShape(9.dp)).background(if (card.update) c.accent else c.pill).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text(badge, color = if (card.update) c.onAccent else c.rowText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * Prefs › Plugins › Browse plugins: the store's list, as on the Full interface: search, the sort, a
+ * card for each plugin this app runs (tapped: its page), and Install from URL at the foot.
+ */
+@Composable
+fun PluginBrowseSheet(vm: PocketViewModel) {
+    val c = LocalPocketColors.current
+    val browse = vm.pluginBrowse
+    LaunchedEffect(Unit) { browse.open() }
+    PocketSheet(Detent.Full, {}, { vm.pluginBrowseOpen = false }, detents = listOf(Detent.Full)) {
+        SheetHeader(tr("Browse plugins")) {
+            Text(
+                if (browse.reading) tr("Reading…") else tr("Refresh"),
+                Modifier.clickable { browse.refresh() }.padding(8.dp),
+                color = c.accent, fontSize = 17.sp, maxLines = 1,
+            )
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            RowGroup { FieldRow(browse.query, tr("Search plugins"), browse::search) }
+            val names = registrySortNames()
+            RowGroup {
+                RegistrySort.entries.forEachIndexed { i, by ->
+                    GroupRow(names.getOrElse(i) { by.name }, onClick = { browse.sortBy(by) }) {
+                        if (by == browse.sort) Text("✓", color = c.accent, fontSize = 17.sp)
+                    }
+                }
+                GroupRow(tr("Show installed only")) { PocketSwitch(browse.installedOnly) { browse.showInstalledOnly(it) } }
+            }
+            val list = browse.list
+            list?.note?.let { Text(it, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp) }
+            if (list != null && list.cards.isNotEmpty()) Text(list.summary, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp)
+            if (list != null && list.cards.isEmpty()) {
+                Text(if (browse.reading) tr("Reading the plugin list…") else list.empty, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 12.dp), color = c.secondaryText, fontSize = 15.sp)
+            }
+            for (card in list?.cards.orEmpty()) {
+                RowGroup {
+                    Column(Modifier.fillMaxWidth().clickable { browse.openPage(card.id) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(card.name, Modifier.weight(1f), color = c.rowText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Badge(card)
+                        }
+                        for (line in storeCardLines(card)) Text(line, color = c.secondaryText, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                        Text(card.description, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
+            RowGroup {
+                FieldRow(browse.urlText, tr("owner/name or https://…"), { browse.urlText = it }, url = true)
+                GroupRow(if (browse.fetching) tr("Downloading…") else tr("Install from URL"), enabled = !browse.fetching && browse.urlText.isNotBlank(), onClick = { browse.installUrl() })
+            }
+        }
+    }
+}
+
+/**
+ * A plugin's page over Browse: who made it, its downloads, where it lives and its versions; Install,
+ * Update, its switch and Remove; what it can do while it's installed (the import screen says it
+ * before); its release's notes and its README.
+ */
+@Composable
+fun PluginPageSheet(vm: PocketViewModel) {
+    val c = LocalPocketColors.current
+    val browse = vm.pluginBrowse
+    val page = browse.page ?: return
+    val card = page.card
+    val context = androidx.compose.ui.platform.LocalContext.current
+    PocketSheet(Detent.Full, {}, { browse.closePage() }, detents = listOf(Detent.Full)) {
+        SheetHeader(card.name)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            RowGroup {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(card.author, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Badge(card)
+                    }
+                    for (line in listOfNotNull(card.downloadsText, page.versionLine, card.authorLine, page.updatedLine)) {
+                        Text(line, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    Row(Modifier.padding(top = 3.dp)) {
+                        Text(tr("Repository: "), color = c.secondaryText, fontSize = 13.sp)
+                        Text(page.repoLine, Modifier.clickable { openWebPage(context, page.repoUrl) }, color = c.accent, fontSize = 13.sp)
+                    }
+                    Text(card.description, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    page.restrictedNote?.let { Text(it, color = c.rowText, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
+                    page.note?.let { Text(it, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                }
+            }
+            val on = page.on
+            RowGroup {
+                if (on == null) {
+                    GroupRow(if (browse.fetching) tr("Downloading…") else tr("Install"), enabled = !browse.fetching, onClick = { browse.install(card.id) })
+                } else {
+                    if (card.update) GroupRow(if (browse.fetching) tr("Downloading…") else tr("Update"), enabled = !browse.fetching, onClick = { browse.install(card.id) })
+                    GroupRow(tr("On")) { PocketSwitch(on) { to -> vm.setStorePluginOn(card.id, to) } }
+                    GroupRow(tr("Remove"), onClick = { vm.askRemoveStorePlugin(card.id) })
+                }
+            }
+            page.canDo?.let {
+                SectionHeader(tr("What it can do"))
+                RowGroup { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = c.secondaryText, fontSize = 13.sp) }
+            }
+            if (page.notes.isNotEmpty()) {
+                SectionHeader(tr("What's new"))
+                RowGroup { ReadmeView(page.notes, c.rowText, c.title, c.secondaryText, c.field, Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) }
+            }
+            page.noReadme?.let { Text(it, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 12.dp), color = c.secondaryText, fontSize = 13.sp) }
+            if (page.readme.isNotEmpty()) {
+                ReadmeView(page.readme, c.rowText, c.title, c.secondaryText, c.field, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 16.dp))
+            }
+        }
+    }
+}

@@ -46,6 +46,9 @@ recommends:
   # a plugin's web panel (the app's web view library loads it while it runs; without it the panel
   # says it needs a web view)
   - libwebkit2gtk-4.1-0
+  # the plugin store's downloads (Plugins › Browse plugins), run when used; without it Browse says the
+  # list can't be reached
+  - curl
 
 contents:
   - src: ${STAGE}/usr/bin/procraft
