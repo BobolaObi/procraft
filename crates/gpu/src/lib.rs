@@ -10,6 +10,7 @@ mod choice;
 mod compiler;
 mod filter_times;
 mod float_reads;
+mod fresh_check;
 // (naga's GLSL writer comes with the OpenGL backend, which Apple's systems go without)
 #[cfg(all(test, not(target_vendor = "apple")))]
 mod gles_shaders;
@@ -27,6 +28,8 @@ mod spirv_shapes;
 mod stale;
 
 pub use filter_times::take_filter_times;
+#[doc(hidden)]
+pub use fresh_check::FreshFound;
 #[doc(hidden)]
 pub use slow_model::{SlowModel, model_slow};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -1054,6 +1057,9 @@ impl Gpu {
         for lack in gpu.lacks() {
             log::warn!("this GPU {lack}");
         }
+        // where new textures aren't cleared as they are made, whether they come out as written (see
+        // `fresh_check.rs`)
+        gpu.settle_fresh_textures(kept::folder().map(|(dir, _)| dir).as_deref());
         Ok(gpu)
     }
 

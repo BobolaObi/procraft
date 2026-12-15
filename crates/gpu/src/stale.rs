@@ -27,8 +27,17 @@
 //! canvas let go before, scrambled, and in one layer rows of the interface's own lettering), and
 //! the next save wrote them into its files. So on a computer every GPU has its textures cleared as
 //! they are made (see [`clears_new_textures`]), on every backend, whatever its maker: a clear
-//! drawn as each texture is made costs little beside losing an artwork. (Tablets and phones keep
-//! wgpu's own clear until a GPU of theirs shows the same.)
+//! drawn as each texture is made costs little beside losing an artwork.
+//!
+//! A phone showed it too: on an Adreno 610's OpenGL ES (an OPPO CPH2727, 2026-12) the Water Pen
+//! left square blocks of white, blue, black and yellow over and beside its strokes. Paint laid in
+//! place keeps each tile of its layer it reaches as it was, copied whole into a new texture, and
+//! puts tiles back as its tip laid in place comes off each frame and as it goes back over its end:
+//! the layer's clear parts came back holding what the memory held (other textures', the last
+//! stroke's tiles' among them). So Adreno GPUs on OpenGL ES clear each new texture as it is made
+//! as well (see [`starts_stale`]). Other tablets and phones keep wgpu's own clear, unless the check
+//! made as their device is made finds a new texture holding what its memory held (see
+//! `fresh_check.rs`): theirs are cleared from then on.
 //!
 //! Tests on other GPUs can make textures as such a GPU's (see [`Gpu::emulate_stale_textures`]):
 //! with the clear, or without it, when a copy into a texture not yet written leaves the blocks it
@@ -100,9 +109,16 @@ pub(crate) struct StaleLayer {
 const INTEL: u32 = 0x8086;
 
 /// Whether new textures start stale on a GPU (see the module's note): Intel's on Direct3D 12,
-/// whatever it is named (by its maker, or by its name where the driver doesn't say the maker).
+/// whatever it is named (by its maker, or by its name where the driver doesn't say the maker), and
+/// Adreno GPUs on OpenGL ES.
 pub fn starts_stale(info: &wgpu::AdapterInfo) -> bool {
-    info.backend == wgpu::Backend::Dx12 && (info.vendor == INTEL || info.name.starts_with("Intel(R)"))
+    let intel = info.vendor == INTEL || info.name.starts_with("Intel(R)");
+    let adreno = info.name.to_ascii_lowercase().contains("adreno");
+    match info.backend {
+        wgpu::Backend::Dx12 => intel,
+        wgpu::Backend::Gl => adreno,
+        _ => false,
+    }
 }
 
 /// The most mip levels and layers one command buffer clearing a new texture clears (see
@@ -275,6 +291,13 @@ impl Gpu {
     /// note).
     pub fn textures_start_stale(&self) -> bool {
         self.stale_textures() != StaleTextures::Fresh
+    }
+
+    /// Each new texture cleared as it is made from now on, on this device and its clones: where
+    /// they were found to start stale (see `fresh_check.rs`). Copies a test makes as the driver of
+    /// such a GPU makes them stay so (see [`Gpu::emulate_stale_textures`]).
+    pub(crate) fn clear_new_textures_from_now(&self) {
+        self.stale.how.store(StaleTextures::Cleared.as_u8(), Ordering::Relaxed);
     }
 
     /// Textures made from now on as `how` says, on this device and its clones, copies into them
