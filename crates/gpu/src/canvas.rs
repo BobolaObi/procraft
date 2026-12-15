@@ -5782,6 +5782,11 @@ impl Canvas {
         self.active.map(|a| a.style.tool)
     }
 
+    /// The open stroke's style (its first's, a dual brush's), if a stroke is open.
+    pub fn stroke_style(&self) -> Option<StrokeStyle> {
+        self.active.map(|a| a.style)
+    }
+
     /// How many steps undo and redo have, counting queued work.
     pub fn steps_ahead(&self) -> (usize, usize) {
         let ahead = self.history_ahead();

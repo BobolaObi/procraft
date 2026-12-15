@@ -4123,7 +4123,9 @@ impl Shared {
     fn watch_lag(&self, st: &State, n: usize, arrived: std::time::Instant) {
         let mut lag = self.stroke_lag.lock();
         if st.stroke.is_some() && matches!(st.tool, ToolKind::Paint | ToolKind::Erase | ToolKind::Smudge) {
-            lag.began(log_notes::BrushNote::of(st, None).to_string(), n, arrived);
+            // (its brush as its own tool has it, and how it lays its paint)
+            let note = log_notes::stroke_note(st).unwrap_or_else(|| log_notes::BrushNote::of(st, None).to_string());
+            lag.began(note, n, arrived);
         } else {
             lag.off();
         }
