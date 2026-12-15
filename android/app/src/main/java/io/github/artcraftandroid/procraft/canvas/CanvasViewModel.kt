@@ -6772,7 +6772,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val bitmap = picture.asAndroidBitmap()
         val x = px.toInt().coerceIn(0, bitmap.width - 1)
         val y = py.toInt().coerceIn(0, bitmap.height - 1)
-        val rgb = bitmap.getPixel(x, y) and 0xFFFFFF
+        // (the canvas's colour numbers, not sRGB's)
+        val rgb = io.github.artcraftandroid.procraft.ui.CanvasSpace.pixel(bitmap, x, y)
         // as much of the picture as the loupe's window shows, around the point
         val n = (PICK_WINDOW_DP * density * per).roundToInt().coerceIn(1, minOf(bitmap.width, bitmap.height))
         val around = Bitmap.createBitmap(bitmap, (x - n / 2).coerceIn(0, bitmap.width - n), (y - n / 2).coerceIn(0, bitmap.height - n), n, n)

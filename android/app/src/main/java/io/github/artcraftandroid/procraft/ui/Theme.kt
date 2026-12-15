@@ -345,6 +345,26 @@ object CanvasSpace {
         tagged.copyPixelsFromBuffer(pixels)
         return tagged
     }
+
+    /**
+     * The colour (0xRRGGBB) of [bitmap]'s pixel at [x], [y] as its numbers say, in the space it is
+     * marked with: a canvas colour, for a picture marked by [tag]. Bitmap.getPixel gives it in sRGB:
+     * a Display P3 picture's colours were picked as other numbers, other colours (discord).
+     */
+    fun pixel(bitmap: android.graphics.Bitmap, x: Int, y: Int): Int {
+        val one = android.graphics.Bitmap.createBitmap(bitmap, x, y, 1, 1)
+        if (one.config != android.graphics.Bitmap.Config.ARGB_8888) return bitmap.getPixel(x, y) and 0xFFFFFF
+        val px = java.nio.ByteBuffer.allocate(4)
+        one.copyPixelsToBuffer(px)
+        val a = px.get(3).toInt() and 0xFF
+        if (a == 0) return 0
+        // (premultiplied, unless the picture says not)
+        val c = { k: Int ->
+            val v = px.get(k).toInt() and 0xFF
+            if (one.isPremultiplied) ((v * 255 + a / 2) / a).coerceAtMost(255) else v
+        }
+        return (c(0) shl 16) or (c(1) shl 8) or c(2)
+    }
 }
 
 /**
