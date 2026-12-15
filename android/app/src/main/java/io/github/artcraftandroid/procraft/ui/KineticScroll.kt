@@ -21,15 +21,18 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import io.github.artcraftandroid.procraft.core.ScrollMotion
+import io.github.artcraftandroid.procraft.core.ScrollSample
 import io.github.artcraftandroid.procraft.core.scrollCoastAt
 import io.github.artcraftandroid.procraft.core.scrollCoastVelocity
 import io.github.artcraftandroid.procraft.core.scrollDrag
 import io.github.artcraftandroid.procraft.core.scrollDragVelocity
 import io.github.artcraftandroid.procraft.core.scrollFlingVelocity
+import io.github.artcraftandroid.procraft.core.scrollFlings
 import io.github.artcraftandroid.procraft.core.scrollMotion
 import io.github.artcraftandroid.procraft.core.scrollMotionAt
 import io.github.artcraftandroid.procraft.core.scrollPullDistance
@@ -38,18 +41,34 @@ import kotlin.math.abs
 @Composable
 internal fun rememberScrollFling(): FlingBehavior {
     val density = LocalDensity.current.density
-    return remember(density) { ScrollFling(density) }
+    val context = LocalContext.current
+    return remember(density, context) {
+        ScrollFling(density, android.view.ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat())
+    }
 }
 
-internal class ScrollFling(private val density: Float) : FlingBehavior {
+/**
+ * The lists' coast once let go, as the core runs it, in pixels at [density] to a point: none let go slower than the
+ * platform's least fling ([leastFling], pixels a second) or than a list at rest (`scrollFlings`), and done once it
+ * slows too much to see (`scrollCoastAt`): a list coasting is caught by a touch (no tap), one at rest is tapped.
+ * ([flings] and [coastAt] stand in for the core's in tests, which run without it.)
+ */
+internal class ScrollFling(
+    private val density: Float,
+    private val leastFling: Float,
+    private val flings: (Float, Float) -> Boolean = ::scrollFlings,
+    private val coastAt: (Float, Float) -> ScrollSample = ::scrollCoastAt,
+) : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         if (initialVelocity == 0f) return 0f
         val velocity = initialVelocity / density
+        // let go too slowly to coast (a tap that stopped the list, its finger trembling): it stays, nothing left over
+        if (!flings(velocity, leastFling / density)) return 0f
         var travelled = 0f
         val start = withFrameNanos { it }
         while (true) {
             val seconds = withFrameNanos { (it - start) / 1e9f }
-            val sample = scrollCoastAt(velocity, seconds)
+            val sample = coastAt(velocity, seconds)
             val wanted = (sample.position - travelled) * density
             val consumed = scrollBy(wanted)
             travelled += consumed / density

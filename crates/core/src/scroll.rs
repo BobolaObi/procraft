@@ -12,6 +12,14 @@ const STOP_DISTANCE: f32 = 0.25;
 const STOP_SPEED: f32 = 5.0;
 const CONTINUATION_WINDOW: f32 = 0.35;
 
+/// Slower than this (points a second), a list coasting after a flick is at rest: a point every
+/// three frames at 60 Hz, a creep no one tells from still. A touch on a list that is coasting
+/// stops it (no tap), as a touch on one at rest is a tap: run to the coast's own end (a quarter of
+/// a point from where it projects, near two seconds later at this rate), every tap on a list
+/// that looked still for that long only stopped it, and with the finger's jitter set it coasting
+/// again, so that the next one did too (#582, #587). Ended here it stops 10 points short of that.
+pub const LIST_REST_SPEED: f32 = 20.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct ScrollSample {
     pub position: f32,
@@ -139,13 +147,30 @@ pub fn scroll_motion(from: f32, velocity: f32, min: f32, max: f32, snap: f32) ->
     ScrollMotion::Coast { from, velocity, target, rate }
 }
 
-/// Sample an unbounded coast. A toolkit may own layout bounds and report unconsumed deltas to
-/// its overscroll adapter, which then takes over the remaining velocity using the same engine.
+/// Sample an unbounded coast, done (where it is then, still) once it slows under
+/// [`LIST_REST_SPEED`]: the list is at rest from there, and a touch on it is a tap. A toolkit may
+/// own layout bounds and report unconsumed deltas to its overscroll adapter, which then takes over
+/// the remaining velocity using the same engine.
 #[uniffi::export]
 pub fn scroll_coast_at(velocity: f32, seconds: f32) -> ScrollSample {
     let rate = coast_rate();
     let velocity = finite(velocity);
-    coast(0.0, velocity, velocity / rate, rate, finite(seconds).max(0.0), true)
+    // when it slows to the speed at rest (at once, let go slower)
+    let rests_at = (velocity.abs() / LIST_REST_SPEED).max(1.0).ln() / rate;
+    let time = finite(seconds).max(0.0).min(rests_at);
+    let done = finite(seconds) >= rests_at;
+    let position = -velocity * (-rate * time).exp_m1() / rate;
+    ScrollSample { position, velocity: if done { 0.0 } else { velocity * (-rate * time).exp() }, done }
+}
+
+/// Whether a list let go at `velocity` (points a second) coasts: faster than the platform's least
+/// fling speed (`least`, points a second; a toolkit's lists stop where they are let go slower) and
+/// than a list at rest ([`LIST_REST_SPEED`]). Slower, the press was a tap or a drag let go still: a
+/// tap stopping a coast, the finger trembling a pixel or two, would otherwise set the list
+/// coasting too slowly to see, and the next tap would only stop it again.
+#[uniffi::export]
+pub fn scroll_flings(velocity: f32, least: f32) -> bool {
+    velocity.is_finite() && velocity.abs() > least.max(LIST_REST_SPEED)
 }
 
 /// Speed at the consumed distance when a toolkit hits a layout boundary between frames.
@@ -326,6 +351,115 @@ mod tests {
         // 0.998^1000 of it left after a second
         let left = scroll_motion_at(motion, 1.0).velocity / 3000.0;
         assert!((left - KEPT_PER_MS.powf(1000.0)).abs() < 1e-3, "{left} left after 1 s");
+    }
+
+    /// A list coasting after a flick is at rest once it slows under 20 points a second (a point
+    /// every three frames at 60 Hz): it ends there, where it is, 10 points short of the coast's
+    /// projection, so a tap on it from then on chooses. Run to its own end (a quarter of a point
+    /// from the projection), a flick at 3000 pt/s took 4.35 s to end, the last 2.3 s under 30 pt/s
+    /// (half a point a frame), every tap meanwhile only stopping it (#582, #587).
+    #[test]
+    fn a_coasting_list_comes_to_rest_once_too_slow_to_see() {
+        let rate = coast_rate();
+        for v in [3000.0_f32, -1200.0, 400.0, 60.0] {
+            let mut end = None;
+            for frame in 0..1200 {
+                let t = frame as f32 / 120.0;
+                let s = scroll_coast_at(v, t);
+                if s.done {
+                    end = Some((t, s));
+                    break;
+                }
+                assert!(s.velocity.abs() >= LIST_REST_SPEED - 0.5, "{v}: {s:?} at {t}, not done");
+            }
+            let (t, s) = end.unwrap_or_else(|| panic!("{v} still coasting after 10 s"));
+            let projected = v / rate;
+            let old_end = (v.abs() / rate / STOP_DISTANCE).ln() / rate;
+            eprintln!(
+                "{v} pt/s: at rest after {t:.2} s (it ran to {old_end:.2} s before), {:.1} pt of {projected:.1}",
+                s.position
+            );
+            assert_eq!(s.velocity, 0.0);
+            assert!((s.position - (projected - LIST_REST_SPEED.copysign(v) / rate)).abs() < 0.05, "{v}: {s:?}");
+            assert!((s.position - projected).abs() <= 10.0 + 0.05, "{v}: {s:?}");
+            assert!(t <= (v.abs() / LIST_REST_SPEED).ln() / rate + 1.0 / 120.0, "{v}: at {t}");
+            // and still from then on
+            assert_eq!(scroll_coast_at(v, t + 5.0), ScrollSample { done: true, ..s });
+        }
+        // a flick at 3000 pt/s rests in 2.5 s, where it ran 4.35 s
+        let rests = (3000.0_f32 / LIST_REST_SPEED).ln() / rate;
+        assert!((2.4..2.6).contains(&rests), "{rests}");
+        // let go at rest or under its speed, it is done at once and goes nowhere
+        for v in [0.0_f32, 5.0, -19.9, f32::NAN] {
+            assert_eq!(scroll_coast_at(v, 0.0), ScrollSample { position: 0.0, velocity: 0.0, done: true }, "{v}");
+        }
+        // the speed it is caught at is its own up to then
+        let caught = scroll_coast_at(1000.0, 0.5).velocity;
+        assert!((caught - 1000.0 * KEPT_PER_MS.powf(500.0)).abs() < 0.5, "{caught}");
+    }
+
+    /// A list let go slower than the platform's least fling (Android's 50 dp a second) or than a
+    /// list at rest stays where it is: a tap that stopped a coast, its finger trembling a pixel or
+    /// two (a VelocityTracker reads 20 to 40 dp a second there), sets it coasting no more.
+    #[test]
+    fn a_list_let_go_slowly_stays_where_it_is() {
+        for (v, least, flings) in [
+            (0.0, 50.0, false),
+            (30.0, 50.0, false),
+            (-49.9, 50.0, false),
+            (50.1, 50.0, true),
+            (-800.0, 50.0, true),
+            (15.0, 0.0, false),
+            (21.0, 0.0, true),
+            (21.0, f32::NAN, true),
+            (f32::NAN, 50.0, false),
+            (f32::INFINITY, 50.0, false),
+        ] {
+            assert_eq!(scroll_flings(v, least), flings, "{v} against {least}");
+        }
+    }
+
+    /// Taps replayed on a list as the toolkit runs it (Compose's lists: a touch on a list still
+    /// coasting catches it, and is no tap; on one at rest it is a tap once it lifts within the
+    /// platform's slop), each catch let go with the finger's tremble: tapped while it visibly
+    /// moves, a flicked list stops, and the next tap chooses; tapped once it looks still, the
+    /// first does. Run to the coast's own end, the tap 3 s after a flick at 3000 pt/s (7 pt/s by
+    /// then) only stopped it, and each caught tap's tremble set it coasting again, so that every
+    /// tap after only stopped it too (#582, #587).
+    #[test]
+    fn taps_stop_a_list_while_it_visibly_coasts_and_choose_once_it_looks_still() {
+        // Android's least fling, and what a velocity tracker reads of a tap's tremble (points a second)
+        let (least, tremble) = (50.0, 30.0);
+        // a list flicked at `flick` and tapped at each of `taps` seconds after: which taps chose
+        let replay = |flick: f32, taps: &[f32]| -> Vec<bool> {
+            let mut coast = scroll_flings(flick, least).then_some((flick, 0.0_f32));
+            taps.iter()
+                .map(|&at| match coast {
+                    Some((v, from)) if !scroll_coast_at(v, at - from).done => {
+                        // caught, and let go trembling: coasting again only if that flings
+                        coast = scroll_flings(tremble, least).then_some((tremble, at));
+                        false
+                    }
+                    _ => {
+                        coast = None;
+                        true
+                    }
+                })
+                .collect()
+        };
+        // tapped while it races and while it slows within sight (72 pt/s, 1.2 pt a frame at 60
+        // Hz): the first tap stops it, the next chooses
+        assert_eq!(replay(3000.0, &[0.3, 0.5, 0.9]), [false, true, true]);
+        assert_eq!(replay(800.0, &[1.2, 1.4]), [false, true]);
+        // tapped once it looks still: 3 s after a flick at 3000 pt/s, 2 s after one at 400
+        assert_eq!(replay(3000.0, &[3.0, 3.3]), [true, true]);
+        assert_eq!(replay(400.0, &[2.0]), [true]);
+        // dragged and let go still, or trembling, it never coasts: the tap after chooses
+        assert_eq!(replay(0.0, &[0.05]), [true]);
+        assert_eq!(replay(tremble, &[0.05]), [true]);
+        // a list tapped over and over as it creeps (27 pt/s at 2 s; the reports' videos): one
+        // stop, then taps
+        assert_eq!(replay(1500.0, &[2.0, 2.2, 2.4, 2.6]), [false, true, true, true]);
     }
 
     #[test]
