@@ -119,8 +119,9 @@ static PEN_PRESSURE: AtomicBool = AtomicBool::new(false);
 /// (some pens' touches begin above the glass); none by then, or none as it lifts, and it is taken
 /// for a pen that gives none, which paints at full pressure from where it touched.
 const PEN_PRESSURE_WAIT_MS: f64 = 150.0;
-/// While the pen is near, fingers landing within this long (milliseconds) of each other make a
-/// gesture, as long as a gesture takes fingers joining it; one landing alone is a hand resting on
+/// While the pen is just gone (see [`PEN_GONE_S`]; or held over the canvas, where the system tells
+/// a hand from fingers itself), fingers landing within this long (milliseconds) of each other make
+/// a gesture, as long as a gesture takes fingers joining it; one landing alone is a hand resting on
 /// the screen. Hands tap two fingers up to 200 apart, so a shorter wait lost taps after the pen.
 const TOGETHER_MS: f64 = 250.0;
 /// A finger's stroke shows the brush's outline (Brush cursor, while painting) only once it has
@@ -303,7 +304,17 @@ pub struct TouchSettings {
     pub pen_button_runs: Option<String>,
     #[uniffi(default = None)]
     pub pen_second_button_runs: Option<String>,
+    /// The system takes a hand resting by the pen back itself (an iPad does): fingers landing
+    /// together while the pen is held over the canvas still make a gesture. Off (Android, whose
+    /// screens mostly leave the hand's touches to the app), every finger landing while the pen is
+    /// held over the canvas is the hand's, as one landing while it is on the canvas is: it does
+    /// nothing until it lifts.
+    #[uniffi(default = false)]
+    pub system_palms: bool,
 }
+
+/// Whether the system this runs on takes a hand resting by the pen back itself (iPadOS does).
+pub(crate) const SYSTEM_PALMS: bool = cfg!(target_os = "ios");
 
 impl Default for TouchSettings {
     /// As the app ships.
@@ -335,6 +346,7 @@ impl Default for TouchSettings {
             pen_second_button_does: None,
             pen_button_runs: None,
             pen_second_button_runs: None,
+            system_palms: SYSTEM_PALMS,
         }
     }
 }
@@ -1235,6 +1247,21 @@ impl CanvasSession {
         t.pen_pointer.is_some() || (!t.settings.hover_touch && (hovering || left || lifted))
     }
 
+    /// Whether the pen is held over the canvas now (or was until the system ended its hover just
+    /// now, as some end it as a touch lands: see [`HOVER_TOUCH_GRACE_S`]), so that every finger
+    /// landing is its hand's, alone or together with others: unless the system takes a hand back
+    /// itself ([`TouchSettings::system_palms`]), or Hover's touch takes fingers then. A hand drawing
+    /// lands as several touches at once, as two fingers tapped do, and its brushing the glass
+    /// between strokes undid them, and its dragging moved the canvas.
+    fn pen_over(t: &Touches) -> bool {
+        if t.settings.system_palms || t.settings.hover_touch {
+            return false;
+        }
+        let hovering = t.pen_hovering.is_some_and(|at| at.elapsed().as_secs_f32() < PEN_HOVER_STALE_S);
+        let just_ended = t.hover_ended.is_some_and(|at| at.elapsed().as_secs_f32() < HOVER_TOUCH_GRACE_S);
+        hovering || just_ended
+    }
+
     /// Whether the pen down holds a snapped shape (the stroke it drew, or a drag on its outline): a
     /// finger landing then snaps it, as it would beside a finger's stroke, rather than being taken
     /// for the hand.
@@ -1735,10 +1762,14 @@ impl CanvasSession {
     ///
     /// The pen coming near a hand already on the screen (a finger alone, painting or waiting) takes
     /// back what it was doing and leaves it alone until it lifts, as a tablet made for a pen does.
+    /// Coming over the canvas where every finger is then the hand's (see
+    /// [`TouchSettings::system_palms`]), so do fingers together (moving the canvas or about to
+    /// tap), and one waiting for another.
     pub fn set_touch_pen_hovering(&self, hovering: bool) -> Vec<TouchCommand> {
         let mut out = Vec::new();
         let mut t = self.touches();
         let was_near = Self::pen_near(&t, None);
+        let was_over = Self::pen_over(&t);
         let now = std::time::Instant::now();
         if hovering {
             t.pen_hovering = Some(now);
@@ -1747,9 +1778,13 @@ impl CanvasSession {
             t.pen_left = Some(now);
             t.hover_ended = Some(now);
         }
+        let comes_over = hovering && !was_over && Self::pen_over(&t);
+        if comes_over && let Some((waiting, _, _)) = t.palm_wait.take() {
+            t.palms.push(waiting);
+        }
         let lone = matches!(t.mode, Mode::Finger | Mode::Idle | Mode::Pick | Mode::Held);
-        if hovering && !was_near && Self::pen_near(&t, None) && !t.down.is_empty() && t.modify_pointer.is_none() && lone
-        {
+        let hand = (lone && !was_near && Self::pen_near(&t, None)) || (comes_over && (lone || t.mode == Mode::Gesture));
+        if hovering && hand && !t.down.is_empty() && t.modify_pointer.is_none() {
             drop(self.hand_aside(t, None, &mut out));
         }
         out
@@ -1833,8 +1868,10 @@ impl CanvasSession {
 
     /// A pointer goes down on the canvas (`samples` its first input).
     ///
-    /// While the pen is near (on the canvas, held over it, or just gone), a finger landing alone
-    /// is a hand resting on the screen and does nothing until it lifts; fingers landing within
+    /// While the pen is on the canvas or held over it, every finger landing is the hand holding it,
+    /// resting or dragging on the screen, and does nothing until it lifts (where the system tells a
+    /// hand from fingers itself, see [`TouchSettings::system_palms`], only one landing alone is).
+    /// Just gone, a finger landing alone is still the hand's; fingers landing within
     /// [`TOGETHER_MS`] of each other make a gesture as ever.
     ///
     /// A pen known to give a pressure that touches at none is held near the glass: it hovers
@@ -2102,12 +2139,16 @@ impl CanvasSession {
         } else if kind == PointerKind::Finger
             && !t.modify_held
             && Self::pen_near(&t, Some(first.time_ms))
-            && (t.pen_pointer.is_some() || t.down.is_empty())
+            && (t.pen_pointer.is_some() || t.down.is_empty() || Self::pen_over(&t))
             && !self.pen_holds_shape(&t)
         {
             let waiting = t.palm_wait.take();
             match waiting {
-                _ if t.pen_pointer.is_some() => t.palms.push(id),
+                // the pen on the canvas or held over it: the hand's, and any finger waiting
+                waiting if t.pen_pointer.is_some() || Self::pen_over(&t) => {
+                    t.palms.extend(waiting.map(|(other, _, _)| other));
+                    t.palms.push(id);
+                }
                 None => t.palm_wait = Some((id, kind, samples)),
                 Some((other, other_kind, other_samples)) => {
                     let landed = last_of(&other_samples).map_or(f64::MIN, |s| s.time_ms);
@@ -4459,6 +4500,7 @@ mod tests {
         let mut t = s.touches();
         t.pen_left = None;
         t.pen_lifted_ms = None;
+        t.hover_ended = None;
     }
 
     #[test]
@@ -4473,12 +4515,23 @@ mod tests {
         assert!(s.touch_down(3, PointerKind::Finger, at(200.0, 300.0, 300.0)).is_empty());
         assert!(s.touch_up(3, at(200.0, 300.0, 350.0)).is_empty());
         assert!(s.touch_up(1, at(160.0, 320.0, 400.0)).is_empty());
-        // two fingers tapped together: undo, as ever
+        // two touches together while the pen hovers: the hand's as well
         assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 1000.0)).is_empty());
-        s.touch_down(2, PointerKind::Finger, at(200.0, 100.0, 1040.0));
+        assert!(s.touch_down(2, PointerKind::Finger, at(200.0, 100.0, 1040.0)).is_empty());
         let mut out = s.touch_up(2, at(200.0, 100.0, 1100.0));
         out.extend(s.touch_up(1, at(100.0, 100.0, 1110.0)));
+        assert!(out.is_empty(), "{out:?}");
+        // the pen gone from over the canvas (past the system's grace): two fingers tapped
+        // together undo, as ever
+        s.set_touch_pen_hovering(false);
+        let past = std::time::Duration::from_secs_f32(HOVER_TOUCH_GRACE_S + 0.05);
+        s.touches().hover_ended = std::time::Instant::now().checked_sub(past);
+        assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 1200.0)).is_empty());
+        s.touch_down(2, PointerKind::Finger, at(200.0, 100.0, 1240.0));
+        let mut out = s.touch_up(2, at(200.0, 100.0, 1300.0));
+        out.extend(s.touch_up(1, at(100.0, 100.0, 1310.0)));
         assert!(out.contains(&TouchCommand::Undo), "{out:?}");
+        s.set_touch_pen_hovering(true);
         // the pen drawing: a finger landing does nothing, the stroke goes on
         s.touch_down(5, PointerKind::Stylus, at(300.0, 100.0, 2000.0));
         assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 2010.0)).is_empty());
@@ -4494,6 +4547,231 @@ mod tests {
         s.touch_down(1, PointerKind::Finger, at(10.0, 10.0, 3000.0));
         s.touch_move(1, at(60.0, 10.0, 3020.0));
         assert!(s.touch_up(1, at(60.0, 10.0, 3040.0)).contains(&TouchCommand::StrokeEnded));
+    }
+
+    /// What a hand by the pen does on the glass (see [`hand_by_the_pen`]).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum HandDoes {
+        /// Brushes it between strokes: lifts within a tap's time, all but still.
+        Brushes,
+        /// Drags across it, its touches going together and spreading a little as the hand rolls.
+        Drags,
+        /// Presses in and twists: its touches spreading apart and turning.
+        Twists,
+        /// Rests on it a second, all but still, then lifts.
+        Rests,
+    }
+
+    /// A hand by the pen replayed as Android hands it over (Discord, 0.0.9 hotfix 1: a hand
+    /// resting or dragging while the pen was in use moved the canvas, and its brushing the glass
+    /// undid strokes). Its touches are the heel of the palm, the side of the hand and the little
+    /// finger's knuckle, each too small across for the platform's size rule to take for a palm,
+    /// on a tablet at two pixels a point, landing `gaps` ms after `from` (one touch each); then it
+    /// does `does`. With `hovering`, the pen's hover is told again before each event, as its own
+    /// events come between the hand's. Every touch's move comes in one event every 8 ms, and the
+    /// touches' waits run as they fall due. What the touches asked for, and whether the view moved.
+    fn hand_by_the_pen(
+        s: &CanvasSession,
+        gaps: &[f64],
+        does: HandDoes,
+        hovering: bool,
+        from: f64,
+    ) -> (Vec<TouchCommand>, bool) {
+        const CONTACTS: [(f32, f32); 3] = [(1400.0, 1000.0), (1240.0, 840.0), (1520.0, 850.0)];
+        let lasts = match does {
+            HandDoes::Brushes => 120.0,
+            HandDoes::Drags | HandDoes::Twists => 600.0,
+            HandDoes::Rests => 1000.0,
+        };
+        let n = gaps.len().min(CONTACTS.len());
+        let landed = from + gaps.iter().copied().fold(0.0, f64::max);
+        let lifts = landed + lasts;
+        let centre = {
+            let (sx, sy) = CONTACTS.iter().take(n).fold((0.0, 0.0), |(x, y), c| (x + c.0, y + c.1));
+            (sx / n.max(1) as f32, sy / n.max(1) as f32)
+        };
+        let place = |i: usize, ms: f64, k: usize| {
+            let u = ((ms - landed) / lasts).clamp(0.0, 1.0) as f32;
+            let (bx, by) = CONTACTS[i];
+            let wobble = ((k as f32 * 2.4 + i as f32).sin(), (k as f32 * 3.7 + i as f32).cos());
+            let (spread, turn, shift) = match does {
+                HandDoes::Brushes | HandDoes::Rests => (1.0, 0.0, (wobble.0, wobble.1)),
+                HandDoes::Drags => (1.0 + 0.1 * u, 0.0, (-500.0 * u, -150.0 * u)),
+                HandDoes::Twists => (1.0 + 0.3 * u, 20f32.to_radians() * u, (0.0, 0.0)),
+            };
+            let (dx, dy) = ((bx - centre.0) * spread, (by - centre.1) * spread);
+            let (cos, sin) = (turn.cos(), turn.sin());
+            at(centre.0 + dx * cos - dy * sin + shift.0, centre.1 + dx * sin + dy * cos + shift.1, ms)
+        };
+        let hover = |out: &mut Vec<TouchCommand>| {
+            if hovering {
+                out.extend(s.set_touch_pen_hovering(true));
+            }
+        };
+        let view = || s.shared.lock().view;
+        let before = view();
+        let mut out = Vec::new();
+        let mut down = vec![false; n];
+        let (mut ms, mut k) = (from, 0);
+        while ms <= lifts + 8.0 {
+            out.extend(wait_until(s, ms));
+            for i in 0..n {
+                if !down[i] && ms >= from + gaps[i] && ms < lifts {
+                    hover(&mut out);
+                    down[i] = true;
+                    out.extend(s.touch_down(i as u64 + 1, PointerKind::Finger, place(i, ms, k)));
+                }
+            }
+            let moves: Vec<TouchMove> = (0..n)
+                .filter(|&i| down[i] && ms < lifts)
+                .map(|i| TouchMove { id: i as u64 + 1, samples: place(i, ms, k) })
+                .collect();
+            if !moves.is_empty() {
+                hover(&mut out);
+                out.extend(s.touch_moves(moves));
+            }
+            for (i, is_down) in down.iter_mut().enumerate() {
+                if *is_down && ms + 8.0 > lifts {
+                    hover(&mut out);
+                    *is_down = false;
+                    out.extend(s.touch_up(i as u64 + 1, place(i, lifts, k)));
+                }
+            }
+            ms += 8.0;
+            k += 1;
+        }
+        out.extend(wait_until(s, lifts + 2000.0));
+        (out, view() != before)
+    }
+
+    /// A session as a tablet's: two pixels a point, the canvas shown.
+    fn tablet_session() -> std::sync::Arc<CanvasSession> {
+        let s = session();
+        s.set_display_scale(2.0);
+        s.shared.lock().view = Some(procraft_engine::view::View::from_affine(procraft_engine::geom::Affine::IDENTITY));
+        s
+    }
+
+    /// How a hand's touches land: one alone, or two or three, up to a quarter of a second apart,
+    /// as a palm and the side of a hand come down (the same spread as two fingers tapped).
+    const HAND_LANDINGS: [&[f64]; 8] = [
+        &[0.0],
+        &[0.0, 0.0],
+        &[0.0, 15.0],
+        &[0.0, 40.0],
+        &[0.0, 90.0],
+        &[0.0, 160.0],
+        &[0.0, 240.0],
+        &[0.0, 20.0, 60.0],
+    ];
+
+    /// Discord (0.0.9 hotfix 1): with the pen held over the canvas, a hand landing (however many of
+    /// its touches, however close together), brushing, dragging, twisting or resting, does nothing:
+    /// no undo or redo, no move of the canvas, no stroke, no colour picked. The same touches with
+    /// no pen near are fingers: two brushing undo, dragging moves the canvas (so the replay is one
+    /// the touches take for a gesture, as they did by the pen before).
+    #[test]
+    fn a_hand_by_the_hovering_pen_never_undoes_nor_moves_the_canvas() {
+        let does = [HandDoes::Brushes, HandDoes::Drags, HandDoes::Twists, HandDoes::Rests];
+        let mut cases = 0;
+        for gaps in HAND_LANDINGS {
+            for how in does {
+                let s = tablet_session();
+                let (out, moved) = hand_by_the_pen(&s, gaps, how, true, 0.0);
+                assert!(out.is_empty() && !moved, "{gaps:?}, {how:?}: moved {moved}, {out:?}");
+                assert!(!painting(&s), "{gaps:?}, {how:?}");
+                let t = s.touches();
+                assert!(t.down.is_empty() && t.palms.is_empty() && t.palm_wait.is_none(), "{gaps:?}, {how:?}: held");
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 32);
+        // the same touches with no pen near are fingers' (landing and lifting within a tap's time)
+        for gaps in [&[0.0, 15.0][..], &[0.0, 90.0]] {
+            let s = tablet_session();
+            let (out, _) = hand_by_the_pen(&s, gaps, HandDoes::Brushes, false, 0.0);
+            assert_eq!(undos(&out), 1, "{gaps:?}, brushing, no pen: {out:?}");
+            let s = tablet_session();
+            let (out, moved) = hand_by_the_pen(&s, gaps, HandDoes::Drags, false, 0.0);
+            assert!(moved && out.contains(&TouchCommand::ViewMoved), "{gaps:?}, dragging, no pen: {out:?}");
+            let s = tablet_session();
+            let (_, moved) = hand_by_the_pen(&s, gaps, HandDoes::Twists, false, 0.0);
+            assert!(moved, "{gaps:?}, twisting, no pen");
+        }
+        // three brushing: redo
+        let s = tablet_session();
+        let (out, _) = hand_by_the_pen(&s, &[0.0, 20.0, 60.0], HandDoes::Brushes, false, 0.0);
+        assert!(redid_once(&out), "{out:?}");
+    }
+
+    /// The hand comes down as the pen does: with the pen drawing it does nothing and the stroke
+    /// goes on; already down, two of its touches together (a gesture about to move the canvas or
+    /// tap) when the pen comes over the canvas, it is set aside: it moves nothing after, and lifts
+    /// undoing nothing. Its touches landing as the system ends the pen's hover (as some do as a
+    /// touch lands) are the hand's too.
+    #[test]
+    fn a_hand_landing_as_the_pen_draws_or_comes_over_does_nothing() {
+        // the pen drawing as the hand drags beside it
+        let s = tablet_session();
+        s.touch_down(9, PointerKind::Stylus, at(600.0, 400.0, 0.0));
+        let (out, moved) = hand_by_the_pen(&s, &[0.0, 30.0], HandDoes::Drags, false, 10.0);
+        assert!(!moved && undos(&out) == 0 && !out.contains(&TouchCommand::ViewMoved), "{out:?}");
+        assert!(painting(&s));
+        s.touch_move(9, at(700.0, 420.0, 2700.0));
+        assert!(s.touch_up(9, at(720.0, 430.0, 2720.0)).contains(&TouchCommand::StrokeEnded));
+        // two of the hand's touches down a moment before the pen comes over the canvas
+        let s = tablet_session();
+        let mut out = s.touch_down(1, PointerKind::Finger, at(1400.0, 1000.0, 0.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(1240.0, 840.0, 20.0)));
+        assert_eq!(s.touches().mode, Mode::Gesture);
+        out.extend(s.set_touch_pen_hovering(true));
+        assert!(out.contains(&TouchCommand::CursorGone), "{out:?}");
+        let before = s.shared.lock().view;
+        for k in 1..=40 {
+            let ms = 20.0 + 8.0 * f64::from(k);
+            let dx = -10.0 * k as f32;
+            s.set_touch_pen_hovering(true);
+            out.extend(s.touch_moves(vec![
+                TouchMove { id: 1, samples: at(1400.0 + dx, 1000.0, ms) },
+                TouchMove { id: 2, samples: at(1240.0 + dx, 840.0, ms) },
+            ]));
+        }
+        out.extend(s.touch_up(2, at(840.0, 840.0, 360.0)));
+        out.extend(s.touch_up(1, at(1000.0, 1000.0, 370.0)));
+        out.extend(wait_until(&s, 3000.0));
+        assert_eq!(s.shared.lock().view, before, "the canvas moved");
+        assert!(!out.iter().any(|c| matches!(c, TouchCommand::Undo | TouchCommand::ViewMoved)), "{out:?}");
+        // the hover ended by the system as the hand lands: the hand's, brushing or dragging
+        for how in [HandDoes::Brushes, HandDoes::Drags] {
+            let s = tablet_session();
+            s.set_touch_pen_hovering(true);
+            s.set_touch_pen_hovering(false);
+            let (out, moved) = hand_by_the_pen(&s, &[0.0, 20.0], how, false, 0.0);
+            assert!(out.is_empty() && !moved, "{how:?}: {out:?}");
+        }
+    }
+
+    /// Where the system takes a hand resting by the pen back itself (an iPad), fingers landing
+    /// together while the pen is held over the canvas still make a gesture: two brushing the glass
+    /// undo, and dragging moves the canvas; one alone is still the hand's.
+    #[test]
+    fn where_the_system_takes_the_hand_fingers_together_by_the_hovering_pen_still_gesture() {
+        let s = tablet_session();
+        palms_by_system(&s);
+        let (out, _) = hand_by_the_pen(&s, &[0.0, 40.0], HandDoes::Brushes, true, 0.0);
+        assert_eq!(undos(&out), 1, "{out:?}");
+        let s = tablet_session();
+        palms_by_system(&s);
+        let (out, moved) = hand_by_the_pen(&s, &[0.0, 40.0], HandDoes::Drags, true, 0.0);
+        assert!(moved && out.contains(&TouchCommand::ViewMoved), "{out:?}");
+        let s = tablet_session();
+        palms_by_system(&s);
+        let (out, moved) = hand_by_the_pen(&s, &[0.0], HandDoes::Drags, true, 0.0);
+        assert!(out.is_empty() && !moved, "{out:?}");
+        // the core's own settings: the system's say on iOS only
+        assert_eq!(TouchSettings::default().system_palms, cfg!(target_os = "ios"));
+        let g = crate::gestures::GestureSettings::new(crate::gestures::KeptGestures::default());
+        assert_eq!(g.touch_settings(650.0).system_palms, cfg!(target_os = "ios"));
     }
 
     /// A stroke erasing or smudging in place of the brush (a touch set to erase or smudge) ends as
@@ -4561,19 +4839,47 @@ mod tests {
         out.iter().filter(|c| **c == TouchCommand::Undo).count()
     }
 
-    /// Two fingers tapped just after the pen lifts, or with it held over the canvas, landing as
-    /// far apart as hands land them: each tap undoes once (fingers landing up to 100 ms apart
-    /// did, and a tap 120 ms or more apart was taken for a hand: nothing).
+    /// The touches as on a system that takes a hand resting by the pen back itself (an iPad).
+    fn palms_by_system(s: &CanvasSession) {
+        s.set_touch_settings(TouchSettings { system_palms: true, ..TouchSettings::default() });
+    }
+
+    /// How the pen was just before two fingers tapped (see
+    /// [`two_fingers_tapped_by_the_pen_undo_however_far_apart_hands_land_them`]).
+    #[derive(Clone, Copy, Debug)]
+    enum PenBefore {
+        /// Lifted, no hover told.
+        Lifted,
+        /// Lifted, held over the canvas, then gone from over it (past the system's grace).
+        LeftHover,
+        /// Held over the canvas still, on a system that takes a hand back itself.
+        HoveringSystemPalms,
+    }
+
+    /// Two fingers tapped just after the pen lifts, or leaves from over the canvas, or with it held
+    /// over the canvas where the system takes a hand back itself, landing as far apart as hands
+    /// land them: each tap undoes once (fingers landing up to 100 ms apart did, and a tap 120 ms or
+    /// more apart was taken for a hand: nothing).
     #[test]
     fn two_fingers_tapped_by_the_pen_undo_however_far_apart_hands_land_them() {
         for gap in [0.0, 40.0, 90.0, 120.0, 160.0, 200.0, 240.0] {
-            for hovering in [false, true] {
+            for before in [PenBefore::Lifted, PenBefore::LeftHover, PenBefore::HoveringSystemPalms] {
                 let s = session();
                 s.touch_down(5, PointerKind::Stylus, at(300.0, 100.0, 0.0));
                 s.touch_move(5, at(340.0, 120.0, 20.0));
                 s.touch_up(5, at(360.0, 130.0, 50.0));
-                if hovering {
-                    s.set_touch_pen_hovering(true);
+                match before {
+                    PenBefore::Lifted => {}
+                    PenBefore::LeftHover => {
+                        s.set_touch_pen_hovering(true);
+                        s.set_touch_pen_hovering(false);
+                        let past = std::time::Duration::from_secs_f32(HOVER_TOUCH_GRACE_S + 0.05);
+                        s.touches().hover_ended = std::time::Instant::now().checked_sub(past);
+                    }
+                    PenBefore::HoveringSystemPalms => {
+                        palms_by_system(&s);
+                        s.set_touch_pen_hovering(true);
+                    }
                 }
                 // a tenth of a second after the pen lifts
                 let from = 150.0;
@@ -4582,12 +4888,13 @@ mod tests {
                 out.extend(wait_until(&s, from + gap + 90.0));
                 out.extend(s.touch_up(2, at(220.0, 300.0, from + gap + 90.0)));
                 out.extend(s.touch_up(1, at(100.0, 300.0, from + gap + 100.0)));
-                assert_eq!(undos(&out), 1, "{gap} ms apart, hovering {hovering}: {out:?}");
+                assert_eq!(undos(&out), 1, "{gap} ms apart, {before:?}: {out:?}");
                 assert!(!out.contains(&TouchCommand::StrokeEnded), "{gap} ms apart: {out:?}");
             }
         }
         // three fingers, the last landing 240 ms after the first: redo
         let s = session();
+        palms_by_system(&s);
         s.set_touch_pen_hovering(true);
         let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0));
         out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, 200.0)));
@@ -4598,6 +4905,7 @@ mod tests {
         assert!(redid_once(&out), "{out:?}");
         // fingers landing further apart than a gesture takes them are still the hand's
         let s = session();
+        palms_by_system(&s);
         s.set_touch_pen_hovering(true);
         let mut out = s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0));
         out.extend(s.touch_down(2, PointerKind::Finger, at(220.0, 300.0, 300.0)));
@@ -4678,8 +4986,10 @@ mod tests {
         out.extend(s.touch_up(1, at(220.0, 100.0, 4100.0)));
         out.extend(s.touch_up(0, at(100.0, 100.0, 4110.0)));
         assert_eq!(undos(&out), 1, "{out:?}");
-        // the platform listing what the touches hold already changes nothing
+        // the platform listing what the touches hold already changes nothing (the pen held over a
+        // canvas whose system takes a hand back itself, a finger waits for another to land)
         let s = session();
+        palms_by_system(&s);
         s.set_touch_pen_hovering(true);
         assert!(s.touch_pointers(vec![1]).is_empty());
         assert!(s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0)).is_empty());
@@ -7034,10 +7344,21 @@ mod tests {
     #[test]
     fn three_fingers_tapped_with_the_pen_near_or_a_panel_open_redo_once() {
         for (k, fingers) in hands_three_finger_taps().iter().enumerate() {
-            // the pen held over the screen
+            // the pen just lifted
             let s = session();
+            s.touch_down(5, PointerKind::Stylus, at(600.0, 100.0, -100.0));
+            s.touch_up(5, at(640.0, 120.0, -60.0));
+            assert!(redid_once(&real_tap(&s, fingers, 1.0, 8.0, true)), "tap {k}, the pen just lifted");
+            // the pen held over the screen, where the system takes a hand back itself
+            let s = session();
+            palms_by_system(&s);
             s.set_touch_pen_hovering(true);
             assert!(redid_once(&real_tap(&s, fingers, 1.0, 8.0, true)), "tap {k}, the pen near");
+            // where it doesn't, the hand's: nothing
+            let s = session();
+            s.set_touch_pen_hovering(true);
+            let out = real_tap(&s, fingers, 1.0, 8.0, true);
+            assert!(out.is_empty(), "tap {k}, the pen held over the screen: {out:?}");
             // a panel open: the first finger waits to be a tap or a drag, then the others land
             let s = session();
             s.set_touch_panel_open(true);
@@ -7130,6 +7451,8 @@ mod tests {
         for hovering in [false, true] {
             let s = session();
             s.set_display_scale(2.0);
+            // the iPad's system takes a hand resting by the Pencil back itself
+            palms_by_system(&s);
             if hovering {
                 s.touch_pen_hover(Some(PenHover { x: 900.0, y: 300.0, height: 0.4, time_ms: 0.0 }));
             }
