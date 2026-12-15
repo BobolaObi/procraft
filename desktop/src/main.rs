@@ -361,7 +361,8 @@ fn getting_ready_note(ctx: &egui::Context) {
 }
 
 fn main() {
-    locale::configure();
+    // the language picked in Advanced settings, else the system's, before anything shows words
+    locale::configure(prefs::kept_language().as_deref());
     // the log, to the app folder's file too, and a crash's message into it
     startup::init();
     // artworks being opened, noted until they show: one the app ended while opening is asked about

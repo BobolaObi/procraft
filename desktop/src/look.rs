@@ -252,6 +252,14 @@ pub fn install_fonts(ctx: &egui::Context) {
     });
 }
 
+/// Whether the app's language going from `was` to `now` changes which system fonts lead (Chinese,
+/// Japanese and Korean have faces of their own for the characters they share): the fonts are
+/// installed again for it.
+pub fn fonts_follow_language(was: &str, now: &str) -> bool {
+    let own_faces = |language: &str| matches!(language, "ja" | "ko" | "zh-Hans" | "zh-Hant");
+    was != now && (own_faces(was) || own_faces(now))
+}
+
 /// The app's fonts, with `system`'s `(name, font)` after egui's own.
 fn fonts(system: Vec<(String, egui::FontData)>) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
@@ -933,7 +941,19 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{pc, recolour, spring};
+    use super::{fonts_follow_language, pc, recolour, spring};
+
+    /// A language picked in Advanced settings installs the fonts again only where its characters
+    /// want another system font first: to or from Chinese, Japanese or Korean.
+    #[test]
+    fn the_fonts_follow_a_language_picked_only_between_scripts_of_their_own() {
+        assert!(fonts_follow_language("en", "ja"));
+        assert!(fonts_follow_language("ko", "en"));
+        assert!(fonts_follow_language("zh-Hans", "zh-Hant"));
+        assert!(!fonts_follow_language("en", "fr"));
+        assert!(!fonts_follow_language("de", "ar"));
+        assert!(!fonts_follow_language("ja", "ja"));
+    }
 
     #[test]
     fn a_plugin_s_accent_takes_the_place_of_the_blues_only() {

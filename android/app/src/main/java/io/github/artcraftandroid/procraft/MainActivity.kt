@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
     /** This start went on to the phone interface: nothing of the full one's was made, nor is let go. */
     private var handedOn = false
 
+    /** The language the interface was made in (see [onRestart]). */
+    private val language = LanguageFollower(this)
+
     // Prefs' Pocket / Full: to the phone interface, the artwork that was open (saved and closed) opened there
     private val phoneSwitcher: (String?) -> Unit = { dir ->
         InterfaceSwitch.switch(this, io.github.artcraftandroid.procraft.core.InterfaceChoice.PHONE, dir)
@@ -101,7 +104,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        updateLanguage(resources.configuration)
+        language.made()
         // the log's file first, so that what follows is in it
         AppLog.start(this)
         // what Share and the exports left in the cache a day ago and more goes (#543)
@@ -127,6 +130,8 @@ class MainActivity : ComponentActivity() {
         // made here, not inside the flow's read-only snapshot, where its setup can't write state
         val model = vm
         model.refreshBlendLabels()
+        // the brush library's names and the plugins' read again if the model outlived a change of language
+        model.followLanguage(language.madeIn)
         // laid out left to right in every language, as the original is: a right-to-left one
         // (Arabic, Hebrew) would otherwise mirror the bars
         setContent {
@@ -196,6 +201,16 @@ class MainActivity : ComponentActivity() {
         // the artwork open is left (saved) first; one that can't be saved stays, and the file comes in
         // only if it is left without saving
         if (vm.screen == io.github.artcraftandroid.procraft.canvas.Screen.CANVAS) vm.closeArtwork { vm.importFile(uri, from) } else vm.importFile(uri, from)
+    }
+
+    /**
+     * Back from the settings page with another language picked there: before Android 13, which makes
+     * an activity again for it only from 13, the interface is made again in it here (the model, and
+     * the artwork open, kept as for any other change the activity doesn't take in place).
+     */
+    override fun onRestart() {
+        super.onRestart()
+        if (!handedOn) language.backInSight()
     }
 
     override fun onStart() {

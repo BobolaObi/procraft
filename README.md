@@ -213,10 +213,13 @@ App translations are in `crates/core/src/i18n/`. Edit the second string in each
 pair and keep its placeholders. Register new language catalogs
 in `crates/core/src/i18n.rs` using language tags such as `pt-BR`. Missing entries
 use the parent language or English.
-Desktop follows the system language. Set `PROCRAFT_LANGUAGE` to test a language
-for one run.
-The Android tablet and Pocket apps share their language list and honor Android's
-per-app language setting.
+The app follows the system language unless one is picked under Help › Advanced
+settings › Language (System is the default). On Android the pick is the app's own
+language, the same as Settings › Apps › ProCraft › Language from Android 13 (AppCompat
+keeps it before); the tablet and Pocket interfaces share it. The desktop keeps it in
+its settings file. The iPad uses iOS's own language setting for the app, in the
+Settings app. Set `PROCRAFT_LANGUAGE` to start the desktop app in a language for one
+run.
 
 Android generates its localized widget strings from `android/app/build.gradle.kts`.
 `ios/localize.sh` generates the system Settings, bundle, and widget strings for

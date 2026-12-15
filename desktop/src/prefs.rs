@@ -120,6 +120,9 @@ pub struct Prefs {
     /// The GPU picked to draw with (its PCI vendor and device), from the next start; none: the one
     /// the app finds best (see `procraft_gpu::choose_gpu`).
     pub gpu: Option<(u32, u32)>,
+    /// The language picked in Advanced settings (a tag of `procraft_core::language_choices`);
+    /// none: the system's.
+    pub language: Option<String>,
 }
 
 impl Default for Prefs {
@@ -168,6 +171,7 @@ impl Default for Prefs {
             pen_buttons: procraft_core::pen_button_actions(None),
             pen_button_plugins: procraft_core::pen_button_plugin_actions(None),
             gpu: None,
+            language: None,
         }
     }
 }
@@ -176,6 +180,25 @@ impl Default for Prefs {
 fn gpu_read(value: &str) -> Option<(u32, u32)> {
     let (vendor, device) = value.trim().split_once(':')?;
     Some((u32::from_str_radix(vendor, 16).ok()?, u32::from_str_radix(device, 16).ok()?))
+}
+
+/// The language a `language` line names: a language tag (letters, digits and hyphens); none if
+/// it isn't one.
+fn language_read(value: &str) -> Option<String> {
+    let tag = value.trim();
+    let fits = (1..=35).contains(&tag.len()) && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    fits.then(|| tag.to_owned())
+}
+
+/// The language kept in `text` (the `interface` file's), if one was picked.
+fn language_in(text: &str) -> Option<String> {
+    text.lines().find_map(|line| line.strip_prefix("language ")).and_then(language_read)
+}
+
+/// The language picked in Advanced settings and kept, if one was: read on its own as the app
+/// starts, before anything shows words (and before [`Prefs::kept`], which shows them).
+pub fn kept_language() -> Option<String> {
+    language_in(&std::fs::read_to_string(crate::files::app_dir().join("interface")).unwrap_or_default())
 }
 
 /// The pressure curve as it starts: straight.
@@ -248,6 +271,7 @@ impl Prefs {
                 }
                 "actions_tab" => p.actions_tab = value.parse::<usize>().map_or(0, |t| t.min(5)),
                 "gpu" => p.gpu = gpu_read(value),
+                "language" => p.language = language_read(value),
                 name if name == procraft_core::side_bar_centre_key() => {
                     p.side_bar_centre = procraft_core::side_bar_kept_centre(number.unwrap_or(f32::NAN));
                 }
@@ -342,6 +366,11 @@ impl Prefs {
     }
 
     pub fn keep(&self) {
+        crate::files::keep_text("interface", &self.kept_text());
+    }
+
+    /// The settings as [`Prefs::keep`] writes them to the `interface` file, a line each.
+    fn kept_text(&self) -> String {
         let lines = self.setting_lines();
         let floating = crate::floating_panels::PANELS.into_iter().zip(self.floating).filter_map(|(panel, window)| {
             Some(format!("{} {}", procraft_core::floating_key(panel), procraft_core::floating_kept(window?)))
@@ -353,10 +382,11 @@ impl Prefs {
             .iter()
             .map(|kept| format!("{} {}", procraft_core::named_layouts_key(), kept.replace('\n', "\u{1e}")));
         let gpu = self.gpu.map(|(vendor, device)| format!("gpu {vendor:04x}:{device:04x}"));
-        let layout = layout.chain(bars).chain(named).chain(gpu);
+        let language = self.language.as_ref().map(|tag| format!("language {tag}"));
+        let layout = layout.chain(bars).chain(named).chain(gpu).chain(language);
         let lines: Vec<String> =
             lines.into_iter().chain(floating).chain(layout).chain(self.plugins.kept_lines()).collect();
-        crate::files::keep_text("interface", &(lines.join("\n") + "\n"));
+        lines.join("\n") + "\n"
     }
 
     /// The artwork follows them.
@@ -461,6 +491,22 @@ mod tests {
 
     /// The GPU picked in the settings is kept as its vendor and device, and read back; a line that
     /// can't be read picks none.
+    /// The language picked in Advanced settings is kept on a line of its own and read back as
+    /// the app starts again (System keeps none); a line that isn't a language tag picks none.
+    #[test]
+    fn the_language_picked_is_kept_and_read_back() {
+        let picked = Prefs { language: Some("pt-BR".to_owned()), ..Prefs::default() };
+        let text = picked.kept_text();
+        assert!(text.lines().any(|line| line == "language pt-BR"), "{text}");
+        assert_eq!(language_in(&text), Some("pt-BR".to_owned()));
+        let system = Prefs { language: None, ..Prefs::default() }.kept_text();
+        assert!(!system.lines().any(|line| line.starts_with("language")), "{system}");
+        assert_eq!(language_in(&system), None);
+        assert_eq!(language_in("light_interface true\nlanguage zh-Hant\n"), Some("zh-Hant".to_owned()));
+        assert_eq!(language_in("language \n"), None);
+        assert_eq!(language_in("language ../../etc\n"), None);
+    }
+
     #[test]
     fn the_gpu_picked_is_kept_by_vendor_and_device() {
         assert_eq!(gpu_read("10de:128b"), Some((0x10de, 0x128b)));

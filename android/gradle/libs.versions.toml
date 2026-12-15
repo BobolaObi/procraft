@@ -5,6 +5,9 @@ composeBom = "2026.09.00"
 coreKtx = "1.17.0"
 lifecycle = "2.9.4"
 activityCompose = "1.11.0"
+# the app's own language, set from its settings page: Android's per-app language from Android 13,
+# kept by AppCompat itself before (Apache-2.0)
+appcompat = "1.8.0"
 # predicted pen positions, drawn ahead of the stroke to hide input latency
 motionprediction = "1.0.0"
 # a plugin's web-view panel: its bridge script run before the page's own (Apache-2.0)
@@ -19,6 +22,7 @@ robolectric = "4.16.1"
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-input-motionprediction = { group = "androidx.input", name = "input-motionprediction", version.ref = "motionprediction" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }

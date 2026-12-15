@@ -2,8 +2,8 @@ package io.github.artcraftandroid.procraft
 
 import android.content.Context
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -50,6 +50,8 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.canvas.keptPlugins
 import io.github.artcraftandroid.procraft.canvas.wideColorByDefault
+import io.github.artcraftandroid.procraft.core.languageChoices
+import io.github.artcraftandroid.procraft.core.languageChosen
 import io.github.artcraftandroid.procraft.ui.MenuPlace
 import io.github.artcraftandroid.procraft.ui.Pc
 import io.github.artcraftandroid.procraft.ui.Switch
@@ -60,9 +62,11 @@ import io.github.artcraftandroid.procraft.ui.rememberScrollFling
 
 /**
  * The app's own settings, apart from the canvas: what Android's page for the app links to as its
- * settings, and Help's Advanced settings opens. The canvas reads them again when it comes back.
+ * settings, and Help's Advanced settings opens (Pocket's by that link). The canvas reads them again
+ * when it comes back. An AppCompat activity, for its Language row ([AppLanguage]): picking a
+ * language makes it again in that one.
  */
-class SettingsActivity : ComponentActivity() {
+class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("interface", Context.MODE_PRIVATE)
@@ -101,8 +105,13 @@ private class Amount(val key: String, val detail: String, val min: Float, val ma
 /** One of [options] (kept by its index). */
 private class Choice(val key: String, val label: String, val options: List<String>, val default: Int) : Setting()
 
+/** The app's language: System, or one picked for the app alone ([AppLanguage]). */
+private object Language : Setting()
+
 /** The groups of rows, each with its heading (none for "") */
 private val Groups: List<Pair<String, List<Setting>>> get() = listOf(
+    // the app's language first, as a system's own page for an app puts it
+    "" to listOf(Language),
     "" to listOf(
         Toggle(CanvasViewModel.ORIENTATION_MEMORY, tr("Canvas Orientation Memory"), tr("An artwork opens zoomed and turned as it was left."), true),
         Toggle(CanvasViewModel.FIT_INSIDE, tr("Fit Canvas Inside Interface"), tr("A fitted canvas keeps clear of the top bar and the sidebar."), false),
@@ -156,6 +165,7 @@ private fun SettingsScreen(prefs: android.content.SharedPreferences, onDone: () 
                             is Toggle -> ToggleRow(prefs, s)
                             is Amount -> AmountRow(prefs, s)
                             is Choice -> ChoiceRow(prefs, s)
+                            Language -> LanguageRow()
                         }
                     }
                 }
@@ -238,25 +248,52 @@ private fun AmountRow(prefs: android.content.SharedPreferences, s: Amount) {
 @Composable
 private fun ChoiceRow(prefs: android.content.SharedPreferences, s: Choice) {
     var chosen by remember { mutableStateOf(prefs.getInt(s.key, s.default).coerceIn(s.options.indices)) }
+    PickRow(s.label, s.options, chosen) { i ->
+        chosen = i
+        prefs.edit().putInt(s.key, i).apply()
+    }
+}
+
+/**
+ * Language: System, then each language the app is in, named in itself. A pick shows at once (the
+ * page is made again in it) and is the app's from then on, as Android's own setting for the app.
+ */
+@Composable
+private fun LanguageRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val choices = remember { languageChoices() }
+    val options = remember(choices) { listOf(tr("System")) + choices.map { it.name } }
+    var chosen by remember { mutableStateOf(languageChosen(pickedLanguage(context))?.toInt()?.plus(1) ?: 0) }
+    PickRow(tr("Language"), options, chosen) { i ->
+        if (i == chosen) return@PickRow
+        chosen = i
+        AppLanguage.pick(context, choices.getOrNull(i - 1)?.tag)
+    }
+}
+
+/** A row naming a choice, its option [chosen] of [options] beside it, which opens a menu of them under it. */
+@Composable
+private fun PickRow(label: String, options: List<String>, chosen: Int, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(s.label, color = Ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(label, color = Ink, fontSize = 17.sp, modifier = Modifier.weight(1f))
         // the menu opens under the value
         Box {
-            Text(s.options[chosen], color = Dim, fontSize = 17.sp)
+            Text(options.getOrElse(chosen) { "" }, color = Dim, fontSize = 17.sp)
             if (open) {
                 val position = remember { MenuPlace { anchor, size -> IntOffset(anchor.right - size.width, anchor.bottom) } }
+                // a long menu (the languages) opens scrolled to the chosen option, two rows above it in sight
+                val scrolled = with(LocalDensity.current) { (48.dp * (chosen - 2).coerceAtLeast(0)).roundToPx() }
                 Popup(position, onDismissRequest = { open = false }, properties = PopupProperties(focusable = true)) {
                     Surface(color = Group, shape = RoundedCornerShape(4.dp), shadowElevation = 3.dp) {
                         Column(Modifier.widthIn(min = 112.dp, max = 280.dp).heightIn(max = 320.dp)
-                            .kineticVerticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                            s.options.forEachIndexed { i, name ->
+                            .kineticVerticalScroll(rememberScrollState(scrolled)).padding(vertical = 8.dp)) {
+                            options.forEachIndexed { i, name ->
                                 DropdownMenuItem(
                                     text = { Text(name, color = if (i == chosen) Blue else Ink, fontSize = 17.sp) },
                                     onClick = {
-                                        chosen = i
-                                        prefs.edit().putInt(s.key, i).apply()
                                         open = false
+                                        onPick(i)
                                     },
                                 )
                             }

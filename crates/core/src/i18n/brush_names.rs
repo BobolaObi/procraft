@@ -111,6 +111,23 @@ mod tests {
         }
     }
 
+    /// Each language the settings' Language row offers names the brushes from its own catalog
+    /// (Spain's and Latin America's Spanish their own), English from none.
+    #[test]
+    fn each_language_choice_names_the_brushes_in_itself() {
+        let choices = super::super::language_choices();
+        let offered: BTreeSet<_> = choices.iter().map(|c| c.tag.as_str()).filter(|tag| *tag != "en").collect();
+        let catalogs: BTreeSet<_> = CATALOGS.iter().map(|(locale, _)| *locale).collect();
+        assert_eq!(offered, catalogs);
+        for choice in &choices {
+            let names = BrushNames::for_languages(&[super::super::language_tag(&choice.tag)]);
+            let own = CATALOGS.iter().find(|(locale, _)| *locale == choice.tag);
+            let expected: BrushNames =
+                own.map_or_else(BrushNames::default, |(_, text)| serde_json::from_str(text).unwrap());
+            assert_eq!(names.name("Markers", true), expected.name("Markers", true), "{}", choice.tag);
+        }
+    }
+
     #[test]
     fn spanish_brush_names_follow_the_region() {
         for (locale, expected) in [("es-ES", "Rotuladores"), ("es-MX", "Marcadores"), ("es-419", "Marcadores")] {

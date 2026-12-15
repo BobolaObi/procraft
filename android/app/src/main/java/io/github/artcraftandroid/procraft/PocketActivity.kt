@@ -32,8 +32,13 @@ class PocketActivity : ComponentActivity() {
         runCatching { pluginFilePicker.launch(types) }.onFailure { AppLog.e("ProCraft", "opening the file picker for a plugin", it) }.isSuccess
     }
 
+    /** The language the interface was made in (see [onRestart]). */
+    private val language = LanguageFollower(this)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // the language picked for the app, else the system's (as the full interface reads it)
+        language.made()
         // the log's file first, as the full interface starts it
         AppLog.start(this)
         // the interface reaches under the system bars and keeps clear of them by their insets
@@ -46,6 +51,16 @@ class PocketActivity : ComponentActivity() {
         }
         // made again (turned, or the system ended the app meanwhile), what it was started with was done
         if (savedInstanceState == null) takeIn(intent)
+    }
+
+    /**
+     * Back from the settings page (Help's Advanced settings) with another language picked there:
+     * before Android 13, which makes an activity again for it only from 13, made again in it here,
+     * the model and the artwork open kept.
+     */
+    override fun onRestart() {
+        super.onRestart()
+        language.backInSight()
     }
 
     override fun onDestroy() {

@@ -129,6 +129,79 @@ pub fn configure_app_language(preferred: Vec<String>) -> HashMap<String, String>
     native
 }
 
+/// The languages the settings' Language row offers after System: English, then each the app has
+/// words for, by tag (Spanish twice: its brushes are named one way in Spain, another in Latin
+/// America), each named in itself.
+const CHOICES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("ar", "العربية"),
+    ("bn", "বাংলা"),
+    ("de", "Deutsch"),
+    ("es-419", "Español (Latinoamérica)"),
+    ("es-ES", "Español (España)"),
+    ("fil", "Filipino"),
+    ("fr", "Français"),
+    ("hi", "हिन्दी"),
+    ("id", "Bahasa Indonesia"),
+    ("it", "Italiano"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("mr", "मराठी"),
+    ("ms", "Bahasa Melayu"),
+    ("pa-Guru", "ਪੰਜਾਬੀ"),
+    ("pl", "Polski"),
+    ("pt-BR", "Português (Brasil)"),
+    ("ru", "Русский"),
+    ("sw", "Kiswahili"),
+    ("ta", "தமிழ்"),
+    ("te", "తెలుగు"),
+    ("th", "ไทย"),
+    ("tr", "Türkçe"),
+    ("uk", "Українська"),
+    ("ur", "اردو"),
+    ("vi", "Tiếng Việt"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+];
+
+/// A language the app can be shown in, as the settings' Language row lists it.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct LanguageChoice {
+    /// Its language tag: what the settings keep and the system is given.
+    pub tag: String,
+    /// Its name, in itself.
+    pub name: String,
+}
+
+/// The languages the settings' Language row offers after System, in its order.
+#[uniffi::export]
+pub fn language_choices() -> Vec<LanguageChoice> {
+    CHOICES.iter().map(|&(tag, name)| LanguageChoice { tag: tag.to_owned(), name: name.to_owned() }).collect()
+}
+
+/// Which of [`language_choices`] the language chosen for the app is (its tags, as the system or the
+/// settings keep them; the first counts): none when none is chosen (the system's is followed), else
+/// the choice whose words show for it, English for one the app has no words for.
+#[uniffi::export]
+pub fn language_chosen(chosen: Vec<String>) -> Option<u32> {
+    let tag = chosen.iter().map(|tag| language_tag(tag)).find(|tag| !tag.is_empty())?;
+    let place = |tag: &str| CHOICES.iter().position(|(choice, _)| choice.eq_ignore_ascii_case(tag));
+    // Spanish with no region, or another region's, as the brushes' names take it: Latin America's
+    let found = locale_chain(std::slice::from_ref(&tag))
+        .find_map(|tag| place(tag).or_else(|| if tag == "es" { place("es-419") } else { None }))
+        .unwrap_or(0);
+    u32::try_from(found).ok()
+}
+
+/// The languages the app follows: the one chosen in its settings (a tag of [`language_choices`]),
+/// else the system's.
+pub fn languages_to_follow(chosen: Option<&str>, system: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    match chosen.map(str::trim).filter(|tag| !tag.is_empty()) {
+        Some(tag) => vec![tag.to_owned()],
+        None => system(),
+    }
+}
+
 pub fn tr(source: &str) -> &str {
     tr_key(source, source)
 }
@@ -270,6 +343,8 @@ fn format_message(template: &str, mut append: impl FnMut(&str, &mut String) -> b
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     #[test]
@@ -480,5 +555,65 @@ mod tests {
         let mut label = r#"@procraft:i18n:["{0} has {1} pages",[{"message":"Paper"},"4"]]"#.to_owned();
         first.apply(&languages, &mut label);
         assert_eq!(label, "4 pages dans Papier");
+    }
+
+    /// The Language row offers English and every language the app has words for, once each, by
+    /// a name of its own; each but English picks its catalog.
+    #[test]
+    fn the_language_choices_are_english_and_each_catalog() {
+        let choices = language_choices();
+        assert_eq!(choices.first().map(|c| (c.tag.as_str(), c.name.as_str())), Some(("en", "English")));
+        let tags: BTreeSet<_> = choices.iter().map(|c| c.tag.as_str()).collect();
+        let names: BTreeSet<_> = choices.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!((tags.len(), names.len()), (choices.len(), choices.len()), "a tag or a name twice");
+        assert!(choices.iter().all(|c| !c.name.trim().is_empty()));
+        let picked: BTreeSet<_> = choices
+            .iter()
+            .skip(1)
+            .map(|c| catalogs(&[language_tag(&c.tag)], CATALOGS).next().map(|(locale, _)| locale))
+            .collect();
+        let every: BTreeSet<_> = CATALOGS.iter().map(|(locale, _)| Some(*locale)).collect();
+        assert_eq!(picked, every);
+        assert!(catalogs(&[language_tag("en")], CATALOGS).next().is_none());
+    }
+
+    /// The row shows the choice a kept or system-set language is: none for none (System), the
+    /// region's or the script's own, its parent language's, Latin America's Spanish for Spanish
+    /// of no region or another, and English for one the app has no words for.
+    #[test]
+    fn a_chosen_language_shows_as_its_choice() {
+        let shown = |tags: &[&str]| {
+            language_chosen(tags.iter().map(|t| (*t).to_owned()).collect())
+                .and_then(|i| CHOICES.get(i as usize))
+                .map(|(tag, _)| *tag)
+        };
+        assert_eq!(shown(&[]), None);
+        assert_eq!(shown(&[""]), None);
+        for &(tag, _) in CHOICES {
+            assert_eq!(shown(&[tag]), Some(tag));
+        }
+        assert_eq!(shown(&["fr-CA"]), Some("fr"));
+        assert_eq!(shown(&["de_DE.UTF-8"]), Some("de"));
+        assert_eq!(shown(&["en-GB", "fr"]), Some("en"));
+        assert_eq!(shown(&["zh-TW"]), Some("zh-Hant"));
+        assert_eq!(shown(&["zh"]), Some("zh-Hans"));
+        assert_eq!(shown(&["pa"]), Some("pa-Guru"));
+        assert_eq!(shown(&["in-ID"]), Some("id"));
+        assert_eq!(shown(&["tl"]), Some("fil"));
+        assert_eq!(shown(&["es"]), Some("es-419"));
+        assert_eq!(shown(&["es-MX"]), Some("es-419"));
+        assert_eq!(shown(&["es_ES.UTF-8"]), Some("es-ES"));
+        assert_eq!(shown(&["pt-PT"]), Some("en"));
+        assert_eq!(shown(&["xx-YY"]), Some("en"));
+    }
+
+    /// The language chosen in the settings is followed, else the system's (asked only then).
+    #[test]
+    fn a_chosen_language_is_followed_else_the_system_s() {
+        let system = || vec!["de-DE".to_owned(), "en-US".to_owned()];
+        assert_eq!(languages_to_follow(Some("fr"), || panic!("the system's asked")), ["fr"]);
+        assert_eq!(languages_to_follow(Some("en"), system), ["en"]);
+        assert_eq!(languages_to_follow(None, system), ["de-DE", "en-US"]);
+        assert_eq!(languages_to_follow(Some(" "), system), ["de-DE", "en-US"]);
     }
 }

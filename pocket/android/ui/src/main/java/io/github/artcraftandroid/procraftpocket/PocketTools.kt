@@ -470,12 +470,16 @@ fun newTextInfo(rgb: List<Float>, style: String): TextInfo = TextInfo(
     x = 0f, y = 0f, width = 0f, runs = emptyList(),
 )
 
-/** Actions' rows for [tab], in their grouped cards; Add's first card asks for what [add] is given. */
+/**
+ * Actions' rows for [tab], in their grouped cards; Add's first card asks for what [add] is given,
+ * Help's Advanced settings opens [settings] (the app's settings page, its language among them).
+ */
 fun actionGroups(
     tab: ActionsTab,
     vm: PocketViewModel,
     session: CanvasSession?,
     switchInterface: ((String?) -> Unit)? = null,
+    settings: () -> Unit = {},
     add: (AddAsk) -> Unit = {},
 ): List<List<ActionRow>> = when (tab) {
     ActionsTab.Add -> listOf(
@@ -541,11 +545,20 @@ fun actionGroups(
     )
     ActionsTab.Help -> listOf(
         listOf(ActionRow.Plain(tr("Restore brush libraries")) { session?.restoreShippedBrushes(); vm.changed() }),
-        listOf(ActionRow.Plain(tr("Community")), ActionRow.Plain(tr("Handbook")), ActionRow.Plain(tr("Advanced settings"))),
+        listOf(ActionRow.Plain(tr("Community")), ActionRow.Plain(tr("Handbook")), ActionRow.Plain(tr("Advanced settings"), act = settings)),
     )
 }
 
 private val ACTIONS_ICONS = listOf(PcIcons.TabAdd, PcIcons.TabCanvas, PcIcons.TabShare, PcIcons.TabVideo, PcIcons.TabPrefs, PcIcons.TabHelp)
+
+/**
+ * The app's settings page, as Android's page for the app links to it (the app that hosts this
+ * interface gives it, its language among its settings); none there, nothing opens.
+ */
+fun openAppSettings(context: android.content.Context) {
+    val settings = android.content.Intent(android.content.Intent.ACTION_APPLICATION_PREFERENCES).setPackage(context.packageName)
+    runCatching { context.startActivity(settings) }
+}
 
 /** Actions: its title, the six tabs across, and the chosen tab's rows in grouped cards. */
 @Composable
@@ -586,7 +599,7 @@ fun ActionsSheet(vm: PocketViewModel, session: CanvasSession) {
         }
         Spacer(Modifier.height(8.dp))
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            for (group in actionGroups(tab, vm, session, LocalInterfaceSwitch.current) { add(it) }) {
+            for (group in actionGroups(tab, vm, session, LocalInterfaceSwitch.current, { openAppSettings(context) }) { add(it) }) {
                 (group.firstOrNull() as? ActionRow.Header)?.let { SectionHeader(it.name) }
                 RowGroup {
                     for (row in group) {

@@ -12,6 +12,14 @@
 
     <style name="Theme.ProCraft" parent="Base.Theme.ProCraft" />
 
+    <!-- the app's settings page (SettingsActivity): an AppCompat activity, whose Language row sets
+         the app's own language through AppCompat; dark as the app's -->
+    <style name="Theme.ProCraftSettings" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <!-- the phone interface (PocketActivity): dark as it starts, its own colours drawn by it -->
     <style name="Theme.ProCraftPocket" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#FF212121</item>

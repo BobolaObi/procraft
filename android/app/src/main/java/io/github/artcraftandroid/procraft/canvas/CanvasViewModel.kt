@@ -2728,6 +2728,27 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var combineBlendModeList: List<BlendModeInfo> = io.github.artcraftandroid.procraft.core.combineBlendModes()
         private set
 
+    /** The language the words this model keeps from the core are in (the brush library's names, the plugins'). */
+    private var wordsIn: List<String>? = null
+
+    /**
+     * The words this model keeps from the core read again if they are in another language than
+     * [language]: Android keeps the model as the activity is made again in another (one picked in
+     * the settings, or the system's changed).
+     */
+    internal fun followLanguage(language: List<String>) {
+        val was = wordsIn
+        wordsIn = language
+        if (was == null || was == language) return
+        pluginReaches.clear()
+        pluginList = plugins.plugins()
+        val s = session ?: return
+        brushSets = s.brushLibrary()
+        readLibraries()
+        currentBrush = s.currentBrush()
+        recentBrushes = s.recentBrushes()
+    }
+
     // Android can keep this model when changing the activity's language.
     internal fun refreshBlendLabels() {
         blendModeList = blendModes()

@@ -25,7 +25,7 @@ LICENCE_FILE = re.compile(r'^(licen[cs]e|copying|notice|unlicense)', re.IGNORECA
 
 # The Android side, from app/build.gradle.kts and what those pull in.
 ANDROID = [
-    ('Android Jetpack (AndroidX core, activity, lifecycle, input motion prediction)', 'https://developer.android.com/jetpack'),
+    ('Android Jetpack (AndroidX core, activity, AppCompat, lifecycle, input motion prediction)', 'https://developer.android.com/jetpack'),
     ('Jetpack Compose (UI, Material 3)', 'https://developer.android.com/jetpack/compose'),
     ('Kotlin standard library and kotlinx.coroutines', 'https://kotlinlang.org'),
     ('JetBrains annotations, JSpecify, Guava ListenableFuture', 'https://github.com/google/guava'),

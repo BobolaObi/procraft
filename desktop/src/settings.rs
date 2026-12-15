@@ -1,9 +1,9 @@
 //! Help's Advanced settings: the app's own settings, apart from the canvas, on a page of their own
-//! over everything, as the Android app's (SettingsActivity.kt): an artwork opening as it was left,
-//! fitting the canvas inside the interface, no time-lapse for new artworks, simplified undos, paint
-//! moved off the canvas kept, the maximum speed distance, what an artwork dragged out becomes, the touch companion, colour names,
-//! feedback sounds and tap assistance; and, on a computer of several GPUs, which to draw with.
-//! Kept with the Prefs tab's.
+//! over everything, as the Android app's (SettingsActivity.kt): the app's language, an artwork
+//! opening as it was left, fitting the canvas inside the interface, no time-lapse for new artworks,
+//! simplified undos, paint moved off the canvas kept, the maximum speed distance, what an artwork
+//! dragged out becomes, the touch companion, colour names, feedback sounds and tap assistance; and,
+//! on a computer of several GPUs, which to draw with. Kept with the Prefs tab's.
 
 use procraft_core::tr;
 
@@ -218,6 +218,10 @@ pub fn show(ctx: &egui::Context, prefs: &mut Prefs) -> Option<Said> {
                 if ui.interact(done.expand(8.0), ui.scope_id().with("done"), Sense::click()).clicked() {
                     said = Some(Said::Done);
                 }
+                // the app's language, first, as a system's own page for an app puts it
+                if language_group(ui, width, prefs) {
+                    said = Some(Said::Changed);
+                }
                 for (k, (heading, rows)) in GROUPS.iter().enumerate() {
                     ui.add_space(24.0);
                     let (h, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
@@ -310,15 +314,47 @@ fn row_height(ui: &egui::Ui, row: &Row, width: f32) -> f32 {
     }
 }
 
+/// How far a choice's menu keeps from the window's foot; and the fewest options it shows at once,
+/// scrolling through the rest, where the window has less room than its options take.
+const MENU_FOOT: f32 = 16.0;
+const MENU_FEWEST: f32 = 4.0;
+
+/// How tall a choice's menu of `options` options is, its top at `top` in a window whose foot is at
+/// `bottom`: all its options, or as many as there is room for (at least [`MENU_FEWEST`]), the
+/// rest scrolled to.
+fn menu_height(options: usize, top: f32, bottom: f32) -> f32 {
+    let all = 8.0 + 48.0 * options as f32 + 8.0;
+    let fewest = 8.0 + 48.0 * MENU_FEWEST + 8.0;
+    all.min((bottom - MENU_FOOT - top).max(fewest))
+}
+
+/// An option of a choice's menu at `item`, blue if it is the one `chosen`; whether it was tapped.
+fn menu_option(ui: &egui::Ui, item: Rect, option: &str, chosen: bool, i: usize) -> bool {
+    let ink = if chosen { argb(BLUE) } else { argb(INK) };
+    text(
+        ui.painter(),
+        pos2(item.left() + 12.0, item.center().y),
+        Align2::LEFT_CENTER,
+        option,
+        17.0,
+        Weight::Regular,
+        ink,
+    );
+    ui.interact(item, ui.scope_id().with(("choice", i)), Sense::click()).clicked()
+}
+
 /// A choice's menu, under its value: the options 48 tall, 12 in, 8 above and below them, the
-/// chosen one blue. Returns the one tapped; a tap elsewhere closes it (`close`).
+/// chosen one blue; more than the window has room for scroll. Returns the one tapped; a tap
+/// elsewhere closes it (`close`).
 fn choice_menu(ui: &egui::Ui, value: Rect, options: &[&str], chosen: usize, close: &mut bool) -> Option<usize> {
     let widest = options
         .iter()
         .map(|o| crate::look::layout_no_wrap(ui.painter(), (*o).into(), Weight::Regular.font(17.0), argb(INK)).size().x)
         .fold(0.0, f32::max);
-    let size = vec2((widest + 24.0).max(112.0), 8.0 + 48.0 * options.len() as f32 + 8.0);
+    let tall = menu_height(options.len(), value.bottom(), ui.ctx().content_rect().bottom());
+    let size = vec2((widest + 24.0).max(112.0), tall);
     let menu = Rect::from_min_size(value.left_bottom(), size);
+    let scrolls = tall < 8.0 + 48.0 * options.len() as f32 + 8.0;
     let mut tapped = None;
     egui::Area::new(Id::unique("settings choice menu")).fixed_pos(menu.min).order(Order::Tooltip).show(
         ui.ctx(),
@@ -327,30 +363,49 @@ fn choice_menu(ui: &egui::Ui, value: Rect, options: &[&str], chosen: usize, clos
                 egui::epaint::Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(0x60) };
             ui.painter().add(shadow.as_shape(menu, 4));
             ui.painter().rect_filled(menu, 4, argb(GROUP));
-            for (i, option) in options.iter().enumerate() {
-                let item = Rect::from_min_size(
-                    pos2(menu.left(), menu.top() + 8.0 + 48.0 * i as f32),
-                    vec2(menu.width(), 48.0),
-                );
-                let ink = if i == chosen { argb(BLUE) } else { argb(INK) };
-                text(
-                    ui.painter(),
-                    pos2(item.left() + 12.0, item.center().y),
-                    Align2::LEFT_CENTER,
-                    option,
-                    17.0,
-                    Weight::Regular,
-                    ink,
-                );
-                if ui.interact(item, ui.scope_id().with(("choice", i)), Sense::click()).clicked() {
-                    tapped = Some(i);
+            if !scrolls {
+                for (i, option) in options.iter().enumerate() {
+                    let item = Rect::from_min_size(
+                        pos2(menu.left(), menu.top() + 8.0 + 48.0 * i as f32),
+                        vec2(menu.width(), 48.0),
+                    );
+                    if menu_option(ui, item, option, i == chosen, i) {
+                        tapped = Some(i);
+                    }
                 }
+                return;
             }
+            // more than there is room for: the options scroll inside the menu, the chosen one in sight
+            let inside = menu.shrink2(vec2(0.0, 8.0));
+            let mut list = ui.new_child(UiBuilder::new().max_rect(inside));
+            list.set_clip_rect(inside);
+            let opened = Id::unique("settings-choice-menu-opened");
+            let first = list.ctx().data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(opened), true));
+            let mut area = ScrollArea::vertical().id_salt("settings-choice-menu-list");
+            if first {
+                let middle = 48.0 * chosen as f32 + 24.0 - inside.height() / 2.0;
+                area = area.vertical_scroll_offset(
+                    middle.clamp(0.0, (48.0 * options.len() as f32 - inside.height()).max(0.0)),
+                );
+            }
+            area.show(&mut list, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                for (i, option) in options.iter().enumerate() {
+                    let (item, _) = ui.allocate_exact_size(vec2(inside.width(), 48.0), Sense::hover());
+                    if menu_option(ui, item, option, i == chosen, i) {
+                        tapped = Some(i);
+                    }
+                }
+            });
         },
     );
     let elsewhere =
         ui.ctx().input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| !menu.contains(p)));
     *close = tapped.is_some() || elsewhere;
+    if *close {
+        // the next menu opened scrolls to its chosen option again
+        ui.ctx().data_mut(|d| d.remove::<bool>(Id::unique("settings-choice-menu-opened")));
+    }
     tapped
 }
 
@@ -436,6 +491,49 @@ fn choice(ui: &egui::Ui, at: Rect, name: &str, options: &[&str], chosen: usize, 
     None
 }
 
+/// The Language row's options: System (the system's language, as the app starts out), then each
+/// language the app is in, named in itself.
+fn language_options(choices: &[procraft_core::LanguageChoice]) -> Vec<&str> {
+    std::iter::once(tr("System")).chain(choices.iter().map(|c| c.name.as_str())).collect()
+}
+
+/// Which of [`language_options`] the language `picked` (none: System) is.
+fn language_shown(picked: Option<&str>) -> usize {
+    picked.and_then(|tag| procraft_core::language_chosen(vec![tag.to_owned()])).map_or(0, |i| i as usize + 1)
+}
+
+/// The language option `option` of [`language_options`] picks (none: System).
+fn language_picked(choices: &[procraft_core::LanguageChoice], option: usize) -> Option<String> {
+    option.checked_sub(1).and_then(|i| choices.get(i)).map(|c| c.tag.clone())
+}
+
+/// The Language group, `width` wide: System or a language picked, which the app shows at once and
+/// starts in from then on. Whether the pick changed (and was kept).
+fn language_group(ui: &mut egui::Ui, width: f32, prefs: &mut Prefs) -> bool {
+    // as each group of rows is placed, under a heading of none
+    ui.add_space(24.0 + 16.0 + 6.0);
+    let (group, _) = ui.allocate_exact_size(vec2(width, 14.0 + 21.0 + 14.0), Sense::hover());
+    let group = group.shrink2(vec2(MARGIN, 0.0));
+    ui.painter().rect_filled(group, 12, argb(GROUP));
+    let choices = procraft_core::language_choices();
+    let options = language_options(&choices);
+    let shown = language_shown(prefs.language.as_deref());
+    let Some(option) = choice(ui, group, tr("Language"), &options, shown, (GROUPS.len() + 1, 0)) else { return false };
+    let picked = language_picked(&choices, option);
+    if picked == prefs.language {
+        return false;
+    }
+    prefs.language = picked;
+    prefs.keep();
+    // the words follow from the next frame, the system fonts for the language's script leading
+    let was = procraft_core::app_language();
+    crate::locale::follow(prefs.language.as_deref());
+    if crate::look::fonts_follow_language(was, procraft_core::app_language()) {
+        crate::look::install_fonts(ui.ctx());
+    }
+    true
+}
+
 /// What the Graphics group says under its row.
 const GPU_NOTE: &str = procraft_core::message!(
     "ProCraft draws with it from its next start. Automatic takes the graphics card, unless it is \
@@ -497,7 +595,39 @@ fn gpu_group(ui: &mut egui::Ui, width: f32, prefs: &mut Prefs, gpus: &[procraft_
 mod tests {
     use procraft_gpu::wgpu;
 
-    use super::{gpu_chosen, gpu_options, gpu_picked};
+    use super::{gpu_chosen, gpu_options, gpu_picked, language_options, language_picked, language_shown, menu_height};
+
+    /// The Language row: System first, then English and each language named in itself; the one
+    /// kept shows as chosen (a kept language of a region as its own), and each option picks its
+    /// language back (System none).
+    #[test]
+    fn the_language_choice_offers_system_then_each_language() {
+        let choices = procraft_core::language_choices();
+        let options = language_options(&choices);
+        assert_eq!(options.len(), choices.len() + 1);
+        assert_eq!(options.get(1..4), Some(&["English", "العربية", "বাংলা"][..]));
+        assert!(options.contains(&"Français") && options.contains(&"日本語") && options.contains(&"Deutsch"));
+        assert_eq!(language_shown(None), 0);
+        assert_eq!(language_picked(&choices, 0), None);
+        for (i, choice) in choices.iter().enumerate() {
+            assert_eq!(language_shown(Some(&choice.tag)), i + 1);
+            assert_eq!(language_picked(&choices, i + 1).as_deref(), Some(choice.tag.as_str()));
+        }
+        assert_eq!(options.get(language_shown(Some("fr-CA"))), Some(&"Français"));
+        assert_eq!(language_picked(&choices, choices.len() + 1), None);
+    }
+
+    /// A choice's menu shows all its options while the window has room; past it, as many as fit
+    /// (never fewer than four), the rest scrolled to.
+    #[test]
+    fn a_long_choice_menu_stops_at_the_window_s_foot() {
+        // the drag formats' five under a row 300 down a window 900 tall: all of them
+        assert_eq!(menu_height(5, 300.0, 900.0), 8.0 + 48.0 * 5.0 + 8.0);
+        // thirty languages: down to 16 above the foot
+        assert_eq!(menu_height(30, 300.0, 900.0), 900.0 - 16.0 - 300.0);
+        // a window too short for that: four options still
+        assert_eq!(menu_height(30, 800.0, 900.0), 8.0 + 48.0 * 4.0 + 8.0);
+    }
 
     fn gpu(name: &str, vendor: u32, device: u32, device_type: wgpu::DeviceType) -> wgpu::AdapterInfo {
         wgpu::AdapterInfo {

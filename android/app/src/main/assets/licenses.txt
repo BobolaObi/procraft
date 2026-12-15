@@ -6529,7 +6529,7 @@ https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 
 == Android libraries ==
 
-Android Jetpack (AndroidX core, activity, lifecycle, input motion prediction): Apache License 2.0
+Android Jetpack (AndroidX core, activity, AppCompat, lifecycle, input motion prediction): Apache License 2.0
 https://developer.android.com/jetpack
 
 Jetpack Compose (UI, Material 3): Apache License 2.0
