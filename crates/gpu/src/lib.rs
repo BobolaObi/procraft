@@ -54,7 +54,7 @@ pub use canvas::{
 pub use canvas::{
     CanvasPaper, CarryFault, DisplayCheck, GREY_LOOK, PYRAMID_LEVELS, STROKES_AT_ONCE, ViewLook, pyramid_levels,
 };
-pub use canvas::{WindowFault, WindowStep, Windows};
+pub use canvas::{RuleFault, WindowFault, WindowStep, Windows};
 pub use choice::{
     GpuMemory, best_gpu, choose_gpu, gpu_memory, gpus_to_choose, know_gpu_memory, passed_over, prefer_gpu,
     preferred_gpu,
@@ -653,6 +653,10 @@ pub struct Gpu {
     /// Whether a dual brush's parts laid by their rule are carried from lot to lot here: checked
     /// before the first stroke that would carry one (see `canvas/carry_check.rs`).
     carry: Arc<canvas::CarryCheck>,
+    /// Whether its fragment passes lay strokes by their rule as the plain pass does, where its
+    /// canvases go without compute passes: checked before the first stroke laid so (see
+    /// `canvas/rule_check.rs`).
+    rule_check: Arc<canvas::RuleCheck>,
     /// Whether what is drawn into its float textures reads back as drawn, by format: checked before
     /// the canvases' pipelines are made, on OpenGL (ES) (see `float_reads.rs`).
     float_reads: Arc<float_reads::FloatReads>,
@@ -1048,6 +1052,7 @@ impl Gpu {
             placed: Arc::default(),
             stale: Arc::new(stale::Stale::new(stale, drawn)),
             carry: Arc::default(),
+            rule_check: Arc::default(),
             float_reads: Arc::default(),
             windows: Arc::default(),
             refuses: Arc::default(),

@@ -29,6 +29,7 @@ pub(crate) mod plugin_filter;
 pub(crate) mod plugin_picture;
 mod provisional;
 mod rewind;
+mod rule_check;
 mod second_marks;
 mod smudge;
 mod store;
@@ -40,6 +41,8 @@ pub use display_check::DisplayCheck;
 pub use outside::OutsideTransform;
 #[cfg(all(test, not(target_vendor = "apple")))]
 pub(crate) use outside::outside_transform_source;
+pub(crate) use rule_check::RuleCheck;
+pub use rule_check::RuleFault;
 pub use store::{LayerStore, STORE_LIT};
 pub(crate) use window_check::WindowCheck;
 pub use window_check::{WindowFault, WindowStep, Windows};
@@ -4384,6 +4387,9 @@ pub struct Canvas {
     gpu: Gpu,
     /// It is the check's own canvas, and lays a part carried or not as told.
     checking_carry: bool,
+    /// It is the fragment passes' rule check's own canvas (see `rule_check.rs`), and lays its
+    /// stroke in them (`Some(true)`) or by the plain pass as told.
+    checking_rule: Option<bool>,
     /// The lists of tiles the rule's passes read (see [`RuleLists`]), and the most words one may
     /// hold (see [`RULE_LIST_MOST`]).
     rule_lists: RuleLists,
@@ -5109,6 +5115,7 @@ impl Canvas {
             carry_refused: false,
             gpu: gpu.clone(),
             checking_carry: false,
+            checking_rule: None,
             rule_lists: RuleLists::default(),
             rule_list_most: RULE_LIST_MOST,
             work_left_out: false,
@@ -6072,12 +6079,42 @@ impl Canvas {
         let Some(active) = self.active.filter(|_| !self.ends_whole) else { return false };
         let Some(dual) = active.second else { return !second };
         let style = if second { dual.style } else { active.style };
-        let by_rule_here = self.pipelines.compute.is_some() || self.pipelines.fragments.is_some();
         style.in_place()
             || (second && active.style.in_place())
             || by_rule(style.rendering).is_none()
-            || !by_rule_here
+            || !self.by_rule_here()
             || self.carries(second)
+    }
+
+    /// Whether stamps of `rendering` are laid by their rule in fragment passes (see `fragments`),
+    /// on a GPU without compute passes: every stroke kept in 8 bits (it builds up in the half
+    /// floats kept beside it); in half floats, only a stroke the plain pass can't lay (building up
+    /// gradually or towards its transfer), and that where the device's fragment passes lay a rule
+    /// as the plain pass does (see `rule_check.rs`). The rest are laid by the plain pass, as where
+    /// the GPU runs compute passes.
+    pub(crate) fn lays_in_fragments(&self, rendering: Rendering) -> bool {
+        let Some(fragments) = self.pipelines.fragments.as_ref() else { return false };
+        if fragments.in_eight_bits() || self.checking_rule == Some(true) {
+            return true;
+        }
+        by_rule(rendering).is_some() && self.fragments_lay_rule()
+    }
+
+    /// Whether the GPU lays a stroke by its rule pixel by pixel: in compute passes, or in fragment
+    /// passes where they lay it (see [`Canvas::lays_in_fragments`]); else its stamps are drawn
+    /// over as their prediction is.
+    fn by_rule_here(&self) -> bool {
+        self.pipelines.compute.is_some() || self.fragments_lay_rule()
+    }
+
+    /// Whether this canvas's fragment passes lay strokes by their rule: always where strokes are in
+    /// 8 bits; in half floats where the device's check found them laying a rule as the plain pass
+    /// does (see `rule_check.rs`; the check's own canvases take them as laying it).
+    fn fragments_lay_rule(&self) -> bool {
+        self.pipelines
+            .fragments
+            .as_ref()
+            .is_some_and(|f| f.in_eight_bits() || self.checking_rule.is_some() || self.gpu.lays_rule_in_fragments())
     }
 
     /// Whether the open stroke's part (`second`: its second) is carried from lot to lot (see
@@ -6115,8 +6152,7 @@ impl Canvas {
         };
         let Some(dual) = active.second.filter(|d| !d.style.in_place()) else { return false };
         let style = if second { dual.style } else { active.style };
-        let by_rule_here = self.pipelines.compute.is_some() || self.pipelines.fragments.is_some();
-        by_rule(style.rendering).is_none() || !by_rule_here || self.carries(second)
+        by_rule(style.rendering).is_none() || !self.by_rule_here() || self.carries(second)
     }
 
     /// Whether dual brushes' parts hold back what their ends may change (see [`Canvas::holds_end`]):
@@ -6672,9 +6708,11 @@ impl Canvas {
             None => stamps,
         };
         let full = self.full();
-        // where the GPU runs the rule's pass (see `Canvas::lay_by_rule`), or lays every stroke by
-        // its rule in fragment passes
-        let by_rule_here = self.pipelines.compute.is_some() || self.pipelines.fragments.is_some();
+        // where the GPU runs the rule's pass (see `Canvas::lay_by_rule`), or lays the stroke by its
+        // rule in fragment passes (asked of a stroke that has one alone: see
+        // `Canvas::lays_in_fragments`; the rest take each stamp's own alpha either way)
+        let ruled = self.active.and_then(|a| if second { a.second.map(|d| d.style) } else { Some(a.style) });
+        let by_rule_here = ruled.is_some_and(|style| by_rule(style.rendering).is_some()) && self.by_rule_here();
         let carry = self.carries(second) && !tip;
         let Some(active) = self.active.as_mut() else { return IRect::EMPTY };
         let style = match (second, active.second) {
@@ -10306,9 +10344,9 @@ impl Canvas {
                     });
                     let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
                     // a stroke building up gradually or towards its transfer takes its rule pixel
-                    // by pixel, where the GPU runs it; without compute passes every stroke is laid
-                    // so, in fragment passes (see `fragments`)
-                    let in_fragments = self.pipelines.fragments.is_some();
+                    // by pixel, where the GPU runs it; without compute passes, in fragment passes
+                    // where they lay it, as every stroke kept in 8 bits is (see `lays_in_fragments`)
+                    let in_fragments = self.lays_in_fragments(style.rendering);
                     let rule = by_rule(style.rendering).filter(|_| self.pipelines.compute.is_some());
                     if rule.is_some() && count > 0 {
                         self.rule_out_made(gpu);
@@ -13748,10 +13786,30 @@ impl Canvas {
         if self.composite_told & way != 0 {
             return;
         }
+        // (and once, how its strokes are laid where it goes without compute passes)
+        if self.composite_told == 0
+            && let Some(note) = self.strokes_note()
+        {
+            log::info!("{note}");
+        }
         self.composite_told |= way;
         let info = gpu.adapter.get_info();
         let size = (self.width, self.height);
         log::info!("{}", composite_note(info.backend, &info.name, gpu.copies_drawn(), cached, size));
+    }
+
+    /// How strokes are laid on this canvas where it goes without compute passes (see
+    /// [`Canvas::lays_in_fragments`]), for the log; none with them.
+    fn strokes_note(&self) -> Option<&'static str> {
+        let fragments = self.pipelines.fragments.as_ref()?;
+        Some(if fragments.in_eight_bits() {
+            "strokes without compute passes: kept in 8 bits, each laid by its rule in fragment passes, smudges and \
+             wet paint in fragment passes too"
+        } else {
+            "strokes without compute passes: in half floats, those building up over or keeping the strongest laid \
+             by the plain pass, gradual and capped ones by their rule in fragment passes where this GPU lays them \
+             right (checked at the first), smudges and wet paint in fragment passes"
+        })
     }
 
     /// Composites the visible layers over the background inside `rect`, into `composite[0]`.
@@ -21666,6 +21724,73 @@ mod tests {
             assert!(stroked(&back, style, &stamps, None) == on_full, "{name}: with windows copied back");
         }
         for gpu in [&full, &faulty, &back] {
+            assert_eq!(gpu.errors(), 0);
+        }
+    }
+
+    /// A GPU sent without compute passes by its smudge windows (the moto g56's PowerVR BXM on
+    /// OpenGL ES) keeps its half floats, and lays strokes that build up "over" or keep the
+    /// strongest by the plain pass, texel for texel as a full GPU; gradual and capped ones by their
+    /// rule in fragment passes, which its check finds laying a rule as the plain pass does. One
+    /// whose fragment passes lay nothing (as that PowerVR left every stroke and every sample stroke
+    /// in the brush library, laid all of them there) still paints every stroke: its check finds
+    /// them wrong, and the gradual and capped ones go through the plain pass, near the rule.
+    #[test]
+    fn a_gpu_whose_fragment_passes_lay_nothing_still_paints_every_stroke() {
+        use procraft_engine::geom::Vec2;
+        let (Ok(full), Ok(fragments), Ok(blank)) = (Gpu::headless(), Gpu::headless(), Gpu::headless()) else {
+            return;
+        };
+        if !(full.computes() && full.draws_half_floats()) {
+            return eprintln!("skipped: no full GPU");
+        }
+        fragments.emulate_window_fault(WindowFault::ComputeIdle);
+        blank.emulate_window_fault(WindowFault::ComputeIdle);
+        blank.emulate_rule_fault(RuleFault::Blank);
+        let stamps: Vec<Stamp> = (0..24)
+            .map(|i| Stamp {
+                time_ms: 15.0 * f64::from(i),
+                distance: 6.0 * i as f32,
+                transfer: 0.4 + 0.02 * i as f32,
+                ..Stamp::round(Vec2::new(-4.0 + 7.0 * i as f32, 12.0 + 3.8 * i as f32), 8.0, 0.35 + 0.02 * i as f32)
+            })
+            .collect();
+        let style = |rendering| StrokeStyle {
+            hardness: 0.4,
+            rendering,
+            ..StrokeStyle::new(StrokeTool::Paint, [0.15, 0.2, 0.7], 0.85)
+        };
+        let untouched = patches(150, 110);
+        for (name, rendering) in [
+            ("over", Rendering::BuildUp),
+            ("strongest", Rendering::Strongest),
+            ("gradual", Rendering::Gradual),
+            ("capped", Rendering::Capped),
+        ] {
+            let on_full = stroked(&full, style(rendering), &stamps, None);
+            let in_fragments = stroked(&fragments, style(rendering), &stamps, None);
+            let on_blank = stroked(&blank, style(rendering), &stamps, None);
+            let (_, changed_full) = differ(&untouched, &on_full);
+            let (_, changed) = differ(&untouched, &on_blank);
+            let (most, n) = differ(&on_full, &on_blank);
+            let (most_fragments, _) = differ(&on_full, &in_fragments);
+            eprintln!(
+                "{name}: {changed} channels changed where the fragment passes lay nothing, {changed_full} on a full \
+                 GPU; {most} apart at most, {n} differ; laid by the rule in fragment passes {most_fragments} apart"
+            );
+            assert!(changed_full > 0, "{name}: a full GPU changed nothing");
+            assert!(changed * 5 >= changed_full * 4, "{name}: {changed} of {changed_full} changed");
+            if by_rule(rendering).is_none() {
+                assert!(on_blank == on_full, "{name}: by the plain pass, as a full GPU");
+                assert!(in_fragments == on_full, "{name}: by the plain pass, as a full GPU");
+            } else {
+                assert!(most_fragments <= 2, "{name}: by its rule in fragment passes, {most_fragments} apart");
+            }
+        }
+        assert_eq!(fragments.rule_in_fragments_checked(), Some(true));
+        assert_eq!(blank.rule_in_fragments_checked(), Some(false));
+        assert_eq!(full.rule_in_fragments_checked(), None, "a full GPU has no need of the check");
+        for gpu in [&full, &fragments, &blank] {
             assert_eq!(gpu.errors(), 0);
         }
     }
