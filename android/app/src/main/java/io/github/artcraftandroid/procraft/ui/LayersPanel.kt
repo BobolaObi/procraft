@@ -122,6 +122,34 @@ private val DragEdge = 56.dp
 private val DragScroll = 480.dp
 /** A dragged row this far out past the panel's side is lifted out of it, to drop elsewhere. */
 private val LiftReach = 24.dp
+/** A row picked up lifts over a shadow this deep at its full lift, as the row held out of the panel does. */
+private val HeldRowShadow = 12.dp
+
+/** How far a row picked up has lifted, 0 (in its place) to 1 (fully lifted), by its [scale]. */
+internal fun rowLifted(scale: Float): Float = ((scale - 1f) / (Motion.ARTWORK_LIFTED - 1f)).coerceIn(0f, 1f)
+
+/**
+ * A layer's row's scale as it is picked up ([held]) and let go: picked up (held long enough to drag),
+ * it lifts under the finger before it moves, as a held artwork does in the gallery, to
+ * [Motion.ARTWORK_LIFTED] over [Motion.artworkLift]; let go, it settles back over
+ * [Motion.artworkDrop]. (Discord: held, nothing showed it was until the pen moved.)
+ */
+@Composable
+internal fun rememberRowLift(held: Boolean): androidx.compose.runtime.State<Float> =
+    androidx.compose.animation.core.animateFloatAsState(
+        if (held) Motion.ARTWORK_LIFTED else 1f,
+        if (held) Motion.artworkLift() else Motion.artworkDrop(),
+    )
+
+/** A row drawn [lift] times its size (see [rememberRowLift]), over a shadow of its [shape] as deep as it has lifted. */
+internal fun Modifier.liftedRow(lift: () -> Float, shape: Shape): Modifier = graphicsLayer {
+    val scale = lift()
+    scaleX = scale
+    scaleY = scale
+    this.shape = shape
+    shadowElevation = rowLifted(scale) * HeldRowShadow.toPx()
+}
+
 private val ListCorner = 8.dp
 /** A group's row height, and how far in each level of group sits. */
 private val GroupHeight = 44.dp
@@ -345,6 +373,7 @@ fun LayersPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier, 
                     if (dragId == null || dragging) 0f else asides[l.id] ?: 0f,
                     Motion.rowFade(),
                 )
+                val lift = rememberRowLift(dragging)
                 Column(
                     Modifier.animateItem(Motion.rowFade(), if (dragging || blendAt >= 0) null else Motion.rowMove(), Motion.rowFade())
                         .onGloballyPositioned { rows[l.id] = it.boundsInWindow() }
@@ -368,6 +397,7 @@ fun LayersPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier, 
                             translationY = if (dragging) 0f else (squeeze?.offset(l.id) ?: 0f) + aside
                             alpha = if (blendAt in 0 until index) belowShown else 1f
                         }
+                        .liftedRow({ lift.value }, shape)
                         .twoFingers(
                             l.kind == LayerType.PAINT,
                             onTap = {
