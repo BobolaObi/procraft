@@ -526,6 +526,22 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var cursorStyle by mutableStateOf(CursorStyle.entries.getOrElse(interfacePrefs.getInt(CURSOR_STYLE, 2)) { CursorStyle.BRUSH })
         private set
 
+    /**
+     * A pen has been sensed held over this screen (kept between runs): until then the screen is as
+     * one that can't sense a pen above the glass (or is painted on with fingers), where Brush
+     * cursor shows the outline while painting, whatever Brush cursor visibility says (#588: set
+     * to show it while hovering, as the app starts, no cursor ever showed there).
+     */
+    var penHovered by mutableStateOf(interfacePrefs.getBoolean(PEN_HOVERED, false))
+        private set
+
+    /** A pen held over the canvas: the screen senses one (see [penHovered]). */
+    fun penHoverSeen() {
+        if (penHovered) return
+        penHovered = true
+        interfacePrefs.edit().putBoolean(PEN_HOVERED, true).apply()
+    }
+
     fun changeCursorShows(v: CursorShows) {
         cursorShows = v
         interfacePrefs.edit().putInt(CURSOR_SHOWS, v.ordinal).apply()
@@ -602,7 +618,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         pen: io.github.artcraftandroid.procraft.core.CursorPen? = null,
         height: Float? = null,
     ) {
-        val wanted = if (hovering) cursorShows != CursorShows.PAINTING else cursorShows != CursorShows.HOVERING
+        val wanted = cursorWanted(cursorShows, hovering, penHovered)
         if (!hovering || p == null) stopHoverFading()
         if (!brushCursorOn || p == null || !wanted) {
             // (hovering again, it goes on from where it comes back, fading in afresh)
@@ -11638,6 +11654,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         const val LIGHT_INTERFACE = "light_interface"
         const val BRUSH_CURSOR = "brush_cursor"
         const val CURSOR_SHOWS = "cursor_shows"
+        const val PEN_HOVERED = "pen_hovered"
         const val CURSOR_STYLE = "cursor_style"
         const val BRUSH_ON_SCREEN = "brush_on_screen"
         const val PROJECT_CANVAS = "project_canvas"
@@ -11811,3 +11828,16 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
 /** The curves channel a tap on row [row] of [channels] chooses: Gamma, Red, Green, Blue, and Alpha when there are five. */
 internal fun curveChannelChosen(row: Int, channels: Int): Int = row.coerceIn(0, (channels - 1).coerceAtLeast(0))
+
+/**
+ * Whether the brush cursor shows where it is asked for ([hovering]: a pen held over the canvas;
+ * else a stroke painting), as Brush cursor visibility is set ([shows]). On a screen that has never
+ * sensed a pen over it ([penHovers] false) it shows while painting whatever that says, as it does
+ * where the system can't sense a pen above the glass (there the setting is only Brush cursor's
+ * switch, which shows it while painting).
+ */
+internal fun cursorWanted(shows: CanvasViewModel.CursorShows, hovering: Boolean, penHovers: Boolean): Boolean = when {
+    hovering -> shows != CanvasViewModel.CursorShows.PAINTING
+    !penHovers -> true
+    else -> shows != CanvasViewModel.CursorShows.HOVERING
+}

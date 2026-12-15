@@ -234,6 +234,43 @@ class CanvasTouchesThroughComposeTest {
         assertEquals(listOf("down 0", "pointer down 0,1", "move 0,1", "pointer up 0,1", "up 0"), heard)
     }
 
+    /**
+     * #588 (OnePlus Pad 3: "the four-finger tap for full screen and other gesture controls don't
+     * work"): fingers landing one after another and lifting (three and four, as the gestures'
+     * taps, swipes and scrubs have them), with no pen near and just after the pen hovered: the
+     * canvas hears each of their events once, every pointer in each (the shared touches' gesture
+     * tests take it from there).
+     */
+    @Test
+    fun three_and_four_fingers_reach_the_canvas_whole_before_and_after_the_pen_hovers() {
+        show()
+        for (afterPen in listOf(false, true)) {
+            for (n in listOf(3, 4)) {
+                heard.clear()
+                if (afterPen) {
+                    penHovers(200f, 100f)
+                    shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+                    now += 30
+                }
+                val at = { i: Int, dy: Float -> P(i, 60f + 60f * i, 200f + dy) }
+                downTime = now
+                send(event(MotionEvent.ACTION_DOWN, false, at(0, 0f)))
+                for (i in 1 until n) {
+                    send(event(pointerAction(MotionEvent.ACTION_POINTER_DOWN, i), false, *Array(i + 1) { at(it, 0f) }))
+                }
+                send(event(MotionEvent.ACTION_MOVE, false, *Array(n) { at(it, 30f) }))
+                for (i in n - 1 downTo 1) {
+                    send(event(pointerAction(MotionEvent.ACTION_POINTER_UP, i), false, *Array(i + 1) { at(it, 30f) }))
+                }
+                send(event(MotionEvent.ACTION_UP, false, at(0, 30f)))
+                val ids = { k: Int -> (0 until k).joinToString(",") }
+                val want = listOf("down 0") + (2..n).map { "pointer down ${ids(it)}" } + "move ${ids(n)}" +
+                    (n downTo 2).map { "pointer up ${ids(it)}" } + "up 0"
+                assertEquals("$n fingers, after the pen $afterPen", want, heard)
+            }
+        }
+    }
+
     @Test
     fun the_modify_button_held_a_finger_then_the_pen_on_the_canvas_reach_it_alone() {
         // #567 kept: a finger holds the button, another finger (then the pen held over it) lands on

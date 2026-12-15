@@ -185,9 +185,24 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     /** When the last pointer landed on the canvas (event time, ms). */
     private var landedAt = 0L
 
-    /** Whether pointer [i] of [e] is a palm (see [palmContact]). */
-    private fun isPalm(e: MotionEvent, i: Int): Boolean =
-        palmContact(e.getToolType(i), kindOf(e, i), e.getTouchMajor(i), resources.displayMetrics.xdpi)
+    /** The log has said a touch was taken for a palm (see [isPalm]). */
+    private var palmTold = false
+
+    /**
+     * Whether pointer [i] of [e] is a palm (see [palmContact]). The first taken for one is said in the
+     * log, with its size: a screen that gives fingertips a palm's size would leave every gesture
+     * undone (#588), and a report's log shows it.
+     */
+    private fun isPalm(e: MotionEvent, i: Int): Boolean {
+        val major = e.getTouchMajor(i)
+        val xdpi = resources.displayMetrics.xdpi
+        val palm = palmContact(e.getToolType(i), kindOf(e, i), major, xdpi)
+        if (palm && !palmTold) {
+            palmTold = true
+            AppLog.i(TAG, "a touch taken for a palm: tool %d, %.1f px across (%.1f mm at %.0f dpi)".format(java.util.Locale.ROOT, e.getToolType(i), major, major / xdpi.coerceAtLeast(1f) * 25.4f, xdpi))
+        }
+        return palm
+    }
 
     /** Hands [e] to the shared touches and does what they ask. */
     private fun route(e: MotionEvent, s: CanvasSession) {
@@ -695,6 +710,8 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 // (told each time: a session opened meanwhile knows it too); a hand already down is set aside
                 session?.setTouchPenHovering(true)?.let(::obey)
+                // this screen senses a pen above the glass: Brush cursor visibility counts from now on
+                vm.penHoverSeen()
                 hoverPen = io.github.artcraftandroid.procraft.core.CursorPen(penWay(wayKnown(e), e.getOrientation(0)), 0f)
                 hoverHeight = penHeight(e)
                 hovered(Offset(e.x, e.y), hoverHeight)
