@@ -91,7 +91,7 @@ one is on in the other, with its settings. What reaches each:
 | Hooks on the guide and the view (`radial_segments`, `view_look`, `view_dim_others`, `view_smooth`, `paper`, `surround_picture`) | yes | yes |
 | `interface_colour` | yes | partly: the canvas surround, not the accent |
 | Folders (`artwork_saved`, `gallery_opened`, `video_exported`, `folder` controls) | yes | yes |
-| `reference_windows` | yes | no: one Reference window |
+| `reference_windows` | yes | yes: + beside a Reference window's Close opens another |
 | Colour panel (`picker`, `colour_triangle`, `colour_panel`, `floating_picker_only`, the Classic picker's menu) | yes | partly: Classic's square as a picker plugin draws it, or the triangle, and Classic's menu at its corner; Value's lines step and the swatch shows the colour before; no floating window |
 | Brush studio (`randomise_brush`, rows in the brush studio) and `stroke_sound` | yes | yes: Randomise beside Cancel, plugin rows at the foot of Properties, and the strokes' sound while the canvas shows (recordings imported on its card) |
 | `brush_preview_colour`, `layer_label`, `inbetween` | yes | yes: the library's sample strokes, layer labels and In-between |
@@ -110,7 +110,7 @@ one is on in the other, with its settings. What reaches each:
 | The card: switches, sliders, choices, features | yes | yes |
 | The card: `file` and `texture` controls | yes | yes: `file` controls (a picture or a sound: Import, Clear), folders, and textures picked in a Textures sheet (the app's grains, the plugin's pictures, one more added) |
 | Panels of rows | yes | partly: text, sliders, switches, choices, buttons and keys; rows of colours and brushes as discs on lines of their own under the row's label; `control` rows show texture controls as the card does |
-| Rings, drawn panels and web panels | yes | yes, in sheets: a drawn panel and a web panel's page as wide as the phone allows (a drawn panel's plugin told the size), a ring's rows as a panel's |
+| Rings, drawn panels and web panels | yes | yes: a ring round the screen's middle, made smaller where the phone is narrower than it; a drawn panel and a web panel's page in sheets, as wide as the phone allows (a drawn panel's plugin told the size) |
 | Version 2: doors, values held, events, commands | yes | yes, but of the app's commands Pocket runs only QuickMenu's |
 | Version 2: `files.pick_folder`, `files.pick`, timers, storage, network | yes | yes |
 | Exports of its own (`session.pluginExports`) | yes | yes: at the foot of Share Image |

@@ -32,14 +32,13 @@ import io.github.artcraftandroid.procraft.ui.WebPanelHost
 /**
  * The hooks this interface has no part for, as manifests name them: the tablet's floating and
  * pinned panels and its layout, its hardware keys, its size and part sizes, keeping clear of the
- * status bar and its slider look; and the parts of the tablet's not here yet: the floating colour
- * window and several Reference windows. Every hook the core knows is here or in [POCKET_HOOKS] (a
- * test holds that).
+ * status bar and its slider look; and the floating colour window, which the phone has none of.
+ * Every hook the core knows is here or in [POCKET_HOOKS] (a test holds that).
  */
 val POCKET_LACKS_HOOKS = listOf(
     "floating_panels", "pin_panels", "panel_layout", "key_shortcut",
     "interface_scale", "interface_part_scale", "keep_clear", "slider_look",
-    "floating_picker_only", "reference_windows",
+    "floating_picker_only",
 )
 
 /**
@@ -50,8 +49,9 @@ val POCKET_LACKS_HOOKS = listOf(
  * layers' labels down their rows' left edges, Classic's square as a picker plugin draws it or as
  * a triangle ([classicSquare]), the message bar's notices a plugin hides ([noticeShows]),
  * In-between in a frame's options ([framePluginRows]), the strokes' sound ([makesStrokeSound]), the
- * library's sample strokes in a plugin's colour ([previewTints]), and the colour panel's steps and
- * colour before ([colourSteps], [colourBefore]).
+ * library's sample strokes in a plugin's colour ([previewTints]), the colour panel's steps and
+ * colour before ([colourSteps], [colourBefore]), and how many Reference windows may be open
+ * ([referenceWindowsLet]).
  */
 val POCKET_HOOKS = listOf(
     "position", "pick_layer", "paste_mask", "fill_mask", "fill_all_layers", "radial_segments", "opacity_together",
@@ -59,6 +59,7 @@ val POCKET_HOOKS = listOf(
     "surround_picture", "interface_colour", "stroke_fill", "view_dim_others", "view_smooth", "artwork_saved",
     "gallery_opened", "video_exported", "randomise_brush", "layer_label", "picker", "colour_triangle",
     "hide_notices", "hide_undo_notice", "inbetween", "stroke_sound", "brush_preview_colour", "colour_panel",
+    "reference_windows",
 )
 
 /**
@@ -72,6 +73,9 @@ fun colourSteps(p: Plugins): Boolean = runCatching { p.colourSteps() }.getOrDefa
 
 /** Whether a plugin has the colour panel's swatch show the colour as the panel opened beside the colour now; a plugin that fails to say has it not. */
 fun colourBefore(p: Plugins): Boolean = runCatching { p.colourBefore() }.getOrDefault(false)
+
+/** How many Reference windows may be open at once, as the plugins on say (1 to 8); 1 when they fail to say. */
+fun referenceWindowsLet(p: Plugins): Int = runCatching { p.referenceWindows().toInt() }.getOrDefault(1).coerceIn(1, 8)
 
 /** Whether a plugin that is on makes the sound of the stroke being drawn, so the canvas is heard; a plugin that fails to say makes none. */
 fun makesStrokeSound(p: Plugins): Boolean = runCatching { p.makesStrokeSound() }.getOrDefault(false)

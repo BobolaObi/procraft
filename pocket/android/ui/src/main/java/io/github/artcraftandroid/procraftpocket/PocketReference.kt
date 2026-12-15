@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,6 +105,9 @@ object ReferenceSize {
     val CloseEnd = 10.dp
     val CloseGlyph = 30.dp
 
+    /** + (another window, while a plugin lets several be open): a disc as Close's, 8 to its left (not measured: the phone has one window). */
+    val PlusGap = 8.dp
+
     /** The modes' capsule: 34 tall, 5.7 into the bottom bar, centred; segments 68 × 30, 12 apart, 2 inside it. */
     val TrackTop = 5.7.dp
     val TrackHeight = 34.dp
@@ -157,6 +161,22 @@ fun referenceHandles(x: Dp, y: Dp, width: Dp, tall: Dp): List<Pair<Dp, Dp>> {
     return listOf(x + s.HandleIn - s.Handle / 2 to top, x + width - s.HandleIn - s.Handle / 2 to top)
 }
 
+/** How far down and right of the window whose + opened it another window opens, points (the Full interface's step). */
+const val REFERENCE_STEP = 24f
+
+/**
+ * The state another Reference window opens with, opened by the + of the window [from] is: shown, showing the canvas,
+ * whole, at [from]'s size and [REFERENCE_STEP] down and right of it (placed as the first is, where it hasn't been yet).
+ */
+fun referenceAdded(from: ReferenceWindowState): ReferenceWindowState = from.copy(
+    shown = true,
+    shows = ReferenceShows.CANVAS,
+    x = if (from.placed) from.x + REFERENCE_STEP else 0f,
+    y = if (from.placed) from.y + REFERENCE_STEP else 0f,
+    canvasView = ReferenceView(1f, 0f, 0f),
+    imageView = ReferenceView(1f, 0f, 0f),
+)
+
 /** What the window shows: the canvas as it is, or a picture imported. (Face needs face tracking, which Pocket hasn't.) */
 enum class ReferenceMode(private val source: String) {
     Canvas(message("Canvas")), Image(message("Image"));
@@ -196,9 +216,10 @@ fun referenceColors(): ReferenceColors = if (LocalPocketColors.current.light) Re
 /**
  * The artwork's Reference window (Actions › Canvas › Reference): the whole canvas as it is, or a
  * picture imported, floating over the canvas. The artwork keeps it (the core): whether it shows,
- * where, its size, what it shows and its picture.
+ * where, its size, what it shows and its picture. [index] 0 is the artwork's own; those after it
+ * are opened besides it while a plugin lets several be open (the `reference_windows` hook).
  */
-class PocketReference(private val scope: CoroutineScope, private val app: Application) {
+class PocketReference(private val scope: CoroutineScope, private val app: Application, val index: Int = 0) {
     private var session: CanvasSession? = null
 
     var on by mutableStateOf(false)
@@ -269,7 +290,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
         val info = s.info()
         first = referenceFirstSize(info.width.toInt(), info.height.toInt())
         size = first
-        val w = runCatching { s.referenceWindow() }.getOrNull() ?: return
+        val w = runCatching { s.referenceWindowAt(index.toUInt()) }.getOrNull() ?: return
         mode = if (w.shows == ReferenceShows.IMAGE) ReferenceMode.Image else ReferenceMode.Canvas
         if (w.sized) size = Size(w.width, w.height)
         if (w.placed) at = Offset(w.x, w.y)
@@ -304,7 +325,8 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
         size = first
     }
 
-    private fun state(): ReferenceWindowState {
+    /** The window as it now is, as the artwork keeps it. */
+    fun state(): ReferenceWindowState {
         val p = at
         return ReferenceWindowState(
             shown = on,
@@ -322,7 +344,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
 
     /** The window as it now is, kept with the artwork. */
     private fun keep() {
-        session?.setReferenceWindow(state())
+        session?.setReferenceWindowAt(index.toUInt(), state())
     }
 
     /** Reference turned on or off (the switch, or the window's close button). */
@@ -413,7 +435,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
         readingPicture = false
         image = null
         imageView = ReferenceView(1f, 0f, 0f)
-        session?.clearReferencePicture()
+        session?.clearReferencePictureAt(index.toUInt())
         keep()
     }
 
@@ -438,7 +460,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
             keep()
             withContext(Dispatchers.IO) {
                 val png = java.io.ByteArrayOutputStream()
-                if (picture.compress(Bitmap.CompressFormat.PNG, 100, png)) runCatching { s.setReferencePicture(png.toByteArray()) }.onFailure { Log.e(TAG, "keeping the reference picture", it) }
+                if (picture.compress(Bitmap.CompressFormat.PNG, 100, png)) runCatching { s.setReferencePictureAt(index.toUInt(), png.toByteArray()) }.onFailure { Log.e(TAG, "keeping the reference picture", it) }
             }
         }
     }
@@ -450,7 +472,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
         readingPicture = true
         pictureJob = scope.launch {
             val picture = withContext(Dispatchers.IO) {
-                runCatching { s.referencePicture()?.let { png -> windowPicture { o -> BitmapFactory.decodeByteArray(png, 0, png.size, o) } } }.getOrNull()
+                runCatching { s.referencePictureAt(index.toUInt())?.let { png -> windowPicture { o -> BitmapFactory.decodeByteArray(png, 0, png.size, o) } } }.getOrNull()
             }
             if (picture != null && session === s && on) image = picture.asImageBitmap()
             readingPicture = false
@@ -503,14 +525,20 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
     }
 }
 
-/**
- * The Reference window over the canvas, while Reference is on: its title and close button on its top
- * bar (which drags it), the canvas or the picture under its bars, Canvas / Image / Face along its
- * bottom bar, and handles at its bottom corners that size it.
- */
+/** The Reference windows over the canvas: the artwork's own while Reference is on, then those opened besides it. */
 @Composable
 fun BoxWithConstraintsScope.ReferenceWindow(vm: PocketViewModel) {
-    val w = vm.reference
+    for (w in vm.references) key(w) { ReferenceWindowOf(vm, w) }
+}
+
+/**
+ * A Reference window [w] over the canvas, while it shows: its title and close button on its top
+ * bar (which drags it), the canvas or the picture under its bars, Canvas / Image / Face along its
+ * bottom bar, and handles at its bottom corners that size it. While a plugin lets more be open, +
+ * beside Close opens another.
+ */
+@Composable
+private fun BoxWithConstraintsScope.ReferenceWindowOf(vm: PocketViewModel, w: PocketReference) {
     if (!w.on) return
     val k = referenceColors()
     val c = LocalPocketColors.current
@@ -584,10 +612,20 @@ fun BoxWithConstraintsScope.ReferenceWindow(vm: PocketViewModel) {
             }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(top = s.CloseMid - s.Close / 2, end = s.CloseEnd).size(s.Close)
-                    .shadow(4.dp, CircleShape).clip(CircleShape).background(k.close).clickable { w.changeOn(false) },
+                    .shadow(4.dp, CircleShape).clip(CircleShape).background(k.close).clickable { vm.closeReference(w) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(PcIcons.Cross, tr("Close"), Modifier.size(s.CloseGlyph), tint = k.closeInk)
+            }
+            // another window, while a plugin lets more be open
+            if (vm.references.size < vm.referenceWindowsAllowed) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(top = s.CloseMid - s.Close / 2, end = s.CloseEnd + s.Close + s.PlusGap).size(s.Close)
+                        .shadow(4.dp, CircleShape).clip(CircleShape).background(k.close).clickable { vm.addReference(w) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(PcIcons.Add, tr("Another reference window"), Modifier.size(s.CloseGlyph), tint = k.closeInk)
+                }
             }
         }
         // the bottom bar: Canvas, Image and Face (shown, not chosen: no face tracking)

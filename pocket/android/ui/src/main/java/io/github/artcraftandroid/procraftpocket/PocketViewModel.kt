@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -103,6 +104,10 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     var strokeSoundOn = false
         private set
 
+    /** How many Reference windows may be open at once, as the plugins on say (the `reference_windows` hook); 1 without one. */
+    var referenceWindowsAllowed by mutableIntStateOf(1)
+        private set
+
     init {
         // every change: the open canvas goes by the plugins again (brush engines, layer kinds, filters, hooks)
         plugins.changed = {
@@ -111,6 +116,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 changed()
             }
             followStrokeSound()
+            referenceWindowsAllowed = referenceWindowsLet(plugins.plugins)
         }
         plugins.plugins.usePlatform(
             io.github.artcraftandroid.procraft.canvas.AndroidPluginPlatform(
@@ -451,6 +457,38 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The artwork's Reference window (Actions › Canvas › Reference). */
     val reference = PocketReference(viewModelScope, app)
+
+    /** The Reference windows opened besides the artwork's own, in order (1 on), while a plugin lets several be open. */
+    val moreReferences = mutableStateListOf<PocketReference>()
+
+    /** Every Reference window: the artwork's own first. */
+    val references: List<PocketReference> get() = listOf(reference) + moreReferences
+
+    /** The Reference windows the artwork [s] has besides its own, as it left them (none: [s] null, no artwork open). */
+    private fun readMoreReferences(s: CanvasSession?) {
+        moreReferences.forEach { it.close() }
+        moreReferences.clear()
+        if (s == null) return
+        val count = runCatching { s.referenceWindowCount().toInt() }.getOrDefault(1)
+        for (i in 1 until count) moreReferences.add(PocketReference(viewModelScope, getApplication(), i).also { it.open(s) })
+    }
+
+    /** Another Reference window, opened by [from]'s +: a little down and right of it, showing the canvas, while a plugin lets more be open. */
+    fun addReference(from: PocketReference) {
+        val s = session ?: return
+        if (references.size >= referenceWindowsAllowed) return
+        val index = runCatching { s.addReferenceWindow(referenceAdded(from.state())) }.getOrNull() ?: return
+        moreReferences.add(PocketReference(viewModelScope, getApplication(), index.toInt()).also { it.open(s) })
+    }
+
+    /** [w]'s Close: the artwork's own hides (Reference off); one opened besides it goes, its picture with it. */
+    fun closeReference(w: PocketReference) {
+        if (w.index == 0) return w.changeOn(false)
+        val s = session ?: return
+        runCatching { s.removeReferenceWindow(w.index.toUInt()) }
+        // those after it each take the index before theirs: read again as the artwork has them
+        readMoreReferences(s)
+    }
 
     /** The artwork's time-lapse, and its replay open over everything (Actions › Video). */
     val timeLapse = PocketTimeLapse(viewModelScope)
@@ -828,8 +866,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         }
         // a stroke held still snapped to a shape, or the shape went (kept, undone)
         readShape(s = session)
-        // the canvas as it now is, for the Reference window and the time-lapse
-        reference.refresh()
+        // the canvas as it now is, for the Reference windows and the time-lapse
+        references.forEach { it.refresh() }
         if (lapse) timeLapse.record { say("Time-lapse", it) }
     }
 
@@ -2173,6 +2211,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             addPendingBrushes()
             guide = made.first.guide()
             reference.open(made.first)
+            readMoreReferences(made.first)
+            referenceWindowsAllowed = referenceWindowsLet(plugins.plugins)
             timeLapse.open(made.first, made.second)
             panel = null
             screen = PocketScreen.Canvas(made.second)
@@ -2372,6 +2412,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         frameOptionsOpen = false
         barsHidden = false
         reference.close()
+        readMoreReferences(null)
         timeLapse.close()
         exports.close()
         replaying = false

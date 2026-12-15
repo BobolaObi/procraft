@@ -81,21 +81,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A layer's options, in the phone's order: what each does, by the core. */
-val LAYER_OPTIONS: List<Pair<String, (CanvasSession, LayerInfo) -> Unit>> = listOf(
-    message("Rename") to { _, _ -> },
-    message("Select") to { s, l -> s.selectLayerContents(l.id) },
-    message("Copy") to { s, _ -> s.copyLayer() },
-    message("Fill Layer") to { s, l -> s.fillLayer(l.id) },
-    message("Clear") to { s, _ -> s.clearLayer() },
-    message("Alpha Lock") to { s, l -> s.setLayerAlphaLock(l.id, !l.alphaLock) },
-    message("Mask") to { s, l -> s.addMask(l.id) },
-    message("Clipping Mask") to { s, l -> s.setLayerClipped(l.id, !l.clipped) },
-    message("Invert") to { s, l -> s.invertLayer(l.id) },
-    message("Reference") to { s, l -> s.setLayerReference(l.id, !l.reference) },
-    message("Merge Down") to { s, l -> s.mergeDown(l.id) },
-    message("Combine Down") to { s, l -> s.combineDown(l.id) },
+/** A layer's options, in the phone's order: what each does, by the core, and what follows it ([LayerOptionAfter]). */
+val LAYER_OPTIONS: List<Pair<String, (CanvasSessionInterface, LayerInfo) -> LayerOptionAfter>> = listOf(
+    message("Rename") to { _, _ -> LayerOptionAfter.Rename },
+    message("Select") to changes { s, l -> s.selectLayerContents(l.id) },
+    // what it copied is kept, for Copy & Paste's Paste
+    message("Copy") to { s, _ -> LayerOptionAfter.Copied(s.copyLayer()) },
+    message("Fill Layer") to changes { s, l -> s.fillLayer(l.id) },
+    message("Clear") to changes { s, _ -> s.clearLayer() },
+    message("Alpha Lock") to changes { s, l -> s.setLayerAlphaLock(l.id, !l.alphaLock) },
+    message("Mask") to changes { s, l -> s.addMask(l.id) },
+    message("Clipping Mask") to changes { s, l -> s.setLayerClipped(l.id, !l.clipped) },
+    message("Invert") to changes { s, l -> s.invertLayer(l.id) },
+    message("Reference") to changes { s, l -> s.setLayerReference(l.id, !l.reference) },
+    message("Merge Down") to changes { s, l -> s.mergeDown(l.id) },
+    message("Combine Down") to changes { s, l -> s.combineDown(l.id) },
 )
+
+/** An option that changes the canvas ([act]): what reads it reads again after. */
+private fun changes(act: (CanvasSessionInterface, LayerInfo) -> Unit): (CanvasSessionInterface, LayerInfo) -> LayerOptionAfter = { s, l ->
+    act(s, l)
+    LayerOptionAfter.Changed
+}
 
 /** A text layer's options, in the phone's order (Edit Text and Rasterize are the app's to do). */
 val TEXT_LAYER_OPTIONS = listOf(message("Rename"), message("Select"), message("Copy"), message("Mask"), message("Clipping Mask"), message("Edit Text"), message("Rasterize"), message("Reference"), message("Merge Down"), message("Combine Down"))
@@ -429,16 +436,13 @@ fun LayersSheet(vm: PocketViewModel, session: CanvasSession) {
                                                         session.rasterizeLayer(l.id)
                                                         changed()
                                                     }
-                                                    else -> {
-                                                        acts[name]?.invoke(session, l)
-                                                        changed()
-                                                    }
+                                                    else -> acts[name]?.let { act -> vm.layerOptionDone(l, act(session, l)) { renaming = l.id } }
                                                 }
                                             }
                                         }
                                     } else {
                                         LAYER_OPTIONS.map { (name, act) ->
-                                            MenuItem(tr(name)) { if (name == "Rename") renaming = l.id else { act(session, l); changed() } }
+                                            MenuItem(tr(name)) { vm.layerOptionDone(l, act(session, l)) { renaming = l.id } }
                                         }
                                     }
                                     vm.menu = MenuShown(listOf(items + extra), x, y, plain = true)

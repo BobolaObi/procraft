@@ -52,8 +52,9 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/AndroidPluginPlatform.kt",
     "io/github/artcraftandroid/procraft/canvas/PluginFilePicks.kt",
     "io/github/artcraftandroid/procraft/ui/PluginBadges.kt",
-    // the picture of a panel a plugin draws itself
+    // the picture of a panel a plugin draws itself, and where a ring panel's colours and brushes sit
     "io/github/artcraftandroid/procraft/ui/DrawnPanel.kt",
+    "io/github/artcraftandroid/procraft/ui/PluginRingPlaces.kt",
     // the WebView of a panel of a plugin's own page
     "io/github/artcraftandroid/procraft/ui/WebPanel.kt",
     // the strokes' sound a plugin makes, played on a thread of its own

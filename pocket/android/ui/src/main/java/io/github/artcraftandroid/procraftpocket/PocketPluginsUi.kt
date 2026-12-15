@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -42,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.PanelBrush
@@ -64,6 +68,13 @@ import io.github.artcraftandroid.procraft.core.pluginKindBadge
 import io.github.artcraftandroid.procraft.core.trianglePicture
 import io.github.artcraftandroid.procraft.core.trianglePoint
 import io.github.artcraftandroid.procraft.core.triangleSv
+import io.github.artcraftandroid.procraft.ui.RingBrush
+import io.github.artcraftandroid.procraft.ui.RingColour
+import io.github.artcraftandroid.procraft.ui.ringItem
+import io.github.artcraftandroid.procraft.ui.ringMiddle
+import io.github.artcraftandroid.procraft.ui.ringPlace
+import io.github.artcraftandroid.procraft.ui.ringRadius
+import io.github.artcraftandroid.procraft.ui.ringReach
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -559,6 +570,84 @@ fun PluginPanelSheet(vm: PocketViewModel, panel: PluginPanel) {
     }
 }
 
+/** A colour or a brush on a ring panel: its row and its place in it, its middle (from the screen's top left) and its size. */
+data class RingSpot(val row: Int, val index: Int, val x: Dp, val y: Dp, val size: Dp)
+
+/** A ring panel laid out on the screen: its middle, how far its backdrop reaches, how much it was made smaller, and its spots. */
+data class RingLayout(val middle: DpOffset, val reach: Dp, val scale: Float, val spots: List<RingSpot>)
+
+/**
+ * A ring panel of [rows] on a screen [width] × [height] (dp), laid out as the Full interface lays it out round [at] (the
+ * screen's middle when none: Pocket has no pen buttons), all of it made smaller alike where the screen is narrower than
+ * it, so the outer ring stays on the screen.
+ */
+fun pocketRing(rows: List<PanelRow>, at: DpOffset?, width: Dp, height: Dp): RingLayout {
+    val whole = ringReach(rows)
+    val scale = minOf(1f, minOf(width.value, height.value) / (2f * whole.value))
+    val reach = whole * scale
+    val middle = ringMiddle(at ?: DpOffset(width / 2, height / 2), reach, width, height)
+    val spots = rows.withIndex().flatMap { (r, row) ->
+        val (n, base) = when (row) {
+            is PanelRow.Colours -> row.colours.size to RingColour
+            is PanelRow.Brushes -> row.brushes.size to RingBrush
+            // a ring holds no other kind of row
+            else -> 0 to 0.dp
+        }
+        val radius = ringRadius(r)
+        val size = ringItem(base, radius, n) * scale
+        (0 until n).map { i -> ringPlace(i, n, radius * scale).let { p -> RingSpot(r, i, middle.x + p.x, middle.y + p.y, size) } }
+    }
+    return RingLayout(middle, reach, scale, spots)
+}
+
+/**
+ * A plugin's panel that asks to be a ring (interface 11), as the Full interface shows it where the pen was: round the
+ * screen's middle, its rows of colours and brushes each a ring about it, the first innermost, on a round backdrop, made
+ * smaller where the phone is too narrow for it ([pocketRing]). A colour or a brush tapped is told to the plugin as its
+ * place; a tap anywhere else closes it, as Done would.
+ */
+@Composable
+fun PluginRingPanel(vm: PocketViewModel, panel: PluginPanel) {
+    val c = LocalPocketColors.current
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        Modifier.fillMaxSize().pointerInput(panel) {
+            awaitEachGesture {
+                awaitFirstDown().consume()
+                vm.plugins.closePanel()
+            }
+        },
+    ) {
+        val at = panel.at?.let { with(density) { DpOffset(it.x.toDp(), it.y.toDp()) } }
+        val ring = pocketRing(panel.rows, at, maxWidth, maxHeight)
+        val mx = ring.middle.x
+        val my = ring.middle.y
+        // the backdrop, which takes its own taps (between the items) without closing
+        Box(
+            Modifier.offset(mx - ring.reach, my - ring.reach).size(ring.reach * 2).clip(CircleShape).background(c.popup)
+                .semantics { contentDescription = panel.title }
+                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } },
+        )
+        // its middle
+        Box(Modifier.offset(mx - 4.dp, my - 4.dp).size(8.dp).border(1.5.dp, c.glyphDim, CircleShape))
+        for (spot in ring.spots) {
+            val place = Modifier.offset(spot.x - spot.size / 2, spot.y - spot.size / 2)
+            val tap = { vm.touchPluginPanel(spot.row, spot.index.toFloat()) }
+            when (val row = panel.rows.getOrNull(spot.row)) {
+                is PanelRow.Colours -> panelDiscs(row).getOrNull(spot.index)?.let { disc ->
+                    Box(
+                        place.size(spot.size).clip(CircleShape).clickable(onClick = tap)
+                            .then(if (disc.chosen) Modifier.border(PanelDiscSize.Ring, c.rowText, CircleShape).padding(PanelDiscSize.RingGap) else Modifier)
+                            .clip(CircleShape).background(disc.colour),
+                    )
+                }
+                is PanelRow.Brushes -> row.brushes.getOrNull(spot.index)?.let { b -> PanelBrushDisc(vm, b, row.chosen?.toInt() == spot.index, place, spot.size, tap) }
+                else -> {}
+            }
+        }
+    }
+}
+
 /**
  * A panel a plugin draws itself, as a sheet: its title, its picture (as wide as the sheet allows, the plugin told the
  * size it is laid out at), its touches told to the plugin, and Done; dragged away, it closes.
@@ -671,19 +760,18 @@ private fun PanelBrushesRow(vm: PocketViewModel, row: PanelRow.Brushes, onPick: 
     }
 }
 
-/** A brush's sample stroke in a disc (the library's, cropped to the middle), on the accent while it is the one chosen. */
+/** A brush's sample stroke in a disc [tall] across (the library's, cropped to the middle), on the accent while it is the one chosen. */
 @Composable
-private fun PanelBrushDisc(vm: PocketViewModel, b: PanelBrush, chosen: Boolean, onTap: () -> Unit) {
+private fun PanelBrushDisc(vm: PocketViewModel, b: PanelBrush, chosen: Boolean, modifier: Modifier = Modifier, tall: Dp = PanelDiscSize.Brush, onTap: () -> Unit) {
     val c = LocalPocketColors.current
     val density = LocalDensity.current.density
-    val tall = PanelDiscSize.Brush
     val pixels = Pair((tall.value * BrushPreviewSize.Wide.value / BrushPreviewSize.Tall.value * density).roundToInt().toUInt(), (tall.value * density).roundToInt().toUInt())
     val session = vm.session
     val preview by produceState<ImageBitmap?>(null, session, b.set, b.index, pixels) {
         value = session?.let { s -> withContext(Dispatchers.IO) { runCatching { s.brushPreview(b.set, b.index, pixels.first, pixels.second)?.toImageBitmap() }.getOrNull() } }
     }
     Box(
-        Modifier.size(tall).clip(CircleShape).background(if (chosen) c.accent else c.roundButton).clickable(onClick = onTap).semantics { contentDescription = b.name },
+        modifier.size(tall).clip(CircleShape).background(if (chosen) c.accent else c.roundButton).clickable(onClick = onTap).semantics { contentDescription = b.name },
         contentAlignment = Alignment.Center,
     ) {
         preview?.let { Image(it, null, Modifier.size(tall), contentScale = ContentScale.Crop, colorFilter = ColorFilter.tint(previewInk(c, chosen))) }

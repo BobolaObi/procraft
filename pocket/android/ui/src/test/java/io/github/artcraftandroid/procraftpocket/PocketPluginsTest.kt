@@ -1080,6 +1080,156 @@ class PocketPluginsTest {
         assertTrue(done.contains("LayerOptionAfter.Rename -> rename()"))
     }
 
+    @Test
+    fun aPaintOrTextLayersCopyKeepsWhatItCopiedToPaste() {
+        val copied = ThumbnailImage(2u, 1u, byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        val paint = pluginLayer().copy(pluginKind = null)
+        fun run(name: String, answers: Map<String, Any?> = emptyMap()): Pair<LayerOptionAfter, List<String>> {
+            val c = Commands(answers)
+            return LAYER_OPTIONS.toMap().getValue(name)(c.session, paint) to c.calls
+        }
+        // Copy hands over what it copied, to be kept for Paste (it was thrown away), and changes nothing
+        assertEquals(LayerOptionAfter.Copied(copied) to listOf("copyLayer()"), run("Copy", mapOf("copyLayer" to copied)))
+        // nothing to copy: nothing kept
+        assertEquals(LayerOptionAfter.Copied(null) to listOf("copyLayer()"), run("Copy"))
+        // Rename is the row's; every other option changes the canvas, by the same commands as before
+        assertEquals(LayerOptionAfter.Rename to emptyList<String>(), run("Rename"))
+        assertEquals(LayerOptionAfter.Changed to listOf("selectLayerContents(7)"), run("Select"))
+        assertEquals(LayerOptionAfter.Changed to listOf("clearLayer()"), run("Clear"))
+        assertEquals(LayerOptionAfter.Changed to listOf("setLayerAlphaLock(7, true)"), run("Alpha Lock"))
+        assertEquals(LayerOptionAfter.Changed to listOf("mergeDown(7)"), run("Merge Down"))
+        for (name in LAYER_OPTIONS.map { it.first } - setOf("Rename", "Copy")) assertEquals(name, LayerOptionAfter.Changed, run(name).first)
+    }
+
+    @Test
+    fun aPaintTextOrFilterLayersMenuHandsWhatEachOptionDidToTheViewModel() {
+        // the sheet's plain, text and filter menus hand what each option did to the view model, as a plugin layer's do
+        val sheet = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketLayers.kt").readText().substringAfter("fun LayersSheet(").substringBefore("\n}\n")
+        assertTrue(sheet.contains("else -> acts[name]?.let { act -> vm.layerOptionDone(l, act(session, l)) { renaming = l.id } }"))
+        assertTrue(sheet.contains("MenuItem(tr(name)) { vm.layerOptionDone(l, act(session, l)) { renaming = l.id } }"))
+        assertTrue(!sheet.contains("act(session, l); changed()") && !sheet.contains("acts[name]?.invoke(session, l)"))
+    }
+
+    private fun ringColours(n: Int, chosen: UInt? = null) = PanelRow.Colours("Recent", (1..n).map { 0x101010u * it.toUInt() }, chosen)
+
+    private fun ringBrushes(n: Int) = PanelRow.Brushes("Brushes", (1..n).map { io.github.artcraftandroid.procraft.core.PanelBrush(1u, it.toUInt(), "Brush $it") }, null)
+
+    @Test
+    fun aRingPanelIsARingRoundTheScreensMiddleMadeSmallerWhereThePhoneIsNarrower() {
+        // a phone 390 x 844: a ring of colours and one of brushes fits as it is, round the screen's middle
+        val two = pocketRing(listOf(ringColours(8), ringBrushes(6)), null, 390.dp, 844.dp)
+        assertEquals(1f, two.scale, 0f)
+        assertEquals(195f, two.middle.x.value, 1e-3f)
+        assertEquals(422f, two.middle.y.value, 1e-3f)
+        // the outer row's brushes (52 across) 58 out past the first row's 62, the backdrop 12 past them
+        assertEquals(62f + 58f + 26f + 12f, two.reach.value, 1e-3f)
+        assertEquals(listOf(8, 6), listOf(0, 1).map { r -> two.spots.count { it.row == r } })
+        // the first colour at the top, the rest clockwise; colours 34 across, brushes 52
+        val first = two.spots.first()
+        assertEquals(0 to 0, first.row to first.index)
+        assertEquals(195f, first.x.value, 1e-3f)
+        assertEquals(422f - 62f, first.y.value, 1e-3f)
+        assertTrue(two.spots[2].x > first.x && kotlin.math.abs(two.spots[2].y.value - 422f) < 1e-3f)
+        assertEquals(listOf(34f, 52f), listOf(0, 1).map { r -> two.spots.first { it.row == r }.size.value })
+        // three rows reach further than a phone is wide: all of it smaller alike, the outer ring kept on the screen
+        val rows = listOf(ringColours(12), ringColours(12), ringBrushes(8))
+        val three = pocketRing(rows, null, 390.dp, 844.dp)
+        assertEquals(390f / (2f * (62f + 2 * 58f + 26f + 12f)), three.scale, 1e-4f)
+        assertEquals(195f, three.reach.value, 1e-3f)
+        for (s in three.spots) assertTrue("$s", s.x - s.size / 2 >= 0.dp && s.x + s.size / 2 <= 390.dp && s.y - s.size / 2 >= 0.dp)
+        // and on its side (844 x 390), by its height
+        val side = pocketRing(rows, null, 844.dp, 390.dp)
+        assertEquals(three.scale, side.scale, 1e-6f)
+        assertEquals(422f, side.middle.x.value, 1e-3f)
+        // on every ring no item touches the next
+        for (layout in listOf(two, three)) {
+            for (r in rows.indices) {
+                val ring = layout.spots.filter { it.row == r }
+                for (i in ring.indices) {
+                    val a = ring[i]
+                    val b = ring[(i + 1) % ring.size]
+                    if (a !== b) assertTrue("$a $b", kotlin.math.hypot((a.x - b.x).value, (a.y - b.y).value) > a.size.value)
+                }
+            }
+        }
+        // where it was asked for (a pen's place, were there pen buttons), moved in from the edges
+        val near = pocketRing(listOf(ringColours(4)), androidx.compose.ui.unit.DpOffset(10.dp, 10.dp), 390.dp, 844.dp)
+        assertEquals(near.reach.value, near.middle.x.value, 1e-3f)
+        assertEquals(near.reach.value, near.middle.y.value, 1e-3f)
+        // a row of another kind holds nothing on a ring
+        assertEquals(emptyList<RingSpot>(), pocketRing(listOf(PanelRow.Text("Words")), null, 390.dp, 844.dp).spots)
+    }
+
+    @Test
+    fun theCanvasShowsARingPanelAsARingWhoseTapsReachThePluginAndATapOffItClosesIt() {
+        val dir = "src/main/java/io/github/artcraftandroid/procraftpocket"
+        assertTrue(File("$dir/PocketCanvasScreen.kt").readText().contains("vm.plugins.panel?.let { if (it.ring) PluginRingPanel(vm, it) else PluginPanelSheet(vm, it) }"))
+        val ring = File("$dir/PocketPluginsUi.kt").readText().substringAfter("fun PluginRingPanel(").substringBefore("\n}\n")
+        assertTrue(ring.contains("val ring = pocketRing(panel.rows, at, maxWidth, maxHeight)"))
+        assertTrue(ring.contains("val tap = { vm.touchPluginPanel(spot.row, spot.index.toFloat()) }"))
+        assertTrue(ring.contains("awaitFirstDown().consume()\n                vm.plugins.closePanel()"))
+        // one way of placing a ring for both interfaces: the Full one's, shared
+        assertTrue(File("build.gradle.kts").readText().contains("\"io/github/artcraftandroid/procraft/ui/PluginRingPlaces.kt\","))
+        val full = File("../../../android/app/src/main/java/io/github/artcraftandroid/procraft/ui/PluginRing.kt").readText()
+        assertTrue(!full.contains("fun ringRadius(") && full.contains("ringMiddle(want, reach, maxWidth, maxHeight)"))
+    }
+
+    @Test
+    fun severalReferenceWindowsOpenAsAPluginLetsEachFromTheOneWhosePlusWasTapped() {
+        // the hook reaches Pocket now
+        assertTrue("reference_windows" in POCKET_HOOKS && "reference_windows" !in POCKET_LACKS_HOOKS)
+        // as many as the plugins on say, 1 to 8; 1 when they fail to say
+        fun allowed(n: UInt?) = referenceWindowsLet(object : Store(emptyList()) {
+            override fun referenceWindows(): UInt = n ?: error("the plugin stopped")
+        })
+        assertEquals(listOf(1, 3, 8, 8, 1, 1), listOf(1u, 3u, 8u, 20u, 0u, null).map { allowed(it) })
+        // another opens from the window whose + was tapped: shown, the canvas whole, its size, 24 down and right of it
+        val from = io.github.artcraftandroid.procraft.core.ReferenceWindowState(
+            shown = true, shows = io.github.artcraftandroid.procraft.core.ReferenceShows.IMAGE, sized = true, width = 300f, height = 250f,
+            placed = true, x = 18f, y = 400f, canvasView = io.github.artcraftandroid.procraft.core.ReferenceView(2f, 5f, 6f),
+            imageView = io.github.artcraftandroid.procraft.core.ReferenceView(3f, 1f, 1f),
+        )
+        val whole = io.github.artcraftandroid.procraft.core.ReferenceView(1f, 0f, 0f)
+        assertEquals(
+            from.copy(shows = io.github.artcraftandroid.procraft.core.ReferenceShows.CANVAS, x = 42f, y = 424f, canvasView = whole, imageView = whole),
+            referenceAdded(from),
+        )
+        // from one not placed yet: shown, placed as the first window is when laid out
+        val unplaced = referenceAdded(from.copy(shown = false, placed = false, x = 5f, y = 5f))
+        assertTrue(unplaced.shown && !unplaced.placed && unplaced.x == 0f && unplaced.y == 0f)
+        // + is a disc as Close's, 8 to its left; on the narrowest window (282) well clear of the title
+        val s = ReferenceSize
+        val plusLeft = 282.dp - s.CloseEnd - s.Close - s.PlusGap - s.Close
+        assertEquals(176f, plusLeft.value, 1e-3f)
+        assertTrue(plusLeft + s.Close + s.PlusGap <= 282.dp - s.CloseEnd - s.Close)
+    }
+
+    @Test
+    fun eachReferenceWindowIsKeptByItsPlaceAndItsPlusAndCloseOpenAndCloseThem() {
+        val dir = "src/main/java/io/github/artcraftandroid/procraftpocket"
+        val ref = File("$dir/PocketReference.kt").readText()
+        // every call to the core goes by the window's place (0 the artwork's own, which the core keeps as before)
+        for (call in listOf(
+            "s.referenceWindowAt(index.toUInt())", "session?.setReferenceWindowAt(index.toUInt(), state())", "session?.clearReferencePictureAt(index.toUInt())",
+            "s.setReferencePictureAt(index.toUInt(), png.toByteArray())", "s.referencePictureAt(index.toUInt())",
+        )) assertTrue(call, ref.contains(call))
+        for (own in listOf("s.referenceWindow()", "setReferenceWindow(state())", "clearReferencePicture()", "s.setReferencePicture(", "s.referencePicture()")) assertTrue(own, !ref.contains(own))
+        // each window shows; Close closes it (the artwork's own: Reference off), + opens another while more may be
+        assertTrue(ref.contains("for (w in vm.references) key(w) { ReferenceWindowOf(vm, w) }"))
+        assertTrue(ref.contains(".clickable { vm.closeReference(w) }") && !ref.contains(".clickable { w.changeOn(false) }"))
+        assertTrue(ref.contains("if (vm.references.size < vm.referenceWindowsAllowed) {") && ref.contains(".clickable { vm.addReference(w) }"))
+        val vm = File("$dir/PocketViewModel.kt").readText()
+        // the artwork's windows read as it opens and let go as it closes; each kept up with the canvas
+        assertTrue(vm.contains("reference.open(made.first)\n            readMoreReferences(made.first)") && vm.contains("reference.close()\n        readMoreReferences(null)"))
+        assertTrue(vm.contains("references.forEach { it.refresh() }"))
+        // the number allowed read as the plugins change and as an artwork opens
+        assertEquals(2, Regex("referenceWindowsAllowed = referenceWindowsLet\\(plugins\\.plugins\\)").findAll(vm).count())
+        val add = vm.substringAfter("fun addReference(").substringBefore("\n    }\n")
+        assertTrue(add.contains("if (references.size >= referenceWindowsAllowed) return") && add.contains("s.addReferenceWindow(referenceAdded(from.state()))"))
+        val close = vm.substringAfter("fun closeReference(").substringBefore("\n    }\n")
+        assertTrue(close.contains("if (w.index == 0) return w.changeOn(false)") && close.contains("s.removeReferenceWindow(w.index.toUInt())") && close.contains("readMoreReferences(s)"))
+    }
+
     private fun texture(value: Int, own: List<String> = listOf("paper.one", "paper.two")) =
         PluginTexture(key = "paper.grain", label = "Grain", own = own, value = value, starts = 0)
 
