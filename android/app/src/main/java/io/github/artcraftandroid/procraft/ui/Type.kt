@@ -64,6 +64,17 @@ internal fun takesTracking(language: String): Boolean {
     return parts.firstOrNull()?.lowercase() !in UNTRACKED_LANGUAGES
 }
 
+/** The interface's text: Inter from [assets], [tracked] in the scripts that take it ([takesTracking]), no font padding. */
+internal fun interfaceTextStyle(assets: android.content.res.AssetManager, tracked: Boolean): TextStyle {
+    val family = FontFamily(
+        Font("fonts/Inter-Regular.ttf", assets, FontWeight.Normal),
+        Font("fonts/Inter-Medium.ttf", assets, FontWeight.Medium),
+        Font("fonts/Inter-SemiBold.ttf", assets, FontWeight.SemiBold),
+        Font("fonts/Inter-Bold.ttf", assets, FontWeight.Bold),
+    )
+    return TextStyle(fontFamily = family, letterSpacing = if (tracked) TRACKING.em else 0.em, platformStyle = PlatformTextStyle(includeFontPadding = false))
+}
+
 /**
  * The app's theme: Inter (bundled in `assets/fonts`, OFL) for all text, with natural line heights
  * and no font padding, so text sits where the measured labels do. Interface text keeps its size
@@ -74,15 +85,7 @@ fun ProCraftTheme(interfaceSize: Float = 1f, clear: Clearance = Clearance(), con
     val assets = LocalContext.current.assets
     // (in the interface's language's script)
     val tracked = takesTracking(LocalConfiguration.current.locales.get(0)?.toLanguageTag().orEmpty())
-    val text = remember(assets, tracked) {
-        val family = FontFamily(
-            Font("fonts/Inter-Regular.ttf", assets, FontWeight.Normal),
-            Font("fonts/Inter-Medium.ttf", assets, FontWeight.Medium),
-            Font("fonts/Inter-SemiBold.ttf", assets, FontWeight.SemiBold),
-            Font("fonts/Inter-Bold.ttf", assets, FontWeight.Bold),
-        )
-        TextStyle(fontFamily = family, letterSpacing = if (tracked) TRACKING.em else 0.em, platformStyle = PlatformTextStyle(includeFontPadding = false))
-    }
+    val text = remember(assets, tracked) { interfaceTextStyle(assets, tracked) }
     val typography = remember(text) {
         val t = Typography()
         Typography(

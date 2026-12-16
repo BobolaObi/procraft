@@ -1945,8 +1945,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "Вимкнути обмежений режим?"),
     ("Turn on", "Увімкнути"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Увімкніть пензлі ibisPaint у розділі Параметри › Плагіни, щоб використовувати їхні початкові налаштування.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Увімкніть пензлі ibisPaint у розділі Дії › Плагіни, щоб використовувати їхні початкові налаштування.",
     ),
     ("Turn the canvas", "Обернути полотно"),
     ("Turn the canvas (with Shift, in 15° steps)", "Обернути полотно (із Shift кроками по 15°)"),

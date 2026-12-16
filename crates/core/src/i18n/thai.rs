@@ -1732,8 +1732,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "ปิดการใช้งานโหมดจำกัดหรือไม่?"),
     ("Turn on", "เปิด"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "เปิดใช้แปรง ibisPaint ใน ตั้งค่า › ปลั๊กอิน เพื่อใช้การตั้งค่าดั้งเดิมของแปรง",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "เปิดใช้แปรง ibisPaint ใน คำสั่ง › ปลั๊กอิน เพื่อใช้การตั้งค่าดั้งเดิมของแปรง",
     ),
     ("Turn the canvas", "หมุนผืนผ้า"),
     ("Turn the canvas (with Shift, in 15° steps)", "หมุนแคนวาส (กด Shift เพื่อหมุนทีละ 15°)"),

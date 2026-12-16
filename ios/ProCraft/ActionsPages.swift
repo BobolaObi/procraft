@@ -6,7 +6,7 @@ private func themed(_ dark: UInt32, _ light: UInt32) -> Color {
 
 /// The pages the actions panel turns to.
 enum ActionsPage {
-    case main, cursor, pressure, plugins
+    case main, cursor, pressure
 }
 
 /// A page's title with the way back: the title as big as the panel's own, its baseline 35 under

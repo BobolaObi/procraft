@@ -1,6 +1,7 @@
-//! The Actions panel, as the Android app's (ui/ActionsPanel.kt): six tabs (Add, Canvas, Share,
-//! Video, Prefs, Help; on a model, 3D in Video's place) of grouped rows, and the pages Prefs opens (Advanced cursor, Pressure and
-//! Smoothing). Rows the desktop can't do yet show dimmed, as the Android app's own rows still to
+//! The Actions panel, as the Android app's (ui/ActionsPanel.kt): seven tabs (Add, Canvas, Share,
+//! Video, Prefs, Help, Plugins; on a model, 3D in Video's place) of grouped rows or, on Plugins, the
+//! plugins' list, and the pages they open (Advanced cursor, Pressure and Smoothing, Pen buttons; the
+//! plugin store). Rows the desktop can't do yet show dimmed, as the Android app's own rows still to
 //! come do. Share writes the artwork to a file.
 
 use procraft_core::tr;
@@ -21,7 +22,7 @@ use crate::alert::{Alert, Answer};
 use crate::animated_export::Animated;
 use crate::files::Format;
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, text, wrapped};
+use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, text, text_width, wrapped};
 use crate::menu::{Glass, Menu};
 use crate::panel::{self, PANEL_TITLE};
 use crate::prefs::{CursorShows, CursorStyle, Prefs, RAPID_UNDO_MAX_S, RAPID_UNDO_MIN_S};
@@ -140,14 +141,13 @@ pub enum Act {
     ResetInput,
 }
 
-/// The panel's pages: the tabs, or one Prefs opened.
+/// The panel's pages: the tabs, or one a tab opened (Prefs' pages; the Plugins tab's store).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
     Tabs,
     Pressure,
     Cursor,
-    Plugins,
     /// What the pen's side buttons do.
     PenButtons,
     /// The plugin store's list, and a plugin's page in it.
@@ -160,7 +160,7 @@ impl Page {
     fn depth(self) -> u8 {
         match self {
             Page::Tabs => 0,
-            Page::Pressure | Page::Cursor | Page::Plugins | Page::PenButtons => 1,
+            Page::Pressure | Page::Cursor | Page::PenButtons => 1,
             Page::PluginBrowse => 2,
             Page::PluginDetail => 3,
         }
@@ -266,24 +266,63 @@ enum Tapped {
     Slid(Slid, f32),
 }
 
-const TABS: [(&str, &icons::Icon); 6] = [
+/// The tabs across the panel, in order: Plugins last, after Help.
+const TABS: [(&str, &icons::Icon); 7] = [
     (procraft_core::message!("Add"), &icons::TAB_ADD),
     (procraft_core::message!("Canvas"), &icons::TAB_CANVAS),
     (procraft_core::message!("Share"), &icons::TAB_SHARE),
     (procraft_core::message!("Video"), &icons::TAB_VIDEO),
     (procraft_core::message!("Prefs"), &icons::TAB_PREFS),
     (procraft_core::message!("Help"), &icons::TAB_HELP),
+    (procraft_core::message!("Plugins"), &icons::TAB_PLUGINS),
 ];
 
 /// On a model, its own tab takes Video's place.
-const MODEL_TABS: [(&str, &icons::Icon); 6] = [
+const MODEL_TABS: [(&str, &icons::Icon); 7] = [
     (procraft_core::message!("Add"), &icons::TAB_ADD),
     (procraft_core::message!("Canvas"), &icons::TAB_CANVAS),
     (procraft_core::message!("Share"), &icons::TAB_SHARE),
     (procraft_core::message!("3D"), &icons::TAB3_D),
     (procraft_core::message!("Prefs"), &icons::TAB_PREFS),
     (procraft_core::message!("Help"), &icons::TAB_HELP),
+    (procraft_core::message!("Plugins"), &icons::TAB_PLUGINS),
 ];
+
+/// The Plugins tab's place in the row (the last): its list of plugins in place of rows, the store
+/// reached from it.
+pub(crate) const PLUGINS_TAB: usize = 6;
+
+/// The tab row: from 10 in, 374 wide (the six tabs it had, 54 wide and 10 apart, as measured), the
+/// panel keeping its width; its tabs share it evenly, so seven are narrower. Their icons keep their
+/// size.
+const TABS_LEFT: f32 = 10.0;
+const TABS_WIDTH: f32 = 374.0;
+/// Room kept each side of a tab's name, so names never touch.
+const TAB_LABEL_INSET: f32 = 2.0;
+/// A tab's name: 12 at most, smaller in quarter steps just enough to fit its tab whole (never cut
+/// or wrapped); never under 5.
+const TAB_LABEL_MOST: f32 = 12.0;
+const TAB_LABEL_LEAST: f32 = 5.0;
+
+/// The room a tab's name has, of `count` tabs.
+fn tab_label_room(count: usize) -> f32 {
+    TABS_WIDTH / count.max(1) as f32 - 2.0 * TAB_LABEL_INSET
+}
+
+/// The size a tab's `label` is drawn at in `room`: [`TAB_LABEL_MOST`], or less in quarter steps,
+/// just enough that it fits whole.
+fn tab_label_size(painter: &Painter, label: &str, room: f32) -> f32 {
+    let mut size = TAB_LABEL_MOST;
+    let width = text_width(painter, label, size, Weight::Medium);
+    if width > room {
+        // near it in proportion, then down until it fits
+        size = (size * room / width * 4.0).floor() / 4.0;
+        while size > TAB_LABEL_LEAST && text_width(painter, label, size, Weight::Medium) > room {
+            size -= 0.25;
+        }
+    }
+    size.max(TAB_LABEL_LEAST)
+}
 
 /// What the rows show besides the settings: something to paste, and Animation or Page Assist,
 /// Reference, the drawing guide and the side bar on.
@@ -490,7 +529,6 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
                     Button(tr(tr("Pen buttons")), None, Some(Act::Page(Page::PenButtons))),
                     Button(tr("Pressure and Smoothing"), None, Some(Act::Page(Page::Pressure))),
                     Button(tr(tr("Gesture controls")), None, Some(Act::GestureControls)),
-                    Button(tr("Plugins"), None, Some(Act::Page(Page::Plugins))),
                 ],
                 vec![
                     Slide(
@@ -511,6 +549,8 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
                 vec![Switch(tr("Size & Opacity sidebar"), showing.side_bar, Some(Act::SideBar))],
             ]
         }
+        // the plugins' list, not rows
+        PLUGINS_TAB => Vec::new(),
         _ => vec![
             vec![
                 Button(tr("About ProCraft"), None, Some(Act::About)),
@@ -523,6 +563,25 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
             ],
         ],
     }
+}
+
+/// How tall the Plugins tab's list is (to its end, past what shows): the core plugins' section, the
+/// Community section's head (Restricted mode, the store's card), then a card each.
+fn plugins_list_height(ctx: &egui::Context, prefs: &Prefs) -> f32 {
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let list = prefs.plugins.plugins();
+    let cards: f32 = list.iter().map(|p| plugin_height(&painter, p, ACTIONS_WIDTH - 24.0)).sum();
+    let gaps = GROUP_GAP * list.len().saturating_sub(1) as f32;
+    let rows = if list.is_empty() { PLUGINS_EMPTY } else { cards + gaps };
+    let restricted = restricted_height(&painter, prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
+    let community = store_pages::SECTION_HEIGHT + restricted + GROUP_GAP + store_pages::BROWSE_HEIGHT + GROUP_GAP;
+    let removed = store_pages::removed_core_height(&prefs.plugins.removed_core());
+    let core = if list.iter().any(|p| p.core) || removed > 0.0 {
+        store_pages::SECTION_HEIGHT + removed + GROUP_GAP
+    } else {
+        0.0
+    };
+    core + community + rows + 13.0
 }
 
 /// Pressure and Smoothing's sliders.
@@ -723,17 +782,23 @@ impl Actions {
         let top = screen.top() + pc::BAR_HEIGHT;
         let tab = *self.tab.get_or_insert(prefs.actions_tab);
         let rows_alpha = self.tab_fade(ctx, tab);
-        let groups = groups(self.shown_tab.unwrap_or(tab), showing, prefs);
+        let shown_tab = self.shown_tab.unwrap_or(tab);
+        let groups = groups(shown_tab, showing, prefs);
+        // the Plugins tab: its list in place of rows
+        let plugin_rows = (shown_tab == PLUGINS_TAB).then(|| plugins_list_height(ctx, prefs));
         self.model_tabs = showing.model;
         let header = 12.0 + 44.0;
         let content_of = |page: Page| {
             panel::ARROW_HEIGHT
                 + match page {
-                    Page::Tabs => {
-                        let rows: f32 = groups.iter().map(|g| group_height(g)).sum::<f32>()
-                            + GROUP_GAP * (groups.len().saturating_sub(1)) as f32;
-                        22.0 + 34.0 + 60.0 + 20.0 + rows.min(MOST_ROWS) + 11.0
-                    }
+                    Page::Tabs => match plugin_rows {
+                        Some(rows) => 22.0 + 34.0 + 60.0 + 20.0 + rows.min(MOST_ROWS),
+                        None => {
+                            let rows: f32 = groups.iter().map(|g| group_height(g)).sum::<f32>()
+                                + GROUP_GAP * (groups.len().saturating_sub(1)) as f32;
+                            22.0 + 34.0 + 60.0 + 20.0 + rows.min(MOST_ROWS) + 11.0
+                        }
+                    },
                     Page::Cursor => {
                         let heading = 21.0 + 8.0;
                         header
@@ -770,28 +835,6 @@ impl Actions {
                             None => 8.0 + 2.0 * (6.0 + 21.0 + 8.0 + CHOICE_HEIGHT) + 13.0,
                         };
                         header + rows.min(MOST_ROWS)
-                    }
-                    Page::Plugins => {
-                        let painter = ctx.layer_painter(egui::LayerId::background());
-                        let list = prefs.plugins.plugins();
-                        let cards: f32 = list.iter().map(|p| plugin_height(&painter, p, ACTIONS_WIDTH - 24.0)).sum();
-                        let gaps = GROUP_GAP * list.len().saturating_sub(1) as f32;
-                        let rows = if list.is_empty() { PLUGINS_EMPTY } else { cards + gaps };
-                        // Restricted mode's card and the store's above them, under the Community heading;
-                        // the core plugins' section above that
-                        let restricted = restricted_height(&painter, prefs.plugins.restricted(), ACTIONS_WIDTH - 24.0);
-                        let community = store_pages::SECTION_HEIGHT
-                            + restricted
-                            + GROUP_GAP
-                            + store_pages::BROWSE_HEIGHT
-                            + GROUP_GAP;
-                        let removed = store_pages::removed_core_height(&prefs.plugins.removed_core());
-                        let core = if list.iter().any(|p| p.core) || removed > 0.0 {
-                            store_pages::SECTION_HEIGHT + removed + GROUP_GAP
-                        } else {
-                            0.0
-                        };
-                        header + 8.0 + (core + community + rows + 13.0).min(MOST_ROWS)
                     }
                     Page::PluginBrowse | Page::PluginDetail => header + MOST_ROWS,
                 }
@@ -908,7 +951,8 @@ impl Actions {
         if self.scaling_menu(ctx, look, prefs, backdrops) {
             act = Some(Act::Prefs);
         }
-        if self.page != Page::Plugins {
+        // a plugin's menu goes with its tab
+        if self.page != Page::Tabs || self.shown_tab != Some(PLUGINS_TAB) {
             self.plugin_menu.close();
         }
         if self.plugin_menu(ctx, look, prefs, backdrops) {
@@ -948,10 +992,9 @@ impl Actions {
         rows_alpha: f32,
     ) -> Option<Tapped> {
         match page {
-            Page::Tabs => self.tabs(ui, look, body, groups, rows_alpha),
+            Page::Tabs => self.tabs(ui, look, body, groups, prefs, rows_alpha),
             Page::Cursor => self.cursor_page(ui, look, body, prefs),
             Page::Pressure => self.pressure_page(ui, look, body, prefs),
-            Page::Plugins => self.plugins_page(ui, look, body, prefs),
             Page::PenButtons => self.pen_buttons_page(ui, look, body, prefs),
             Page::PluginBrowse => self.browse_page(ui, look, body, &Arc::clone(&prefs.plugins)),
             Page::PluginDetail => self.store_page(ui, look, body, &Arc::clone(&prefs.plugins)),
@@ -1008,8 +1051,17 @@ impl Actions {
         self.card_press = None;
     }
 
-    /// The tabs page: the title, the tabs, and the open tab's groups.
-    fn tabs(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, groups: &[Vec<Row>], alpha: f32) -> Option<Tapped> {
+    /// The tabs page: the title, the tabs, and the open tab's groups (the Plugins tab's: its list,
+    /// and Import beside the title).
+    fn tabs(
+        &mut self,
+        ui: &mut Ui,
+        look: &mut Look,
+        body: Rect,
+        groups: &[Vec<Row>],
+        prefs: &mut Prefs,
+        alpha: f32,
+    ) -> Option<Tapped> {
         text(
             ui.painter(),
             pos2(body.left() + 24.0, body.top() + 22.0),
@@ -1019,11 +1071,23 @@ impl Actions {
             Weight::Bold,
             argb(PANEL_TITLE),
         );
-        // the tabs: 54 wide, 10 apart; a tab lights up as soon as it is touched
+        let plugins = self.shown_tab == Some(PLUGINS_TAB);
+        let mut import = false;
+        if plugins {
+            // a plugin file brought in, at the title's right
+            let button = Rect::from_min_size(pos2(body.right() - 12.0 - 72.0, body.top() + 22.0), vec2(72.0, 34.0));
+            let at = pos2(button.right() - 4.0, button.center().y);
+            let ink = argb(pc::ACCENT).gamma_multiply(alpha);
+            text(ui.painter(), at, Align2::RIGHT_CENTER, tr("Import"), 17.0, Weight::Regular, ink);
+            import = ui.interact(button, ui.scope_id().with("import plugin"), Sense::click()).clicked();
+        }
+        // the tabs share the row evenly; a tab lights up as soon as it is touched
         let tabs_top = body.top() + 22.0 + 34.0;
         let tabs = if self.model_tabs { &MODEL_TABS } else { &TABS };
+        let slot = TABS_WIDTH / tabs.len() as f32;
+        let room = tab_label_room(tabs.len());
         for (i, (label, icon)) in tabs.iter().enumerate() {
-            let cell = Rect::from_min_size(pos2(body.left() + 10.0 + 64.0 * i as f32, tabs_top), vec2(54.0, 60.0));
+            let cell = Rect::from_min_size(pos2(body.left() + TABS_LEFT + slot * i as f32, tabs_top), vec2(slot, 60.0));
             let response = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click());
             if response.clicked() {
                 self.tab = Some(i);
@@ -1034,7 +1098,22 @@ impl Actions {
             look.icon(ui, icon, pos2(cell.center().x, cell.top() + 24.0), 50.0, tint);
             let ink = if lit { argb(pc::TEXT) } else { argb(TAB_IDLE) };
             let at = pos2(cell.center().x, cell.top() + 41.0);
-            text(ui.painter(), at, Align2::CENTER_TOP, tr(label), 12.0, Weight::Medium, ink);
+            let name = tr(label);
+            let size = tab_label_size(ui.painter(), name, room);
+            text(ui.painter(), at, Align2::CENTER_TOP, name, size, Weight::Medium, ink);
+        }
+        if plugins {
+            let list = Rect::from_min_max(
+                pos2(body.left() + 12.0, tabs_top + 60.0 + 20.0),
+                pos2(body.right() - 12.0, body.bottom()),
+            );
+            let tapped = ui
+                .scope(|ui| {
+                    ui.multiply_opacity(alpha);
+                    self.plugins_list(ui, look, list, prefs)
+                })
+                .inner;
+            return if import { Some(Tapped::Act(Act::ImportPlugin)) } else { tapped };
         }
         let list = Rect::from_min_max(
             pos2(body.left() + 12.0, tabs_top + 60.0 + 20.0),
@@ -1213,20 +1292,10 @@ impl Actions {
         tapped
     }
 
-    /// The plugins, a card each, drawn from what the list says of them. A slider's value goes in as
-    /// it lets go, unless it is live: what it sets may move the slider.
-    fn plugins_page(&mut self, ui: &mut Ui, look: &mut Look, body: Rect, prefs: &mut Prefs) -> Option<Tapped> {
-        if self.page_header(ui, look, body, tr("Plugins")) {
-            return None;
-        }
-        let button = Rect::from_min_size(pos2(body.right() - 12.0 - 72.0, body.top() + 12.0 + 5.0), vec2(72.0, 34.0));
-        let at = pos2(button.right() - 4.0, button.center().y);
-        text(ui.painter(), at, Align2::RIGHT_CENTER, tr("Import"), 17.0, Weight::Regular, argb(pc::ACCENT));
-        let import = ui.interact(button, ui.scope_id().with("import plugin"), Sense::click()).clicked();
-        let list = Rect::from_min_max(
-            pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
-            pos2(body.right() - 12.0, body.bottom()),
-        );
+    /// The Plugins tab's list in `list`: the plugins, a card each, drawn from what the list says of
+    /// them. A slider's value goes in as it lets go, unless it is live: what it sets may move the
+    /// slider.
+    fn plugins_list(&mut self, ui: &mut Ui, look: &mut Look, list: Rect, prefs: &mut Prefs) -> Option<Tapped> {
         let shown = prefs.plugins.plugins();
         let mut changed = false;
         let mut remove = None;
@@ -1371,9 +1440,6 @@ impl Actions {
             Some(0) => self.page = Page::PluginBrowse,
             Some(_) => self.store.check_updates(ui.ctx(), &plugins),
             None => {}
-        }
-        if import {
-            return Some(Tapped::Act(Act::ImportPlugin));
         }
         if self.plugin_action.is_some() {
             return Some(Tapped::Act(Act::PluginAction));
@@ -3047,11 +3113,20 @@ mod tests {
         Rect::from_min_size(pos2(100.0, 50.0), vec2(ACTIONS_WIDTH, 1400.0))
     }
 
+    /// Where the Plugins tab's list is drawn in the tests: as far down the body as a page's own
+    /// list would be, so the cards' places below are counted from one top.
+    fn plugin_list() -> Rect {
+        Rect::from_min_max(
+            pos2(body().left() + 12.0, body().top() + 12.0 + 44.0 + 8.0),
+            pos2(body().right() - 12.0, body().bottom()),
+        )
+    }
+
     fn press(at: Pos2, pressed: bool) -> Event {
         Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
     }
 
-    /// The Plugins page, with no window.
+    /// The Plugins tab's list, with no window.
     struct Page {
         ctx: egui::Context,
         look: Look,
@@ -3088,7 +3163,7 @@ mod tests {
             let Page { ctx, look, actions, prefs, .. } = self;
             let mut asked = None;
             let mut output = ctx.clone().run_ui(raw, |ui| {
-                if let Some(Tapped::Act(act)) = actions.plugins_page(ui, look, body(), prefs) {
+                if let Some(Tapped::Act(act)) = actions.plugins_list(ui, look, plugin_list(), prefs) {
                     asked = Some(act);
                 }
                 if actions.plugin_menu(&ui.ctx().clone(), look, prefs, &mut Vec::new()) {
@@ -3250,11 +3325,222 @@ mod tests {
     }
 
     #[test]
-    fn with_nothing_imported_the_plugins_page_is_empty_and_offers_import() {
+    fn with_nothing_imported_the_plugins_tab_is_empty_and_offers_import_beside_the_title() {
         let mut page = Page::new();
         assert!(page.cards().is_empty());
-        let at = pos2(body().right() - 12.0 - 36.0, body().top() + 12.0 + 22.0);
-        assert_eq!(page.tap_asks(at), Some(Act::ImportPlugin));
+        page.prefs.actions_tab = PLUGINS_TAB;
+        let shapes = panel_shapes(&mut page);
+        let import = drawn_all(&shapes, "Import");
+        let title = drawn_all(&shapes, "Actions");
+        assert_eq!((import.len(), title.len()), (1, 1), "Import once, beside the title");
+        assert!((import[0].y - title[0].y).abs() < 4.0 && import[0].x > title[0].x + 200.0, "{import:?} {title:?}");
+        assert_eq!(tap_panel(&mut page, import[0]), Some(Act::ImportPlugin));
+        // on another tab, no Import
+        page.prefs.actions_tab = 0;
+        page.actions = Actions::default();
+        let shapes = panel_shapes(&mut page);
+        assert!(drawn(&shapes, "Add").is_some() && drawn(&shapes, "Import").is_none());
+    }
+
+    /// A frame of the whole panel, hung from a button near the window's top left (the window 1200
+    /// by 1600): what it asked of the app, and what it drew.
+    fn run_panel(page: &mut Page, events: Vec<Event>) -> (Option<Act>, Vec<egui::epaint::ClippedShape>) {
+        page.time += 1.0 / 60.0;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1600.0))),
+            time: Some(page.time),
+            events,
+            ..RawInput::default()
+        };
+        let Page { ctx, look, actions, prefs, .. } = page;
+        let mut asked = None;
+        let mut output = ctx.clone().run_ui(raw, |ui| {
+            let button = Rect::from_min_size(pos2(120.0, 0.0), vec2(44.0, 44.0));
+            asked = actions.show(ui.ctx(), look, button, &Showing::default(), prefs, &mut Vec::new()).1;
+        });
+        output.textures_delta.clear();
+        (asked, output.shapes)
+    }
+
+    /// What the whole panel draws once it shows: egui lays a new area out unseen on its first frame,
+    /// so a frame first.
+    fn panel_shapes(page: &mut Page) -> Vec<egui::epaint::ClippedShape> {
+        run_panel(page, Vec::new());
+        run_panel(page, Vec::new()).1
+    }
+
+    /// A press and lift at `at` on the whole panel: what they asked of the app (a tab's change
+    /// asks to keep the settings).
+    fn tap_panel(page: &mut Page, at: Pos2) -> Option<Act> {
+        run_panel(page, vec![Event::PointerMoved(at)]);
+        let pressed = run_panel(page, vec![press(at, true)]).0;
+        let lifted = run_panel(page, vec![press(at, false)]).0;
+        pressed.or(lifted).or(run_panel(page, Vec::new()).0)
+    }
+
+    /// Frames of the whole panel until the rows of a tab just chosen have faded in (0.1 s out, 0.2
+    /// in); what the last drew.
+    fn panel_settled(page: &mut Page) -> Vec<egui::epaint::ClippedShape> {
+        for _ in 0..3 {
+            run_panel(page, Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        run_panel(page, Vec::new()).1
+    }
+
+    #[test]
+    fn the_tab_row_has_plugins_after_help_across_the_panel_s_measured_width() {
+        for tabs in [&TABS, &MODEL_TABS] {
+            let names: Vec<&str> = tabs.iter().map(|(name, _)| *name).collect();
+            assert_eq!(&names[4..], ["Prefs", "Help", "Plugins"]);
+            let help = names.iter().position(|n| *n == "Help").unwrap();
+            assert_eq!(PLUGINS_TAB, help + 1);
+            assert_eq!(tabs[PLUGINS_TAB].1.name, "tabplugins");
+        }
+        let mut page = Page::new();
+        let shapes = panel_shapes(&mut page);
+        let at: Vec<Pos2> = TABS.iter().map(|(name, _)| drawn_all(&shapes, name)[0]).collect();
+        // in a row, in order, evenly apart, all inside the panel's 390
+        assert!(at.windows(2).all(|w| (w[0].y - w[1].y).abs() < 0.5 && w[0].x < w[1].x), "{at:?}");
+        let pitch = TABS_WIDTH / 7.0;
+        for w in at.windows(2) {
+            assert!((w[1].x - w[0].x - pitch).abs() < 0.5, "{at:?}");
+        }
+        // the row where the six were: from 10 in to 6 short of the panel's right edge
+        let left = drawn(&shapes, "Actions").expect("the title").x - 24.0;
+        assert!((at[0].x - (left + TABS_LEFT + pitch / 2.0)).abs() < 0.5, "{at:?}");
+        assert!((at[6].x + pitch / 2.0 - (left + TABS_LEFT + TABS_WIDTH)).abs() < 0.5, "{at:?}");
+        assert!(left + TABS_LEFT + TABS_WIDTH <= left + ACTIONS_WIDTH - 6.0);
+    }
+
+    #[test]
+    fn prefs_lists_no_plugins_row() {
+        let prefs_rows = groups(4, &Showing::default(), &Prefs::default());
+        let labels: Vec<&str> = prefs_rows
+            .iter()
+            .flatten()
+            .filter_map(|row| match row {
+                Row::Button(label, ..) | Row::Switch(label, ..) | Row::Slide(label, ..) => Some(*label),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"Gesture controls") && !labels.contains(&"Plugins"), "{labels:?}");
+        // drawn, Plugins is only the tab's name
+        let mut page = Page::new();
+        page.prefs.actions_tab = 4;
+        let shapes = panel_shapes(&mut page);
+        assert!(drawn(&shapes, "Gesture controls").is_some());
+        assert_eq!(drawn_all(&shapes, "Plugins").len(), 1);
+        // and the tab's groups are none: its list shows in their place
+        assert!(groups(PLUGINS_TAB, &Showing::default(), &Prefs::default()).is_empty());
+    }
+
+    #[test]
+    fn the_plugins_tab_opens_the_list() {
+        let mut page = Page::new();
+        let shapes = panel_shapes(&mut page);
+        assert!(drawn(&shapes, "Community plugins").is_none());
+        let tab = drawn_all(&shapes, "Plugins")[0];
+        assert_eq!(tap_panel(&mut page, tab), Some(Act::Prefs), "the tab is kept");
+        assert_eq!(page.prefs.actions_tab, PLUGINS_TAB);
+        let shapes = panel_settled(&mut page);
+        let community = drawn(&shapes, "Community plugins").expect("the list's Community section");
+        let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
+        assert!(community.y < browse.y && community.y > tab.y);
+        assert_eq!(page.actions.page, super::Page::Tabs, "no page over it: the tab's own");
+    }
+
+    #[test]
+    fn back_from_the_plugin_store_lands_on_the_plugins_tab() {
+        let (mut page, dir) = with_store("store-back");
+        page.actions.store.folder = Some(dir.join("plugin-store"));
+        // nowhere to read the store from: nothing leaves this computer
+        let nowhere = "http://127.0.0.1:9".to_owned();
+        page.actions.store.sources = Some(procraft_core::RegistrySources {
+            list: format!("{nowhere}/plugins.json"),
+            stats: format!("{nowhere}/stats.json"),
+            api: format!("{nowhere}/api"),
+            raw: format!("{nowhere}/raw"),
+            hosts: vec!["127.0.0.1".to_owned()],
+        });
+        page.prefs.actions_tab = 1;
+        page.actions.page = super::Page::PluginBrowse;
+        run_shown(&mut page, Vec::new());
+        // the chevron, its title's way back
+        let back = pos2(body().left() + 8.0 + 22.0, body().top() + 12.0 + 5.0 + 17.0);
+        tap_shown(&mut page, back);
+        assert_eq!(page.actions.page, super::Page::Tabs);
+        assert_eq!(page.actions.tab, Some(PLUGINS_TAB));
+        let shapes = panel_shapes(&mut page);
+        assert_eq!(page.prefs.actions_tab, PLUGINS_TAB, "kept as the tab");
+        let shapes = if drawn(&shapes, "Community plugins").is_some() { shapes } else { panel_settled(&mut page) };
+        assert!(drawn(&shapes, "Community plugins").is_some(), "the Plugins tab's list");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each shipped catalog's words for `sources` (crates/core/src/i18n), by its file's name.
+    fn catalog_words(sources: &[&str]) -> Vec<(String, Vec<String>)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/core/src/i18n");
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            if path.extension().is_none_or(|e| e != "rs") || name == "brush_names" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let words = sources
+                .iter()
+                .map(|source| {
+                    let key = format!("(\"{source}\", \"");
+                    let at = text.find(&key).unwrap_or_else(|| panic!("{name} has no {source}")) + key.len();
+                    text[at..].split('"').next().unwrap().to_owned()
+                })
+                .collect();
+            out.push((name, words));
+        }
+        assert!(out.len() >= 27, "{} catalogs", out.len());
+        out
+    }
+
+    #[test]
+    fn every_tab_s_name_fits_its_tab_in_every_shipped_language() {
+        let ctx = egui::Context::default();
+        crate::look::install_fonts(&ctx);
+        let sources: Vec<&str> = TABS.iter().chain(MODEL_TABS.iter()).map(|(name, _)| *name).collect();
+        let mut languages = catalog_words(&sources);
+        languages.push(("english".to_owned(), sources.iter().map(|s| (*s).to_owned()).collect()));
+        let room = tab_label_room(TABS.len());
+        let (mut least, mut shrunk) = ((f32::MAX, String::new()), 0);
+        for _ in 0..2 {
+            let mut output = ctx.clone().run_ui(RawInput::default(), |ui| {
+                for (language, words) in &languages {
+                    for word in words {
+                        let size = tab_label_size(ui.painter(), word, room);
+                        let width = text_width(ui.painter(), word, size, Weight::Medium);
+                        assert!(width <= room + 0.01, "{language} {word}: {width} at {size} in {room}");
+                        assert!((TAB_LABEL_LEAST..=TAB_LABEL_MOST).contains(&size), "{language} {word}: {size}");
+                        if size < TAB_LABEL_MOST {
+                            shrunk += 1;
+                        }
+                        if size < least.0 {
+                            least = (size, format!("{language} {word}"));
+                        }
+                    }
+                }
+            });
+            output.textures_delta.clear();
+        }
+        eprintln!("tab names drawn smaller to fit: {shrunk}; the smallest {:.2} ({})", least.0, least.1);
+        // (the measuring is real: long words need it; English fits whole at 12)
+        assert!(shrunk > 0 && least.0 < TAB_LABEL_MOST);
+        let english = ["Add", "Canvas", "Share", "Video", "Prefs", "Help", "Plugins"];
+        let mut output = ctx.clone().run_ui(RawInput::default(), |ui| {
+            for word in english {
+                assert_eq!(tab_label_size(ui.painter(), word, room), TAB_LABEL_MOST, "{word}");
+            }
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
@@ -3458,7 +3744,7 @@ mod tests {
             };
             let Page { ctx, look, actions, prefs, .. } = &mut page;
             let mut output = ctx.clone().run_ui(raw, |ui| {
-                let _ = actions.plugins_page(ui, look, body(), prefs);
+                let _ = actions.plugins_list(ui, look, plugin_list(), prefs);
             });
             textures.extend(std::mem::take(&mut output.textures_delta.set));
             shapes = output.shapes;
@@ -3715,7 +4001,7 @@ mod tests {
         assert_eq!(plugins.plugins(), before);
     }
 
-    /// A frame of the page the panel shows now (the Plugins page, Browse or a plugin's page): what
+    /// A frame of the page the panel shows now (the Plugins tab's list, Browse or a plugin's page): what
     /// it asked of the app, and what it drew.
     fn run_shown(page: &mut Page, events: Vec<Event>) -> (Option<Act>, Vec<egui::epaint::ClippedShape>) {
         page.time += 1.0 / 60.0;
@@ -3732,7 +4018,7 @@ mod tests {
             let tapped = match actions.page {
                 super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
                 super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
-                _ => actions.plugins_page(ui, look, body(), prefs),
+                _ => actions.plugins_list(ui, look, plugin_list(), prefs),
             };
             if let Some(Tapped::Act(act)) = tapped {
                 asked = Some(act);
@@ -3813,12 +4099,12 @@ mod tests {
         }
     }
 
-    /// The Plugins page with the store reading from this computer, its files in a folder of their own.
+    /// The Plugins tab with the store reading from this computer, its files in a folder of their own.
     fn with_served_store(name: &str) -> (Page, std::path::PathBuf) {
         let (mut page, dir) = with_store(name);
         page.actions.store.folder = Some(dir.join("plugin-store"));
         page.actions.store.sources = Some(store_served(&dir));
-        page.actions.page = super::Page::Plugins;
+        page.actions.page = super::Page::Tabs;
         (page, dir)
     }
 
@@ -3927,7 +4213,7 @@ mod tests {
             assert!(page.prefs.plugins.remove(last.id.clone()).is_some());
         }
         let shots = [
-            ("plugins-page", super::Page::Plugins),
+            ("plugins-tab", super::Page::Tabs),
             ("browse", super::Page::PluginBrowse),
             ("plugin-page", super::Page::PluginDetail),
         ];
@@ -3967,7 +4253,7 @@ mod tests {
                     let _ = match actions.page {
                         super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
                         super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
-                        _ => actions.plugins_page(ui, look, body(), prefs),
+                        _ => actions.plugins_list(ui, look, plugin_list(), prefs),
                     };
                 });
                 textures.extend(std::mem::take(&mut output.textures_delta.set));

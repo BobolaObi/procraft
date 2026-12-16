@@ -1786,8 +1786,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "నిషేధిత స్థితిని ఆఫ్ చేయమంటారా?"),
     ("Turn on", "ఆన్ చేయి"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "అసలు సెట్టింగ్‌లను వాడటానికి సెట్టింగ్‌లు › ప్లగిన్‌లలో ibisPaint బ్రష్‌లను ఆన్ చేయండి.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "అసలు సెట్టింగ్‌లను వాడటానికి చర్యలు › ప్లగిన్‌లలో ibisPaint బ్రష్‌లను ఆన్ చేయండి.",
     ),
     ("Turn the canvas", "కెనడాను తిప్పండి"),
     ("Turn the canvas (with Shift, in 15° steps)", "కాన్వాస్ తిప్పు (Shiftతో 15° మెట్లలో)"),

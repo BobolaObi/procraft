@@ -1918,8 +1918,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "Tắt chế độ hạn chế?"),
     ("Turn on", "Bật"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Bật cọ ibisPaint trong Cài đặt › Tiện ích để dùng các thiết lập gốc.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Bật cọ ibisPaint trong Thao tác › Tiện ích để dùng các thiết lập gốc.",
     ),
     ("Turn the canvas", "Quay tấm vải"),
     ("Turn the canvas (with Shift, in 15° steps)", "Xoay khung vẽ (giữ Shift để xoay theo bước 15°)"),

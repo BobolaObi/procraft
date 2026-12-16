@@ -1329,7 +1329,7 @@ fn ibis_note(brushes: &[procraft_engine::ibis::IbisBrush]) -> Option<String> {
     };
     Some(format!(
         "{note} {}",
-        crate::tr("Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.")
+        crate::tr("Turn on ibisPaint brushes in Actions › Plugins to use their original settings.")
     ))
 }
 
@@ -5782,7 +5782,7 @@ mod tests {
                 Some(vec!["XD Line".to_owned()]),
                 Some(
                     "The built-in reader drew this brush on a round tip of its own. \
-                     Turn on ibisPaint brushes in Prefs › Plugins to use their original settings. \
+                     Turn on ibisPaint brushes in Actions › Plugins to use their original settings. \
                      1 more QR code in this picture couldn't be read. Try a sharper, larger picture of it."
                         .to_owned()
                 )
@@ -5833,7 +5833,7 @@ mod tests {
             "{note}"
         );
         assert!(
-            note.ends_with("Turn on ibisPaint brushes in Prefs › Plugins to use their original settings."),
+            note.ends_with("Turn on ibisPaint brushes in Actions › Plugins to use their original settings."),
             "{note}"
         );
         // no engine reading it: said when the brushes come in, under its title (an alert)
@@ -5853,7 +5853,7 @@ mod tests {
             reading.notice().as_deref(),
             Some(
                 "The built-in reader drew this brush on a round tip of its own. \
-                 Turn on ibisPaint brushes in Prefs › Plugins to use their original settings."
+                 Turn on ibisPaint brushes in Actions › Plugins to use their original settings."
             )
         );
         assert_eq!(reading.notice_title().as_deref(), Some("Drawn by the built-in reader"));

@@ -2005,8 +2005,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "I-off ang Mode ng Pagrestriksyon?"),
     ("Turn on", "I-on"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "I-on ang mga brush ng ibisPaint sa Mga setting › Mga plugin para magamit ang orihinal nilang mga setting.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "I-on ang mga brush ng ibisPaint sa Mga aksiyon › Mga plugin para magamit ang orihinal nilang mga setting.",
     ),
     ("Turn the canvas", "I-on ang canvas"),
     ("Turn the canvas (with Shift, in 15° steps)", "Iikot ang canvas (15° bawat hakbang kapag nakapindot ang Shift)"),

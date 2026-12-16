@@ -1933,8 +1933,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "Kısıtlı Modu Kapatın mı?"),
     ("Turn on", "Aç"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Özgün ayarları kullanmak için Ayarlar › Eklentiler bölümünden ibisPaint fırçalarını etkinleştirin.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Özgün ayarları kullanmak için Eylemler › Eklentiler bölümünden ibisPaint fırçalarını etkinleştirin.",
     ),
     ("Turn the canvas", "Tuvaleti çevir."),
     ("Turn the canvas (with Shift, in 15° steps)", "Tuvali döndür (Shift ile 15° adımlarla)"),

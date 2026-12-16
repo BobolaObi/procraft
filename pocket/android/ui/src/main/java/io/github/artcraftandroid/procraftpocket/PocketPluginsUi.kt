@@ -298,44 +298,42 @@ fun askRemovePlugin(vm: PocketViewModel, info: PluginInfo) {
 }
 
 /**
- * Actions › Prefs › Plugins: Import (the system's picker), Restricted mode, then each plugin's
- * card: its name and switch, its words, how much of it this interface has, why it does nothing,
- * and while it is on its settings, its actions and Remove.
+ * Actions › Plugins, the tab's list in the Actions sheet: Import (the system's picker), Restricted
+ * mode, then each plugin's card: its name and switch, its words, how much of it this interface has,
+ * why it does nothing, and while it is on its settings, its actions and Remove.
  */
 @Composable
-fun PluginsSheet(vm: PocketViewModel) {
+fun PluginsList(vm: PocketViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.offerPlugin(it) } }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.pluginBrowse.countUpdates() }
-    PocketSheet(Detent.Full, {}, { vm.pluginsOpen = false }, detents = listOf(Detent.Full)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            val accent = LocalPocketColors.current.accent
-            // core plugins (those the app comes with) first, removable and restored from there; then the community's
-            val core = vm.plugins.list.filter { it.core }
-            val removed = vm.plugins.removedCore
-            if (core.isNotEmpty() || removed.isNotEmpty()) {
-                SectionHeader(tr("Core plugins"))
-                for (info in core) PluginCard(vm, info)
-                if (removed.isNotEmpty()) {
-                    SectionHeader(tr("Removed core plugins"))
-                    RowGroup {
-                        for (r in removed) GroupRow(r.name, onClick = { vm.plugins.restoreCore(r.id)?.let(vm::tell) }) { Text(tr("Restore"), color = accent, fontSize = 17.sp, maxLines = 1) }
-                    }
+    Column(Modifier.fillMaxWidth()) {
+        val accent = LocalPocketColors.current.accent
+        // core plugins (those the app comes with) first, removable and restored from there; then the community's
+        val core = vm.plugins.list.filter { it.core }
+        val removed = vm.plugins.removedCore
+        if (core.isNotEmpty() || removed.isNotEmpty()) {
+            SectionHeader(tr("Core plugins"))
+            for (info in core) PluginCard(vm, info)
+            if (removed.isNotEmpty()) {
+                SectionHeader(tr("Removed core plugins"))
+                RowGroup {
+                    for (r in removed) GroupRow(r.name, onClick = { vm.plugins.restoreCore(r.id)?.let(vm::tell) }) { Text(tr("Restore"), color = accent, fontSize = 17.sp, maxLines = 1) }
                 }
             }
-            SectionHeader(tr("Community plugins"))
-            RowGroup {
-                GroupRow(tr("Import"), onClick = { runCatching { picker.launch(arrayOf("*/*")) } }) {}
-                // the plugin store: its list, each plugin's page, Install from URL, and updates
-                GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowseOpen = true }) {
-                    browseRowEnd(vm.pluginBrowse.updates)?.let { Text(it, color = accent, fontSize = 15.sp, maxLines = 1) }
-                }
-                GroupRow(if (vm.pluginBrowse.reading) tr("Checking…") else tr("Check for updates"), enabled = !vm.pluginBrowse.reading, onClick = { vm.pluginBrowse.checkUpdates() }) {}
-                GroupRow(tr("Restricted mode")) {
-                    PocketSwitch(vm.plugins.restricted) { on -> if (on) vm.plugins.changeRestricted(true) else askRestrictedOff(vm) }
-                }
-            }
-            for (info in vm.plugins.list.filter { !it.core }) PluginCard(vm, info)
         }
+        SectionHeader(tr("Community plugins"))
+        RowGroup {
+            GroupRow(tr("Import"), onClick = { runCatching { picker.launch(arrayOf("*/*")) } }) {}
+            // the plugin store: its list, each plugin's page, Install from URL, and updates
+            GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowseOpen = true }) {
+                browseRowEnd(vm.pluginBrowse.updates)?.let { Text(it, color = accent, fontSize = 15.sp, maxLines = 1) }
+            }
+            GroupRow(if (vm.pluginBrowse.reading) tr("Checking…") else tr("Check for updates"), enabled = !vm.pluginBrowse.reading, onClick = { vm.pluginBrowse.checkUpdates() }) {}
+            GroupRow(tr("Restricted mode")) {
+                PocketSwitch(vm.plugins.restricted) { on -> if (on) vm.plugins.changeRestricted(true) else askRestrictedOff(vm) }
+            }
+        }
+        for (info in vm.plugins.list.filter { !it.core }) PluginCard(vm, info)
     }
 }
 

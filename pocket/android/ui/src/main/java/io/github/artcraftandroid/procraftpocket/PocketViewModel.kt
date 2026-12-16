@@ -84,10 +84,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         io.github.artcraftandroid.procraft.canvas.PluginStore.prefs(app),
     ) { line -> io.github.artcraftandroid.procraft.AppLog.w("import", line) }
 
-    /** Prefs › Plugins is open over Actions. */
-    var pluginsOpen by mutableStateOf(false)
-
-    /** The plugin store (Prefs › Plugins › Browse plugins): its downloads offered on the import question a file gets, installed as an import is. */
+    /** The plugin store (Actions › Plugins › Browse plugins): its downloads offered on the import question a file gets, installed as an import is. */
     val pluginBrowse = io.github.artcraftandroid.procraft.canvas.PluginBrowse(
         io.github.artcraftandroid.procraft.canvas.PluginStore.registry(app),
         viewModelScope,
@@ -96,7 +93,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         installed = { plugins.filesKept() },
     )
 
-    /** Browse plugins is open over Prefs › Plugins. */
+    /** Browse plugins is open over Actions › Plugins. */
     var pluginBrowseOpen by mutableStateOf(false)
 
     /** The store's download offered, accepted: installed (off), and shows at once. */
@@ -871,7 +868,6 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         menu = null
         alert = null
         delaysOpen = false
-        pluginsOpen = false
         texturesFor = null
         pluginBrowseOpen = false
         pluginBrowse.closePage()

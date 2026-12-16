@@ -3,6 +3,7 @@ package io.github.artcraftandroid.procraftpocket
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -37,8 +38,12 @@ class PocketWideTest {
         near("studio track", 262f, stretched(StudioSliderSize.TrackWidth, narrow))
         near("kinds part", 125f, studioKindsPart(stretched(StudioKindsSize.TrackWidth, narrow), 2))
         near("palette grid", 349.3f, paletteGridSize(narrow).first)
-        // the Actions tabs don't fit a half sheet (374 inside): measured pitch, the row scrolls
-        near("actions tabs", 68f, spreadPitch(374.dp, 16.dp, PocketSize.ActionsTabWidth, 6, PocketSize.ActionsTabPitch))
+        // the Actions tabs don't fit a half sheet (374 inside) as measured: the seven share the row,
+        // narrower, 4 apart as measured, the last ending 16 from the right; their icons keep their size
+        val actions = actionsTabs(374.dp)
+        near("actions tab", 45.43f, actions.width, 0.01f)
+        near("actions pitch", 49.43f, actions.pitch, 0.01f)
+        near("actions right margin", 16f, 374.dp - (16.dp + actions.pitch * 6 + actions.width), 0.01f)
     }
 
     @Test
@@ -59,10 +64,12 @@ class PocketWideTest {
         val pitch = spread(PocketSize.ColourTabPitch, 5, wide)
         near("colour tabs' right margin", 27f, 525.dp - (PocketSize.ColourTabsX + pitch * 4 + PocketSize.ColourTab))
         near("colour tabs at 390", 27f, 390.dp - (PocketSize.ColourTabsX + spread(PocketSize.ColourTabPitch, 5, narrow) * 4 + PocketSize.ColourTab))
-        // Actions in a half sheet (8 in from each side): the six tabs now fit, 16 from each end
+        // Actions in a half sheet (8 in from each side): the seven tabs fit as measured, 16 from each end
         val room = 525.dp - PocketSize.SheetInset * 2
-        val actions = spreadPitch(room, 16.dp, PocketSize.ActionsTabWidth, 6, PocketSize.ActionsTabPitch)
-        near("actions right margin", 16f, room - (16.dp + actions * 5 + PocketSize.ActionsTabWidth))
+        val actions = actionsTabs(room)
+        near("actions tab", 64f, actions.width)
+        assertTrue("never closer than measured", actions.pitch >= PocketSize.ActionsTabPitch)
+        near("actions right margin", 16f, room - (16.dp + actions.pitch * 6 + actions.width))
     }
 
     @Test

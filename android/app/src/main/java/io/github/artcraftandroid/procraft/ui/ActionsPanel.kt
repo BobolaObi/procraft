@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,8 +115,14 @@ private class Heading(val label: String) : ActionRow
 /** A setting with its value on the right and a slider under its name, always shown. */
 private class Slide(val label: String, val value: String, val fraction: Float, val tall: Dp = 63.dp, val onDone: () -> Unit = {}, val onChange: (Float) -> Unit) : ActionRow
 
-/** The pages the panel shows: its tabs, or a page of settings reached from one of them. */
-private enum class ActionsPage { TABS, PRESSURE, CURSOR, PLUGINS, PEN_BUTTONS, PLUGIN_BROWSE, PLUGIN_PAGE }
+/**
+ * The pages the panel shows: its tabs, or a page reached from one of them (the Plugins tab's plugin
+ * store, and a plugin's page in it, go deeper in that order).
+ */
+internal enum class ActionsPage { TABS, PRESSURE, CURSOR, PEN_BUTTONS, PLUGIN_BROWSE, PLUGIN_PAGE }
+
+/** Where Back goes from [page]: a plugin's page to the store, the rest to the tabs (the store's to its Plugins tab). */
+internal fun backFrom(page: ActionsPage): ActionsPage = if (page == ActionsPage.PLUGIN_PAGE) ActionsPage.PLUGIN_BROWSE else ActionsPage.TABS
 
 private val CurveFill get() = if (Pc.light) Color(0xFFE7E7E9) else Color(0xFF262626)
 
@@ -128,28 +135,75 @@ private val CurveLine get() = if (Pc.light) Color.Black else Color.White
 /** A fraction shown as the panel's sliders show it: "None" at nothing, else a percentage. */
 private fun percent(v: Float) = if (v <= 0f) tr("None") else "%.1f%%".format(v * 100f)
 
-private class Tab(val label: String, val icon: ImageVector)
+internal class ActionsTab(val label: String, val icon: ImageVector)
 
-private val Tabs get() = listOf(
-    Tab(tr("Add"), PcIcons.TabAdd),
-    Tab(tr("Canvas"), PcIcons.TabCanvas),
-    Tab(tr("Share"), PcIcons.TabShare),
-    Tab(tr("Video"), PcIcons.TabVideo),
-    Tab(tr("Prefs"), PcIcons.TabPrefs),
-    Tab(tr("Help"), PcIcons.TabHelp),
+/** The panel's tabs across its top, in order: Plugins last, after Help. */
+internal val ActionsTabs get() = listOf(
+    ActionsTab(tr("Add"), PcIcons.TabAdd),
+    ActionsTab(tr("Canvas"), PcIcons.TabCanvas),
+    ActionsTab(tr("Share"), PcIcons.TabShare),
+    ActionsTab(tr("Video"), PcIcons.TabVideo),
+    ActionsTab(tr("Prefs"), PcIcons.TabPrefs),
+    ActionsTab(tr("Help"), PcIcons.TabHelp),
+    ActionsTab(tr("Plugins"), PcIcons.TabPlugins),
 )
 
-/** On a model, its own tab takes Video's place. */
-private val ModelTabs = Tabs.mapIndexed { index, tab -> if (index == 3) Tab("3D", PcIcons.Tab3D) else tab }
+/** The Plugins tab's place in the row: its list of plugins, the store reached from it. */
+internal const val PLUGINS_TAB = 6
 
-/** The actions panel: six tabs of grouped rows (adding, the canvas, sharing, video, preferences, help). */
+/** On a model, its own tab takes Video's place. */
+internal val ModelActionsTabs get() = ActionsTabs.mapIndexed { index, tab -> if (index == 3) ActionsTab("3D", PcIcons.Tab3D) else tab }
+
+/**
+ * The tab row: its tabs share the row evenly, the panel keeping its measured width (the six it had
+ * were 54 wide, 10 apart, from 10 in), so seven are narrower. Each tab's icon keeps its size; its
+ * name is 12 at most, and drawn smaller, just enough, to fit its tab whole in a language whose word
+ * is long: never cut or wrapped.
+ */
+internal object ActionsTabRow {
+    /** Where the row starts in the panel, and how wide it is. */
+    val Start = 10.dp
+    val Width = 374.dp
+
+    /** A tab's width, of [count] across the row. */
+    fun tab(count: Int): Dp = Width / count
+
+    /** The room a tab's name has: its tab, less [LabelInset] each side so names never touch. */
+    fun labelRoom(count: Int): Dp = tab(count) - LabelInset * 2
+    val LabelInset = 2.dp
+
+    /** The name's size: [LabelMost], or smaller in steps of a quarter, never under [LabelLeast]. */
+    val LabelMost = 12.sp
+    val LabelLeast = 5.sp
+}
+
+/** A tab's name under its icon, in [room]: as big as fits, up to [ActionsTabRow.LabelMost]. */
+@Composable
+internal fun ActionsTabLabel(
+    label: String,
+    color: Color,
+    room: Dp,
+    modifier: Modifier = Modifier,
+    onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+) {
+    BasicText(
+        label,
+        style = LocalTextStyle.current.copy(color = color, fontWeight = FontWeight.Medium),
+        modifier = modifier.widthIn(max = room),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = ActionsTabRow.LabelLeast, maxFontSize = ActionsTabRow.LabelMost, stepSize = 0.25.sp),
+        onTextLayout = onTextLayout,
+    )
+}
+
+/** The actions panel: seven tabs (adding, the canvas, sharing, video, preferences, help, plugins), of grouped rows or the plugins' list. */
 @Composable
 fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var exportingVideo by remember { mutableStateOf(false) }
-    // the plugin whose Remove was tapped on the Plugins page, while it is asked about
+    // the plugin whose Remove was tapped on the Plugins tab, while it is asked about
     var removingPlugin by remember { mutableStateOf<PluginInfo?>(null) }
     fun shareVideo(seconds: Int?) {
         exportingVideo = false
@@ -166,6 +220,15 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         }
     }
     var page by remember { mutableStateOf(ActionsPage.TABS) }
+    // back from the store, on the Plugins tab
+    fun backToPlugins() {
+        vm.actionsTab = PLUGINS_TAB
+        page = backFrom(ActionsPage.PLUGIN_BROWSE)
+    }
+    // a plugin file from the Plugins tab's Import
+    val pluginImporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::offerPlugin)
+    }
     // the tab whose rows are shown: changing tabs, the old rows fade out, then the new ones fade in
     var shownTab by remember { mutableStateOf(vm.actionsTab) }
     val rowsShown = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -236,7 +299,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") }
     }
     val model = vm.modelOpen
-    val tabs = if (model) ModelTabs else Tabs
+    val tabs = if (model) ModelActionsTabs else ActionsTabs
     val groups: List<List<ActionRow>> = if (model && shownTab <= 3) modelGroups(vm, shownTab, { k, q -> share(k, q) }, pickFile = { pickFile.launch(arrayOf("image/*")) },
         pickPhoto = { pickPhoto.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         takePhoto = { runCatching { takePhoto.launch(photo) }.onFailure { dialog = tr("Take a photo") to tr("No camera app is available.") } },
@@ -331,7 +394,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                 Act(tr("Pen buttons")) { page = ActionsPage.PEN_BUTTONS },
                 Act(tr("Pressure and Smoothing")) { page = ActionsPage.PRESSURE },
                 Act(tr("Gesture controls")) { vm.gestureControlsOpen = true },
-                Act(tr("Plugins")) { page = ActionsPage.PLUGINS },
             ),
             listOf(
                 Slide(
@@ -345,6 +407,8 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
             // an app carrying the phone interface too: the switch to it, the artwork open taken along
             vm.switchToPhone?.let { listOf(Act(tr("Interface"), value = InterfaceSwitch.CHOICES[InterfaceSwitch.FULL_ROW], opensInterface = true) { interfaceMenu = true }) },
         )
+        // the plugins' list, not rows
+        PLUGINS_TAB -> emptyList()
         else -> listOf(
             listOf(
                 Act(tr("About ProCraft")) { dialog = tr("ProCraft") to tr("Version {0}", versionName(context)) },
@@ -371,7 +435,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
     Popover(ActionsWidth, arrowX, modifier) {
         androidx.compose.animation.AnimatedContent(
             page,
-            // (the pages go deeper in their order: Plugins, Browse, a plugin's page)
+            // (the pages go deeper in their order: the tabs, Browse, a plugin's page)
             transitionSpec = { Motion.panelPage(forward = targetState.ordinal > initialState.ordinal) },
             label = "page",
         ) { shown ->
@@ -384,12 +448,8 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                     CursorPage(vm) { page = ActionsPage.TABS }
                     return@Column
                 }
-                if (shown == ActionsPage.PLUGINS) {
-                    PluginsPage(vm, onRemove = { removingPlugin = it }, onBrowse = { page = ActionsPage.PLUGIN_BROWSE }) { page = ActionsPage.TABS }
-                    return@Column
-                }
                 if (shown == ActionsPage.PLUGIN_BROWSE) {
-                    PluginBrowsePage(vm.pluginBrowse, onBack = { page = ActionsPage.PLUGINS }) { id ->
+                    PluginBrowsePage(vm.pluginBrowse, onBack = ::backToPlugins) { id ->
                         vm.pluginBrowse.openPage(id)
                         page = ActionsPage.PLUGIN_PAGE
                     }
@@ -400,7 +460,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                         vm.pluginBrowse,
                         onBack = {
                             vm.pluginBrowse.closePage()
-                            page = ActionsPage.PLUGIN_BROWSE
+                            page = backFrom(ActionsPage.PLUGIN_PAGE)
                         },
                         onTurn = { id, on -> vm.pluginList.firstOrNull { it.id == id }?.let { vm.setPluginOn(it, on) } },
                         onRemove = { id -> vm.pluginList.firstOrNull { it.id == id }?.let { removingPlugin = it } },
@@ -411,20 +471,33 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                     PenButtonsPage(vm) { page = ActionsPage.TABS }
                     return@Column
                 }
-                Text(
-                    tr("Actions"),
-                    color = Pc.PanelTitle,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 24.dp, top = 22.dp).height(34.dp),
-                )
-                Row(Modifier.padding(start = 10.dp).height(60.dp)) {
+                // the title where it stood alone; on the Plugins tab, Import at its right
+                Row(Modifier.fillMaxWidth().padding(top = 22.dp).height(34.dp)) {
+                    Text(
+                        tr("Actions"),
+                        color = Pc.PanelTitle,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 24.dp).weight(1f),
+                    )
+                    // on the Plugins tab, a plugin file brought in
+                    if (shownTab == PLUGINS_TAB) {
+                        Box(
+                            Modifier.height(34.dp).graphicsLayer { alpha = rowsShown.value }.clickable { pluginImporter.launch(arrayOf("*/*")) }.padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(tr("Import"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
+                        }
+                    }
+                }
+                Row(Modifier.padding(start = ActionsTabRow.Start).width(ActionsTabRow.Width).height(60.dp)) {
+                    val room = ActionsTabRow.labelRoom(tabs.size)
                     tabs.forEachIndexed { i, tab ->
                         // a tab lights up as soon as it is touched; the old one goes out when it is let go
                         val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                         val held = heldOf(touch)
                         val lit = i == vm.actionsTab || held
-                        Box(Modifier.width(54.dp).fillMaxSize().clickable(touch, indication = null) { vm.actionsTab = i }) {
+                        Box(Modifier.weight(1f).fillMaxHeight().clickable(touch, indication = null) { vm.actionsTab = i }) {
                             Icon(
                                 tab.icon,
                                 contentDescription = null,
@@ -432,19 +505,14 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                                 // a 50 frame centred 24 down
                                 modifier = Modifier.align(Alignment.TopCenter).offset(y = (-1).dp).requiredSize(50.dp),
                             )
-                            BasicText(
-                                tab.label,
-                                style = LocalTextStyle.current.copy(
-                                    color = if (lit) Pc.Text else Pc.TabIdle,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 41.dp),
-                                maxLines = 1,
-                                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
-                            )
+                            ActionsTabLabel(tab.label, if (lit) Pc.Text else Pc.TabIdle, room, Modifier.align(Alignment.TopCenter).padding(top = 41.dp))
                         }
-                        if (i < tabs.size - 1) Spacer(Modifier.width(10.dp))
                     }
+                }
+                // the Plugins tab: its list in place of rows
+                if (shownTab == PLUGINS_TAB) {
+                    PluginList(vm, Modifier.graphicsLayer { alpha = rowsShown.value }, onRemove = { removingPlugin = it }) { page = ActionsPage.PLUGIN_BROWSE }
+                    return@Column
                 }
                 Column(
                     Modifier.heightIn(max = 760.dp).kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 11.dp)
@@ -531,7 +599,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         field = vm.pluginBrowse.urlText,
         onField = { vm.pluginBrowse.urlText = it },
     )
-    // asked from the Plugins page, over the whole screen as the panel's other alerts are (one placed
+    // asked from the Plugins tab, over the whole screen as the panel's other alerts are (one placed
     // in the page's scrolled cards was centred on its card, partly off the screen: on some devices
     // it never showed, and the next tap cancelled it unseen)
     RestrictedOffAlert(vm)
@@ -730,26 +798,13 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
 }
 
 /**
- * The plugins, a page of the panel: a card each, drawn from what the list says of them, in the
- * order they were put in. A card held by its name lifts and follows the finger or pen, faint where
- * it was; let go over another card, it takes that one's place. Remove asks first.
+ * The Plugins tab's list: a card each, drawn from what the list says of them, in the order they were
+ * put in. A card held by its name lifts and follows the finger or pen, faint where it was; let go
+ * over another card, it takes that one's place. Remove asks first.
  */
 @Composable
-private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onBrowse: () -> Unit, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (PluginInfo) -> Unit, onBrowse: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
-    val importer = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(vm::offerPlugin)
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 12.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp, 34.dp).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
-            Icon(PcIcons.ChevronLeft, contentDescription = tr("Back"), tint = Pc.PanelTitle, modifier = Modifier.size(22.dp))
-        }
-        Text(tr("Plugins"), color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-        Box(Modifier.height(34.dp).clickable { importer.launch(arrayOf("*/*")) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text(tr("Import"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
-        }
-    }
     val shown = vm.pluginList
     // a card held and dragged: whose, where the finger is and where on the card it took hold
     var dragged by remember { mutableStateOf<String?>(null) }
@@ -768,9 +823,9 @@ private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onB
     }
     // (for a hold that began before the list last changed)
     val dropNow by rememberUpdatedState(::drop)
-    Box(Modifier.onGloballyPositioned { listBounds = it.boundsInWindow() }) {
+    Box(modifier.onGloballyPositioned { listBounds = it.boundsInWindow() }) {
         Column(
-            Modifier.kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 13.dp),
+            Modifier.heightIn(max = 760.dp).kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 13.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp),
         ) {
             // a card, wherever it is: core plugins (those the app comes with) first, then the community's
@@ -852,7 +907,7 @@ private fun PluginsPage(vm: CanvasViewModel, onRemove: (PluginInfo) -> Unit, onB
     }
 }
 
-/** Restricted mode at the top of the Plugins page: while it's on, plugins from outside the app don't run. Turning it off asks first. */
+/** Restricted mode in the Plugins tab's Community section: while it's on, plugins from outside the app don't run. Turning it off asks first. */
 @Composable
 private fun RestrictedModeCard(vm: CanvasViewModel) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {

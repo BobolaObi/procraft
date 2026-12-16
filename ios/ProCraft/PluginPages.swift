@@ -1,34 +1,21 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The plugins, a page of the panel: a card each, drawn from what the list says of them, in the
-/// order they were put in. A card held by its name lifts and follows the finger or Pencil; let go
-/// over another card, it takes that one's place.
-struct PluginsPage: View {
+/// The Actions panel's Plugins tab, in place of rows: a card each, drawn from what the list says of
+/// them, in the order they were put in. A card held by its name lifts and follows the finger or
+/// Pencil; let go over another card, it takes that one's place. Import, beside the panel's title,
+/// asks for a file (`importing`).
+struct PluginList: View {
     let model: CanvasModel
     /// As tall as its cards may be: past that they scroll.
     var most: CGFloat = 760
-    let onBack: () -> Void
+    @Binding var importing: Bool
 
     @State private var plugins = PluginsModel.shared
-    @State private var importing = false
 
     var body: some View {
         let shown = plugins.plugins
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                PageHeader(title: tr("Plugins"), onBack: onBack)
-                Spacer(minLength: 0)
-                Text(verbatim: tr("Import"))
-                    .font(.system(size: 17))
-                    .foregroundStyle(Pc.accent)
-                    .lineLimit(1)
-                    .padding(.horizontal, 16)
-                    .frame(height: 34)
-                    .contentShape(Rectangle())
-                    .onTapGesture { importing = true }
-                    .padding(.top, 9)
-            }
             ScrollView {
                 VStack(spacing: 20) {
                     RestrictedModeCard(plugins: plugins)
@@ -51,7 +38,7 @@ struct PluginsPage: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .padding(.top, 20)
                 .padding(.bottom, 13)
             }
             .scrollIndicators(.hidden)
@@ -67,7 +54,7 @@ struct PluginsPage: View {
     }
 }
 
-/// Restricted mode at the top of the Plugins page: while it's on, plugins from outside the app
+/// Restricted mode at the top of the Plugins tab: while it's on, plugins from outside the app
 /// don't run. Turning it off asks first (`PluginAlerts`).
 private struct RestrictedModeCard: View {
     let plugins: PluginsModel

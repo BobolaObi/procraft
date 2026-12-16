@@ -517,6 +517,13 @@ enum ScreenCapture {
         model.toggle(.actions)
     }
 
+    /// The actions panel on its Plugins tab, the plugins' list.
+    private static func pluginsTab(_ model: CanvasModel) {
+        actionsPage = .main
+        model.actionsTab = actionsPluginsTab
+        model.toggle(.actions)
+    }
+
     /// The colour panel in `mode`, what `shows` opens open.
     private static func colors(_ model: CanvasModel, _ mode: ColorMode, shows: String? = nil) {
         colorsShows = shows
@@ -722,10 +729,10 @@ enum ScreenCapture {
             model.reference.setMode(.image)
         case "prefs-plugins":
             importPlugins()
-            prefs(model, .plugins)
+            pluginsTab(model)
         case "prefs-plugin-on":
             _ = apply("Touch position offset")
-            prefs(model, .plugins)
+            pluginsTab(model)
         case "plugin-offer":
             if let folder = pluginFiles {
                 PluginsModel.shared.offer(URL(fileURLWithPath: folder + "/extract-lines.procraft-plugin")) { _ in }

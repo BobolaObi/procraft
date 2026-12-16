@@ -579,6 +579,10 @@ impl Actions {
         let tapped = self.page_header(ui, look, body, title);
         if tapped {
             self.page = back;
+            // back to the tabs from the store is back to its Plugins tab
+            if back == Page::Tabs {
+                self.tab = Some(super::PLUGINS_TAB);
+            }
         }
         let Some(action) = action else { return false };
         let button = Rect::from_min_size(pos2(body.right() - 12.0 - 100.0, body.top() + 12.0 + 5.0), vec2(100.0, 34.0));
@@ -594,7 +598,7 @@ impl Actions {
         !tapped && ui.interact(button, ui.scope_id().with("store-action"), Sense::click()).clicked()
     }
 
-    /// Plugins › Browse plugins.
+    /// Actions › Plugins › Browse plugins.
     pub(super) fn browse_page(
         &mut self,
         ui: &mut Ui,
@@ -608,7 +612,7 @@ impl Actions {
             self.store.open(&ctx, plugins);
         }
         let action = if self.store.reading { tr("Reading…") } else { tr("Refresh") };
-        if self.store_head(ui, look, body, tr("Browse plugins"), Page::Plugins, Some(action)) {
+        if self.store_head(ui, look, body, tr("Browse plugins"), Page::Tabs, Some(action)) {
             self.store.refresh(&ctx, plugins, true);
         }
         let list = Rect::from_min_max(

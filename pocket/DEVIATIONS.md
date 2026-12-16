@@ -21,6 +21,10 @@ differs on purpose, in plain words.
 
 ## Panels and rows
 
+- **Actions has a seventh tab, Plugins.** After Help: the plugins' list, with the plugin store
+  reached from it, where the app's other interface keeps it too. Where the seven don't fit the
+  sheet's row as measured, they share it evenly, narrower and as far apart as measured, their icons
+  kept and a long name drawn smaller to fit (the phone's six scroll at their measured width).
 - **A card's title row drags it too.** Pulled up, a tool's card (Animation Settings, Frame
   options, Crop & Resize, the Drawing Guide) goes up or down by its title's row as by its grabber;
   only the grabber was seen dragged.

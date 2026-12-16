@@ -358,6 +358,19 @@ def help_tab():
     return unary_union([ring(12, 12, 9.0, 2.0), hook.buffer(1.15, join_style='round'), Point(12, 17.4).buffer(1.35, quad_segs=10)])
 
 
+def puzzle_piece():
+    """Plugins: a puzzle piece, a round knob out of its top and its right, and a socket cut into its
+    left and its bottom."""
+    body = soft(box(2.5, 7.5, 16.5, 21.5), 1.0)
+    knobs = [Point(9.5, 4.9).buffer(2.9, quad_segs=16), box(8.1, 4.9, 10.9, 8.0),
+             Point(19.1, 14.5).buffer(2.9, quad_segs=16), box(16.0, 13.1, 19.1, 15.9)]
+    sockets = [Point(5.0, 14.5).buffer(2.2, quad_segs=16), box(1.5, 13.4, 5.0, 15.6),
+               Point(9.5, 19.0).buffer(2.2, quad_segs=16), box(8.4, 19.0, 10.6, 22.5)]
+    shape = unary_union([body] + knobs).difference(unary_union(sockets))
+    # inner corners rounded by 0.5, outer ones by 0.5 more than the knobs' own round
+    return soft(shape.buffer(0.5, quad_segs=8).buffer(-0.5, quad_segs=8), 0.5)
+
+
 def dashes(points, closed, dash, gap_len, r):
     """Short capsules along a line through `points`: a dashed outline."""
     line = LineString(points + ([points[0]] if closed else []))
@@ -1768,7 +1781,7 @@ DRAWINGS = {
     'actions': wrench,
     'undo': lambda: u_turn_arrow(False), 'redo': lambda: u_turn_arrow(True),
     'tabadd': plus, 'tabcanvas': canvas_tab, 'tabshare': share_tab, 'tabimport': import_tab, 'tabvideo': video_tab,
-    'tabprefs': prefs_tab, 'tabhelp': help_tab,
+    'tabprefs': prefs_tab, 'tabhelp': help_tab, 'tabplugins': puzzle_piece,
     'automatic': wand, 'freehand': lasso, 'rectangleshape': rectangle_tool, 'ellipseshape': ellipse_tool,
     'selectadd': lambda: sign_in_disc(False), 'selectremove': lambda: sign_in_disc(True), 'invert': invert,
     'selectcopypaste': copy_paste, 'feather': feather, 'saveload': save_load, 'colorfill': paint_bucket,

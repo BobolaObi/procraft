@@ -64,6 +64,7 @@ contributor. `LucideIcons` keeps the Lucide set beside them.
 | Video | a camera, its body and its lens |
 | Preferences | a switch, turned on |
 | Help | a question mark in a ring |
+| Plugins | a puzzle piece: a round knob out of its top and its right, a socket cut into its left and its bottom |
 
 ## The Selection toolbar
 

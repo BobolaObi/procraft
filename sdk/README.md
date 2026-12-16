@@ -41,7 +41,7 @@ A plugin you build today keeps working on every later ProCraft:
    description, and `minAppVersion` the ProCraft you test on.
 4. Build and pack it: `python tools/pack_plugin_v2.py <your folder> --out <somewhere>` from a copy
    of the ProCraft repository. That writes `<id>.procraft-plugin`.
-5. In ProCraft: Actions › Prefs › Plugins, turn Restricted mode off, Import the file, and turn it on.
+5. In ProCraft: Actions › Plugins, turn Restricted mode off, Import the file, and turn it on.
 
 ```rust
 use procraft_plugin::serde_json::Value;

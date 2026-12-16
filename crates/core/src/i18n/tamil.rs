@@ -1915,8 +1915,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "தடை செய்யப்பட்ட பாங்கை முடக்கு"),
     ("Turn on", "இயக்கு"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "அசல் அமைவுகளைப் பயன்படுத்த அமைவு › செருகுநிரல்களில் ibisPaint தூரிகைகளை இயக்கவும்.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "அசல் அமைவுகளைப் பயன்படுத்த செயல்கள் › செருகுநிரல்களில் ibisPaint தூரிகைகளை இயக்கவும்.",
     ),
     ("Turn the canvas", "கம்பத்தை சுழற்று"),
     ("Turn the canvas (with Shift, in 15° steps)", "வரைதளத்தைச் சுழற்று (Shift உடன் 15° படிகளில்)"),

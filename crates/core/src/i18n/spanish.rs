@@ -2002,8 +2002,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "¿Desactivar el modo restringido?"),
     ("Turn on", "Activar"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Activa los pinceles de ibisPaint en Ajustes › Complementos para usar su configuración original.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Activa los pinceles de ibisPaint en Acciones › Complementos para usar su configuración original.",
     ),
     ("Turn the canvas", "Gire el lienzo"),
     ("Turn the canvas (with Shift, in 15° steps)", "Girar el lienzo (con Mayús, en pasos de 15°)"),

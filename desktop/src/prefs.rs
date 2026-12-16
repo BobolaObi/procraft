@@ -269,7 +269,9 @@ impl Prefs {
                     p.pen_buttons = procraft_core::pen_button_actions(Some(value.to_owned()));
                     p.pen_button_plugins = procraft_core::pen_button_plugin_actions(Some(value.to_owned()));
                 }
-                "actions_tab" => p.actions_tab = value.parse::<usize>().map_or(0, |t| t.min(5)),
+                "actions_tab" => {
+                    p.actions_tab = value.parse::<usize>().map_or(0, |t| t.min(crate::actions::PLUGINS_TAB))
+                }
                 "gpu" => p.gpu = gpu_read(value),
                 "language" => p.language = language_read(value),
                 name if name == procraft_core::side_bar_centre_key() => {

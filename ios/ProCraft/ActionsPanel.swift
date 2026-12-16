@@ -29,7 +29,19 @@ private let tabs = [
     ActionsTab(label: tr("Video"), icon: PcIcons.tabVideo),
     ActionsTab(label: tr("Prefs"), icon: PcIcons.tabPrefs),
     ActionsTab(label: tr("Help"), icon: PcIcons.tabHelp),
+    ActionsTab(label: tr("Plugins"), icon: PcIcons.tabPlugins),
 ]
+
+/// The Plugins tab's place in the row (the last, after Help): its list in place of rows.
+let actionsPluginsTab = 6
+
+/// The tab row: from 10 in, 374 wide (the six tabs it had, 54 wide and 10 apart), the panel keeping
+/// its width; its tabs share it evenly, so seven are narrower. Their icons keep their size; a name is
+/// 12 at most, drawn smaller just enough to fit its tab whole (never cut or wrapped), 2 kept clear
+/// each side.
+private let tabsWidth: CGFloat = 374
+private let tabNameInset: CGFloat = 2
+private let tabNameLeast: CGFloat = 5
 
 /// On a model, its own tab takes Video's place.
 private let modelTabs = tabs.enumerated().map { index, tab in index == 3 ? ActionsTab(label: "3D", icon: PcIcons.tab3D) : tab }
@@ -58,9 +70,10 @@ private final class ActionsUi {
     var pressedTab: Int?
 }
 
-/// The actions panel: six tabs of grouped rows (adding, the canvas, sharing, video, preferences,
-/// help). A new tab's rows fade in as the old ones fade out; a page (the cursor's, pressure and
-/// smoothing, plugins) slides in from the right as the main page slides off, and back.
+/// The actions panel: seven tabs of grouped rows (adding, the canvas, sharing, video, preferences,
+/// help) or, on Plugins, the plugins' list. A new tab's rows fade in as the old ones fade out; a page
+/// (the cursor's, pressure and smoothing) slides in from the right as the main page slides off, and
+/// back.
 struct ActionsPanel: View {
     let model: CanvasModel
     let arrowX: CGFloat
@@ -75,6 +88,8 @@ struct ActionsPanel: View {
     @State private var ui = ActionsUi()
     /// Brush scaling's menu is open.
     @State private var scalingMenu = false
+    /// The Plugins tab's Import is asking for a file.
+    @State private var importing = false
 
     /// The title and the tabs over the main page's rows, and a page's title over its own.
     private let mainHead: CGFloat = 116
@@ -180,11 +195,6 @@ struct ActionsPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .background(measured(.pressure))
                         .transition(pushed)
-                case .plugins:
-                    PluginsPage(model: model, most: room - pageHead) { back() }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .background(measured(.plugins))
-                        .transition(pushed)
                 }
             }
             .frame(height: ui.height, alignment: .top)
@@ -214,22 +224,25 @@ struct ActionsPanel: View {
     }
 
     /// A tab: lit as it is touched, chosen as it is let go over it.
-    private func tabButton(_ i: Int, _ tab: ActionsTab) -> some View {
+    private func tabButton(_ i: Int, _ tab: ActionsTab, width: CGFloat) -> some View {
         let lit = i == model.actionsTab || i == ui.pressedTab
-        let bounds = CGRect(x: 0, y: 0, width: 54, height: 60)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: 60)
         return ZStack(alignment: .top) {
-            // a 50 frame centred 24 down
+            // a 50 frame centred 24 down, wider than its tab
             PcIconView(tab.icon, size: 50, color: lit ? Pc.accent : Pc.tabIdle)
+                .frame(width: 50, height: 50)
+                .frame(width: width)
                 .offset(y: -1)
             Text(verbatim: tab.label)
                 .font(.system(size: 12))
                 .lineLimit(1)
-                .minimumScaleFactor(0.67)
+                .minimumScaleFactor(tabNameLeast / 12)
                 .foregroundStyle(lit ? Pc.text : Pc.tabIdle)
+                .frame(maxWidth: width - 2 * tabNameInset)
                 .padding(.top, 39.5)
         }
         .animation(lit ? Motion.highlightOn : Motion.highlightOff, value: lit)
-        .frame(width: 54, height: 60, alignment: .top)
+        .frame(width: width, height: 60, alignment: .top)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -247,41 +260,62 @@ struct ActionsPanel: View {
 
     private func main(rowsMost: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: tr("Actions"))
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(Pc.panelTitle)
-                .frame(height: 34)
-                .padding(.leading, 24)
-                .padding(.top, 22)
-            HStack(spacing: 10) {
-                ForEach(Array((model.scene.open ? modelTabs : tabs).enumerated()), id: \.offset) { i, tab in
-                    tabButton(i, tab)
+            HStack(spacing: 0) {
+                Text(verbatim: tr("Actions"))
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(Pc.panelTitle)
+                    .frame(height: 34)
+                    .padding(.leading, 24)
+                Spacer(minLength: 0)
+                // on the Plugins tab, a plugin file brought in
+                if tab == actionsPluginsTab {
+                    Text(verbatim: tr("Import"))
+                        .font(.system(size: 17))
+                        .foregroundStyle(Pc.accent)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .frame(height: 34)
+                        .contentShape(Rectangle())
+                        .onTapGesture { importing = true }
+                        .opacity(ui.rowsShown ? 1 : 0)
+                }
+            }
+            .padding(.top, 22)
+            let shown = model.scene.open ? modelTabs : tabs
+            HStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, tab in
+                    tabButton(i, tab, width: tabsWidth / CGFloat(shown.count))
                 }
             }
             .padding(.leading, 10)
             .frame(height: 60, alignment: .top)
-            ScrollView {
-                VStack(spacing: 20) {
-                    ForEach(Array(groups().enumerated()), id: \.offset) { _, rows in
-                        ActionsGroup(rows: rows)
+            if tab == actionsPluginsTab {
+                PluginList(model: model, most: rowsMost, importing: $importing)
+                    .opacity(ui.rowsShown ? 1 : 0)
+            } else {
+                ScrollView {
+                    VStack(spacing: 20) {
+                        ForEach(Array(groups().enumerated()), id: \.offset) { _, rows in
+                            ActionsGroup(rows: rows)
+                        }
+                        // the plugins' own rows in the Canvas tab, after its own
+                        if tab == 1, !model.scene.open {
+                            // and Edit Layout, while a plugin lets the bars move
+                            PluginPlaceRows(
+                                model: model, place: .canvas,
+                                more: model.layoutLook.edit ? (tr("Edit Layout"), { model.startEditLayout() }) : nil
+                            )
+                        }
                     }
-                    // the plugins' own rows in the Canvas tab, after its own
-                    if tab == 1, !model.scene.open {
-                        // and Edit Layout, while a plugin lets the bars move
-                        PluginPlaceRows(
-                            model: model, place: .canvas,
-                            more: model.layoutLook.edit ? (tr("Edit Layout"), { model.startEditLayout() }) : nil
-                        )
-                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 20)
+                    .padding(.bottom, 11)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 20)
-                .padding(.bottom, 11)
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: max(rowsMost, 88))
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(ui.rowsShown ? 1 : 0)
             }
-            .scrollIndicators(.hidden)
-            .frame(maxHeight: max(rowsMost, 88))
-            .fixedSize(horizontal: false, vertical: true)
-            .opacity(ui.rowsShown ? 1 : 0)
         }
     }
 
@@ -431,7 +465,6 @@ struct ActionsPanel: View {
                     .act(tr("Gesture controls"), action: {
                         withAnimation(Motion.studioIn) { model.gestureControlsOpen = true }
                     }),
-                    .act(tr("Plugins"), action: { turn(to: .plugins) }),
                 ],
                 [
                     .slide(
@@ -446,6 +479,9 @@ struct ActionsPanel: View {
                 ],
                 [.toggle(tr("Size & Opacity sidebar"), on: model.showSideBar, change: { model.showSideBar = $0 })],
             ]
+        case actionsPluginsTab:
+            // the plugins' list, not rows
+            return []
         default:
             return [
                 [

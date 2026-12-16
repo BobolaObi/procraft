@@ -8,7 +8,7 @@ brush as a QR code picture again. It comes with the app, off.
 
 ## Trying it out
 
-1. Turn it on: Prefs › Plugins in ProCraft, Settings › Plugins in ToonCraft.
+1. Turn it on: Actions › Plugins in ProCraft, Settings › Plugins in ToonCraft.
 2. Get a brush's QR code as a picture (PNG, JPEG, WebP, GIF or BMP). A screenshot or a photo works
    if the code is sharp and whole; several codes in one picture all come in.
 3. In the brush library, tap **+**, import, and pick the picture. Each code becomes a brush, named

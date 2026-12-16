@@ -1921,8 +1921,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "制限モードを無効にしますか？"),
     ("Turn on", "オンにする"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "元の設定で使うには、環境設定 › プラグインで ibisPaint ブラシを有効にしてください。",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "元の設定で使うには、アクション › プラグインで ibisPaint ブラシを有効にしてください。",
     ),
     ("Turn the canvas", "キャンバスを回転"),
     ("Turn the canvas (with Shift, in 15° steps)", "キャンバスを回転（Shiftを押すと15°刻み）"),

@@ -1744,8 +1744,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "關閉限制模式？"),
     ("Turn on", "開啟"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "在偏好設定 › 外掛中啟用 ibisPaint 筆刷，即可使用原始設定。",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "在操作 › 外掛中啟用 ibisPaint 筆刷，即可使用原始設定。",
     ),
     ("Turn the canvas", "轉動畫布"),
     ("Turn the canvas (with Shift, in 15° steps)", "旋轉畫布 (按住 Shift 時每次旋轉 15°)"),

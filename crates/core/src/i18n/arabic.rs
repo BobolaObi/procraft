@@ -1864,8 +1864,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "هل تريد إطفاء الوضع المقيد؟"),
     ("Turn on", "تفعيل"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "فعّل فرش ibisPaint في التفضيلات › الإضافات لاستخدام إعداداتها الأصلية.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "فعّل فرش ibisPaint في الإجراءات › الإضافات لاستخدام إعداداتها الأصلية.",
     ),
     ("Turn the canvas", "خذ القماش من مكانه"),
     ("Turn the canvas (with Shift, in 15° steps)", "تدوير مساحة الرسم (بمقدار 15° مع Shift)"),

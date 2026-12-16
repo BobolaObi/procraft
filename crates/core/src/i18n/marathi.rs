@@ -1831,8 +1831,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "प्रतिबंधित पद्धती अकार्यान्वीत करा?"),
     ("Turn on", "सुरू करा"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "मूळ सेटिंग्ज वापरण्यासाठी प्राधान्ये › प्लगइनमध्ये ibisPaint ब्रश चालू करा.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "मूळ सेटिंग्ज वापरण्यासाठी कृती › प्लगइनमध्ये ibisPaint ब्रश चालू करा.",
     ),
     ("Turn the canvas", "कॅनव्हास फिरवा"),
     ("Turn the canvas (with Shift, in 15° steps)", "कॅनव्हास फिरवा (Shift दाबून 15° च्या टप्प्यांत)"),

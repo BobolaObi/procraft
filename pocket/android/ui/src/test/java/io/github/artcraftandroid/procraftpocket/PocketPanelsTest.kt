@@ -87,7 +87,7 @@ class PocketPanelsTest {
     fun panelsListWhatThePhoneLists() {
         assertEquals(listOf(4, 3, 6, 2), ADJUSTMENT_GROUPS.map { it.size })
         assertEquals("Hue, Saturation, Brightness", ADJUSTMENT_GROUPS[0][0].second)
-        assertEquals(listOf("Add", "Canvas", "Share", "Video", "Prefs", "Help"), ActionsTab.entries.map { it.label })
+        assertEquals(listOf("Add", "Canvas", "Share", "Video", "Prefs", "Help", "Plugins"), ActionsTab.entries.map { it.label })
         assertEquals(listOf("Disc", "Classic", "Harmony", "Value", "Palettes"), ColourTab.entries.map { it.label })
         assertEquals(
             listOf("Rename", "Select", "Copy", "Fill Layer", "Clear", "Alpha Lock", "Mask", "Clipping Mask", "Invert", "Reference", "Merge Down", "Combine Down"),

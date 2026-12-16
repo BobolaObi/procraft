@@ -855,7 +855,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Restricted mode (Prefs › Plugins): while it's on, plugins from outside the app don't run. */
+    /** Restricted mode (Actions › Plugins): while it's on, plugins from outside the app don't run. */
     var pluginsRestricted by mutableStateOf(plugins.restricted())
         private set
 

@@ -2002,8 +2002,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "Kuzima hali ya kudhibitiwa?"),
     ("Turn on", "Washa"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Washa brashi za ibisPaint kwenye Mipangilio › Programu jalizi ili kutumia mipangilio yake ya awali.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Washa brashi za ibisPaint kwenye Vitendo › Programu jalizi ili kutumia mipangilio yake ya awali.",
     ),
     ("Turn the canvas", "Kugeuza kanvas"),
     ("Turn the canvas (with Shift, in 15° steps)", "Zungusha turubai (Shift kwa hatua za 15°)"),

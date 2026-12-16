@@ -1996,8 +1996,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Turn off Restricted mode?", "Matikan Mode Terbatas?"),
     ("Turn on", "Aktifkan"),
     (
-        "Turn on ibisPaint brushes in Prefs › Plugins to use their original settings.",
-        "Aktifkan kuas ibisPaint di Preferensi › Plugin untuk menggunakan setelan aslinya.",
+        "Turn on ibisPaint brushes in Actions › Plugins to use their original settings.",
+        "Aktifkan kuas ibisPaint di Tindakan › Plugin untuk menggunakan setelan aslinya.",
     ),
     ("Turn the canvas", "Putar kanvas"),
     ("Turn the canvas (with Shift, in 15° steps)", "Putar kanvas (tahan Shift untuk kenaikan 15°)"),
