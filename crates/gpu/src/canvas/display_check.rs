@@ -54,6 +54,8 @@ fn stand_in_side(average: Average) -> u32 {
         Average::Exact(_) => 3.5,
         Average::Blend => 4.05,
         Average::Grid => 6.0,
+        // (one colour shows as it from copies however far out: both read the stand-in)
+        Average::Copies { .. } => 2.5,
     };
     ((span * (SIDE / 2) as f32).round() as u32).max(1)
 }
@@ -113,7 +115,11 @@ impl Canvas {
         }
         let started = Instant::now();
         let (_, shown) = super::shown_uniform((self.width, self.height), target);
-        let average = shown.average((self.width, self.height));
+        let traced = self.trace.is_some() && target.traced;
+        let average = match self.copy_for(&shown, traced) {
+            Some((_, blend)) => Average::Copies { blend },
+            None => shown.average((self.width, self.height)),
+        };
         let table = target.lut.is_some();
         let check = match self.display_draws(gpu, target.format, table, average) {
             Ok(check) => check,
@@ -175,15 +181,20 @@ impl Canvas {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let Pipelines {
-            display_module,
-            display_pipeline_layout,
-            display_lut_layout,
-            sampled_layout,
-            uniform_layout,
-            ..
-        } = &*self.pipelines;
-        let bind = sampled_bind(device, sampled_layout, &view, &sampler);
+        let Pipelines { sampled_layout, uniform_layout, copies_layout, .. } = &*self.pipelines;
+        let bind = match average {
+            // (from copies: the stand-in read as both)
+            Average::Copies { .. } => device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("display check copies"),
+                layout: copies_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
+                ],
+            }),
+            _ => sampled_bind(device, sampled_layout, &view, &sampler),
+        };
         let (buffer, uniform_bind) = uniforms(device, uniform_layout, 1);
         let m = stand_in_map();
         let srgb = if format.is_srgb() { 1.0 } else { 0.0 };
@@ -192,10 +203,7 @@ impl Canvas {
         gpu.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
         let picture = texture(gpu, "display check", SIDE, SIDE, format);
         let picture_view = picture.create_view(&wgpu::TextureViewDescriptor::default());
-        let kept = self.pipelines.cache.as_ref();
-        let layouts = (display_pipeline_layout, display_lut_layout);
-        let pipeline =
-            display_pipeline(&mut self.screen.display, device, kept, display_module, layouts, (format, table), average);
+        let pipeline = display_pipeline(&mut self.screen.display, device, &self.pipelines, (format, table), average);
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("display check") });
         {

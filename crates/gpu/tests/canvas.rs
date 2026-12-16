@@ -587,11 +587,21 @@ fn zoomed_out_the_canvas_averages_its_pixels() {
 }
 
 /// A white canvas `side` pixels square with `layer` (premultiplied RGBA8) over it, shown through
-/// each of `views` onto a white target `size` pixels: what each shows.
-fn shown_zoomed(gpu: &Gpu, side: u32, layer: Vec<u8>, size: (u32, u32), views: &[View]) -> Vec<Vec<u8>> {
+/// each of `views` onto a white target `size` pixels: what each shows, zoomed out from smaller
+/// copies of the composite (`copies`), as OpenGL ES shows it, or from the composite itself, as
+/// other GPUs do.
+fn shown_zoomed_from(
+    gpu: &Gpu,
+    side: u32,
+    layer: Vec<u8>,
+    size: (u32, u32),
+    views: &[View],
+    copies: bool,
+) -> Vec<Vec<u8>> {
     let mut doc = Document::new(side, side);
     doc.background = [1.0, 1.0, 1.0];
     let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.show_from_copies(copies);
     canvas.put_layer(doc.current(), layer);
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -658,18 +668,39 @@ fn ink_along(px: &[u8], width: u32, y: u32) -> f32 {
 fn zoomed_out_a_thin_line_shows_the_same_ink_wherever_it_lies() {
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);
+    let upright = [1.1f32, 1.6, 2.5, 3.3, 4.0];
+    let turned = [(4.0f32, 20.0f32), (4.0, 45.0), (2.5, 33.0), (3.0, 30.0), (1.6, 45.0)];
+    a_thin_line_shows_the_same_ink(&gpu, &upright, &turned, false);
+}
+
+/// The same from smaller copies of the composite (as OpenGL ES shows the canvas zoomed out), to
+/// the same bounds: where the composite blends into the first copy (1.95 to 2
+/// canvas pixels a target pixel) and a copy into the next (3.9 to 4, 7.8 to 8), and further out
+/// than the composite's own average goes exactly (past 4).
+#[test]
+fn from_copies_a_thin_line_shows_the_same_ink_wherever_it_lies() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let upright = [1.6f32, 1.97, 2.5, 3.3, 3.95, 4.0, 6.0, 7.9, 12.0];
+    let turned = [(4.0f32, 20.0f32), (4.0, 45.0), (2.5, 33.0), (3.0, 30.0), (1.98, 45.0), (6.0, 30.0), (7.9, 20.0)];
+    a_thin_line_shows_the_same_ink(&gpu, &upright, &turned, true);
+}
+
+/// The thin line's ink (see above) at each of `upright` spans as it moves, and along it at each
+/// of `turned` (span, degrees), shown from copies (`copies`) or from the composite itself.
+fn a_thin_line_shows_the_same_ink(gpu: &Gpu, upright: &[f32], turned: &[(f32, f32)], copies: bool) {
     let side = 512u32;
     let layer = line_down_the_middle(side);
     let middle = side as f32 / 2.0;
     // a level for each target pixel the line touches, and one more
     let slack = |span: f32| (2.0 + (1.0 / span).ceil()) / 255.0;
     let size = (48u32, 8u32);
-    for span in [1.1f32, 1.6, 2.5, 3.3, 4.0] {
+    for &span in upright {
         // the line moved across a target pixel in sixteenths
         let views: Vec<View> = (0..16)
             .map(|p| View::centred(Vec2::new(middle + p as f32 / 16.0 * span, middle), 1.0 / span, 0.0, size).unwrap())
             .collect();
-        let inks: Vec<f32> = shown_zoomed(&gpu, side, layer.clone(), size, &views)
+        let inks: Vec<f32> = shown_zoomed_from(gpu, side, layer.clone(), size, &views, copies)
             .iter()
             .map(|px| ink_along(px, size.0, size.1 / 2))
             .collect();
@@ -680,9 +711,9 @@ fn zoomed_out_a_thin_line_shows_the_same_ink_wherever_it_lies() {
     }
     // turned: each row of target pixels crosses the line once, slanting
     let size = (64u32, 64u32);
-    for (span, degrees) in [(4.0f32, 20.0f32), (4.0, 45.0), (2.5, 33.0), (3.0, 30.0), (1.6, 45.0)] {
+    for &(span, degrees) in turned {
         let turned = View::centred(Vec2::new(middle + 0.3, middle), 1.0 / span, degrees.to_radians(), size).unwrap();
-        let px = shown_zoomed(&gpu, side, layer.clone(), size, &[turned]).remove(0);
+        let px = shown_zoomed_from(gpu, side, layer.clone(), size, &[turned], copies).remove(0);
         let inks: Vec<f32> = (8..size.1 - 8).map(|y| ink_along(&px, size.0, y)).collect();
         let (least, most) = inks.iter().fold((f32::MAX, f32::MIN), |(l, m), &i| (l.min(i), m.max(i)));
         let wide = 1.0 / span / degrees.to_radians().cos();
@@ -700,6 +731,21 @@ fn zoomed_out_a_thin_line_shows_the_same_ink_wherever_it_lies() {
 fn zoomed_far_out_a_thin_line_shows_no_worse_than_a_grid_of_taps() {
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);
+    a_thin_line_far_out(&gpu, false);
+}
+
+/// The same from smaller copies of the composite, to the same bounds (each copy's pixels the
+/// composite's average: no beat at all, as a grid's).
+#[test]
+fn from_copies_zoomed_far_out_a_thin_line_shows_no_worse_than_a_grid_of_taps() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    a_thin_line_far_out(&gpu, true);
+}
+
+/// The thin line's ink zoomed far out (see above), shown from copies (`copies`) or from the
+/// composite itself.
+fn a_thin_line_far_out(gpu: &Gpu, copies: bool) {
     let side = 512u32;
     let layer = line_down_the_middle(side);
     let middle = side as f32 / 2.0;
@@ -719,7 +765,7 @@ fn zoomed_far_out_a_thin_line_shows_no_worse_than_a_grid_of_taps() {
                 View::centred(at, 1.0 / span, degrees.to_radians(), size).unwrap()
             })
             .collect();
-        let shots = shown_zoomed(&gpu, side, layer.clone(), size, &views);
+        let shots = shown_zoomed_from(gpu, side, layer.clone(), size, &views, copies);
         for (view, px) in views.iter().zip(&shots) {
             let to_canvas = view.to_screen().inverse().unwrap();
             let on_canvas = |x: f32, y: f32| to_canvas.apply(Vec2::new(x, y));
@@ -758,6 +804,22 @@ fn zoomed_far_out_a_thin_line_shows_no_worse_than_a_grid_of_taps() {
 fn zooming_out_the_canvas_changes_only_as_smoothly_as_the_view() {
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);
+    zooming_out_changes_smoothly(&gpu, &[1.001f32, 2.0, 2.5, 3.0, 4.0, 4.1], false);
+}
+
+/// The same from smaller copies of the composite, to the same bound: where the composite starts
+/// to blend into the first copy (1.95) and shows it alone (2), and the same of each copy into the
+/// next (3.9 and 4, 7.8 and 8), and within each (2.5, 3, 6).
+#[test]
+fn from_copies_zooming_out_the_canvas_changes_only_as_smoothly_as_the_view() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    zooming_out_changes_smoothly(&gpu, &[1.001f32, 1.95, 2.0, 2.5, 3.0, 3.9, 4.0, 6.0, 7.8, 8.0], true);
+}
+
+/// What the canvas shows just under and just over each of `spans` (see above), shown from copies
+/// (`copies`) or from the composite itself.
+fn zooming_out_changes_smoothly(gpu: &Gpu, spans: &[f32], copies: bool) {
     let side = 512u32;
     // opaque greys at random, each pixel its own
     let mut seed = 0x2545_f491_u32;
@@ -773,13 +835,12 @@ fn zooming_out_the_canvas_changes_only_as_smoothly_as_the_view() {
     let size = (64u32, 64u32);
     let centre = Vec2::new(256.37, 255.71);
     let mut views = Vec::new();
-    let spans = [1.001f32, 2.0, 2.5, 3.0, 4.0, 4.1];
-    for span in spans {
+    for &span in spans {
         for by in [0.9999f32, 1.0001] {
             views.push(View::centred(centre, 1.0 / (span * by), 0.0, size).unwrap());
         }
     }
-    let shots = shown_zoomed(&gpu, side, layer, size, &views);
+    let shots = shown_zoomed_from(gpu, side, layer, size, &views, copies);
     let jumps: Vec<(f32, u8)> = spans
         .iter()
         .zip(shots.chunks(2))
@@ -790,6 +851,227 @@ fn zooming_out_the_canvas_changes_only_as_smoothly_as_the_view() {
         })
         .collect();
     assert!(jumps.iter().all(|&(_, most)| most <= 3), "{jumps:?}");
+}
+
+/// Opaque greys at random, `n` pixels of them (premultiplied RGBA8), from `seed`.
+fn noise(n: u32, mut seed: u32) -> Vec<u8> {
+    (0..n)
+        .flat_map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let v = (seed >> 24) as u8;
+            [v, v, v, 255]
+        })
+        .collect()
+}
+
+/// `canvas` (of `doc`) shown through `view` onto `target` (`size` pixels, RGBA8), and what shows.
+fn shown_through(
+    gpu: &Gpu,
+    canvas: &mut Canvas,
+    doc: &mut Document,
+    target: &wgpu::Texture,
+    size: (u32, u32),
+    view: &View,
+) -> Vec<u8> {
+    let target_view = target.create_view(&Default::default());
+    canvas.render(
+        gpu,
+        doc,
+        Some(Target {
+            view: &target_view,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size,
+            to_screen: view.to_screen(),
+            surround: [0.3, 0.3, 0.3],
+            grid: None,
+            selection: None,
+            backdrop: None,
+            convert: None,
+            lut: None,
+            crisp_from: f32::INFINITY,
+            look: None,
+            traced: false,
+        }),
+    );
+    read(gpu, target, size.0, size.1)
+}
+
+/// A texture to show a canvas on, `size` pixels (RGBA8).
+fn screen(gpu: &Gpu, size: (u32, u32)) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screen"),
+        size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// Shown zoomed out from smaller copies of the composite, a canvas painted on shows what a canvas
+/// painted so from the start shows (the copies made again where the paint changed it, level for
+/// level), and its copies are made again only about there: a 16th of the copy's pixels at most,
+/// not all 65 536. Shown from the composite itself, both show the same as well (within a level of
+/// the copies'). Printed: the copies' pixels made, at first and for the dot.
+#[test]
+fn from_copies_a_canvas_painted_on_shows_its_paint_and_remakes_only_there() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let side = 512u32;
+    let size = (200u32, 200u32);
+    let target = screen(&gpu, size);
+    // 2.56 canvas pixels a target pixel (39%): the first copy, half the composite's size
+    let view = View::centred(Vec2::new(256.0, 256.0), 1.0 / 2.56, 0.0, size).unwrap();
+    let dot_at = |canvas: &mut Canvas, doc: &Document| {
+        let mut s = style(StrokeTool::Paint, 1.0);
+        s.color = [0.9, 0.1, 0.2];
+        canvas.begin_stroke(doc.current(), s);
+        canvas.add_stamps(&[dot(Vec2::new(201.3, 233.7), 6.0)]);
+        canvas.end_stroke();
+    };
+    let shown = |copies: bool, painted_first: bool| {
+        let mut doc = Document::new(side, side);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.show_from_copies(copies);
+        canvas.put_layer(doc.current(), noise(side * side, 0x1234_5678));
+        if painted_first {
+            dot_at(&mut canvas, &doc);
+        }
+        let before = shown_through(&gpu, &mut canvas, &mut doc, &target, size, &view);
+        let made_first = canvas.copied_pixels();
+        if !painted_first {
+            dot_at(&mut canvas, &doc);
+        }
+        let after = shown_through(&gpu, &mut canvas, &mut doc, &target, size, &view);
+        (before, after, made_first, canvas.copied_pixels() - made_first, canvas.last_copies_read())
+    };
+    let (unpainted, painted_on, made, remade, read) = shown(true, false);
+    let (_, painted_from_the_start, _, _, _) = shown(true, true);
+    let (_, exact, _, _, _) = shown(false, true);
+    println!("copies' pixels made at first {made}, for the dot {remade}; read {read:?}");
+    assert_eq!(read, Some((1, false)), "the first copy alone, at 39%");
+    assert_eq!(made, 256 * 256, "the first copy made whole, once");
+    assert!(remade > 0 && remade <= 64 * 64, "{remade} of the copy's 65 536 pixels made again for a dot");
+    let most = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+    assert!(most(&unpainted, &painted_on) > 30, "the dot doesn't show");
+    assert!(most(&painted_on, &painted_from_the_start) <= 1, "{}", most(&painted_on, &painted_from_the_start));
+    let off = unpainted.chunks(4).zip(exact.chunks(4)).filter(|(a, b)| a != b).count();
+    println!("from copies against the composite itself: {off} of {} pixels differ", size.0 * size.1);
+}
+
+/// What showing the canvas costs a frame on a tablet's screen (2560 by 1600) zoomed out, a 4096
+/// pixel square canvas of noise, from the composite itself and from smaller copies of it (as
+/// OpenGL ES shows it), ten frames sent at a time and waited for: from copies 4 taps a target
+/// pixel past 50% where the composite takes 9 to 16, so past 2 canvas pixels a target pixel no
+/// frame reading one copy costs more than from the composite (with a quarter, or 0.15 ms, to spare
+/// for noise) nor than the composite's own 4 taps (at 62.5%, with as much to spare). A copy
+/// blending into the next (from 1.95 to 2 of its pixels a target pixel, 8 taps) is printed, not
+/// held to that. Printed too: what making the first copy whole costs (a whole new canvas zoomed
+/// out), and a frame in which a dot is painted, from each. Run alone, with `--ignored
+/// --nocapture` (WGPU_BACKEND=gl for OpenGL's: on a PC's, a frame's cost is mostly its driver's,
+/// about a millisecond whatever it draws).
+#[test]
+#[ignore]
+fn from_copies_zoomed_out_cost() {
+    let Some(gpu) = gpu() else { return };
+    let (w, h) = (2560u32, 1600u32);
+    let side = 4096u32;
+    let target = screen(&gpu, (w, h));
+    let view = target.create_view(&Default::default());
+    let centre = Vec2::new(side as f32 / 2.0, side as f32 / 2.0);
+    let layer = noise(side * side, 0x9e37_79b9);
+    let canvas_with = |copies: bool| {
+        let doc = Document::new(side, side);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.show_from_copies(copies);
+        canvas.put_layer(doc.current(), layer.clone());
+        (doc, canvas)
+    };
+    let target_at = |span: f32| Target {
+        view: &view,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (w, h),
+        to_screen: View::centred(centre, 1.0 / span, 0.0, (w, h)).unwrap().to_screen(),
+        surround: [0.15, 0.15, 0.15],
+        grid: None,
+        selection: None,
+        backdrop: None,
+        convert: None,
+        lut: None,
+        crisp_from: f32::INFINITY,
+        look: None,
+        traced: false,
+    };
+    // a frame's cost at `span`: of ten sent and waited for at once, the middle of 12 tries
+    let frames = |canvas: &mut Canvas, doc: &mut Document, span: f32| {
+        canvas.render(&gpu, doc, Some(target_at(span)));
+        gpu.flush();
+        let mut each: Vec<f64> = (0..12)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                for _ in 0..10 {
+                    canvas.render(&gpu, doc, Some(target_at(span)));
+                }
+                gpu.flush();
+                t.elapsed().as_secs_f64() * 100.0
+            })
+            .collect();
+        each.sort_by(f64::total_cmp);
+        each[each.len() / 2]
+    };
+    let (mut exact_doc, mut exact) = canvas_with(false);
+    let (mut copies_doc, mut copies) = canvas_with(true);
+    // what a whole new canvas costs its first frame at 39%, each way
+    let first = |canvas: &mut Canvas, doc: &mut Document| {
+        let t = std::time::Instant::now();
+        canvas.render(&gpu, doc, Some(target_at(2.56)));
+        gpu.flush();
+        t.elapsed().as_secs_f64() * 1000.0
+    };
+    let (first_exact, first_copies) = (first(&mut exact, &mut exact_doc), first(&mut copies, &mut copies_doc));
+    println!(
+        "{:?}: a new canvas's first frame at 39%: {first_exact:.2} ms, {first_copies:.2} from copies",
+        gpu.backend()
+    );
+    let whole = frames(&mut exact, &mut exact_doc, 1.0);
+    let whole_copies = frames(&mut copies, &mut copies_doc, 1.0);
+    println!("100%: {whole:.3} ms a frame, {whole_copies:.3} from copies");
+    let mut over = Vec::new();
+    // the composite's own 4 taps a target pixel
+    let four = frames(&mut exact, &mut exact_doc, 1.6);
+    let spare = |ms: f64| (ms * 0.25).max(0.15);
+    for span in [1.6f32, 1.97, 2.56, 3.3, 3.95, 4.05, 5.5, 7.0, 15.0, 30.0] {
+        let (alone, ours) = (frames(&mut exact, &mut exact_doc, span), frames(&mut copies, &mut copies_doc, span));
+        let read = copies.last_copies_read();
+        println!("{:.1}%: {alone:.3} ms a frame from the composite, {ours:.3} from copies ({read:?})", 100.0 / span);
+        let blending = read.is_some_and(|(_, blend)| blend);
+        if span > 2.0 && !blending && (ours > alone + spare(alone) || ours > four + spare(four)) {
+            over.push((span, alone, ours));
+        }
+    }
+    // a frame in which a dot is painted at 39%, each way (the copy made again about it)
+    let painted = |canvas: &mut Canvas, doc: &mut Document| {
+        let mut ms = Vec::new();
+        for k in 0..20 {
+            canvas.begin_stroke(doc.current(), style(StrokeTool::Paint, 1.0));
+            canvas.add_stamps(&[dot(Vec2::new(1000.0 + k as f32 * 40.0, 1500.0), 20.0)]);
+            canvas.end_stroke();
+            let t = std::time::Instant::now();
+            canvas.render(&gpu, doc, Some(target_at(2.56)));
+            gpu.flush();
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 2]
+    };
+    let (dot_exact, dot_copies) = (painted(&mut exact, &mut exact_doc), painted(&mut copies, &mut copies_doc));
+    println!("a frame painting a dot at 39%: {dot_exact:.3} ms, {dot_copies:.3} from copies");
+    // (each printed before any fails)
+    assert!(over.is_empty(), "from copies, dearer than the composite or its 4 taps (span, ms, ms): {over:?}");
 }
 
 /// What the canvas costs a frame on a tablet's screen (2560 by 1600) zoomed out, a 4096 pixel

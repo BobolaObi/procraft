@@ -21,11 +21,17 @@ struct DisplayUniform {
     // a target pixel's step in the canvas's 0..1, across (xy) and down (zw), where the edge is
     // smoothed (zoomed far out, where the average's taps go)
     pixel: vec4<f32>,
+    // shown from smaller copies of the composite (`copies_at`): how far across and down the
+    // texture bound as `composite` the canvas reaches (its 0..1; 1 and 1 for the composite
+    // itself), then the same of the one bound as `smaller`
+    copies: vec4<f32>,
 }
 
 @group(0) @binding(0) var composite: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(1) @binding(0) var<uniform> du: DisplayUniform;
+// the next smaller copy of the composite, where the display reads two (see `copies_at`)
+@group(0) @binding(2) var smaller: texture_2d<f32>;
 
 // a colour table taking the canvas's colours to the target's (the display only): red along z,
 // green along y, blue along x; c1.w 1 to use it
@@ -86,6 +92,9 @@ fn edge_cover(uv: vec2<f32>) -> f32 {
 // 750's Vulkan the same taps read in loops cost three to four times as long.
 override PAIRS: u32 = 0u;
 override GRID: bool = false;
+// A pipeline showing the canvas from smaller copies of the composite (`copies_at`): whether it
+// blends the copy bound as `composite` into the next one, bound as `smaller`.
+override BLEND_COPIES: bool = false;
 
 // The composite as the target pixel at `uv` shows it. Zoomed out (a target pixel spans more than
 // a canvas pixel), an average of the canvas pixels about it, of 16 taps at most, so a frame costs
@@ -231,6 +240,84 @@ fn fs_display(i: Out) -> @location(0) vec4<f32> {
 @fragment
 fn fs_display_table(i: Out) -> @location(0) vec4<f32> {
     return shown_table(canvas_at(i.uv)) * edge_cover(i.uv);
+}
+
+// ---- zoomed out, from smaller copies of the composite -----------------------------------------
+// Where a GPU is slow to take many taps a pixel (OpenGL ES's), the canvas zoomed out further than
+// 1.95 canvas pixels a target pixel is shown from copies of the composite 2, 4, 8... times smaller
+// each way, each of their pixels the average of the composite's under it (`fs_reduce`), made
+// again only where the canvas changed (`Copies` in canvas.rs). A target pixel then spans 2 of the
+// copy's pixels at most, and their average by area takes 2 by 2 taps (`averaged`, PAIRS 2): 4 taps
+// however far out, where the composite alone took 9 at 2.56 canvas pixels a target pixel and 16
+// from 3. From 1.95 to 2 of a copy's pixels the next copy is blended in (8 taps), alone at 2, so
+// nothing jumps as the view zooms from one to the next. The copy bound as `composite` may be the
+// composite itself (blended into the first copy, from 1.95 to 2 canvas pixels).
+
+@fragment
+fn fs_copies(i: Out) -> @location(0) vec4<f32> {
+    return shown(copies_at(i.uv)) * edge_cover(i.uv);
+}
+
+@fragment
+fn fs_copies_table(i: Out) -> @location(0) vec4<f32> {
+    return shown_table(copies_at(i.uv)) * edge_cover(i.uv);
+}
+
+// From where the copy's blend into the next begins to where the next shows alone, a target pixel
+// spanning that many of the copy's pixels.
+const COPIES_BLEND: f32 = 1.95;
+
+// The composite as the target pixel at `uv` shows it from the copies (see above). A copy whose
+// side isn't a whole number of the composite's pixels reaches a little past the canvas's sides:
+// du.copies says how far the canvas reaches across each (see `DisplayUniform::copies`).
+fn copies_at(uv: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(composite));
+    let spans = du.edge.xy * size * du.copies.xy;
+    // (past 2, at the smallest copy kept: its pixels' average by area, a little narrower)
+    let near = averaged(uv * du.copies.xy, size, min(spans, vec2<f32>(2.0)));
+    if (!BLEND_COPIES) {
+        return near;
+    }
+    let size_next = vec2<f32>(textureDimensions(smaller));
+    let far = averaged_smaller(uv * du.copies.zw, size_next, du.edge.xy * size_next * du.copies.zw);
+    let t = clamp((max(spans.x, spans.y) - COPIES_BLEND) / (2.0 - COPIES_BLEND), 0.0, 1.0);
+    return mix(near, far, t);
+}
+
+// `averaged` of the next copy (`smaller`), 2 by 2 taps.
+fn averaged_smaller(uv: vec2<f32>, size: vec2<f32>, spans: vec2<f32>) -> vec4<f32> {
+    let across = shape_of(spans.x);
+    let down = shape_of(spans.y);
+    let middle = uv * size;
+    let first = floor(middle - vec2<f32>(across.y, down.y)) - middle;
+    let x = pairs_from(first.x, across);
+    let y = pairs_from(first.y, down);
+    return smaller_row(middle, size, x, y.at.x) * y.weight.x + smaller_row(middle, size, x, y.at.y) * y.weight.y;
+}
+
+// `row_of` the next copy, two pairs.
+fn smaller_row(middle: vec2<f32>, size: vec2<f32>, x: Pairs, at: f32) -> vec4<f32> {
+    let a = textureSampleLevel(smaller, smp, (vec2<f32>(x.at.x, at) + middle) / size, 0.0) * x.weight.x;
+    return a + textureSampleLevel(smaller, smp, (vec2<f32>(x.at.y, at) + middle) / size, 0.0) * x.weight.y;
+}
+
+// A copy's pixel (at `pos`, drawn into it) as the average of the n by n composite pixels it
+// covers (du.m0.x, even; du.m0.y half of it), those past the composite's sides taken as the ones
+// at its sides, as the display reads them. Read two by two: a tap where four pixels meet takes
+// their average.
+@fragment
+fn fs_reduce(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let taps = max(i32(du.m0.y), 1);
+    let size = vec2<f32>(textureDimensions(composite));
+    let first = floor(pos.xy) * du.m0.x + vec2<f32>(1.0);
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < taps; j++) {
+        for (var i = 0; i < taps; i++) {
+            let at = first + vec2<f32>(f32(i), f32(j)) * 2.0;
+            sum += textureSampleLevel(composite, smp, at / size, 0.0);
+        }
+    }
+    return sum / f32(taps * taps);
 }
 
 // ---- a line round the canvas, just outside its edge ------------------------------------------

@@ -19,6 +19,7 @@ use procraft_engine::textures::{self, GrayImage, TEXTURE_SIZE};
 use crate::{Gpu, GpuError};
 
 mod carry_check;
+mod copies;
 mod display_check;
 pub(crate) mod filter_layers;
 mod fragments;
@@ -37,6 +38,7 @@ pub(crate) mod window_check;
 
 pub(crate) use carry_check::CarryCheck;
 pub use carry_check::CarryFault;
+use copies::Copies;
 pub use display_check::DisplayCheck;
 pub use outside::OutsideTransform;
 #[cfg(all(test, not(target_vendor = "apple")))]
@@ -2122,6 +2124,9 @@ struct DisplayUniform {
     /// A target pixel's step in the canvas's 0..1, across (the first two) and down (the last
     /// two), where the edge is smoothed: zoomed far out, where the average's taps go; else all 0.
     pixel: [f32; 4],
+    /// Shown from smaller copies of the composite (see [`Copies`]): how far across and down the
+    /// texture read first the canvas reaches (its 0..1), then the same of the one blended in.
+    copies: [f32; 4],
 }
 
 impl DisplayUniform {
@@ -2149,6 +2154,7 @@ impl DisplayUniform {
                 edge: [0.0; 4],
                 look: [[0.0; 4]; 3],
                 pixel: [0.0; 4],
+                copies: [1.0; 4],
             },
             None => DisplayUniform {
                 m0,
@@ -2159,6 +2165,7 @@ impl DisplayUniform {
                 edge: [0.0; 4],
                 look: [[0.0; 4]; 3],
                 pixel: [0.0; 4],
+                copies: [1.0; 4],
             },
         }
     }
@@ -2252,6 +2259,9 @@ enum Average {
     Blend,
     /// A grid of 4 by 4 taps along the target's pixels (from 4.1).
     Grid,
+    /// From smaller copies of the composite (see [`Copies`]): the exact average of 2 by 2 taps of
+    /// one, or of it blended into the next (`blend`, 8 taps).
+    Copies { blend: bool },
 }
 
 impl Average {
@@ -2260,15 +2270,39 @@ impl Average {
     const ALL: [Average; 6] =
         [Average::One, Average::Exact(2), Average::Exact(3), Average::Exact(4), Average::Blend, Average::Grid];
 
-    /// The display shader's constants for it (`PAIRS`, `GRID`).
-    fn constants(self) -> [(&'static str, f64); 2] {
-        let (pairs, grid) = match self {
-            Average::One => (0, false),
-            Average::Exact(pairs) => (pairs.clamp(2, 4), false),
-            Average::Blend => (4, true),
-            Average::Grid => (0, true),
+    /// Those from smaller copies of the composite, a pipeline each.
+    #[cfg(test)]
+    const COPIES: [Average; 2] = [Average::Copies { blend: false }, Average::Copies { blend: true }];
+
+    /// The display shader's constants for it (`PAIRS`, `GRID`, `BLEND_COPIES`).
+    fn constants(self) -> [(&'static str, f64); 3] {
+        let (pairs, grid, blend) = match self {
+            Average::One => (0, false, false),
+            Average::Exact(pairs) => (pairs.clamp(2, 4), false, false),
+            Average::Blend => (4, true, false),
+            Average::Grid => (0, true, false),
+            Average::Copies { blend } => (2, false, blend),
         };
-        [("PAIRS", f64::from(pairs)), ("GRID", if grid { 1.0 } else { 0.0 })]
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        [("PAIRS", f64::from(pairs)), ("GRID", on(grid)), ("BLEND_COPIES", on(blend))]
+    }
+
+    /// The taps a target pixel takes with it.
+    #[cfg(test)]
+    fn taps(self) -> u32 {
+        match self {
+            Average::One => 1,
+            Average::Exact(pairs) => u32::from(pairs.clamp(2, 4)).pow(2),
+            Average::Blend => 32,
+            Average::Grid => 16,
+            Average::Copies { blend } => {
+                if blend {
+                    8
+                } else {
+                    4
+                }
+            }
+        }
     }
 }
 
@@ -2278,15 +2312,21 @@ impl Average {
 #[cfg(test)]
 pub(crate) fn display_sources() -> Vec<(String, String)> {
     let source = include_str!("shaders/display.wgsl");
-    let (pairs, grid) = ("override PAIRS: u32 = 0u;", "override GRID: bool = false;");
-    assert!(source.contains(pairs) && source.contains(grid), "the display's overrides are not as they were");
+    let (pairs, grid, blend) =
+        ("override PAIRS: u32 = 0u;", "override GRID: bool = false;", "override BLEND_COPIES: bool = false;");
+    assert!(
+        source.contains(pairs) && source.contains(grid) && source.contains(blend),
+        "the display's overrides are not as they were"
+    );
     Average::ALL
         .into_iter()
+        .chain(Average::COPIES)
         .map(|average| {
-            let [(_, p), (_, g)] = average.constants();
+            let [(_, p), (_, g), (_, b)] = average.constants();
             let set = source
                 .replace(pairs, &format!("override PAIRS: u32 = {p}u;"))
-                .replace(grid, &format!("override GRID: bool = {};", g > 0.0));
+                .replace(grid, &format!("override GRID: bool = {};", g > 0.0))
+                .replace(blend, &format!("override BLEND_COPIES: bool = {};", b > 0.0));
             (format!("display, {average:?}"), set)
         })
         .collect()
@@ -4212,6 +4252,12 @@ pub(crate) struct Pipelines {
     /// The display's through a colour table: the canvas, the uniforms and the table (see
     /// [`display_pipeline`]).
     display_lut_layout: wgpu::PipelineLayout,
+    /// The display's from smaller copies of the composite (see [`Copies`]): the copy read first
+    /// and its sampler, then the next; and the display's groups with it, without a colour table
+    /// and with one.
+    copies_layout: wgpu::BindGroupLayout,
+    copies_pipeline_layout: wgpu::PipelineLayout,
+    copies_lut_layout: wgpu::PipelineLayout,
     quad_layout: wgpu::BindGroupLayout,
     brush_layout: wgpu::BindGroupLayout,
     /// The stroke's layer as it was before the stroke, for stamps laid behind (the stamp passes'
@@ -4320,6 +4366,8 @@ struct ScreenPipelines {
     border: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     /// The brush cursor's outline.
     cursor: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// Copies of the composite made smaller (see [`Copies`]).
+    reduce: Option<wgpu::RenderPipeline>,
 }
 
 pub struct Canvas {
@@ -4865,6 +4913,8 @@ pub struct Canvas {
     /// times it has been drawn.
     frost_stale: IRect,
     frosts: u64,
+    /// Smaller copies of the composite, shown from zoomed out on OpenGL ES (see [`Copies`]).
+    copies: Copies,
 }
 
 const PREMULTIPLIED_OVER: wgpu::BlendState = wgpu::BlendState {
@@ -5345,6 +5395,7 @@ impl Canvas {
             windows_glass: None,
             frost_stale: IRect::from_size(width, height),
             frosts: 0,
+            copies: Copies::new(Copies::wanted(gpu)),
             shapes,
             grains,
             brush_images: images,
@@ -11500,6 +11551,7 @@ impl Canvas {
                 self.composited = self.composited.wrapping_add(u64::from(dirty.width()) * u64::from(dirty.height()));
                 self.last_composited = dirty;
                 self.frost_stale = self.frost_stale.union(dirty);
+                self.copies.changed(dirty);
             }
             self.dirty = IRect::EMPTY;
             // and where stamps laid from scratch changed it, a part at a time
@@ -11513,6 +11565,7 @@ impl Canvas {
                 self.composited = self.composited.wrapping_add(u64::from(part.width()) * u64::from(part.height()));
                 self.last_composited = self.last_composited.union(part);
                 self.frost_stale = self.frost_stale.union(part);
+                self.copies.changed(part);
             }
             let dirty = parts.iter().fold(dirty, |all, part| all.union(*part));
             // and what the screen shows of it while traced
@@ -11577,7 +11630,13 @@ impl Canvas {
             let glass = backdrop.map(|b| (b, self.frost_ready(gpu, &mut encoder, &mut uniforms, &target, b, None)));
             // (once, before the canvas is first shown: that its display draws here at all)
             self.check_display(gpu, &target);
-            self.display(device, &mut encoder, &mut uniforms, &target, predicted, glass);
+            // zoomed out on OpenGL ES, from copies of the composite (see `Copies`)
+            let traced = self.trace.is_some() && target.traced;
+            let (_, shown) = shown_uniform((self.width, self.height), &target);
+            let copy =
+                self.copy_for(&shown, traced).filter(|&c| self.copies_ready(gpu, &mut encoder, &mut uniforms, c));
+            self.copies.read(copy);
+            self.display(device, &mut encoder, &mut uniforms, &target, predicted, glass, copy);
         }
         self.write_uniforms(gpu, &uniforms);
         let at = std::time::Instant::now();
@@ -15501,12 +15560,12 @@ impl Canvas {
         target: &Target<'_>,
         predicted: std::ops::Range<u32>,
         glass: Option<(Backdrop<'_>, GlassReady)>,
+        copy: Option<(u8, bool)>,
     ) {
         let srgb = target.format.is_srgb();
         let Pipelines {
             display_module,
             display_pipeline_layout,
-            display_lut_layout,
             surround_module,
             surround_pipeline_layout,
             surround_picture_module,
@@ -15537,17 +15596,15 @@ impl Canvas {
         let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
         let (m, display_uniform) = shown_uniform((self.width, self.height), target);
-        let layouts = (display_pipeline_layout, display_lut_layout);
-        let average = display_uniform.average((self.width, self.height));
-        let pipeline = display_pipeline(
-            display,
-            device,
-            kept,
-            display_module,
-            layouts,
-            (target.format, target.lut.is_some()),
-            average,
-        );
+        // zoomed out on OpenGL ES, from copies of the composite made for it (see `Copies`)
+        let copies = copy.and_then(|c| self.copies.bind(c).map(|bind| (c, bind)));
+        let size = (self.width, self.height);
+        let (average, display_uniform) = match copies {
+            Some((c, _)) => (Average::Copies { blend: c.1 }, display_uniform.reading(size, c)),
+            None => (display_uniform.average(size), display_uniform),
+        };
+        let shown_by = (target.format, target.lut.is_some());
+        let pipeline = display_pipeline(display, device, &self.pipelines, shown_by, average);
         let (display_bind, offset) = if self.separate_display_uniform {
             // Painting leaves the view unchanged. Reuse its immutable constants until the
             // view or colour settings change, then let queued frames keep their original buffer.
@@ -15630,12 +15687,23 @@ impl Canvas {
             Some(t) => (&t.display_bind, &t.crisp_bind),
             None => (&self.display_bind, &self.crisp_bind),
         };
-        pass.set_bind_group(0, if crisp { crisp_bind } else { smooth_bind }, &[]);
+        match copies {
+            Some((_, bind)) => pass.set_bind_group(0, bind, &[]),
+            None => pass.set_bind_group(0, if crisp { crisp_bind } else { smooth_bind }, &[]),
+        }
         pass.set_bind_group(1, display_bind, &[offset]);
         if let Some(lut) = target.lut {
             pass.set_bind_group(2, &lut.bind, &[]);
         }
         pass.draw(0..6, 0..1);
+        // (drawn from copies: what follows takes the display's first group as the composite's, and
+        // the sharper part the pipeline that reads it)
+        if copies.is_some() {
+            pass.set_bind_group(0, smooth_bind, &[]);
+            if self.sharp.is_some() {
+                pass.set_pipeline(display_pipeline(display, device, &self.pipelines, shown_by, Average::One));
+            }
+        }
 
         // part of the canvas drawn again sharper, in its place
         if let Some(sharp) = self.sharp.as_ref() {
@@ -16068,10 +16136,29 @@ impl Canvas {
         small.made = other.is_none().then_some(made);
         self.frost_stale = IRect::EMPTY;
         self.frosts += 1;
-        let Some(small) = self.backdrop.as_ref() else { return (k, true) };
+        // the scene, small: the surround and the canvas (its grid lines and the selection's look
+        // would not show through the blur)
         let srgb = target.format.is_srgb();
-        let Pipelines { display_module, display_pipeline_layout, display_lut_layout, backdrop_module, .. } =
-            &*self.pipelines;
+        let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+        let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
+        let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
+        let shrink = Affine { a: 1.0 / k, b: 0.0, c: 0.0, d: 1.0 / k, e: 0.0, f: 0.0 };
+        let m = unit_to_canvas.then(target.to_screen).then(shrink).then(to_clip);
+        let display_uniform = DisplayUniform::new(
+            [m.a, m.b, m.c, m.d],
+            [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
+            target.convert,
+            target.lut.is_some(),
+        )
+        .looking(target.look)
+        .smoothed(&m, (w, h));
+        // (zoomed out on OpenGL ES, from copies of the composite: see `Copies`)
+        let traced = self.trace.is_some() && target.traced;
+        let copy = self
+            .copy_for(&display_uniform, traced || other.is_some())
+            .filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
+        let Some(small) = self.backdrop.as_ref() else { return (k, true) };
+        let Pipelines { display_pipeline_layout, backdrop_module, .. } = &*self.pipelines;
         let kept = self.pipelines.cache.as_ref();
         let ScreenPipelines { display, blur, frost, .. } = &mut self.screen;
         let blur = blur.entry(target.format).or_insert_with(|| {
@@ -16117,32 +16204,13 @@ impl Canvas {
             )
         });
 
-        // the scene, small: the surround and the canvas (its grid lines and the selection's look
-        // would not show through the blur)
-        let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
-        let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
-        let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
-        let shrink = Affine { a: 1.0 / k, b: 0.0, c: 0.0, d: 1.0 / k, e: 0.0, f: 0.0 };
-        let m = unit_to_canvas.then(target.to_screen).then(shrink).then(to_clip);
-        let display_uniform = DisplayUniform::new(
-            [m.a, m.b, m.c, m.d],
-            [m.e, m.f, if srgb { 1.0 } else { 0.0 }, 0.0],
-            target.convert,
-            target.lut.is_some(),
-        )
-        .looking(target.look)
-        .smoothed(&m, (w, h));
-        let layouts = (display_pipeline_layout, display_lut_layout);
-        let average = display_uniform.average((self.width, self.height));
-        let display = display_pipeline(
-            display,
-            device,
-            kept,
-            display_module,
-            layouts,
-            (target.format, target.lut.is_some()),
-            average,
-        );
+        let canvas_size = (self.width, self.height);
+        let (average, display_uniform) = match copy {
+            Some(c) => (Average::Copies { blend: c.1 }, display_uniform.reading(canvas_size, c)),
+            None => (display_uniform.average(canvas_size), display_uniform),
+        };
+        let display =
+            display_pipeline(display, device, &self.pipelines, (target.format, target.lut.is_some()), average);
         let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
         let clear =
@@ -16153,7 +16221,8 @@ impl Canvas {
             let mut pass = render_pass(encoder, "backdrop scene", &small.views[0], wgpu::LoadOp::Clear(clear));
             pass.set_pipeline(display);
             let shown = self.trace.as_ref().filter(|_| target.traced);
-            pass.set_bind_group(0, shown.map_or(&self.display_bind, |t| &t.display_bind), &[]);
+            let bind = copy.and_then(|c| self.copies.bind(c));
+            pass.set_bind_group(0, bind.unwrap_or_else(|| shown.map_or(&self.display_bind, |t| &t.display_bind)), &[]);
             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
             if let Some(lut) = target.lut {
                 pass.set_bind_group(2, &lut.bind, &[]);
@@ -16232,8 +16301,6 @@ impl Canvas {
         if !panels_redrawn && self.windows_glass.as_ref().is_some_and(|w| w.made == Some(made)) {
             return Some((origin, k));
         }
-        let blur = self.screen.blur.get(&target.format)?;
-        let w = self.windows_glass.as_mut()?;
         // the scene where the windows are, drawn small as the panels' is
         let srgb = target.format.is_srgb();
         let (tw, th) = (size.0 as f32, size.1 as f32);
@@ -16249,16 +16316,18 @@ impl Canvas {
         )
         .looking(target.look)
         .smoothed(&m, (tw, th));
-        let Pipelines { display_module, display_pipeline_layout, display_lut_layout, .. } = &*self.pipelines;
-        let display = display_pipeline(
-            &mut self.screen.display,
-            &gpu.device,
-            self.pipelines.cache.as_ref(),
-            display_module,
-            (display_pipeline_layout, display_lut_layout),
-            (target.format, target.lut.is_some()),
-            display_uniform.average((self.width, self.height)),
-        );
+        // (zoomed out on OpenGL ES, from copies of the composite: see `Copies`)
+        let traced = self.trace.is_some() && target.traced;
+        let copy = self.copy_for(&display_uniform, traced).filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
+        let canvas_size = (self.width, self.height);
+        let (average, display_uniform) = match copy {
+            Some(c) => (Average::Copies { blend: c.1 }, display_uniform.reading(canvas_size, c)),
+            None => (display_uniform.average(canvas_size), display_uniform),
+        };
+        let blur = self.screen.blur.get(&target.format)?;
+        let w = self.windows_glass.as_mut()?;
+        let shown_by = (target.format, target.lut.is_some());
+        let display = display_pipeline(&mut self.screen.display, &gpu.device, &self.pipelines, shown_by, average);
         let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
         let clear =
@@ -16267,7 +16336,8 @@ impl Canvas {
             let mut pass = render_pass(encoder, "windows scene", &w.small.views[0], wgpu::LoadOp::Clear(clear));
             pass.set_pipeline(display);
             let shown = self.trace.as_ref().filter(|_| target.traced);
-            pass.set_bind_group(0, shown.map_or(&self.display_bind, |t| &t.display_bind), &[]);
+            let bind = copy.and_then(|c| self.copies.bind(c));
+            pass.set_bind_group(0, bind.unwrap_or_else(|| shown.map_or(&self.display_bind, |t| &t.display_bind)), &[]);
             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
             if let Some(lut) = target.lut {
                 pass.set_bind_group(2, &lut.bind, &[]);
@@ -17264,6 +17334,7 @@ impl Canvas {
         all.extend(self.transforming.iter().chain(&self.transform_more).map(|t| &t.before));
         all.extend(self.backdrop.iter().flat_map(|b| b.views.iter().map(wgpu::TextureView::texture)));
         all.extend(self.windows_glass.iter().flat_map(|w| w.small.views.iter().map(wgpu::TextureView::texture)));
+        all.extend(self.copies.textures());
         let mut out: Vec<wgpu::Texture> = Vec::with_capacity(all.len());
         for t in all {
             if !out.contains(t) {
@@ -17485,6 +17556,28 @@ impl Pipelines {
         });
         let display_lut_layout =
             layout("display with a table", &[Some(&sampled_layout), Some(&uniform_layout), Some(&lut_layout)]);
+        let copies_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("copies of the composite"),
+            entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: if binding == 1 {
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+                } else {
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    }
+                },
+                count: None,
+            }),
+        });
+        let copies_pipeline_layout = layout("display from copies", &[Some(&copies_layout), Some(&uniform_layout)]);
+        let copies_lut_layout = layout(
+            "display from copies with a table",
+            &[Some(&copies_layout), Some(&uniform_layout), Some(&lut_layout)],
+        );
         let veil_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("veil"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -18068,6 +18161,9 @@ impl Pipelines {
             compute,
             lut_layout,
             display_lut_layout,
+            copies_layout,
+            copies_pipeline_layout,
+            copies_lut_layout,
             quad_layout,
             brush_layout,
             before_layout,
@@ -18298,22 +18394,28 @@ fn shown_uniform(size: (u32, u32), target: &Target<'_>) -> (Affine, DisplayUnifo
 }
 
 /// The pipeline the canvas is drawn onto a target of `format` with taking `average`, made once for
-/// them: through a colour table where the target has one (`table`; `with_table`, the table bound
-/// third), or else with no table bound at all (`plain`). Neither reads the composite by the shader's derivatives,
+/// them: through a colour table where the target has one (`table`: the table bound third), or else
+/// with no table bound at all; from copies of the composite (their own first group: see [`Copies`])
+/// or from the composite itself. Neither reads the composite by the shader's derivatives,
 /// nor works out the canvas's edge by them (see `edge_cover` in display.wgsl): a PowerVR B-Series
 /// BXM-8-256 on Vulkan drew nothing of the canvas, the surround and its grid alone showing, while
 /// everything it laid and read back (the layers, the composite, the thumbnails) was right.
 fn display_pipeline<'a>(
     made: &'a mut HashMap<(wgpu::TextureFormat, bool, Average), wgpu::RenderPipeline>,
     device: &wgpu::Device,
-    kept: Option<&wgpu::PipelineCache>,
-    module: &wgpu::ShaderModule,
-    (plain, with_table): (&wgpu::PipelineLayout, &wgpu::PipelineLayout),
+    pipelines: &Pipelines,
     (format, table): (wgpu::TextureFormat, bool),
     average: Average,
 ) -> &'a wgpu::RenderPipeline {
     made.entry((format, table, average)).or_insert_with(|| {
-        let (layout, fs) = if table { (with_table, "fs_display_table") } else { (plain, "fs_display") };
+        let (kept, module) = (pipelines.cache.as_ref(), &pipelines.display_module);
+        // (from copies of the composite: their own group, two textures)
+        let (layout, fs) = match (matches!(average, Average::Copies { .. }), table) {
+            (false, false) => (&pipelines.display_pipeline_layout, "fs_display"),
+            (false, true) => (&pipelines.display_lut_layout, "fs_display_table"),
+            (true, false) => (&pipelines.copies_pipeline_layout, "fs_copies"),
+            (true, true) => (&pipelines.copies_lut_layout, "fs_copies_table"),
+        };
         // (once an artwork, format and average: which build a report's log comes from shows by it)
         let through = if table { "through a colour table" } else { "no colour table bound" };
         log::info!("the canvas's display made for {format:?}, {through}, its edge from the view, {average:?}");

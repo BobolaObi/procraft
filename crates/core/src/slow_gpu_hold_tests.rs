@@ -19,13 +19,24 @@ use procraft_gpu::{Gpu, SlowModel, wgpu};
 use crate::frame_loop::{Acquired, Screen};
 use crate::{CanvasSession, PenSample, PointerKind};
 
-/// The window the render loop draws into, an offscreen texture; and whether its frames wait for the
-/// GPU to get through the one before (`coalesce`), as the tablets' window does.
+/// The window the render loop draws into, an offscreen texture; whether its frames wait for the
+/// GPU to get through the ones before (`coalesce`), as the tablets' window does, and how (see
+/// `InFlight`: one at a time, or two after a frame of light work, as on OpenGL ES); and the processor's
+/// while each frame takes before it sends its work, ms (an OpenGL ES driver's own, as it turns a
+/// frame's commands into its GPU's).
 struct SlowScreen {
     texture: wgpu::Texture,
     gpu: Gpu,
     coalesce: bool,
-    shown: Option<procraft_gpu::Sent>,
+    in_flight: crate::frame_loop::InFlight<procraft_gpu::Sent>,
+    cpu_ms: u64,
+}
+
+impl SlowScreen {
+    /// A window as the tablets' on OpenGL ES (frames two at a time after a frame of light work).
+    fn new(texture: wgpu::Texture, gpu: Gpu, coalesce: bool) -> SlowScreen {
+        SlowScreen { texture, gpu, coalesce, in_flight: crate::frame_loop::InFlight::new(true), cpu_ms: 0 }
+    }
 }
 
 impl Screen for SlowScreen {
@@ -41,6 +52,7 @@ impl Screen for SlowScreen {
     }
 
     fn acquire(&mut self) -> Acquired<wgpu::Texture> {
+        std::thread::sleep(Duration::from_millis(self.cpu_ms));
         Acquired::Ready(self.texture.clone())
     }
 
@@ -49,7 +61,11 @@ impl Screen for SlowScreen {
     }
 
     fn present(&mut self, _image: wgpu::Texture) {
-        self.shown = Some(self.gpu.sent());
+        self.in_flight.shown(self.gpu.sent());
+    }
+
+    fn laid(&mut self, light: bool) {
+        self.in_flight.laid(light);
     }
 
     fn gpu_idle(&mut self) -> bool {
@@ -57,7 +73,8 @@ impl Screen for SlowScreen {
     }
 
     fn behind(&mut self) -> bool {
-        self.coalesce && self.shown.as_ref().is_some_and(|s| !self.gpu.finished(s))
+        let gpu = &self.gpu;
+        self.coalesce && self.in_flight.behind(|s| gpu.finished(s))
     }
 }
 
@@ -96,6 +113,22 @@ fn longest_wait() -> f64 {
 /// wait for it with the canvas let go); the interface reading the canvas each 8 ms meanwhile, and
 /// its Layers panel's thumbnail every 100 ms on a thread of their own.
 fn stroke_on_a_slow_gpu(brush: &str, diameter: f32, model: SlowModel, coalesce: bool) -> Option<Waits> {
+    stroke_framed(brush, diameter, model, Framing { coalesce, overlap: true, cpu_ms: 0, hz: 60.0 })
+}
+
+/// How [`stroke_framed`]'s window frames: see `SlowScreen` (`overlap`: two frames at a time after
+/// a frame of light work), at most `hz` frames a second.
+#[derive(Clone, Copy)]
+struct Framing {
+    coalesce: bool,
+    overlap: bool,
+    cpu_ms: u64,
+    hz: f32,
+}
+
+/// [`stroke_on_a_slow_gpu`], the window framing as `framing` says.
+fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing) -> Option<Waits> {
+    let Framing { coalesce, overlap, cpu_ms, hz } = framing;
     let gpu = Gpu::headless().ok()?;
     let canvas = (2048u32, 1536u32);
     let screen = (2000u32, 1200u32);
@@ -136,12 +169,16 @@ fn stroke_on_a_slow_gpu(brush: &str, diameter: f32, model: SlowModel, coalesce: 
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
-    let mut window = SlowScreen { texture, gpu: gpu.clone(), coalesce, shown: None };
+    let mut window = SlowScreen {
+        in_flight: crate::frame_loop::InFlight::new(overlap),
+        cpu_ms,
+        ..SlowScreen::new(texture, gpu.clone(), coalesce)
+    };
     {
         let mut st = s.shared.lock();
         st.reconfigure = true;
         st.needs_frame = true;
-        st.frame_spacing = crate::frame::frame_spacing(60.0);
+        st.frame_spacing = crate::frame::frame_spacing(hz);
     }
     let shared = Arc::clone(&s.shared);
     let render = std::thread::Builder::new()
@@ -670,7 +707,7 @@ fn tapered_dual_after_the_lift(model: Option<SlowModel>, whole: bool) -> Option<
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
-    let mut window = SlowScreen { texture, gpu: gpu.clone(), coalesce: true, shown: None };
+    let mut window = SlowScreen::new(texture, gpu.clone(), true);
     {
         let mut st = s.shared.lock();
         st.reconfigure = true;
@@ -896,4 +933,36 @@ fn a_heavy_dual_brush_keeping_up_with_the_gpu_ends_laying_only_its_end() {
     let apart = now.layer.iter().zip(&whole.layer).filter(|(a, b)| a != b).count();
     assert!(whole.layer.iter().skip(3).step_by(4).any(|&a| a > 0), "the stroke laid nothing");
     assert_eq!(apart, 0, "{apart} channels apart from the stroke laid whole again");
+}
+
+/// A light brush (a 12 px Round Pen) on a GPU taking 10 ms over each frame, its driver taking 6 ms
+/// of the processor's before each frame's work goes to it (a Galaxy Tab S9 FE's OpenGL ES: a 12 px
+/// pen's frames 32 ms apart, each holding the canvas 14 ms, #592), the screen at 90 Hz. With the
+/// window's frames two at a time after a frame of light work (each of this stroke's frames lays
+/// little), the stroke's frames come at least 1.3 times as often as with each frame waiting for the
+/// GPU to get through the one before (the processor's while and the GPU's then add up), and no
+/// frame holds the canvas longer for the GPU. Printed: the frames a second either way.
+#[test]
+fn a_light_brush_s_frames_overlap_a_gpu_that_keeps_up() {
+    let model = SlowModel { in_place_rate: 1e9, dry_rate: 1e9, render_ms: 10.0, queue_ms: Some(33.0) };
+    let framing = |overlap| Framing { coalesce: true, overlap, cpu_ms: 6, hz: 90.0 };
+    let Some(alone) = stroke_framed("Round Pen", 12.0, model, framing(false)) else {
+        return eprintln!("skipped: no GPU");
+    };
+    let Some(two) = stroke_framed("Round Pen", 12.0, model, framing(true)) else { return };
+    let rate = |w: &Waits| w.frames as f64 * 1000.0 / w.laid_ms.max(1.0);
+    println!(
+        "a light brush's frames: {:.0} a second one at a time ({} in {:.0} ms), {:.0} two at a time ({} in {:.0} \
+         ms); the canvas held for the GPU {:.0} ms at most one at a time, {:.0} two at a time",
+        rate(&alone),
+        alone.frames,
+        alone.laid_ms,
+        rate(&two),
+        two.frames,
+        two.laid_ms,
+        alone.frame_hold_waited,
+        two.frame_hold_waited
+    );
+    assert!(rate(&two) >= 1.3 * rate(&alone), "{:.0} frames a second against {:.0}", rate(&two), rate(&alone));
+    assert!(two.frame_hold_waited <= 50.0, "a frame held the canvas {:.0} ms for the GPU", two.frame_hold_waited);
 }

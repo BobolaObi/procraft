@@ -235,7 +235,7 @@ fn the_drawn_copies_shaders_translate_for_opengl_es_3_1_and_3_2() {
 #[test]
 fn the_canvas_s_display_pipelines_translate_for_opengl_es_3_1_and_3_2() {
     let sources = crate::canvas::display_sources();
-    assert_eq!(sources.len(), 6, "six averages");
+    assert_eq!(sources.len(), 8, "six averages of the composite, two of its copies");
     let all: Vec<Translated> = sources.iter().flat_map(|(label, source)| translate(label, source)).collect();
     let failed: Vec<String> =
         all.iter().flat_map(|t| t.failed.iter().map(move |why| format!("{}: {why}", t.entry))).collect();

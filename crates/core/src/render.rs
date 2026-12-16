@@ -206,13 +206,14 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
     };
     let Some((queue, gpu)) = queue else { return Ended::Stopped };
 
+    let gpu_on_gl = gpu.is_gl();
     let mut screen = WindowScreen {
         surface,
         queue,
         gpu,
         caps: None,
         config: None,
-        shown: None,
+        in_flight: crate::frame_loop::InFlight::new(gpu_on_gl),
         #[cfg(target_os = "android")]
         refreshes: crate::window::Refreshes::start(),
     };
@@ -237,9 +238,10 @@ struct WindowScreen {
     gpu: Gpu,
     caps: Option<wgpu::SurfaceCapabilities>,
     config: Option<wgpu::SurfaceConfiguration>,
-    /// The work sent up to the last frame shown, until the GPU is through it (see
-    /// [`crate::frame_loop::Screen::behind`]).
-    shown: Option<procraft_gpu::Sent>,
+    /// The work sent up to the frames shown, until the GPU is through it (see
+    /// [`crate::frame_loop::Screen::behind`]): on OpenGL ES a frame is drawn while the GPU is still
+    /// at the last one, where that laid light work (see [`crate::frame_loop::InFlight`]).
+    in_flight: crate::frame_loop::InFlight<procraft_gpu::Sent>,
     #[cfg(target_os = "android")]
     refreshes: Option<crate::window::Refreshes>,
 }
@@ -270,7 +272,11 @@ impl crate::frame_loop::Screen for WindowScreen {
 
     fn present(&mut self, image: wgpu::SurfaceTexture) {
         self.queue.present(image);
-        self.shown = Some(self.gpu.sent());
+        self.in_flight.shown(self.gpu.sent());
+    }
+
+    fn laid(&mut self, light: bool) {
+        self.in_flight.laid(light);
     }
 
     #[cfg(target_os = "android")]
@@ -281,11 +287,12 @@ impl crate::frame_loop::Screen for WindowScreen {
     fn behind(&mut self) -> bool {
         // (looked at by a poll that waits for nothing, as `gpu_idle`; a device lost is behind no
         // more: nothing more comes of it)
-        let behind = self.shown.as_ref().is_some_and(|s| !self.gpu.is_lost() && !self.gpu.finished(s));
-        if !behind {
-            self.shown = None;
+        if self.gpu.is_lost() {
+            self.in_flight.forget();
+            return false;
         }
-        behind
+        let gpu = &self.gpu;
+        self.in_flight.behind(|sent| gpu.finished(sent))
     }
 
     fn gpu_idle(&mut self) -> bool {
