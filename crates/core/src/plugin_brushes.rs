@@ -2343,6 +2343,126 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// QR code brushes with a blend mode (#591), drawn through the bundled plugin in orange across a
+    /// clear layer and across pale blue paint on it: Multiply and Darken lay the colour itself where
+    /// the layer is clear, as either mode does over nothing; over the paint a plain brush multiplies
+    /// it, or keeps the darker of each channel. A Watercolor brush, which lays its paint in place
+    /// mixed with what is there, lays the colour where the layer is clear and the colour mixed with
+    /// the paint over it. None lays black.
+    #[test]
+    fn a_qr_code_brush_with_a_blend_mode_lays_its_colour_not_black() {
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+        let s = crate::CanvasSession::new(200, 120);
+        {
+            let mut st = s.shared.lock();
+            st.window_size = (200, 120);
+            st.view = Some(procraft_engine::view::View::fit((200, 120), (200, 120)));
+            st.gpu = Some(gpu);
+            st.ensure_canvas();
+        }
+        let dir = std::env::temp_dir().join(format!("procraft-qr-blend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+        let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
+        assert_eq!(plugins.install(packed.to_vec()), None);
+        let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+        assert!(plugins.set_on(id, true));
+        crate::plugin_migrate_tests::settled(&plugins);
+        s.use_plugins(Arc::clone(&plugins));
+        // the brush of a code users shared ("Tears", a Double brush), made a plain (Mono, 0) or a
+        // Watercolor (1) brush with blend mode Multiply (2) or Darken (13), built up over its
+        // dabs (constant opacity off) and, as a Watercolor, mixing in nothing it picks up, fully
+        // opaque and dragging nothing
+        let code = procraft_engine::base64::decode("SVBCWgABrnhjZGBiYmBgVGBgYgDRliDs8ICBwfEDA4P9di5bEHZgYGAAYRCwC6l6aN/AwLBCQUAWRIMAjIYBdD42sN/qoYe9OJctLj12M2fOAlICSx8qSe5Vr7c7kP5L09R+30+wmD+D48qH0az8qkeSP94u8WTgurDwwu6LEy9sv9gN0vv///9su1a5HbY+Z846LMBqPaYZaMBuStVDZP7///9uAAA=").unwrap();
+        let body = miniz_oxide::inflate::decompress_to_vec(&code[8..]).unwrap();
+        let named = usize::from(u16::from_be_bytes([body[0xc4], body[0xc5]]));
+        let blend_at = 0xc6 + named + if named > 0 { 2 } else { 0 };
+        let picture = |kind: u16, blend: u16| {
+            let mut b = body.clone();
+            b[0x0a..0x0c].copy_from_slice(&kind.to_be_bytes());
+            b[blend_at..blend_at + 2].copy_from_slice(&blend.to_be_bytes());
+            let switches = u32::from_be_bytes(b[0x38..0x3c].try_into().unwrap()) & !(1 << 27);
+            b[0x38..0x3c].copy_from_slice(&switches.to_be_bytes());
+            for at in [0x6c, 0x70, 0x74] {
+                b[at..at + 4].copy_from_slice(&0.0_f32.to_be_bytes());
+            }
+            let c = [&code[..8], &miniz_oxide::deflate::compress_to_vec(&b, 6)[..]].concat();
+            let q = qrcode::QrCode::with_error_correction_level(&c, qrcode::EcLevel::M).unwrap();
+            let (scale, margin) = (4, 16);
+            let side = q.width() * scale + 2 * margin;
+            let mut grey = vec![255_u8; side * side];
+            for y in 0..q.width() * scale {
+                for x in 0..q.width() * scale {
+                    if q[(x / scale, y / scale)] == qrcode::Color::Dark {
+                        grey[(margin + y) * side + margin + x] = 0;
+                    }
+                }
+            }
+            crate::brush_files::sized_gray_png(side as u32, side as u32, &grey)
+        };
+        let (orange, paint) = ([229_u8, 127, 51], [200_u8, 220, 255]);
+        // a pixel's colour, unpremultiplied, and its alpha
+        let straight = |p: &[u8]| -> ([f32; 3], u8) {
+            let a = f32::from(p[3]).max(1.0) / 255.0;
+            ([0, 1, 2].map(|k| f32::from(p[k]) / a), p[3])
+        };
+        let near = |c: [f32; 3], want: [u8; 3], by: f32| (0..3).all(|k| (c[k] - f32::from(want[k])).abs() <= by);
+        for (kind, blend) in [(0_u16, 2_u16), (0, 13), (1, 2), (1, 13)] {
+            let read = crate::read_brushes(picture(kind, blend), Some("blend.png".to_owned())).unwrap();
+            let set = s.add_brushes_read(read, 0).unwrap();
+            assert!(s.select_brush(set, 0));
+            s.wait_for_look();
+            // the paint on the layer's left half; the stroke across both halves
+            let layer = s.add_layer();
+            {
+                let mut st = s.shared.lock();
+                let rect = procraft_engine::geom::IRect::new(0, 0, 100, 120);
+                let pale = [paint[0], paint[1], paint[2], 255];
+                st.rewrite_layer(procraft_engine::document::LayerId(layer), rect, pale.repeat(100 * 120));
+            }
+            let [r, g, b] = orange.map(|v| f32::from(v) / 255.0);
+            s.set_color(r, g, b);
+            let at = |x: f32| crate::PenSample {
+                x,
+                y: 60.0,
+                pressure: 1.0,
+                tilt: 0.0,
+                orientation: 0.0,
+                time_ms: f64::from(x) * 2.0,
+                roll: 0.0,
+            };
+            s.stroke_begin(crate::PointerKind::Stylus, vec![at(20.0)]);
+            s.stroke_add((21..=180).map(|x| at(x as f32)).collect());
+            s.stroke_end(vec![]);
+            let px = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(layer)).unwrap();
+            let pixel = |x: usize, y: usize| px[(y * 200 + x) * 4..(y * 200 + x) * 4 + 4].to_vec();
+            let (clear, clear_alpha) = straight(&pixel(140, 60));
+            let over = pixel(60, 60);
+            println!("kind {kind} blend {blend}: on the clear layer {:?}, over the paint {over:?}", pixel(140, 60));
+            let what = format!("kind {kind}, blend {blend}");
+            assert!(
+                clear_alpha >= 128 && near(clear, orange, 6.0),
+                "{what}: the colour where the layer is clear, {clear:?}"
+            );
+            assert_eq!(over[3], 255, "{what}");
+            let over = [over[0], over[1], over[2]].map(f32::from);
+            if kind == 0 {
+                let want: [u8; 3] = std::array::from_fn(|k| match blend {
+                    2 => ((u32::from(orange[k]) * u32::from(paint[k]) + 127) / 255) as u8,
+                    _ => orange[k].min(paint[k]),
+                });
+                assert!(near(over, want, 4.0), "{what}: over the paint {over:?}, not {want:?}");
+            } else {
+                let between = (0..3).all(|k| {
+                    let (lo, hi) = (orange[k].min(paint[k]), orange[k].max(paint[k]));
+                    over[k] >= f32::from(lo) - 6.0 && over[k] <= f32::from(hi) + 6.0
+                });
+                assert!(between, "{what}: over the paint the colour mixed with it, {over:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A Double brush a tester shared as a picture of its code ("for design"), brought in as the app
     /// brings a picture in and drawn through the bundled plugin, with the colour black and a salmon
     /// second colour (#C67766), then with the salmon as the colour: its body is the brush's own pale

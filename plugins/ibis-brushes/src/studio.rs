@@ -473,7 +473,7 @@ impl Studio {
             &json!({ "folder": folder, "path": file, "data": procraft_plugin::base64::encode(&png) }),
         );
         let said = match written {
-            Ok(_) => format_message("Saved {0} in {1}", &[&file, &label]),
+            Ok(_) => format_message("Saved {0} in {1}", &[&file, label]),
             Err(e) => format_message("The QR code picture couldn't be saved: {0}", &[&e.message]),
         };
         let _ = procraft_plugin::ui::notice(&said);

@@ -20,8 +20,19 @@ fn brush(kind: u16, set: &[(&str, f32)], a: u32, b: u32) -> Rc<Brush> {
 
 /// A swipe from x 100 to `100 + length` at `speed` canvas pixels a second, a sample every 1/60 s:
 /// its dabs, handed over four samples at a time, told what lies under them by `under`.
-fn swipe(b: &Rc<Brush>, length: f32, speed: f32, mut under: impl FnMut(&[Dab]) -> Vec<[f32; 4]>) -> Vec<Dab> {
-    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter: 30.0, seed: 7, canvas: [0.0; 2] });
+fn swipe(b: &Rc<Brush>, length: f32, speed: f32, under: impl FnMut(&[Dab]) -> Vec<[f32; 4]>) -> Vec<Dab> {
+    swipe_in(b, [0.0; 3], length, speed, under)
+}
+
+/// [`swipe`] in the colour `colour`.
+fn swipe_in(
+    b: &Rc<Brush>,
+    colour: [f32; 3],
+    length: f32,
+    speed: f32,
+    mut under: impl FnMut(&[Dab]) -> Vec<[f32; 4]>,
+) -> Vec<Dab> {
+    let mut s = Stroke::new(Rc::clone(b), Begin { colour, diameter: 30.0, seed: 7, canvas: [0.0; 2] });
     let ms = length / speed * 1000.0;
     let n = (ms / (1000.0 / 60.0)).ceil() as usize;
     let samples: Vec<Sample> = (0..=n)
@@ -386,6 +397,43 @@ fn watercolor_mixes_dilutes_and_drags_as_the_captures_show() {
     let (over, white) = water(0.0, 1.0, 0.0, true);
     println!("0/100/0: on white {white:.0}, over black {over:.0}");
     assert!(white >= 250.0 && (150.0..=235.0).contains(&over), "{white} {over}");
+}
+
+/// A Watercolor stroke lays the colour it is drawn in: on a clear canvas, with nothing to pick up,
+/// every dab that lays paint lays that colour as its own, whatever its colour mix, wetness and
+/// dragging; none lays black (#591). Over paint it mixes in what it picks up, as before.
+#[test]
+fn watercolor_lays_the_colour_it_is_drawn_in() {
+    let orange = [0.9, 0.5, 0.2];
+    for (mix, wet, drag) in [(0.0, 0.0, 0.0), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0)] {
+        let b = brush(
+            1,
+            &[
+                ("colour_mix", mix),
+                ("wetness", wet),
+                ("dragging", drag),
+                ("start_thickness", 1.0),
+                ("end_thickness", 1.0),
+            ],
+            FRESH_A,
+            FRESH_B,
+        );
+        let clear = |dabs: &[Dab]| dabs.iter().filter(|d| d.flags & ASKS != 0).map(|_| [0.0; 4]).collect();
+        let dabs = swipe_in(&b, orange, 600.0, 1000.0, clear);
+        let laid: Vec<&Dab> = dabs.iter().filter(|d| d.flags & MOVES_PAINT != 0).collect();
+        assert!(laid.len() > 10, "{mix}/{wet}/{drag}: {} dabs lay paint", laid.len());
+        for d in laid {
+            assert!(d.flags & OWN_COLOUR != 0 && d.colour == orange, "{mix}/{wet}/{drag}: a dab lays {:?}", d.colour);
+        }
+        // over red paint, a colour mix takes in what it picks up: between the two, no darker
+        let red = |dabs: &[Dab]| dabs.iter().filter(|d| d.flags & ASKS != 0).map(|_| [1.0, 0.0, 0.0, 1.0]).collect();
+        let over = swipe_in(&b, orange, 600.0, 1000.0, red);
+        for d in over.iter().filter(|d| d.flags & MOVES_PAINT != 0) {
+            let c = d.colour;
+            assert!(c[0] >= 0.9 - 1e-4 && c[1] <= 0.5 + 1e-4 && c[2] <= 0.2 + 1e-4, "{mix}: over red {c:?}");
+            assert!(mix > 0.0 || c == orange, "no mix: its own colour over red too, {c:?}");
+        }
+    }
 }
 
 #[test]

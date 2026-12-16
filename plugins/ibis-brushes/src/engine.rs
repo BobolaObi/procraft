@@ -731,11 +731,14 @@ impl Stroke {
         }
     }
 
-    /// `dab` in the colour jittered as the brush says (per stroke, or per dab); as it is without.
+    /// `dab` in the colour jittered as the brush says (per stroke, or per dab), its own colour; without
+    /// jitter, in the colour the stroke began with (so a dab that lays its colour itself, as a
+    /// Watercolor dab does, lays that, never black), left for the app to paint with.
     fn coloured(&mut self, mut dab: Dab) -> Dab {
         let i = &self.brush.ibis;
         let amount = [i.get("jitter_hue"), i.get("jitter_saturation"), i.get("jitter_brightness")];
         if amount == [0.0; 3] {
+            dab.colour = self.begin.colour;
             return dab;
         }
         let per_stroke = i.switches() & (switch::JITTER_COLOUR_PER_STROKE | switch::JITTER_COLOUR_PER_ENDPOINT) != 0;

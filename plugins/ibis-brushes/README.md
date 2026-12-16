@@ -59,8 +59,8 @@ the photo's own size.
   size, angle and distance as the brush says (by whole pixels with anti-aliasing off); the outline goes behind paint already on the layer
   before the stroke (where strokes cross, it doesn't cover an earlier stroke's body), where the app
   lays dabs behind.
-- **Watercolor**: it picks up the colour under it (colour mix), dilutes what it passes over
-  (wetness) and carries what it picked up (dragging).
+- **Watercolor**: it lays the current colour, mixing in the colour it picks up under it (colour
+  mix), dilutes what it passes over (wetness) and carries what it picked up (dragging).
 - **Blend modes**, eraser and constant opacity.
 - **Pictures**: a code names its pattern, texture and blur shape only by a digest of their pixels,
   so the pictures themselves don't come with it. For the pictures the app has built in, the plugin
