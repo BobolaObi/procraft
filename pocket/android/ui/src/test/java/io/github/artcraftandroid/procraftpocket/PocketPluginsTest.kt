@@ -395,7 +395,7 @@ class PocketPluginsTest {
             .substringAfter("fun BrushStudio(").substringBefore("\n}\n")
         assertTrue(studio.contains("val pages = remember { studioPages(pocketBrushControls(vm.plugins.list)) }"))
         assertTrue(studio.contains("val values = remember(tick) { keys.zip(session.studioSettings(keys)).toMap() }"))
-        assertTrue(studio.contains("for (section in pages[page].sections) {"))
+        assertTrue(studio.contains("StudioPagePane(pages[page], maxWidth, maxHeight) {"))
     }
 
     @Test

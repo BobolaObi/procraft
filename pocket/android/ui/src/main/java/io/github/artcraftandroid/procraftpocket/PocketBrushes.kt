@@ -921,34 +921,59 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
                 if (marked) Box(Modifier.size(PocketSize.StudioIndicator, PocketSize.StudioBrushHeight).background(c.accent))
             }
         }
-        Column(Modifier.offset(PocketSize.StudioRailX, top + PocketSize.StudioRailTop).fillMaxHeight().verticalScroll(rememberScrollState())) {
-            STUDIO_ICONS.forEachIndexed { i, icon ->
-                Box(Modifier.padding(bottom = PocketSize.StudioRailPitch - 45.dp).size(PocketSize.StudioRailCell, 45.dp).clickable { page = i }, contentAlignment = Alignment.Center) {
-                    if (i == page) Box(Modifier.size(44.dp).clip(CircleShape).background(c.accent))
-                    Icon(icon, POCKET_STUDIO[i].name, Modifier.size(34.dp), tint = if (i == page) c.onAccent else s.icon)
-                }
-            }
-        }
-        Column(
-            Modifier.offset(PocketSize.StudioPaneX, PocketSize.StudioPaneTop).width(maxWidth - PocketSize.StudioPaneX).fillMaxHeight()
-                .verticalScroll(rememberScrollState()).padding(start = PocketSize.StudioSectionX, top = StudioPageSize.Top, bottom = 40.dp),
-        ) {
-            for (section in pages[page].sections) {
-                section.title?.let {
-                    Box(Modifier.height(StudioPageSize.Head)) {
-                        Text(it, Modifier.paddingFromBaseline(top = StudioPageSize.TitleBaseline), color = s.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = PocketSize.TitleTracking, maxLines = 1)
-                    }
-                }
-                section.rows.forEachIndexed { i, row ->
-                    if (i > 0) Spacer(Modifier.height(StudioPageSize.Spacing))
-                    StudioControl(vm, row, values, session, tick, typedName, { editing = it }) { tick++ }
-                }
-                Spacer(Modifier.height(StudioPageSize.Foot))
-            }
-        }
+        StudioRail(page, maxHeight, top) { page = it }
+        StudioPagePane(pages[page], maxWidth, maxHeight) { row -> StudioControl(vm, row, values, session, tick, typedName, { editing = it }) { tick++ } }
         // the line under the drawing pad, over the pages as they scroll
         Box(Modifier.offset(PocketSize.StudioPaneX, StudioDividerTop).width(maxWidth - PocketSize.StudioPaneX).height(1.dp).background(s.divider))
         editing?.let { kind -> SourceEditor(session, kind) { kept -> editing = null; if (kept) tick++ } }
+    }
+}
+
+/**
+ * The settings pane's height on a [screenHeight] screen: from the pad's line to the screen's foot,
+ * above a phone's buttons ([foot]). Laid out as tall as the screen, it ran that far past the foot,
+ * so a page that fitted it scrolled not at all and a longer one never showed its last rows.
+ */
+fun studioPaneHeight(screenHeight: Dp, foot: Dp): Dp = (screenHeight - PocketSize.StudioPaneTop - foot).coerceAtLeast(0.dp)
+
+/** The pages' icons' height: from under the brush's places ([top]: the status bar's) to the screen's foot, above a phone's buttons ([foot]). */
+fun studioRailHeight(screenHeight: Dp, top: Dp, foot: Dp): Dp = (screenHeight - top - PocketSize.StudioRailTop - foot).coerceAtLeast(0.dp)
+
+/** The pages' icons down the left under the brush's places ([top]: the status bar's), the chosen [page]'s on a blue disc; a tap picks one. */
+@Composable
+fun StudioRail(page: Int, screenHeight: Dp, top: Dp, onPage: (Int) -> Unit) {
+    val c = LocalPocketColors.current
+    val s = studioColors()
+    Column(Modifier.offset(PocketSize.StudioRailX, top + PocketSize.StudioRailTop).height(studioRailHeight(screenHeight, top, footButtons())).verticalScroll(rememberScrollState())) {
+        STUDIO_ICONS.forEachIndexed { i, icon ->
+            Box(Modifier.padding(bottom = PocketSize.StudioRailPitch - 45.dp).size(PocketSize.StudioRailCell, 45.dp).clickable { onPage(i) }, contentAlignment = Alignment.Center) {
+                if (i == page) Box(Modifier.size(44.dp).clip(CircleShape).background(c.accent))
+                Icon(icon, POCKET_STUDIO[i].name, Modifier.size(34.dp), tint = if (i == page) c.onAccent else s.icon)
+            }
+        }
+    }
+}
+
+/** A page's settings below the drawing pad on a [screenWidth] × [screenHeight] screen: its sections' titles and rows ([control]), scrolled. */
+@Composable
+fun StudioPagePane(page: StudioPage, screenWidth: Dp, screenHeight: Dp, control: @Composable (StudioRow) -> Unit) {
+    val s = studioColors()
+    Column(
+        Modifier.offset(PocketSize.StudioPaneX, PocketSize.StudioPaneTop).width(screenWidth - PocketSize.StudioPaneX).height(studioPaneHeight(screenHeight, footButtons()))
+            .verticalScroll(rememberScrollState()).padding(start = PocketSize.StudioSectionX, top = StudioPageSize.Top, bottom = 40.dp),
+    ) {
+        for (section in page.sections) {
+            section.title?.let {
+                Box(Modifier.height(StudioPageSize.Head)) {
+                    Text(it, Modifier.paddingFromBaseline(top = StudioPageSize.TitleBaseline), color = s.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = PocketSize.TitleTracking, maxLines = 1)
+                }
+            }
+            section.rows.forEachIndexed { i, row ->
+                if (i > 0) Spacer(Modifier.height(StudioPageSize.Spacing))
+                control(row)
+            }
+            Spacer(Modifier.height(StudioPageSize.Foot))
+        }
     }
 }
 

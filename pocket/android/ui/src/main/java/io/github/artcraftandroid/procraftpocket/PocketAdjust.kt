@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.paddingFromBaseline
@@ -873,6 +874,12 @@ fun liquifyIcon(kind: LiquifyKind): ImageVector = when (kind) {
     LiquifyKind.RECONSTRUCT -> PcIcons.LiquifyReconstruct
 }
 
+/**
+ * How tall Liquify Mode's ways may stand on a card [f]: to the Drawing Guide's rows' margin above its
+ * foot, scrolling inside where a short (turned) screen leaves the card less than its height.
+ */
+fun liquifyModesRoom(f: CardFrame): Dp = (f.height - AdjustSize.ModesTop - GuideSize.RowsBottom).coerceAtLeast(0.dp)
+
 /** Liquify Mode: Back and the title, then the ways, the chosen one ticked; a tap picks one and goes back. */
 @Composable
 private fun BoxScope.LiquifyModes(session: CanvasSession, shown: AdjustShown, k: CardColors, f: CardFrame, read: () -> Unit, back: () -> Unit) {
@@ -887,8 +894,8 @@ private fun BoxScope.LiquifyModes(session: CanvasSession, shown: AdjustShown, k:
         Text(tr("Liquify Mode"), Modifier.align(Alignment.Center), color = k.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
     Column(
-        Modifier.offset(GuideSize.RowsInset, AdjustSize.ModesTop).width(f.width - GuideSize.RowsInset * 2).clip(SmoothCornerShape(GuideSize.RowsCorner)).background(k.guideGroup)
-            .verticalScroll(rememberScrollState()),
+        Modifier.offset(GuideSize.RowsInset, AdjustSize.ModesTop).width(f.width - GuideSize.RowsInset * 2).heightIn(max = liquifyModesRoom(f))
+            .clip(SmoothCornerShape(GuideSize.RowsCorner)).background(k.guideGroup).verticalScroll(rememberScrollState()),
     ) {
         LIQUIFY_WAYS.forEachIndexed { i, (way, name) ->
             if (i > 0) Box(Modifier.padding(start = AdjustSize.ModeLabelX).fillMaxWidth().height(GuideSize.Line).background(k.line))
