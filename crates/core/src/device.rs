@@ -234,7 +234,15 @@ fn start_by_record(
         let start = lost::start_for(dir, build, order, start_in(dir, order));
         start_crash::start_from(dir, &key, order, start, named)
     });
-    lost::start_known(record.map(|(dir, _)| dir.as_path()), order, start, known, named)
+    let start = lost::start_known(record.map(|(dir, _)| dir.as_path()), order, start, known, named);
+    // (on OpenGL ES with the GPU known to lose Vulkan's device: noted for the build, so that a later
+    // build no longer knowing it tries Vulkan again)
+    if let (Some((dir, build)), Some(_), false) = (record, known, named)
+        && order.get(start) == Some(&procraft_gpu::wgpu::Backends::GL)
+    {
+        lost::left_known(dir, build);
+    }
+    start
 }
 
 /// Backend `backend` is about to be tried.

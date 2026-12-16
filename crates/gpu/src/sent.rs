@@ -8,8 +8,9 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+use std::panic::Location;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 thread_local! {
     /// What this thread has sent to any GPU so far (see [`work_sent_here`]).
@@ -20,6 +21,54 @@ thread_local! {
 
 fn sent_here() {
     SENT_HERE.with(|sent| sent.set(sent.get().wrapping_add(1)));
+}
+
+/// The steps [`Steps`] keeps, at most.
+const STEPS_KEPT: usize = 32;
+
+/// A step sent: when, what, and where in the code.
+#[derive(Debug)]
+struct Step {
+    at: Instant,
+    what: &'static str,
+    from: &'static Location<'static>,
+}
+
+/// The last steps sent to a device's GPU (submissions, writes, frames shown) and the app's own marks
+/// among them (a canvas made: see [`Queue::note_step`]), each with when and where in the code it was
+/// sent, newest last, kept for the log of the device lost (see [`Steps::said`]): a Galaxy Tab S9
+/// FE's and a Tab S10 Lite's Mali lost its Vulkan device 50 to 350 ms after a canvas was made, the
+/// log saying nothing of what had been sent meanwhile (#592).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Steps(Arc<Mutex<VecDeque<Step>>>);
+
+impl Steps {
+    fn add(&self, what: &'static str, from: &'static Location<'static>) {
+        let mut steps = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if steps.len() >= STEPS_KEPT {
+            steps.pop_front();
+        }
+        steps.push_back(Step { at: Instant::now(), what, from });
+    }
+
+    /// The steps kept, as the log says them, oldest first: each its time before `at` (a device
+    /// lost), what it was and where in the code ("12 ms before: submit canvas.rs:5021"); steps after
+    /// `at` are said after it.
+    pub(crate) fn said(&self, at: Instant) -> String {
+        let steps = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let said: Vec<String> = steps
+            .iter()
+            .map(|s| {
+                let file = s.from.file().rsplit(['/', '\\']).next().unwrap_or_default();
+                let when = match at.checked_duration_since(s.at) {
+                    Some(before) => format!("{:.0} ms before", before.as_secs_f64() * 1e3),
+                    None => format!("{:.0} ms after", s.at.duration_since(at).as_secs_f64() * 1e3),
+                };
+                format!("{when}: {} {file}:{}", s.what, s.from.line())
+            })
+            .collect();
+        if said.is_empty() { "none".to_owned() } else { said.join("; ") }
+    }
 }
 
 /// How many times this thread has sent work to a GPU so far: submissions, writes to buffers and
@@ -50,18 +99,35 @@ pub struct Queue {
     device: wgpu::Device,
     /// The submissions sent and not yet known to be done, oldest first.
     in_flight: Arc<Mutex<VecDeque<wgpu::SubmissionIndex>>>,
+    /// The last steps sent, for the log of the device lost.
+    steps: Steps,
 }
 
 impl Queue {
-    pub(crate) fn new(queue: wgpu::Queue, device: wgpu::Device) -> Queue {
-        Queue { queue, device, in_flight: Arc::default() }
+    pub(crate) fn new(queue: wgpu::Queue, device: wgpu::Device, steps: Steps) -> Queue {
+        Queue { queue, device, in_flight: Arc::default(), steps }
+    }
+
+    /// Marks `what` (as "canvas made") among the steps sent (see [`Steps`]), with where in the code
+    /// it was marked.
+    #[track_caller]
+    pub fn note_step(&self, what: &'static str) {
+        self.steps.add(what, Location::caller());
+    }
+
+    /// The last steps sent and the marks among them, as the log of the device lost at `at` says them
+    /// (see [`Steps::said`]).
+    pub fn last_steps(&self, at: Instant) -> String {
+        self.steps.said(at)
     }
 
     /// [`wgpu::Queue::submit`], counted; past [`MOST_IN_FLIGHT`] submissions not known to be done,
     /// it waits for all but the newest half of them first (the GPU finishes them in order), so
     /// that a burst waits every so often rather than at each.
+    #[track_caller]
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, command_buffers: I) -> wgpu::SubmissionIndex {
         sent_here();
+        self.steps.add("submit", Location::caller());
         let index = self.queue.submit(command_buffers);
         crate::slow_model::submitted(&self.device, &index);
         self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).push_back(index.clone());
@@ -98,12 +164,15 @@ impl Queue {
     }
 
     /// [`wgpu::Queue::write_buffer`], counted.
+    #[track_caller]
     pub fn write_buffer(&self, buffer: &wgpu::Buffer, offset: wgpu::BufferAddress, data: &[u8]) {
         sent_here();
+        self.steps.add("buffer written", Location::caller());
         self.queue.write_buffer(buffer, offset, data);
     }
 
     /// [`wgpu::Queue::write_texture`], counted.
+    #[track_caller]
     pub fn write_texture(
         &self,
         texture: wgpu::TexelCopyTextureInfo<'_>,
@@ -112,12 +181,15 @@ impl Queue {
         size: wgpu::Extent3d,
     ) {
         sent_here();
+        self.steps.add("texture written", Location::caller());
         self.queue.write_texture(texture, data, data_layout, size);
     }
 
     /// [`wgpu::Queue::present`], counted (a frame never drawn to is cleared as it is shown).
+    #[track_caller]
     pub fn present(&self, frame: wgpu::SurfaceTexture) {
         sent_here();
+        self.steps.add("frame shown", Location::caller());
         self.queue.present(frame);
     }
 }
@@ -132,8 +204,46 @@ impl std::ops::Deref for Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{MOST_IN_FLIGHT, work_sent_here};
+    use super::{MOST_IN_FLIGHT, STEPS_KEPT, work_sent_here};
     use std::time::{Duration, Instant};
+
+    /// The log of a device lost tells the last steps sent to the GPU (#592): each submission and
+    /// write, and a mark of the app's own ("canvas made"), oldest first, with how long before the
+    /// loss and where in the code each was sent from, the caller's line, not the queue's own; at most
+    /// `STEPS_KEPT` of them.
+    #[test]
+    fn the_last_steps_sent_say_where_each_was_sent_from() {
+        let Ok(gpu) = crate::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("steps"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.note_step("canvas made");
+        let marked = line!() - 1;
+        gpu.queue.write_buffer(&buffer, 0, &[0; 4]);
+        let written = line!() - 1;
+        let encoder = gpu.device.create_command_encoder(&Default::default());
+        gpu.queue.submit([encoder.finish()]);
+        let submitted = line!() - 1;
+        let lost = Instant::now();
+        let said = gpu.queue.last_steps(lost);
+        println!("{said}");
+        let tail = [
+            format!("canvas made sent.rs:{marked}"),
+            format!("buffer written sent.rs:{written}"),
+            format!("submit sent.rs:{submitted}"),
+        ];
+        let at: Vec<usize> = tail.iter().map(|t| said.find(t.as_str()).unwrap_or(usize::MAX)).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1] && w[1] != usize::MAX), "{said}");
+        assert!(said.ends_with(&format!("ms before: submit sent.rs:{submitted}")), "{said}");
+        assert!(said.split("; ").count() <= STEPS_KEPT, "{said}");
+        for _ in 0..2 * STEPS_KEPT {
+            gpu.queue.note_step("filler");
+        }
+        assert_eq!(gpu.queue.last_steps(Instant::now()).split("; ").count(), STEPS_KEPT);
+    }
 
     /// Each submission and write is counted on the thread that makes it, and only there.
     #[test]

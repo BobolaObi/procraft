@@ -260,6 +260,46 @@ mod tests {
         }
     }
 
+    /// A start on OpenGL ES by what is known of the GPU (its Vulkan driver known to lose the app's
+    /// device) is noted for its build, so that a later build no longer knowing it (its table
+    /// changed, or the driver updated) tries Vulkan again, and keeps it once it draws there (#592).
+    /// Without the note, OpenGL ES drawn on was kept for good by the record alone, as a Galaxy Tab
+    /// S9 FE's was: a start of the build before the note (its record OpenGL ES, nothing noted) is
+    /// noted by the next start still knowing the GPU. Still known, OpenGL ES; Vulkan's crashes
+    /// noted (OpenGL ES settled on) hold OpenGL ES whatever is known.
+    #[test]
+    fn a_start_left_on_opengl_es_by_what_is_known_tries_vulkan_again_once_it_is_not() {
+        let known = Some("Mali-G68's Vulkan driver v1.r38p1-01eac0");
+        let dir = folder("known-later");
+        assert_eq!(start_on(&dir, 100, "aaaaaaaa1", SYSTEM, false, known), 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(LOST_RECORD)).unwrap(),
+            format!("vulkan known to lose\n100 {SYSTEM}")
+        );
+        assert_eq!(start_on(&dir, 200, "bbbbbbbb2", SYSTEM, false, known), 1);
+        assert_eq!(start_on(&dir, 300, "cccccccc3", SYSTEM, false, None), 0);
+        assert_eq!(start_on(&dir, 300, "cccccccc3", SYSTEM, false, None), 0);
+        assert_eq!(start_on(&dir, 400, "dddddddd4", SYSTEM, false, None), 0);
+
+        // the build before the note: drawn on OpenGL ES, nothing noted
+        let dir = folder("known-before-note");
+        std::fs::write(dir.join(RECORD), format!("1 drew\n100 {SYSTEM}")).unwrap();
+        assert_eq!(start_on(&dir, 200, "bbbbbbbb2", SYSTEM, false, known), 1);
+        assert_eq!(start_on(&dir, 300, "cccccccc3", SYSTEM, false, None), 0);
+
+        // Vulkan's crashes noted, OpenGL ES settled on: held whatever is known
+        let dir = folder("known-settled");
+        let settled = format!(
+            "driver crashes: vulkan 2, gl 1, settled on gl, left vulkan yes, seen 9, by frames yes, system {SYSTEM}"
+        );
+        std::fs::write(dir.join(RECORD), format!("1 drew\n100 {SYSTEM}\n{settled}")).unwrap();
+        assert_eq!(start_on(&dir, 200, "bbbbbbbb2", SYSTEM, false, known), 1);
+        assert_eq!(start_on(&dir, 300, "cccccccc3", SYSTEM, false, None), 1);
+        for name in ["known-later", "known-before-note", "known-settled"] {
+            std::fs::remove_dir_all(folder(name)).unwrap();
+        }
+    }
+
     /// Vulkan tried in a build and lost there before a canvas drew on it: the build has had its
     /// try, and stays on OpenGL ES.
     #[test]

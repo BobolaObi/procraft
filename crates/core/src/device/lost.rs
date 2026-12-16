@@ -49,6 +49,11 @@ pub(crate) const LOST_RECORD: &str = "gpu-lost.txt";
 /// What [`LOST_RECORD`] says first where Vulkan couldn't make a canvas.
 const FAILED_SAYS: &str = "vulkan made no canvas";
 
+/// What [`LOST_RECORD`] says first where the start was on OpenGL ES by what is known of the GPU
+/// (its Vulkan driver known to lose the app's device, see [`start_known`]), not by a crash: a
+/// later build that no longer knows it tries Vulkan again (see [`start_for`]).
+const KNOWN_SAYS: &str = "vulkan known to lose";
+
 /// The most devices a run loses before an artwork whose device was lost isn't reopened on another
 /// (it stays as last saved until it is opened again): a GPU that loses every one draws nothing
 /// either way, and each try costs a device and its pipelines.
@@ -365,11 +370,32 @@ pub(crate) fn start_for(dir: &Path, build: &str, order: &[wgpu::Backends], start
     let held = super::driver_crashes::vulkan_crashed(&saved) || unfinished;
     match vulkan {
         Some(vulkan) if on == Some(wgpu::Backends::GL) && !held => {
-            log::info!("the app or the system was updated since Vulkan lost the GPU device: Vulkan tried again");
+            if lost.starts_with(KNOWN_SAYS) {
+                log::info!(
+                    "the app or the system was updated since Vulkan was left for what was known of this GPU: Vulkan \
+                     tried again, unless still known to lose the app's device"
+                );
+            } else {
+                log::info!("the app or the system was updated since Vulkan lost the GPU device: Vulkan tried again");
+            }
             vulkan
         }
         _ => start,
     }
+}
+
+/// Notes in `dir`, for `build`, that the start is on OpenGL ES by what is known of the GPU (see
+/// [`start_known`]), where nothing is noted for the build yet: without it the record's OpenGL ES,
+/// drawn on, was kept for good, so that a build no longer knowing the GPU (its table changed, or
+/// the driver updated) never tried Vulkan again (#592). A Vulkan crash noted holds OpenGL ES all
+/// the same (see [`start_for`]).
+pub(crate) fn left_known(dir: &Path, build: &str) {
+    let path = dir.join(LOST_RECORD);
+    if std::fs::read_to_string(&path).is_ok_and(|lost| built_by(&lost) == build.trim()) {
+        return;
+    }
+    let _writing = writing();
+    write_record(&path, KNOWN_SAYS, build.trim(), "");
 }
 
 /// The backend to start from, of those in `order`, where the record in `dir` (none: not kept)

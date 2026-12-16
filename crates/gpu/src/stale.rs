@@ -561,6 +561,7 @@ impl Gpu {
 
     /// `queue.write_texture`, made as the driver of a GPU whose textures start stale makes it
     /// where a test asks (see [`Gpu::emulate_stale_textures`]).
+    #[track_caller]
     pub fn write_texture(
         &self,
         into: wgpu::TexelCopyTextureInfo<'_>,

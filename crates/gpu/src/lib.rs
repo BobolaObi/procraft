@@ -1031,15 +1031,20 @@ impl Gpu {
         let lost = Arc::new(AtomicBool::new(false));
         let lost_at = Arc::new(OnceLock::new());
         let (flag, when) = (Arc::clone(&lost), Arc::clone(&lost_at));
+        let steps = sent::Steps::default();
+        let steps_said = steps.clone();
         device.set_device_lost_callback(move |reason, message| {
-            let _ = when.set(std::time::Instant::now());
+            let now = std::time::Instant::now();
+            let _ = when.set(now);
             flag.store(true, Ordering::Relaxed);
             log::error!("GPU lost ({reason:?}): {message}");
+            // what was sent last, and where from: the step the driver lost it at, or one just before
+            log::error!("the last steps sent to the GPU, oldest first: {}", steps_said.said(now));
         });
         let gpu = Gpu {
             instance,
             adapter,
-            queue: Queue::new(queue, device.clone()),
+            queue: Queue::new(queue, device.clone(), steps),
             device,
             errors,
             lost,

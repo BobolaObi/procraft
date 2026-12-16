@@ -3264,7 +3264,9 @@ fn canvas_of_opened(
                 copies / 1024
             )
         );
-        // (a device lost soon after this was lost by its opening: see `device::lost`)
+        // (a device lost soon after this was lost by its opening: see `device::lost`; the log of
+        // a device lost says what was sent to the GPU since)
+        gpu.queue.note_step("canvas made");
         device::canvas_made();
         log_notes::canvas_made(Some(((w, h), ids.len())));
         log_notes::canvas_on_gpu(&c);
