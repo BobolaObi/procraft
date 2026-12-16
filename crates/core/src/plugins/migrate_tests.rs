@@ -408,18 +408,27 @@ fn a_file_using_the_id_of_a_plugin_the_app_comes_with_is_held_by_restricted_mode
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The app as it ran before an update: it knows its own files (so its plugins are core, as they are
+/// after the next start), and has added them, without settling Restricted mode.
+fn app_before(dir: &str) -> Arc<Plugins> {
+    let before = Plugins::kept_shipping(Some(PathBuf::from(dir)), super::shipped_digests(crate::bundled::BUNDLED));
+    before.add_bundled(crate::bundled::BUNDLED);
+    before
+}
+
 #[test]
 fn an_update_finds_a_plugin_from_elsewhere_running_and_the_app_s_own_as_they_were() {
     // kept by an app from before version 2: no Restricted mode written down
     let dir = store("update");
-    let before = Plugins::with_store(dir.clone());
-    before.add_bundled(crate::bundled::BUNDLED);
+    let before = app_before(&dir);
     assert_eq!(before.install(elsewhere_file()), None);
     assert!(before.set_on(ELSEWHERE.into(), true));
     assert!(before.set_on(bundled_id("radial-segments"), true));
     assert!(before.set_slider(format!("{ELSEWHERE}.y"), -3.0).is_some());
     let lines = before.kept_lines();
     let cards = before.plugins();
+    assert!(cards.iter().any(|p| p.core), "the app's own are core before");
+    assert!(cards.iter().filter(|p| p.id == ELSEWHERE).all(|p| !p.core));
     drop(before);
     assert!(!PathBuf::from(&dir).join("restricted").exists());
     let after = restarted_from(&dir, &lines);
@@ -430,8 +439,7 @@ fn an_update_finds_a_plugin_from_elsewhere_running_and_the_app_s_own_as_they_wer
     assert_eq!(after.kept_lines(), lines);
     // and someone with only the app's own finds it on, theirs running
     let dir = store("update-own");
-    let before = Plugins::with_store(dir.clone());
-    before.add_bundled(crate::bundled::BUNDLED);
+    let before = app_before(&dir);
     assert!(before.set_on(bundled_id("radial-segments"), true));
     let lines = before.kept_lines();
     drop(before);
