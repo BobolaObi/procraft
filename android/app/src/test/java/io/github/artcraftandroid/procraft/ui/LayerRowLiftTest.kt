@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -94,7 +95,15 @@ class LayerRowLiftTest {
         assertEquals(1f, rowLifted(Motion.ARTWORK_LIFTED), 1e-6f)
         // let go: it settles back (its scale as composed; the layer's bounds follow at the next draw)
         compose.onNodeWithTag("row").performTouchInput { up() }
-        compose.mainClock.advanceTimeBy(400)
+        // (the hold ends in the pointer input's own coroutine, which writes `held` outside the
+        // frames this test steps by hand; with its clock stopped the write is never handed to the
+        // composition, so the row would be left lifted for as long as the test ran: hand it over
+        // as the app's main looper does)
+        Snapshot.sendApplyNotifications()
+        // settling: part way back by the middle of its time, not there yet nor still lifted
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("settling, $liftNow", liftNow > 1f && liftNow < Motion.ARTWORK_LIFTED)
+        compose.mainClock.advanceTimeBy(300)
         assertEquals(false, held)
         assertEquals(1f, liftNow, 1e-4f)
         assertEquals(0f, rowLifted(1f), 1e-6f)
