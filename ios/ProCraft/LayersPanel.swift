@@ -61,6 +61,10 @@ private let blendRowsBack = 0.12
 /// (of how far apart they were), as measured.
 private let squeezeFollow: CGFloat = 0.3
 private let pinchMerge: CGFloat = 0.65
+/// A pinch merges two layers for good: its fingers start at least half a row apart and close by at
+/// least this much (a palm's or a sleeve's contacts, a finger's jitter, never count).
+private let pinchMinApart: CGFloat = rowHeight / 2
+private let pinchMinClose: CGFloat = 16
 /// A dragged row this near an end of the list scrolls it, at most this far a second.
 private let dragEdge: CGFloat = 56
 private let dragScroll: CGFloat = 480
@@ -891,7 +895,7 @@ private struct RowFingers: UIViewRepresentable {
                 let lower = max(a, b)
                 pinched = false
                 ends = nil
-                if let top = ui.row(at: upper), let bottom = ui.row(at: lower), top != bottom {
+                if let top = ui.row(at: upper), let bottom = ui.row(at: lower), top != bottom, lower - upper >= pinchMinApart {
                     ends = (top, bottom)
                     starts = (upper, lower)
                     apart = lower - upper
@@ -902,7 +906,7 @@ private struct RowFingers: UIViewRepresentable {
                 let b = g.location(ofTouch: 1, in: nil).y
                 let upper = min(a, b)
                 let lower = max(a, b)
-                if lower - upper <= apart * pinchMerge {
+                if apart - (lower - upper) >= pinchMinClose, lower - upper <= apart * pinchMerge {
                     pinched = true
                 }
                 ui.squeeze = Squeeze(upper: ends.upper, lower: ends.lower, upperBy: upper - starts.upper, lowerBy: lower - starts.lower)

@@ -1724,7 +1724,7 @@ private const val TWO_FINGER_HOLD_MS = 500L
 private val TWO_FINGER_SWIPE = 40.dp
 
 /** Two rows being pinched: each moved a share of its finger's way ([SQUEEZE_FOLLOW]), the upper on top. */
-private class Squeeze(val upper: ULong, val lower: ULong, val upperBy: Float, val lowerBy: Float) {
+internal class Squeeze(val upper: ULong, val lower: ULong, val upperBy: Float, val lowerBy: Float) {
     fun offset(id: ULong): Float? = when (id) {
         upper -> upperBy * SQUEEZE_FOLLOW
         lower -> lowerBy * SQUEEZE_FOLLOW
@@ -1740,7 +1740,7 @@ private class Squeeze(val upper: ULong, val lower: ULong, val upperBy: Float, va
  * the list stays put from then, and as a finger lets go [onPinched] gets the two layers. Meanwhile
  * [onSqueeze] follows the two rows' fingers (none once they let go).
  */
-private fun Modifier.pinchRows(
+internal fun Modifier.pinchRows(
     origin: () -> Offset,
     rowAt: (Float) -> ULong?,
     onSqueeze: (Squeeze?) -> Unit,
@@ -1753,7 +1753,6 @@ private fun Modifier.pinchRows(
         // the fingers on the upper and lower rows, and where they went down
         var fingers: Pair<androidx.compose.ui.input.pointer.PointerId, androidx.compose.ui.input.pointer.PointerId>? = null
         var starts = 0f to 0f
-        var apart = 0f
         var pinched = false
         while (true) {
             val e = awaitPointerEvent(initial)
@@ -1762,25 +1761,31 @@ private fun Modifier.pinchRows(
                 val (a, b) = down.sortedBy { it.position.y }
                 val ra = rowAt(origin().y + a.position.y)
                 val rb = rowAt(origin().y + b.position.y)
-                if (ra != null && rb != null && ra != rb) {
+                if (ra != null && rb != null && ra != rb && PinchRule.mayStart(a.position.y, b.position.y, density)) {
                     ends = ra to rb
                     fingers = a.id to b.id
                     starts = a.position.y to b.position.y
-                    apart = b.position.y - a.position.y
                 }
+            }
+            // something above took the touch before a pinch counted: it is not ours
+            if (!pinched && e.changes.any { it.isConsumed }) {
+                onSqueeze(null)
+                break
             }
             val pair = ends
             val ids = fingers
             if (pair != null && ids != null && down.size >= 2) {
                 val upper = down.firstOrNull { it.id == ids.first }?.position?.y ?: starts.first
                 val lower = down.firstOrNull { it.id == ids.second }?.position?.y ?: starts.second
-                if (kotlin.math.abs(lower - upper) <= apart * PINCH_MERGE) pinched = true
+                if (PinchRule.counts(starts.first, starts.second, upper, lower, density)) pinched = true
                 if (pinched) e.changes.forEach { it.consume() }
                 onSqueeze(Squeeze(pair.first, pair.second, upper - starts.first, lower - starts.second))
             }
             if (pair != null && down.size < 2) {
                 onSqueeze(null)
-                if (pinched) onPinched(pair.first, pair.second)
+                // a touch the system cancels (a palm it rejects, the pen taking the screen) comes
+                // as a lift already consumed, as a real lift doesn't: it merges nothing
+                if (pinched && e.changes.none { !it.pressed && it.isConsumed }) onPinched(pair.first, pair.second)
                 break
             }
             if (down.isEmpty()) {
@@ -1794,5 +1799,35 @@ private fun Modifier.pinchRows(
 /** How much of its finger's way a pinched row moves (as measured, about a quarter to a third). */
 private const val SQUEEZE_FOLLOW = 0.3f
 
-/** Two rows pinched to this share of how far apart they were merge (as measured: a pinch a third closed merges, opened again or not). */
-private const val PINCH_MERGE = 0.65f
+/**
+ * Whether two fingers on two rows pinched them together. A pinch merges two layers for good, so a
+ * palm or a sleeve touching the list with two contacts a few pixels apart, or a finger's pixel
+ * jitter, must never count as one.
+ */
+internal object PinchRule {
+    /** Two rows pinched to this share of how far apart they were merge (as measured: a pinch a third closed merges, opened again or not). */
+    const val MERGE = 0.65f
+
+    /**
+     * The fingers must start at least this far apart: half a row (34.5 dp, about 5.5 mm). Two
+     * fingertips pinching two rows are a good deal further apart than that; two contacts nearer,
+     * on the two sides of a row's edge, are a palm's or a sleeve's, or one finger read twice.
+     */
+    val MIN_APART = RowHeight / 2
+
+    /** And close by at least this much: twice the platform's touch slop (8 dp), so jitter, a finger rolling, never merges. At [MIN_APART] the [MERGE] share asks only 12.1 dp, so this binds for starts up to 46 dp apart; a pinch from a row's middle to the next row's asks 24.2. */
+    val MIN_CLOSE = 16.dp
+
+    /** Fingers [a] and [b] (window y, px) are far enough apart for a pinch to begin. */
+    fun mayStart(a: Float, b: Float, density: Float): Boolean =
+        kotlin.math.abs(b - a) >= MIN_APART.value * density
+
+    /** The fingers started at [startUpper] and [startLower] and are at [upper] and [lower] (px): pinched. */
+    fun counts(startUpper: Float, startLower: Float, upper: Float, lower: Float, density: Float): Boolean {
+        val start = kotlin.math.abs(startLower - startUpper)
+        val now = kotlin.math.abs(lower - upper)
+        return mayStart(startUpper, startLower, density) &&
+            start - now >= MIN_CLOSE.value * density &&
+            now <= start * MERGE
+    }
+}
