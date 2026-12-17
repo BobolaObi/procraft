@@ -175,6 +175,12 @@ const RELAY_SEND_EVERY: std::time::Duration = std::time::Duration::from_micros(1
 /// Paced by the GPU's time alone, a frame after a shape of such a brush was dragged about went on
 /// recording them for a minute on a tablet.
 const RECORD_MOST: std::time::Duration = std::time::Duration::from_millis(PACED_MOST_MS as u64);
+
+/// The most pieces of work a share of a stroke laid with nothing shown sends (see
+/// [`Canvas::render_share`]), and how long it records: few and short enough that whoever lays it
+/// holds the canvas for tens of milliseconds at most, waiting for none of the GPU's work.
+const SHARE_PIECES: u64 = 8;
+const SHARE_RECORD: std::time::Duration = std::time::Duration::from_millis(16);
 /// The most GPU time a render that shows the canvas gives the stamps it lays of a stroke (paint
 /// laid in place, and stamps in a stroke's textures, a dual brush's second among them, the two
 /// together), ms, by how fast the GPU was seen to get through such work: within it a render lays
@@ -4728,6 +4734,9 @@ pub struct Canvas {
     drawn_replaced: bool,
     /// How long a render that shows the canvas records a stroke's stamps (see [`RECORD_MOST`]).
     record_most: std::time::Duration,
+    /// The render under way shows nothing but lays a share of the strokes' stamps, as one that
+    /// shows the canvas does (see [`Canvas::render_share`]).
+    a_share: bool,
     /// The last render that laid a stroke laid again, as sent (its submission, when it was sent, and
     /// how much work), until it is seen done; the most work the next such render lays (see
     /// [`RELAY_GPU_MS`]); and whether it is held to that, its work sent as it is recorded.
@@ -5333,6 +5342,7 @@ impl Canvas {
             relaying: false,
             drawn_replaced: false,
             record_most: RECORD_MOST,
+            a_share: false,
             relay_sent: None,
             relay_budget: u64::MAX,
             relay_paced: false,
@@ -9834,6 +9844,22 @@ impl Canvas {
         }
     }
 
+    /// [`Canvas::render`] showing nothing, the strokes' stamps laid a share at a time as a render
+    /// that shows the canvas lays them, in [`SHARE_PIECES`] pieces at most: for a thread beside the
+    /// frames that needs the picture all laid (a save), which lays a share, lets the canvas go,
+    /// waits for the GPU to get through it ([`crate::Gpu::sent`]), and lays the next. Laid in one
+    /// [`Canvas::render`], a heavy brush's strokes held the canvas more than ten seconds on a slow
+    /// GPU, each piece waiting there for those before it. Whether more is left, strokes' stamps or
+    /// caches being remade, for the next share.
+    pub fn render_share(&mut self, gpu: &Gpu, doc: &mut Document) -> bool {
+        (self.render_laid, self.render_sent) = ((0, 0), 0);
+        self.a_share = true;
+        // (what it held back is the next share's, not a render's of its own after it)
+        let more = self.render_piece(gpu, doc, None);
+        self.a_share = false;
+        more || self.busy() || self.lays_over_frames()
+    }
+
     /// What all renders have laid of strokes' stamps, as work (see [`stamp_work`]): paint laid in
     /// place, and the rest. For tests.
     #[doc(hidden)]
@@ -9989,13 +10015,14 @@ impl Canvas {
         // through soon after (see `RELAY_GPU_MS`), in pieces no bigger, the rest left to the
         // renders after, until its end is reached
         let rewinds = ops.iter().any(|op| matches!(op, Op::RewindInPlace(_) | Op::RewindSecond(_)));
-        let relays = target.is_some() && (self.relaying || rewinds || lays_ended_stroke_again(&ops));
+        // (a share laid with nothing shown is laid as such a render lays it)
+        let target_shown = target.is_some() || self.a_share;
+        let relays = target_shown && (self.relaying || rewinds || lays_ended_stroke_again(&ops));
         let relay_most = if relays { self.relay_most(gpu) } else { u64::MAX };
         // stamps in a stroke's textures, in a render that shows the canvas: what came since the last
         // and some of what waits, within what the GPU gets through in a while (see `PACED_MOST_MS`),
         // in pieces no bigger where cutting them changes nothing (a part laid by its rule and not
         // carried from lot to lot rounds each piece's sums: cut only as it always is)
-        let target_shown = target.is_some();
         let (queued_in_place, queued_dry) = paced_work(&ops, self.full());
         self.caps_now = !self.drawn_replaced;
         // (a frame that waited for the GPU finds the render before it done as it begins: the GPU
@@ -10007,7 +10034,7 @@ impl Canvas {
         let (in_place_piece, dry_piece) = self.pieces_within(target_shown);
         let cuts = (in_place_piece, most, most.min(dry_most).min(dry_piece));
         let ops = in_pieces(ops, self.full(), cuts, most_stamps);
-        if target_shown {
+        if target.is_some() {
             self.keep_tips_to_the_gpu(gpu);
         }
         let ops = self.tips_within(ops, target_shown);
@@ -10175,6 +10202,7 @@ impl Canvas {
         let mut relay_sent_at = started;
         // the pieces sent with the rule's lists they took, not yet waited for (see `send_piece`)
         let mut lists_in_flight: VecDeque<(wgpu::SubmissionIndex, u64)> = VecDeque::new();
+        let pieces_before = self.pieces_sent;
         self.relaying = false;
         let mut in_place_laid = 0u64;
         // and stamps in a stroke's textures, so too; the two together in no more of the GPU's time
@@ -10224,10 +10252,17 @@ impl Canvas {
                 }
                 relay_laid = relay_laid.saturating_add(work);
             }
+            // (a share laid with nothing shown ends before any piece of it would wait for another:
+            // see `send_piece`, and `sent::MOST_IN_FLIGHT`)
+            let share_over = self.a_share
+                && (started.elapsed() >= SHARE_RECORD
+                    || self.pieces_sent.wrapping_sub(pieces_before) >= SHARE_PIECES
+                    || gpu.queue.nearly_full()
+                    || lists_in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() >= self.rule_lists_at_once);
             if target_shown
                 && recorded_stamps
                 && matches!(&op, Op::Stamps { tip: false, .. })
-                && started.elapsed() >= self.record_most
+                && (share_over || started.elapsed() >= self.record_most)
             {
                 let rest: Vec<Op> = std::iter::once(op).chain(ops.by_ref()).collect();
                 self.hold_or_catch_up(&rest, relay_until.is_some());
@@ -10281,7 +10316,7 @@ impl Canvas {
                 Op::Stamps { tip, instances, .. } => {
                     relaid = true;
                     recorded_stamps |= !tip;
-                    if !target_shown {
+                    if !target_shown || self.a_share {
                         self.unshown_laid += instances.len() as u64;
                     }
                 }
@@ -11714,7 +11749,7 @@ impl Canvas {
         self.write_uniforms(gpu, &uniforms);
         let at = std::time::Instant::now();
         self.note_piece();
-        crate::slow_model::laid(&gpu.device, in_place_laid, dry_laid, target_shown);
+        crate::slow_model::laid(&gpu.device, in_place_laid, dry_laid, target_shown && !self.a_share);
         let sent = gpu.queue.submit([encoder.finish()]);
         self.sent_whole();
         self.strokes_in_a_piece = self.strokes_in_a_piece.max(ended);
@@ -11746,7 +11781,7 @@ impl Canvas {
             if dry_laid > 0 && self.dry_sent.is_none() {
                 self.dry_sent = Some((tracked.clone(), started, dry_laid));
             }
-            if target_shown {
+            if target_shown && !self.a_share {
                 self.tip_sent = Some(tracked.clone());
             }
         }
@@ -14973,6 +15008,7 @@ impl Canvas {
             gpu.queue.write_buffer(&self.wet_params, 0, &wet.data);
         }
         let at = std::time::Instant::now();
+        crate::slow_model::piece(&gpu.device, self.piece_now);
         let sent = self.send_now(gpu, encoder, uniforms);
         self.note_piece();
         *smudge = UniformData::default();

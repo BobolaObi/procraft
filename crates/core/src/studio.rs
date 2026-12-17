@@ -14,6 +14,7 @@ use procraft_engine::textures;
 use procraft_gpu::{SphereLook, SpherePreview, wgpu};
 
 use crate::stock_images;
+use crate::studio_desk::Bench;
 use crate::{CanvasSession, PenSample, PointerKind, State, ToolKind};
 
 /// The curve through `points` (x, y pairs on the unit square) at `count` (2 to 1024) evenly
@@ -277,6 +278,18 @@ struct BrushChange {
 }
 
 impl State {
+    /// Where the brush open in the studio is: its set and its place there.
+    pub(crate) fn studio_at(&self) -> Option<(usize, usize)> {
+        self.studio.as_ref().map(|(at, _)| *at)
+    }
+
+    /// The brush open in the studio, to read or set (see `studio_desk.rs`).
+    pub(crate) fn bench(&mut self) -> Option<Bench<'_>> {
+        let (set, index) = self.studio_at()?;
+        let whole = self.library.get_mut(set)?.brushes.get_mut(index)?;
+        Some(Bench { whole, second: &mut self.studio_second })
+    }
+
     /// The brush open in the studio, whichever of a dual brush's parts shows.
     fn studio_whole(&mut self) -> Option<&mut Brush> {
         let ((set, index), _) = self.studio.as_ref()?;
@@ -299,6 +312,24 @@ impl State {
         } else {
             Some(Brush { secondary: None, thumbnail: None, ..brush.clone() })
         }
+    }
+
+    /// The studio's brush named `name` (see [`CanvasSession::set_studio_name`]): its name now.
+    fn name_studio_brush(&mut self, name: String) -> String {
+        let Some(&(at, ref before)) = self.studio.as_ref() else { return String::new() };
+        let (opened_name, opened_stock_name) = (before.name.clone(), before.stock_name);
+        if self.brush_display_name(at).as_deref() == Some(name.as_str()) {
+            return name;
+        }
+        let Some(brush) = self.studio_whole() else { return String::new() };
+        if name.is_empty() {
+            brush.name = opened_name;
+            brush.stock_name = opened_stock_name;
+        } else {
+            brush.name = name;
+            brush.stock_name = Some(false);
+        }
+        self.brush_display_name(at).unwrap_or_default()
     }
 
     /// The brush being edited, about to change: its preview is drawn afresh from now on.
@@ -330,6 +361,7 @@ impl CanvasSession {
             st.studio = Some((at, st.brush(st.tool).clone()));
             st.studio_second = false;
         }
+        self.shared.desk_seen(st);
         st.brush_display_name(at).unwrap_or_else(|| crate::i18n::stock_brush_name(&st.brush(st.tool).name, false))
     }
 
@@ -338,107 +370,107 @@ impl CanvasSession {
     /// but spaces, which no brush has, the one it had when the studio opened.
     pub fn set_studio_name(&self, name: String) -> String {
         let name: String = name.trim().chars().take(256).collect();
-        let mut st = self.shared.lock();
-        let Some(&(at, ref before)) = st.studio.as_ref() else { return String::new() };
-        let (opened_name, opened_stock_name) = (before.name.clone(), before.stock_name);
-        if st.brush_display_name(at).as_deref() == Some(name.as_str()) {
-            return name;
-        }
-        let Some(brush) = st.studio_whole() else { return String::new() };
-        if name.is_empty() {
-            brush.name = opened_name;
-            brush.stock_name = opened_stock_name;
-        } else {
-            brush.name = name;
-            brush.stock_name = Some(false);
-        }
-        st.brush_display_name(at).unwrap_or_default()
+        let Some(mut st) = self.shared.studio_lock() else {
+            let later = name.clone();
+            let set = Box::new(move |st: &mut State| {
+                st.name_studio_brush(later);
+            });
+            return self.shared.studio_name_later(&name, set).unwrap_or_default();
+        };
+        let shown = st.name_studio_brush(name);
+        self.shared.desk_seen(&mut st);
+        shown
     }
 
     /// Whether the brush open in the studio is a dual brush.
     pub fn studio_is_dual(&self) -> bool {
-        self.shared.lock().studio_whole().is_some_and(|b| b.secondary.is_some())
+        self.shared.studio_read(|b| b.whole.secondary.is_some()).unwrap_or(false)
     }
 
     /// Whether a dual brush's second is the part shown, its pages and controls.
     pub fn studio_shows_second(&self) -> bool {
-        self.shared.lock().studio_second
+        self.shared.studio_read(|b| *b.second).unwrap_or(false)
     }
 
     /// Shows a dual brush's first or `second` in the studio (a plain brush keeps its one part).
     pub fn studio_show_second(&self, second: bool) {
-        let mut st = self.shared.lock();
-        st.studio_second = second && st.studio_whole().is_some_and(|b| b.secondary.is_some());
+        self.shared.studio_edit(move |b| *b.second = second && b.whole.secondary.is_some());
     }
 
     /// How a dual brush's two strokes combine: a mode of `combine_blend_modes`.
     pub fn studio_combine_mode(&self) -> u32 {
-        self.shared.lock().studio_whole().map_or(0, |b| b.setting("dual_blend").round().max(0.0) as u32)
+        self.shared.studio_read(|b| b.whole.setting("dual_blend").round().max(0.0) as u32).unwrap_or(0)
     }
 
     pub fn set_studio_combine_mode(&self, mode: u32) {
-        if let Some(brush) = self.shared.lock().studio_whole() {
-            brush.thumbnail = None;
-            brush.set_setting("dual_blend", mode as f32);
-        }
+        self.shared.studio_edit(move |b| {
+            b.whole.thumbnail = None;
+            b.whole.set_setting("dual_blend", mode as f32);
+        });
     }
 
     /// Who made the brush being edited, and when its reset point was made.
     pub fn studio_about(&self) -> StudioAbout {
-        let mut st = self.shared.lock();
-        let Some(brush) = st.studio_brush() else {
-            return StudioAbout { author: String::new(), picture: None, signature: None, reset_made: None };
-        };
-        let author = brush.author.as_ref();
-        StudioAbout {
-            author: author.map_or_else(String::new, |a| a.name.clone()),
-            picture: author.and_then(|a| a.picture.as_deref()).map(<[u8]>::to_vec),
-            signature: author.and_then(|a| a.signature.as_deref()).map(<[u8]>::to_vec),
-            reset_made: brush.reset_point.as_ref().map(|r| r.made),
-        }
+        let about = self.shared.studio_read(|b| {
+            let brush = b.part()?;
+            let author = brush.author.as_ref();
+            Some(StudioAbout {
+                author: author.map_or_else(String::new, |a| a.name.clone()),
+                picture: author.and_then(|a| a.picture.as_deref()).map(<[u8]>::to_vec),
+                signature: author.and_then(|a| a.signature.as_deref()).map(<[u8]>::to_vec),
+                reset_made: brush.reset_point.as_ref().map(|r| r.made),
+            })
+        });
+        let none = || StudioAbout { author: String::new(), picture: None, signature: None, reset_made: None };
+        about.flatten().unwrap_or_else(none)
     }
 
     /// Sets the brush being edited aside as it is now, for resetting it to go back to.
     pub fn studio_new_reset_point(&self) {
-        let mut st = self.shared.lock();
-        if let Some(brush) = st.studio_brush() {
-            brush.reset_point = Some(ResetPoint::of(brush, now()));
-        }
+        let made = now();
+        self.shared.studio_edit(move |b| {
+            if let Some(brush) = b.part() {
+                brush.reset_point = Some(ResetPoint::of(brush, made));
+            }
+        });
     }
 
     /// The values the controls `keys` show (see `procraft_engine::studio`).
     pub fn studio_settings(&self, keys: Vec<String>) -> Vec<f32> {
-        let mut guard = self.shared.lock();
-        let st = &mut *guard;
-        let Some(brush) = st.studio_brush() else { return vec![0.0; keys.len()] };
-        keys.iter().map(|k| brush.setting(k)).collect()
+        let values = self.shared.studio_read(|b| {
+            let brush = b.part()?;
+            Some(keys.iter().map(|k| brush.setting(k)).collect())
+        });
+        values.flatten().unwrap_or_else(|| vec![0.0; keys.len()])
     }
 
     /// Moves the control `key` to `value`.
     pub fn set_studio_setting(&self, key: String, value: f32) {
-        let mut st = self.shared.lock();
-        if let Some(brush) = st.studio_change() {
-            brush.set_setting(&key, value);
-            // spacing set by hand is spaced the current way, as a new brush is
-            if key == "spacing" {
-                brush.set_setting("spacing_version", 1.0);
+        self.shared.studio_edit(move |b| {
+            if let Some(brush) = b.change() {
+                brush.set_setting(&key, value);
+                // spacing set by hand is spaced the current way, as a new brush is
+                if key == "spacing" {
+                    brush.set_setting("spacing_version", 1.0);
+                }
             }
-        }
+        });
     }
 
     /// The image the brush's `kind` of source uses now: its own, else the shipped one
     /// (`source_size` square greyscale, white = paint); empty for the round tip, no grain, or a
     /// material's amount all over.
     pub fn studio_source(&self, kind: SourceKind) -> Vec<u8> {
-        let mut guard = self.shared.lock();
-        let st = &mut *guard;
-        let Some(brush) = st.studio_brush() else { return Vec::new() };
-        let (own, shipped) = match kind {
-            SourceKind::Shape => (&brush.shape.source, brush.shape.image),
-            SourceKind::Grain => (&brush.grain.source, brush.grain.image),
-            SourceKind::Metallic => (&brush.metallic.source, brush.metallic.image),
-            SourceKind::Roughness => (&brush.roughness.source, brush.roughness.image),
-        };
+        let used = self.shared.studio_read(|b| {
+            let brush = b.part()?;
+            Some(match kind {
+                SourceKind::Shape => (brush.shape.source.clone(), brush.shape.image),
+                SourceKind::Grain => (brush.grain.source.clone(), brush.grain.image),
+                SourceKind::Metallic => (brush.metallic.source.clone(), brush.metallic.image),
+                SourceKind::Roughness => (brush.roughness.source.clone(), brush.roughness.image),
+            })
+        });
+        let Some((own, shipped)) = used.flatten() else { return Vec::new() };
         if let Some(source) = own {
             return source.pixels.to_vec();
         }
@@ -449,16 +481,18 @@ impl CanvasSession {
     /// [`Self::studio_source`] at all the size it has, whatever square that is: a shape or grain
     /// from a brush file or the user's own picture, to show and to edit.
     pub fn studio_source_picture(&self, kind: SourceKind) -> Vec<u8> {
-        let own = {
-            let mut guard = self.shared.lock();
-            let st = &mut *guard;
-            let full = st.studio_brush().and_then(|b| match kind {
+        let full = self.shared.studio_read(|b| {
+            b.part().and_then(|b| match kind {
                 SourceKind::Shape => b.shape_file_now().map(|f| f.full.clone()),
                 SourceKind::Grain => b.grain_file_now().and_then(|f| f.full.clone()),
                 SourceKind::Metallic | SourceKind::Roughness => None,
-            });
-            full.and_then(|f| st.grain_store.pixels(&f))
-        };
+            })
+        });
+        // (its pixels held with it, or in a file of their own)
+        let own = full.flatten().and_then(|f| match &f.pixels {
+            Some(pixels) => Some(std::sync::Arc::clone(pixels)),
+            None => self.shared.full_grain(&f),
+        });
         own.map_or_else(|| self.studio_source(kind), |pixels| pixels.to_vec())
     }
 
@@ -495,6 +529,7 @@ impl CanvasSession {
                 SourceKind::Metallic | SourceKind::Roughness => {}
             }
         }
+        self.shared.desk_seen(st);
         true
     }
 
@@ -511,6 +546,7 @@ impl CanvasSession {
         *own = None;
         *shipped = Some(index);
         *stock = None;
+        self.shared.desk_seen(&mut st);
         true
     }
 
@@ -553,23 +589,25 @@ impl CanvasSession {
         *own = source;
         *shipped = image;
         *named = Some(stock.clone());
+        self.shared.desk_seen(&mut st);
         true
     }
 
     /// Studio control `key`'s own pressure curve, as x, y pairs (0..1); empty while it has none
     /// (or for a slider that can't have one).
     pub fn studio_slider_curve(&self, key: String) -> Vec<f32> {
-        let mut guard = self.shared.lock();
-        let st = &mut *guard;
-        let Some(brush) = st.studio_brush() else { return Vec::new() };
-        let curve = match procraft_engine::studio::slider_extras(&key).curve {
-            Some(SliderCurve::Own(kind)) => brush.pressure_curves.get(kind),
-            // the size's and opacity's own responses: on unless straight
-            Some(SliderCurve::Size) => Some(&brush.size_curve).filter(|c| **c != Curve::linear()),
-            Some(SliderCurve::Opacity) => Some(&brush.opacity_curve).filter(|c| **c != Curve::linear()),
-            None => None,
-        };
-        curve.map_or_else(Vec::new, |c| c.points().iter().flat_map(|p| [p.x, p.y]).collect())
+        let points = self.shared.studio_read(|b| {
+            let brush = b.part()?;
+            let curve = match procraft_engine::studio::slider_extras(&key).curve {
+                Some(SliderCurve::Own(kind)) => brush.pressure_curves.get(kind),
+                // the size's and opacity's own responses: on unless straight
+                Some(SliderCurve::Size) => Some(&brush.size_curve).filter(|c| **c != Curve::linear()),
+                Some(SliderCurve::Opacity) => Some(&brush.opacity_curve).filter(|c| **c != Curve::linear()),
+                None => None,
+            };
+            curve.map(|c| c.points().iter().flat_map(|p| [p.x, p.y]).collect())
+        });
+        points.flatten().unwrap_or_default()
     }
 
     /// Gives studio control `key` its own pressure curve through `points` (x, y pairs, 0..1), or
@@ -579,32 +617,38 @@ impl CanvasSession {
             let pts: Vec<Vec2> = points.as_chunks::<2>().0.iter().map(|&[x, y]| Vec2::new(x, y)).collect();
             Curve::new(&pts)
         });
-        let mut st = self.shared.lock();
-        let Some(brush) = st.studio_change() else { return };
-        match procraft_engine::studio::slider_extras(&key).curve {
-            Some(SliderCurve::Own(kind)) => brush.pressure_curves.set(kind, curve),
-            Some(SliderCurve::Size) => brush.size_curve = curve.unwrap_or_else(Curve::linear),
-            Some(SliderCurve::Opacity) => brush.opacity_curve = curve.unwrap_or_else(Curve::linear),
-            None => {}
-        }
+        self.shared.studio_edit(move |b| {
+            let Some(brush) = b.change() else { return };
+            let curve = curve.clone();
+            match procraft_engine::studio::slider_extras(&key).curve {
+                Some(SliderCurve::Own(kind)) => brush.pressure_curves.set(kind, curve),
+                Some(SliderCurve::Size) => brush.size_curve = curve.unwrap_or_else(Curve::linear),
+                Some(SliderCurve::Opacity) => brush.opacity_curve = curve.unwrap_or_else(Curve::linear),
+                None => {}
+            }
+        });
     }
 
     /// The pressure curve's points, as x, y pairs (0..1).
     pub fn studio_curve(&self) -> Vec<f32> {
-        let mut guard = self.shared.lock();
-        let st = &mut *guard;
-        st.studio_brush().map_or_else(Vec::new, |b| b.pressure_curve.points().iter().flat_map(|p| [p.x, p.y]).collect())
+        let points = self
+            .shared
+            .studio_read(|b| Some(b.part()?.pressure_curve.points().iter().flat_map(|p| [p.x, p.y]).collect()));
+        points.flatten().unwrap_or_default()
     }
 
     /// The pressure curve through `points` (x, y pairs, 0..1).
     pub fn set_studio_curve(&self, points: Vec<f32>) {
         let pts: Vec<Vec2> = points.as_chunks::<2>().0.iter().map(|&[x, y]| Vec2::new(x, y)).collect();
-        let mut st = self.shared.lock();
-        if pts.len() >= 2
-            && let Some(brush) = st.studio_change()
-        {
-            brush.pressure_curve = Curve::new(&pts);
+        if pts.len() < 2 {
+            return;
         }
+        let curve = Curve::new(&pts);
+        self.shared.studio_edit(move |b| {
+            if let Some(brush) = b.change() {
+                brush.pressure_curve = curve.clone();
+            }
+        });
     }
 
     /// The app's own smoothing and pressure for every stroke, each 0..1, whether motion filtering
@@ -621,18 +665,19 @@ impl CanvasSession {
     ) {
         let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
         let pts: Vec<Vec2> = curve.as_chunks::<2>().0.iter().map(|&[x, y]| Vec2::new(unit(x), unit(y))).collect();
-        let mut st = self.shared.lock();
-        st.input = procraft_engine::stroke::InputSettings {
-            stabilization: unit(stabilization),
-            motion_filtering: unit(motion_filtering),
-            motion_expression: unit(motion_expression),
-            pressure_smoothing: unit(pressure_smoothing),
-            pressure_curve: if pts.len() >= 2 { Curve::new(&pts) } else { Curve::linear() },
-            speed_distance: st.input.speed_distance,
-            tip_attached,
-            tilt_known: st.input.tilt_known,
-            pressure_scale: st.input.pressure_scale,
-        };
+        self.shared.set_soon(move |st| {
+            st.input = procraft_engine::stroke::InputSettings {
+                stabilization: unit(stabilization),
+                motion_filtering: unit(motion_filtering),
+                motion_expression: unit(motion_expression),
+                pressure_smoothing: unit(pressure_smoothing),
+                pressure_curve: if pts.len() >= 2 { Curve::new(&pts) } else { Curve::linear() },
+                speed_distance: st.input.speed_distance,
+                tip_attached,
+                tilt_known: st.input.tilt_known,
+                pressure_scale: st.input.pressure_scale,
+            };
+        });
     }
 
     /// How far the pressure of the pen drawing the strokes to come reaches (see
@@ -640,7 +685,7 @@ impl CanvasSession {
     /// is full and a harder one presses past it; 1 where a pen's pressure is its share of full.
     pub fn set_pen_pressure_scale(&self, scale: f32) {
         let scale = if scale.is_finite() { scale.clamp(1.0, 16.0) } else { 1.0 };
-        self.shared.lock().input.pressure_scale = scale;
+        self.shared.set_soon(move |st| st.input.pressure_scale = scale);
     }
 
     /// Whether the pen drawing the strokes to come says how it leans (as each platform's input
@@ -656,7 +701,8 @@ impl CanvasSession {
     /// How far input must move for the speed dynamics to count it as fast, as a part of the usual
     /// distance (0.25 to 1).
     pub fn set_speed_distance(&self, part: f32) {
-        self.shared.lock().input.speed_distance = if part.is_finite() { part.clamp(0.25, 1.0) } else { 1.0 };
+        let part = if part.is_finite() { part.clamp(0.25, 1.0) } else { 1.0 };
+        self.shared.set_soon(move |st| st.input.speed_distance = part);
     }
 
     /// The studio's brush set at random, each setting where a plugin says (Randomise); false if
@@ -683,6 +729,7 @@ impl CanvasSession {
         let mut st = self.shared.lock();
         let Some(brush) = st.studio_change() else { return false };
         brush.set_settings(settings);
+        self.shared.desk_seen(&mut st);
         true
     }
 
@@ -702,6 +749,7 @@ impl CanvasSession {
             let back = reset.as_ref().map_or(start, |r| (*r.brush).clone());
             *brush = Brush { name, stock_name, reset_point: reset, ..back };
         }
+        self.shared.desk_seen(st);
     }
 
     /// Paints with the brush `other` has open in its studio (else its current tool's brush), as
@@ -920,7 +968,9 @@ impl CanvasSession {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.studio_second = false;
-        let Some(((set, index), before)) = st.studio.take() else { return };
+        let closed = st.studio.take();
+        self.shared.desk_seen(st);
+        let Some(((set, index), before)) = closed else { return };
         let Some(brush) = st.library.get_mut(set).and_then(|s| s.brushes.get_mut(index)) else { return };
         if keep {
             keep_studio_thumbnail(brush, before);

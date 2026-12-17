@@ -34,6 +34,10 @@ const KEPT: usize = 4096;
 /// when each submission sent lately is done (by wgpu's number for it).
 struct Modelled {
     model: SlowModel,
+    /// Each piece of a render sent on its own is given its own time (see [`model_slow_by_piece`]),
+    /// and the work the render's pieces so far were given theirs for.
+    by_piece: bool,
+    pieces: (u64, u64),
     pending_ms: f64,
     busy_until: Instant,
     ends: VecDeque<(u64, Instant)>,
@@ -63,10 +67,23 @@ fn number(index: &wgpu::SubmissionIndex) -> Option<u64> {
 
 /// Models `device` as a GPU as slow as `model` says from now on (none: as it is).
 pub fn model_slow(device: &wgpu::Device, model: Option<SlowModel>) {
+    set(device, model, false);
+}
+
+/// [`model_slow`], each piece a render sends on its own (see the canvas's `send_piece`) given its
+/// own work's time as it is sent, as a GPU takes it, rather than the whole render's with its last:
+/// a render of many pieces then waits for its own earlier ones where the app's queue makes it (see
+/// `sent::MOST_IN_FLIGHT`), as on a device.
+pub fn model_slow_by_piece(device: &wgpu::Device, model: SlowModel) {
+    set(device, Some(model), true);
+}
+
+fn set(device: &wgpu::Device, model: Option<SlowModel>, by_piece: bool) {
     let mut all = MODELLED.lock().unwrap_or_else(PoisonError::into_inner);
     all.retain(|(d, _)| d != device);
     if let Some(model) = model {
-        let m = Modelled { model, pending_ms: 0.0, busy_until: Instant::now(), ends: VecDeque::new() };
+        let (pending_ms, busy_until, ends) = (0.0, Instant::now(), VecDeque::new());
+        let m = Modelled { model, by_piece, pieces: (0, 0), pending_ms, busy_until, ends };
         all.push((device.clone(), Arc::new(Mutex::new(m))));
     }
     ANY.store(!all.is_empty(), Ordering::Relaxed);
@@ -78,8 +95,22 @@ pub(crate) fn laid(device: &wgpu::Device, in_place: u64, dry: u64, shown: bool) 
     let Some(m) = of(device) else { return };
     let mut m = lock(&m);
     let fixed = if shown { m.model.render_ms } else { 0.0 };
+    let (pieces_in_place, pieces_dry) = std::mem::take(&mut m.pieces);
+    let (in_place, dry) = (in_place.saturating_sub(pieces_in_place), dry.saturating_sub(pieces_dry));
     let ms = fixed + in_place as f64 / m.model.in_place_rate.max(1e-9) + dry as f64 / m.model.dry_rate.max(1e-9);
     m.pending_ms += ms.max(0.0);
+}
+
+/// A piece of a render about to be sent on its own laid `in_place` and `dry` work: its time, given to
+/// the next submission, where the device is modelled so (see [`model_slow_by_piece`]).
+pub(crate) fn piece(device: &wgpu::Device, (in_place, dry): (u64, u64)) {
+    let Some(m) = of(device) else { return };
+    let mut m = lock(&m);
+    if m.by_piece {
+        let ms = in_place as f64 / m.model.in_place_rate.max(1e-9) + dry as f64 / m.model.dry_rate.max(1e-9);
+        m.pending_ms += ms.max(0.0);
+        m.pieces = (m.pieces.0.saturating_add(in_place), m.pieces.1.saturating_add(dry));
+    }
 }
 
 /// Work was just sent (as `index`): the device is at it once what was sent before is done; and (an

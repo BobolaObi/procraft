@@ -144,6 +144,14 @@ impl Queue {
         self.wait_past(MOST_IN_FLIGHT / 2);
     }
 
+    /// Whether no more than a quarter of [`MOST_IN_FLIGHT`] submissions could be sent before one
+    /// waits for those before it: a share of a canvas's work laid beside the frames ends there (see
+    /// [`crate::Canvas::render_share`]), and none is begun before [`Queue::catch_up`].
+    pub fn nearly_full(&self) -> bool {
+        let in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).len();
+        in_flight + MOST_IN_FLIGHT / 4 >= MOST_IN_FLIGHT
+    }
+
     /// Past `most` submissions not known to be done, waits for all but the newest half of
     /// [`MOST_IN_FLIGHT`] of them (the GPU finishes them in order).
     fn wait_past(&self, most: usize) {

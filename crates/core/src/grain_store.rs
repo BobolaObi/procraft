@@ -95,6 +95,11 @@ impl GrainStore {
         }
     }
 
+    /// The folder the grains' files are in.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
     /// `grain`'s pixels; none if it can't be had.
     pub(crate) fn pixels(&mut self, grain: &FullGrain) -> Option<Arc<Vec<u8>>> {
         if let Some(pixels) = &grain.pixels {
@@ -109,19 +114,24 @@ impl GrainStore {
             self.held.push(entry);
             return Some(pixels);
         }
-        let bytes = fs::read(file(self.folder.as_deref()?, grain.id)).ok()?;
-        // cut short or not this grain: as good as none
-        if bytes.len() != (grain.side as usize).pow(2) {
-            log::warn!("a brush's grain file is damaged: using its smaller image");
-            return None;
-        }
-        let pixels = Arc::new(bytes);
+        let pixels = Arc::new(read(self.folder.as_deref()?, grain)?);
         if self.held.len() >= HELD_MOST {
             self.held.remove(0);
         }
         self.held.push((grain.id, Arc::clone(&pixels)));
         Some(pixels)
     }
+}
+
+/// `grain`'s pixels from its file in `folder`; none if it can't be read.
+pub(crate) fn read(folder: &Path, grain: &FullGrain) -> Option<Vec<u8>> {
+    let bytes = fs::read(file(folder, grain.id)).ok()?;
+    // cut short or not this grain: as good as none
+    if bytes.len() != (grain.side as usize).pow(2) {
+        log::warn!("a brush's grain file is damaged: using its smaller image");
+        return None;
+    }
+    Some(bytes)
 }
 
 fn file(folder: &Path, id: u64) -> PathBuf {

@@ -27,6 +27,8 @@ mod app_values;
 #[cfg(test)]
 mod artwork_size_tests;
 mod auto_bars;
+#[cfg(test)]
+mod autosave_hold_tests;
 mod bars;
 mod big_pictures;
 #[cfg(test)]
@@ -222,6 +224,7 @@ mod storage;
 mod stroke_lag;
 mod stroke_sound;
 mod studio;
+mod studio_desk;
 mod surround;
 #[cfg(test)]
 mod tests;
@@ -509,6 +512,23 @@ pub(crate) const CANVAS_BORDER_PT: f32 = 1.0;
 /// The longest a read beside the frames waits for them to lay what they lay a share at a time
 /// (see [`Shared::await_frames_laid`]): past it, it lays the rest itself.
 pub(crate) const FRAMES_LAY_MOST: std::time::Duration = std::time::Duration::from_secs(3);
+/// The longest a thread laying a share of the canvas's work at a time waits for the GPU to get
+/// through one before it lays the next (a driver that never says it is done).
+const SHARE_WAIT_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Waits, nothing held, for the GPU to get through what was `sent` (see [`procraft_gpu::Gpu::sent`]),
+/// [`SHARE_WAIT_MOST`] at most, and until it isn't far behind with the rest it was sent.
+fn await_sent(gpu: &procraft_gpu::Gpu, sent: &procraft_gpu::Sent) {
+    let until = std::time::Instant::now() + SHARE_WAIT_MOST;
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        if gpu.is_lost() || gpu.finished(sent) || std::time::Instant::now() >= until {
+            break;
+        }
+    }
+    gpu.queue.catch_up();
+}
+
 /// With no frame drawn for this long, frames are taken not to be drawn (the app away, a test
 /// drawing none): nothing waits for them.
 pub(crate) const FRAMES_GONE: std::time::Duration = std::time::Duration::from_millis(250);
@@ -1299,6 +1319,13 @@ impl State {
         if let Some(gpu) = self.gpu.as_ref() {
             gpu.let_go_of_kept_buffers();
         }
+    }
+
+    /// Whether the canvas holds the picture as it is: every stroke that has ended laid, its caches
+    /// remade (or there is no canvas to wait for, or its device is lost).
+    pub(crate) fn picture_laid(&self) -> bool {
+        self.gpu.as_ref().is_some_and(procraft_gpu::Gpu::is_lost)
+            || self.canvas.as_deref().is_none_or(|c| !c.busy() && !c.lays_over_frames())
     }
 
     /// Whether frames are being drawn and the GPU is still at work sent so far (looked at, never
@@ -2219,6 +2246,16 @@ pub(crate) struct Shared {
     /// Changes told to the autosave, which waits for one (shared with its thread, which mustn't
     /// keep the rest alive).
     pub(crate) nudge: Arc<activity::Nudge>,
+    /// The studio's brush as its controls see it, and what they set while something held the
+    /// canvas, set by whoever takes it next (see [`studio_desk`]); and whether there is any.
+    pub(crate) desk: parking_lot::Mutex<studio_desk::Desk>,
+    pub(crate) set_later: std::sync::atomic::AtomicBool,
+    /// Saves lay all that is left under one hold, and the studio's controls wait for the canvas, as
+    /// both did: the tests' comparisons.
+    #[cfg(test)]
+    pub(crate) lays_whole: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) studio_waits: std::sync::atomic::AtomicBool,
     /// Pen input that came while something held the canvas (a frame laying a stroke's paint), or
     /// while the frames take it (see [`Shared::pen_waits_for_frames`]), and whether there is any:
     /// taken by the next frame or the next input, never waited for (see
@@ -2254,6 +2291,8 @@ pub(crate) struct Shared {
     /// it is free, and whether input is so kept at all (on the tablets, whose app's thread must
     /// never wait long: see `touch/mail.rs`).
     pub(crate) touch_mail: parking_lot::Mutex<touch::mail::Mail>,
+    /// Whether a save wants a moment between strokes (see [`touch::mail::Moment`]).
+    pub(crate) moment: touch::mail::Moment,
     touch_mail_on: std::sync::atomic::AtomicBool,
     /// The frosted panels over the canvas as last told, and whether a frame has yet to take them:
     /// told without waiting on the canvas (see [`CanvasSession::set_glass`]).
@@ -2468,6 +2507,7 @@ impl Shared {
         if self.turn_queued.load(std::sync::atomic::Ordering::Acquire) {
             self.take_queued_input(&mut guard);
         }
+        self.do_later(&mut guard);
         guard
     }
 
@@ -2801,9 +2841,13 @@ impl Shared {
         self.holder.took(std::panic::Location::caller());
     }
 
-    /// Lets the canvas finish remaking its caches a render at a time, the lock let go between,
-    /// so a save or export after reads the picture as it is without holding everything up.
-    fn finish_caches(&self) {
+    /// Lets the canvas lay what is left of its strokes a share at a time and finish remaking its
+    /// caches a render at a time, the lock let go between and while the GPU gets through each, so a
+    /// save or export after reads the picture as it is without holding everything up. (All of a
+    /// heavy brush's strokes laid under one hold, the frames that laid them stopped as the brush
+    /// studio opened over the canvas, held it more than ten seconds on a tablet's GPU, and the
+    /// system ended the app, its own thread waiting on it.)
+    pub(crate) fn finish_caches(&self) {
         let lock = || Ok::<_, std::convert::Infallible>(self.lock());
         let Ok(()) = self.finish_caches_with(lock);
     }
@@ -2814,22 +2858,61 @@ impl Shared {
         &'s self,
         lock: impl Fn() -> Result<parking_lot::MutexGuard<'s, State>, E>,
     ) -> Result<(), E> {
-        // each render remakes at least one item, so this ends well before the bound
+        let until = std::time::Instant::now() + FRAMES_LAY_MOST;
+        // each render lays a share or remakes at least one item, so this ends well before the bound
         for _ in 0..100_000 {
-            {
+            let sent = {
                 let mut guard = lock()?;
+                let here = guard.frame_thread == Some(std::thread::current().id());
+                // the frames, while they are drawn, lay it themselves, as fast: left to them a while
+                if !here && guard.frames_laying() && std::time::Instant::now() < until {
+                    drop(guard);
+                    std::thread::sleep(std::time::Duration::from_millis(4));
+                    continue;
+                }
+                // far behind with what it was sent (a frame's work, another canvas's), the GPU would
+                // keep this share's work waiting for it under the lock: waited for with it let go
+                if let Some(gpu) = guard.gpu.clone().filter(|gpu| !here && gpu.queue.nearly_full()) {
+                    parking_lot::MutexGuard::unlock_fair(guard);
+                    gpu.queue.catch_up();
+                    continue;
+                }
                 let st = &mut *guard;
                 let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) else { return Ok(()) };
-                canvas.render(gpu, &mut st.doc, None);
-                if !canvas.busy() {
+                let more = self.lay_share(canvas, gpu, &mut st.doc);
+                if !more || gpu.is_lost() {
                     return Ok(());
                 }
+                // (not waited for on the thread that draws the frames, which waits for the GPU itself)
+                let sent = (!here).then(|| (gpu.clone(), gpu.sent()));
                 // whoever waits on the lock (a touch, the render thread) has it next
                 parking_lot::MutexGuard::unlock_fair(guard);
+                sent
+            };
+            match sent {
+                Some((gpu, sent)) => await_sent(&gpu, &sent),
+                None => std::thread::sleep(std::time::Duration::from_millis(2)),
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
         Ok(())
+    }
+
+    /// A share of what `canvas` has left to lay and remake laid (see
+    /// [`procraft_gpu::Canvas::render_share`]): whether more is left.
+    #[cfg_attr(not(test), allow(clippy::unused_self))]
+    fn lay_share(
+        &self,
+        canvas: &mut procraft_gpu::Canvas,
+        gpu: &procraft_gpu::Gpu,
+        doc: &mut procraft_engine::document::Document,
+    ) -> bool {
+        // (as it was, all of it under one hold: the tests' comparison)
+        #[cfg(test)]
+        if self.lays_whole.load(std::sync::atomic::Ordering::Relaxed) {
+            canvas.render(gpu, doc, None);
+            return canvas.busy();
+        }
+        canvas.render_share(gpu, doc)
     }
 
     /// Waits, the state let go meanwhile, while the frames being drawn lay work a share at a time
@@ -2909,14 +2992,18 @@ impl Shared {
         self.read_wait_ms.store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Waits, the canvas let go, while frames are being drawn and the GPU is still at their work
-    /// (see [`State::gpu_behind_frames`]), for at most `most`: for a thread of the session's own
-    /// about to send the GPU work of its own (a save's copies back), never the app's.
+    /// Waits, the canvas let go, while the GPU is still at what it was sent (by the frames, another
+    /// canvas's such as the brush studio's pad, a save), for at most `most`, and then until it isn't
+    /// far behind: for a thread of the session's own about to send the GPU work of its own under the
+    /// lock (a save's copies back), never the app's. Sent while the GPU was far behind, that work
+    /// would wait for it there (see `procraft_gpu`'s queue).
     pub(crate) fn await_gpu(&self, most: std::time::Duration) {
+        let Some(gpu) = self.lock().gpu.clone() else { return };
         let until = std::time::Instant::now() + most;
-        while std::time::Instant::now() < until && self.lock().gpu_behind_frames() {
+        while std::time::Instant::now() < until && !gpu.idle() {
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
+        gpu.queue.catch_up();
     }
 
     /// Whether nothing is under way that a save would cut short ([`State::idle`]) and the frames,
@@ -2933,15 +3020,16 @@ impl Shared {
             && !st.stamps_for_frames()
     }
 
-    /// The lock, taken once the canvas has finished remaking its caches (made a render at a
-    /// time, the lock let go between): what is read under it is the picture as it is, and
-    /// nothing waits on a whole remake.
+    /// The lock, taken once the canvas has laid all of its ended strokes and finished remaking its
+    /// caches (a render at a time, the lock let go between: see [`Shared::finish_caches`]): what is
+    /// read under it is the picture as it is, and nothing waits on a whole remake or a stroke laid
+    /// at once.
     #[track_caller]
     pub(crate) fn lock_finished(&self) -> parking_lot::MutexGuard<'_, State> {
         for _ in 0..1000 {
             self.finish_caches();
             let guard = self.lock();
-            if guard.canvas.as_ref().is_none_or(|c| !c.busy()) {
+            if guard.picture_laid() {
                 return guard;
             }
         }
@@ -3623,6 +3711,12 @@ impl CanvasSession {
                 holder: held::Holder::default(),
                 counts: activity::Counts::default(),
                 nudge: Arc::new(activity::Nudge::default()),
+                desk: parking_lot::Mutex::default(),
+                set_later: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                lays_whole: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                studio_waits: std::sync::atomic::AtomicBool::new(false),
                 queued: parking_lot::Mutex::new(QueuedInput::default()),
                 input_queued: std::sync::atomic::AtomicBool::new(false),
                 stroke_lag: parking_lot::Mutex::new(stroke_lag::StrokeLag::default()),
@@ -3634,6 +3728,7 @@ impl CanvasSession {
                 airbrush_on: std::sync::atomic::AtomicBool::new(false),
                 trim_wanted: std::sync::atomic::AtomicBool::new(false),
                 touch_mail: parking_lot::Mutex::new(touch::mail::Mail::default()),
+                moment: touch::mail::Moment::default(),
                 touch_mail_on: std::sync::atomic::AtomicBool::new(cfg!(all(
                     any(target_os = "android", target_os = "ios"),
                     not(test)

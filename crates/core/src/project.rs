@@ -62,6 +62,12 @@ const AUTOSAVE_AGAIN: std::time::Duration = std::time::Duration::from_millis(if 
 const AUTOSAVE_SPACING: u32 = 4;
 const AUTOSAVE_LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Changes the autosave has found no moment to save for this long (strokes drawn one after another
+/// on a GPU that trails them, its work never done between two): its next save has the next touch
+/// wait for it (see [`crate::touch::mail::Moment`]). As a save must come while one draws on, the
+/// system ending the app losing all since the last.
+const AUTOSAVE_OVERDUE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 20 });
+
 /// How long the autosave waits, looking `every` so long, after a save that took `took` (see
 /// [`AUTOSAVE_SPACING`]).
 fn autosave_wait(every: std::time::Duration, took: std::time::Duration) -> std::time::Duration {
@@ -933,6 +939,8 @@ impl CanvasSession {
             // how long it waits for a change before it looks again anyway, while something it
             // couldn't save yet waits (a tool left open): longer each time, none once all is saved
             let mut unsaved: Option<std::time::Duration> = None;
+            // since when there were changes it found no moment to save (see `AUTOSAVE_OVERDUE`)
+            let mut due: Option<std::time::Instant> = None;
             loop {
                 // nothing is looked for until something changes (or, the app away, it shows again)
                 let Some(now) = nudge.wait_past(seen, unsaved) else { return };
@@ -958,8 +966,11 @@ impl CanvasSession {
                 wait = every;
                 let Some(session) = session.upgrade() else { return };
                 // (in the gap after a stroke: once the frames have laid its end, which reading the
-                // layers would otherwise lay at once, touches and frames waiting on it)
-                let _ = session.shared.await_frames_laid();
+                // layers would otherwise lay at once, touches and frames waiting on it; one long
+                // overdue makes its moment, so it doesn't wait for one here)
+                if due.is_none_or(|since| since.elapsed() < AUTOSAVE_OVERDUE) {
+                    let _ = session.shared.await_frames_laid();
+                }
                 let mut saved = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
                 if saved.autosave != mine {
                     return;
@@ -985,7 +996,12 @@ impl CanvasSession {
                     continue;
                 }
                 let started = std::time::Instant::now();
-                let result = session.save_if_idle_with(&mut saved, &dir);
+                let overdue = due.get_or_insert(started).elapsed() >= AUTOSAVE_OVERDUE;
+                let result = session.save_if_idle_with(&mut saved, &dir, overdue);
+                // (saved, or the touches waited for it in vain: none waits again for as long)
+                if overdue || matches!(result, Ok(true)) {
+                    due = None;
+                }
                 // lost during the save: that is what failed it, and it tells of itself
                 if result.is_err() && lost() {
                     unsaved = None;
@@ -1031,17 +1047,39 @@ impl CanvasSession {
     /// moment with nothing under way, the snapshot takes the document and those read as they
     /// still are, and starts back the few that changed since. Nothing is waited for under a hold,
     /// however many layers changed. False if no such moment came within [`SNAPSHOT_WAIT`] (looked
-    /// for again later).
-    fn save_if_idle_with(&self, saved: &mut Saved, dir: &str) -> Result<bool, MobileError> {
+    /// for again later). `overdue`: such moments haven't come for long, so one is made, the next
+    /// touch waiting until the strokes before it are laid and the snapshot taken (see
+    /// [`crate::touch::mail::Moment`]).
+    fn save_if_idle_with(&self, saved: &mut Saved, dir: &str, overdue: bool) -> Result<bool, MobileError> {
         let dir = Path::new(dir);
         let known = saved.known(dir);
         let mut ahead = LayersAhead::default();
+        // with no frame drawn to lay what strokes have left (the studio or the gallery over the
+        // canvas), that is laid first, a share at a time: read before it, the layers would be read
+        // again after
+        if !self.shared.lock().frames_drawn() {
+            self.shared.finish_caches();
+        }
         // read ahead first, and again only when the snapshot finds more left than it may start
         let mut read = true;
         let mut until = std::time::Instant::now();
         // how long it read ahead, all told (a slow save says where its time went)
         let began = std::time::Instant::now();
         let mut reading = std::time::Duration::ZERO;
+        // long overdue: the next touch kept from now (see `crate::touch::mail::Moment`), and once the
+        // stroke under way ends, what is left of it laid, so the layers are read with nothing
+        // changing them (read beside strokes that never stop, they were read again and again)
+        let moment = overdue.then(|| self.shared.moment.want());
+        if moment.is_some() {
+            let until = std::time::Instant::now() + SNAPSHOT_WAIT;
+            while !self.shared.lock().idle() {
+                if std::time::Instant::now() >= until {
+                    return Ok(false);
+                }
+                std::thread::sleep(SNAPSHOT_LOOK);
+            }
+            self.shared.finish_caches();
+        }
         loop {
             // a model's layers are its colour's only while the snapshot is taken: read in its hold
             let flat = self.shared.lock().scene.is_none();
@@ -1056,7 +1094,8 @@ impl CanvasSession {
             }
             // a moment with nothing under way, and nothing the frames lay a share at a time (which
             // the snapshot's render would lay at once, the frames and touches waiting on it)
-            if self.shared.quiet() {
+            // (a moment made: between two strokes, what is left of the last laid here, beside the frames)
+            if self.shared.quiet() || (moment.is_some() && self.shared.lock().idle()) {
                 let mut guard = self.shared.lock_finished();
                 let st = &mut *guard;
                 if st.idle() {
@@ -1071,6 +1110,7 @@ impl CanvasSession {
                             let edits = st.edits();
                             let held = snapped.elapsed();
                             drop(guard);
+                            drop(moment);
                             let t = std::time::Instant::now();
                             write_or_keep_changed(self, saved, dir, snapshot, edits)?;
                             self.shared.edits_saved.store(edits, std::sync::atomic::Ordering::Relaxed);
@@ -1770,7 +1810,7 @@ impl CanvasSession {
     /// would end (a stroke, a transform, an adjustment, text being edited...); false if it didn't.
     pub fn save_if_idle(&self, dir: String) -> Result<bool, MobileError> {
         let mut saved = self.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
-        self.save_if_idle_with(&mut saved, &dir)
+        self.save_if_idle_with(&mut saved, &dir, false)
     }
 
     /// A number that changes whenever the artwork does (new steps, undo and redo, layer
@@ -2022,6 +2062,10 @@ impl CanvasSession {
         self.keep_time_lapse();
         let mut saved = self.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
         let known = saved.known(dir);
+        // a stroke still open ends with the save: ended now, its end laid a share at a time before
+        // the snapshot rather than at once in its hold
+        self.shared.lock().finish_stroke();
+        self.shared.finish_caches();
         // the layers that changed read ahead first, the canvas held only a moment at a time (as
         // the autosave reads them); after a few rounds, whatever is still left is read in the
         // snapshot's hold

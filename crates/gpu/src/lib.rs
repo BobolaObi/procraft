@@ -31,7 +31,7 @@ pub use filter_times::take_filter_times;
 #[doc(hidden)]
 pub use fresh_check::FreshFound;
 #[doc(hidden)]
-pub use slow_model::{SlowModel, model_slow};
+pub use slow_model::{SlowModel, model_slow, model_slow_by_piece};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 

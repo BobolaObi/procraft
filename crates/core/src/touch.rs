@@ -1337,6 +1337,11 @@ impl CanvasSession {
         t.pen_unpressed.is_none() && ids.peek().is_some() && ids.all(|id| t.strokes(id))
     }
 
+    /// Whether any pointer is down.
+    pub(crate) fn any_touch_down(&self) -> bool {
+        !self.touches().down.is_empty()
+    }
+
     /// Whether pointer `id` lifting now only leaves its stroke's end to the frames (see
     /// [`CanvasSession::stroke_lift`]), the canvas never asked for: the stroke's own pointer, the
     /// only one down, its input waiting for the frames.

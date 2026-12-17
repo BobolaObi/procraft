@@ -277,7 +277,7 @@ impl crate::Shared {
         for _ in 0..1000 {
             self.finish_caches_with(|| self.lock_for_export(run))?;
             let guard = self.lock_for_export(run)?;
-            if guard.canvas.as_ref().is_none_or(|c| !c.busy()) {
+            if guard.picture_laid() {
                 return Ok(guard);
             }
         }

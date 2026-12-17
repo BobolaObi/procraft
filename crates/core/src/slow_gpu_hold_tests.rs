@@ -24,7 +24,7 @@ use crate::{CanvasSession, PenSample, PointerKind};
 /// `InFlight`: one at a time, or two after a frame of light work, as on OpenGL ES); and the processor's
 /// while each frame takes before it sends its work, ms (an OpenGL ES driver's own, as it turns a
 /// frame's commands into its GPU's).
-struct SlowScreen {
+pub(crate) struct SlowScreen {
     texture: wgpu::Texture,
     gpu: Gpu,
     coalesce: bool,
@@ -34,7 +34,7 @@ struct SlowScreen {
 
 impl SlowScreen {
     /// A window as the tablets' on OpenGL ES (frames two at a time after a frame of light work).
-    fn new(texture: wgpu::Texture, gpu: Gpu, coalesce: bool) -> SlowScreen {
+    pub(crate) fn new(texture: wgpu::Texture, gpu: Gpu, coalesce: bool) -> SlowScreen {
         SlowScreen { texture, gpu, coalesce, in_flight: crate::frame_loop::InFlight::new(true), cpu_ms: 0 }
     }
 }
