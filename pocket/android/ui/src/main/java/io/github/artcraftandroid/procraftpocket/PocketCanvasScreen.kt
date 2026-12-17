@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.ui.PcIcons
+import io.github.artcraftandroid.procraft.ui.selectionThresholdText
 
 /** The canvas: the artwork under the tool cluster, the side bar, the message bar and the open panel. */
 @Composable
@@ -91,7 +93,8 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onDown = { vm.canvasTouched() }
                         v.hoverHeard = { vm.strokeSoundOn }
                         v.onCursor = { x, y, r -> vm.showCursor(x, y, r, v.resources.displayMetrics.density) }
-                        v.quickMenuOn = { vm.quickMenu }
+                        // (quick taps with the selection tool open are the points of a path)
+                        v.quickMenuOn = { vm.quickMenu && !vm.selecting.open }
                         v.onDoubleTap = { vm.openQuickMenu() }
                         v.onViewMoved = { vm.refreshView() }
                         v.onViewSettles = { vm.followView() }
@@ -101,6 +104,9 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onTransformHeld = { handle, x, y -> vm.holdTransform(handle, x, y) }
                         v.onTransformLetGo = { handle, x, y -> vm.letGoTransform(handle, x, y) }
                         v.transforming = { vm.transformBox != null }
+                        v.onSelect = { vm.selecting.touched(it) }
+                        v.onTouchEnded = { vm.selecting.touchEnded() }
+                        v.onHover = { vm.selecting.hovers(it) }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -114,6 +120,7 @@ fun PocketCanvas(vm: PocketViewModel) {
         if (vm.quick.open) QuickMenuLayer(vm)
         GuideOverlay(vm)
         TransformOverlay(vm)
+        SelectionOverlay(vm.selecting)
         // text being edited takes the touches on the canvas (its box, a tap outside to end it)
         TextEditLayer(vm)
         // a touch on the canvas closes the panel over it and goes no further (it paints nothing)
@@ -149,7 +156,7 @@ fun PocketCanvas(vm: PocketViewModel) {
             }
         }
         if (showCluster) {
-            MessageBar(vm.message, Modifier.fillMaxWidth().offset(y = clusterY + if (vm.clusterExpanded) PocketSize.MessageTopExpanded else PocketSize.MessageTopCollapsed))
+            CanvasMessage(vm, Modifier.fillMaxWidth().offset(y = clusterY + if (vm.clusterExpanded) PocketSize.MessageTopExpanded else PocketSize.MessageTopCollapsed))
         }
         if (assistBarShown(panel, cropping, vm.guideEditing) && !vm.text.editing) AssistBar(vm)
         QuickShapeBar(vm)
@@ -482,21 +489,34 @@ private fun DrawScope.drawDarkSideSlider(thumbCentre: Float, thumbSide: Float) {
     drawCircle(d.ThumbRim, radius - hair / 2, centre, style = Stroke(hair))
 }
 
+/** What stands at the top of the canvas: a colour selection's threshold while it is slid, else the message bar. */
+@Composable
+private fun CanvasMessage(vm: PocketViewModel, modifier: Modifier) {
+    val slid = vm.selecting.sliding
+    if (slid != null) MessageCapsule(AnnotatedString(selectionThresholdText(slid.second)), modifier) else MessageBar(vm.message, modifier)
+}
+
 /** The message bar: what was undone or redone, a bold verb then its name, in a capsule centred at the top. */
 @Composable
 internal fun MessageBar(message: Pair<String, String>?, modifier: Modifier) {
-    val c = LocalPocketColors.current
     val m = message ?: return
+    MessageCapsule(
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.first) }
+            append("  ")
+            append(m.second)
+        },
+        modifier,
+    )
+}
+
+/** The message bar's capsule, centred at the top, with [text] in it. */
+@Composable
+internal fun MessageCapsule(text: AnnotatedString, modifier: Modifier) {
+    val c = LocalPocketColors.current
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         Box(Modifier.height(PocketSize.MessageHeight).clip(CircleShape).background(c.message).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.first) }
-                    append("  ")
-                    append(m.second)
-                },
-                color = c.messageText, fontSize = 15.sp,
-            )
+            Text(text, color = c.messageText, fontSize = 15.sp)
         }
     }
 }

@@ -201,6 +201,8 @@ mod round_trip_tests;
 mod row_drag;
 mod run_ends;
 mod scene3d;
+#[cfg(test)]
+mod select_finger_tests;
 mod selection;
 mod sharp;
 mod side_bar;

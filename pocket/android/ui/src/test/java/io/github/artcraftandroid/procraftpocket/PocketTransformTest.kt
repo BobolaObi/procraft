@@ -88,12 +88,14 @@ class PocketTransformTest {
     fun theBoxIsDrawnInTheTabletsColours() {
         val tablet = File("../../../android/app/src/main/java/io/github/artcraftandroid/procraft/ui/TransformUi.kt").readText()
         val pocket = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketTransform.kt").readText()
-        for (name in listOf("NodeBlue", "RotateGreen", "RotateLine", "TurnOrange", "TurnLine", "Dash", "DashGap", "NodeShadow", "MeshLine")) {
+        for (name in listOf("RotateGreen", "RotateLine", "TurnOrange", "TurnLine", "MeshLine")) {
             val colour = Regex("""\b$name = Color\((0x[0-9A-Fa-f]{8})\)""")
             val want = colour.find(tablet)?.groupValues?.get(1)
             assertNotNull("the tablet's $name", want)
             assertEquals(name, want, colour.find(pocket)?.groupValues?.get(1))
         }
+        // its nodes and dashes are the tablet's own drawing (SelectionMarks.kt)
+        for (name in listOf("Dash", "DashGap", "NodeBlue", "node", "nodeShadow")) assertTrue(name, pocket.contains("import io.github.artcraftandroid.procraft.ui.$name\n"))
     }
 
     @Test

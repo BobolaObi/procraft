@@ -893,6 +893,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         }
         // a stroke held still snapped to a shape, or the shape went (kept, undone)
         readShape(s = session)
+        // a selection made or undone, a step of an open lasso taken back
+        selecting.refresh()
         // the canvas as it now is, for the Reference windows and the time-lapse
         references.forEach { it.refresh() }
         if (lapse) timeLapse.record { say("Time-lapse", it) }
@@ -1236,6 +1238,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         if (guideEditing || guide?.on == true) guide = s.guide()
         if (crop != null) readCrop()
         if (transformBox != null) transformView = s.viewMatrix()
+        selecting.viewMoved()
     }
 
     private var settling: Job? = null
@@ -1715,6 +1718,9 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         val l = s.layers().firstOrNull { it.current } ?: return false
         return s.layerText(l.id) != null
     }
+
+    /** The Selection tool while its sheet is open: how the touches select, and what shows while they do. */
+    val selecting = PocketSelecting(prefs.selectionThreshold, { prefs.selectionThreshold = it })
 
     /** Selection's Feather page: how much the selection's edges are softened (0..1, none at first). */
     var featherAmount by mutableFloatStateOf(0f)

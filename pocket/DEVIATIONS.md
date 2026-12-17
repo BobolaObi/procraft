@@ -42,6 +42,11 @@ differs on purpose, in plain words.
   the phone.
 - **Help lists only what Pocket has.** Restore brush libraries, Community, Handbook and Advanced
   settings. There is no support chat and no store review row.
+- **A selection being made shows as in the full interface.** The lasso's dashed path and the dot
+  that closes it, a rectangle or ellipse as it is dragged, the paths of the shapes joined, the cross
+  where Automatic picks its colour and its threshold (in the message bar's place) weren't watched on
+  the phone, so both interfaces draw them alike. With the Selection tool open two quick taps are
+  two points of a path: QuickMenu doesn't open there.
 - **The native format is ProCraft's.** Share › Share Image lists ProCraft first, then the other
   formats.
 - **The side bar's Pressure drag card's "+" does nothing.** Each brush's Pressure (per tool) starts

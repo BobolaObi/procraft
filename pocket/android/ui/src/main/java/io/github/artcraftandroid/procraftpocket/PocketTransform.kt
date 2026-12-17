@@ -1,6 +1,5 @@
 package io.github.artcraftandroid.procraftpocket
 
-import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -14,12 +13,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotateRad
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -28,6 +24,11 @@ import io.github.artcraftandroid.procraft.core.TransformHandle
 import io.github.artcraftandroid.procraft.core.TransformKind
 import io.github.artcraftandroid.procraft.core.screenBox
 import io.github.artcraftandroid.procraft.core.shownMeshPoints
+import io.github.artcraftandroid.procraft.ui.Dash
+import io.github.artcraftandroid.procraft.ui.DashGap
+import io.github.artcraftandroid.procraft.ui.NodeBlue
+import io.github.artcraftandroid.procraft.ui.node
+import io.github.artcraftandroid.procraft.ui.nodeShadow
 import kotlin.math.atan2
 
 /** Canvas point ([x], [y]) through the view [m] (`[a, b, c, d, e, f]`), in window pixels. */
@@ -79,15 +80,11 @@ fun meshTethers(mesh: List<Float>, m: List<Float>): List<Pair<Offset, Offset>> {
     return MESH_TETHERS.map { (a, b) -> at[a] to at[b] }
 }
 
-// the box's colours, as the tablet draws them
-private val NodeBlue = Color(0xFF0171EA)
+// the box's colours, as the tablet draws them (its nodes and dashes are drawn by the same code)
 private val RotateGreen = Color(0xFF00E607)
 private val RotateLine = Color(0xFF00E400)
 private val TurnOrange = Color(0xFFFEB800)
 private val TurnLine = Color(0xFFFEBF00)
-private val Dash = Color(0xE6000000)
-private val DashGap = Color(0xE6FFFFFF)
-private val NodeShadow = Color(0x1F000000)
 private val MeshLine = Color(0xFF8B8B8B)
 private val SnapGuideLight = Color(0xFFFF9500)
 private val SnapGuideDark = Color(0xFFFF9F0A)
@@ -186,7 +183,7 @@ fun TransformOverlay(vm: PocketViewModel) {
             // the box-turning node is a square, turned with the box
             val k = scale(TransformHandle.TurnBox)
             rotateRad(atan2(around.up[0], -around.up[1]), turn) {
-                shadow(turn, 5.5.dp.toPx() * k)
+                nodeShadow(turn, 5.5.dp.toPx() * k)
                 val outer = 11.dp.toPx() * k
                 drawRoundRect(Color.White, turn - Offset(outer / 2, outer / 2), Size(outer, outer), CornerRadius(2.5.dp.toPx() * k))
                 val inner = 8.dp.toPx() * k
@@ -195,22 +192,5 @@ fun TransformOverlay(vm: PocketViewModel) {
         } else {
             for ((handle, p) in shown.nodes) node(p, NodeBlue, scale(handle))
         }
-    }
-}
-
-/** A node: a coloured dot on a white disc with a faint shadow, [scale] times its size (larger while held). */
-private fun DrawScope.node(at: Offset, color: Color, scale: Float) {
-    shadow(at, 5.5.dp.toPx() * scale)
-    drawCircle(Color.White, 5.5.dp.toPx() * scale, at)
-    drawCircle(color, 3.5.dp.toPx() * scale, at)
-}
-
-private fun DrawScope.shadow(at: Offset, radius: Float) {
-    drawIntoCanvas { canvas ->
-        val paint = Paint().apply {
-            color = NodeShadow
-            asFrameworkPaint().maskFilter = BlurMaskFilter(1.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
-        }
-        canvas.drawCircle(at, radius + 0.5.dp.toPx(), paint)
     }
 }

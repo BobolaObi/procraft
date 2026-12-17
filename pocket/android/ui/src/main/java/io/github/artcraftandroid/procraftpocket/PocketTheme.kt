@@ -346,6 +346,11 @@ class PocketPrefs(context: Context) {
         get() = prefs.getInt(INTERPOLATION, 1)
         set(v) = prefs.edit().putInt(INTERPOLATION, v).apply()
 
+    /** Where a colour selection's threshold starts (0..1): as the last one was slid. */
+    var selectionThreshold: Float
+        get() = prefs.getFloat(SELECTION_THRESHOLD, 0.5f)
+        set(v) = prefs.edit().putFloat(SELECTION_THRESHOLD, v).apply()
+
     /** Project canvas (Actions › Prefs): the artwork alone on a second display while one is connected; off at first. */
     var projectCanvas: Boolean
         get() = prefs.getBoolean(PROJECT_CANVAS, false)
@@ -405,5 +410,6 @@ class PocketPrefs(context: Context) {
         const val SNAP_DISTANCE = "transform_snap_distance"
         const val SNAP_VELOCITY = "transform_snap_velocity"
         const val INTERPOLATION = "transform_interpolation"
+        const val SELECTION_THRESHOLD = "selection_threshold"
     }
 }

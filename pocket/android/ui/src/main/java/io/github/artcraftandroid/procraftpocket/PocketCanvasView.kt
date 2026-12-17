@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.compose.ui.geometry.Offset
 import io.github.artcraftandroid.procraft.canvas.NativeWindows
 import io.github.artcraftandroid.procraft.canvas.palmContact
 import io.github.artcraftandroid.procraft.canvas.penSamples
@@ -63,6 +64,15 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     /** Whether QuickMenu is on: a finger's second quick tap then opens it ([onDoubleTap]) and paints nothing. */
     var quickMenuOn: () -> Boolean = { false }
     var onDoubleTap: () -> Unit = {}
+
+    /** The selection tool's touch: a shape dragged out, a colour's threshold slid, the freehand path drawn, a selection made. */
+    var onSelect: (TouchCommand) -> Unit = {}
+
+    /** The last finger or pen lifted, or the system took the touch. */
+    var onTouchEnded: () -> Unit = {}
+
+    /** A pen or a pointer hovers over the canvas (window pixels), or no more (none). */
+    var onHover: (Offset?) -> Unit = {}
 
     /** The touch under way, for a finger's double tap: where and when it went down, whether it moved or was joined. */
     private val taps = DoubleTaps()
@@ -217,7 +227,10 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
         onTouched()
         showCursor(e)
         // a stroke or gesture ended: layers, history and the like read again
-        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) onChanged()
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+            onTouchEnded()
+            onChanged()
+        }
         scheduleTouchTick()
         return true
     }
@@ -225,6 +238,7 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     override fun onHoverEvent(e: MotionEvent): Boolean {
         val over = e.actionMasked == MotionEvent.ACTION_HOVER_ENTER || e.actionMasked == MotionEvent.ACTION_HOVER_MOVE
         if (over && hoverHeard()) session.soundHover(e.x, e.y)
+        onHover(if (over) Offset(e.x, e.y) else null)
         return super.onHoverEvent(e)
     }
 
@@ -259,10 +273,11 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
                 is TouchCommand.TransformHeld -> onTransformHeld(c.handle, c.x, c.y)
                 is TouchCommand.TransformLetGo -> onTransformLetGo(c.handle, c.x, c.y)
                 TouchCommand.CursorGone -> onTransformHeld(null, 0f, 0f)
+                is TouchCommand.SelectionDrag, is TouchCommand.SelectionThreshold, TouchCommand.FreehandChanged, TouchCommand.SelectionChanged -> onSelect(c)
                 else -> Unit
             }
         }
-        if (out.isNotEmpty()) onChanged()
+        if (out.any { !movesOnlyMarks(it) }) onChanged()
     }
 
     private fun scheduleTouchTick() {

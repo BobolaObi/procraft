@@ -45,9 +45,7 @@ import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.Adjustment
 import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.SelectKind
-import io.github.artcraftandroid.procraft.core.SelectTouch
 import io.github.artcraftandroid.procraft.core.SelectionDisplay
-import io.github.artcraftandroid.procraft.core.SelectionJoin
 import io.github.artcraftandroid.procraft.core.TextAlignment
 import io.github.artcraftandroid.procraft.core.TextInfo
 import io.github.artcraftandroid.procraft.core.TransformAction
@@ -225,16 +223,13 @@ val SELECT_KINDS by localized { listOf(SelectKind.AUTOMATIC to tr("Automatic"), 
 @Composable
 fun SelectionSheet(vm: PocketViewModel, session: CanvasSession) {
     var tall by remember { mutableStateOf(false) }
-    var kind by remember { mutableIntStateOf(1) }
-    var removing by remember { mutableStateOf(false) }
+    val selecting = vm.selecting
     val rev = vm.revision
     val selected = remember(rev) { session.hasSelection() }
-    val join = if (removing && selected) SelectionJoin.REMOVE else SelectionJoin.ADD
-    DisposableEffect(kind, join) {
-        session.setTouchSelecting(SelectTouch(SELECT_KINDS[kind].first, join, 0.5f))
-        onDispose { session.setTouchSelecting(null) }
+    DisposableEffect(session) {
+        selecting.begin(session)
+        onDispose { selecting.end() }
     }
-    DisposableEffect(Unit) { onDispose { session.closeSelectionTool(false) } }
     var page by remember { mutableStateOf(SelectionPage.Tools) }
     // Back on Feather or Save & Load gives the tools back, as the page's own back does
     InnerBack(page != SelectionPage.Tools, vm) { page = SelectionPage.Tools }
@@ -252,16 +247,19 @@ fun SelectionSheet(vm: PocketViewModel, session: CanvasSession) {
         return
     }
     ToolSheet(vm, tall, { tall = it }) {
-        Segmented(SELECT_KINDS.map { it.second }, kind, stretched(if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, LocalWidthExtra.current), if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) { kind = it }
+        Segmented(SELECT_KINDS.map { it.second }, SELECT_KINDS.indexOfFirst { it.first == selecting.kind }, stretched(if (tall) PocketSize.SegmentedTallWidth else PocketSize.SegmentedSmallWidth, LocalWidthExtra.current), if (tall) PocketSize.SegmentedTallHeight else PocketSize.SegmentedSmallHeight) {
+            selecting.choose(SELECT_KINDS[it].first)
+            vm.changed(lapse = false)
+        }
         if (tall) {
             ToolIcons(listOf(
-                tool(PcIcons.SelectAdd, true) { removing = false },
-                tool(PcIcons.SelectRemove, true) { removing = true },
+                tool(PcIcons.SelectAdd, true) { selecting.chooseJoin(remove = false); vm.changed(lapse = false) },
+                tool(PcIcons.SelectRemove, true) { selecting.chooseJoin(remove = true); vm.changed(lapse = false) },
                 tool(PcIcons.Invert, selected) { session.selectInvert(); vm.changed() },
                 tool(PcIcons.SelectCopyPaste, selected) { session.copySelectionToLayer(); vm.changed() },
                 tool(PcIcons.ColorFill, true) { session.setSelectionDisplay(SelectionDisplay.COLOUR_FILL) },
-                tool(PcIcons.ClearSelection, selected) { session.selectNone(); vm.changed() },
-            ), lit = if (removing) 1 else 0)
+                tool(PcIcons.ClearSelection, selected || selecting.drawing) { selecting.clear(); vm.changed() },
+            ), lit = if (selecting.removes) 1 else 0)
             RowGroup {
                 GroupRow(tr("Feather"), enabled = selected, onClick = { vm.featherBegin(); page = SelectionPage.Feather }) { Chevron() }
             }

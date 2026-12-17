@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotateRad
@@ -82,7 +81,6 @@ import io.github.artcraftandroid.procraft.core.TransformKind
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
-internal val NodeBlue = Color(0xFF0171EA)
 private val RotateGreen = Color(0xFF00E607)
 private val RotateLine = Color(0xFF00E400)
 private val TurnOrange = Color(0xFFFEB800)
@@ -90,9 +88,6 @@ private val TurnOrange = Color(0xFFFEB800)
 /** The lines a moved box (or the crop's frame) snapped onto, across the canvas. */
 internal val SnapGuide get() = if (Pc.light) Color(0xFFFF9500) else Color(0xFFFF9F0A)
 private val TurnLine = Color(0xFFFEBF00)
-internal val Dash = Color(0xE6000000)
-internal val DashGap = Color(0xE6FFFFFF)
-private val NodeShadow = Color(0x1F000000)
 private val MeshLine = Color(0xFF8B8B8B)
 
 /** Where a capital's middle sits below the top of its line, as a fraction of the font size. */
@@ -196,7 +191,7 @@ fun TransformOverlay(vm: CanvasViewModel) {
         // the box-turning node is a square, turned with the box
         val k = scale(TransformHandle.TurnBox)
         rotateRad(atan2(shown.up.x, -shown.up.y), turn) {
-            shadow(turn, 5.5.dp.toPx() * k)
+            nodeShadow(turn, 5.5.dp.toPx() * k)
             val outer = 11.dp.toPx() * k
             drawRoundRect(Color.White, turn - Offset(outer / 2, outer / 2), Size(outer, outer), CornerRadius(2.5.dp.toPx() * k))
             val inner = 8.dp.toPx() * k
@@ -241,23 +236,6 @@ private fun WarpOverlay(vm: CanvasViewModel, box: TransformBox) {
             val holding = held == TransformHandle.Mesh(i.toUByte()) || (held is TransformHandle.Corner && listOf(0, 3, 15, 12)[held.index.toInt() % 4] == i)
             node(mesh[i], NodeBlue, if (holding) HELD_SCALE else 1f)
         }
-    }
-}
-
-/** A node: a coloured dot on a white disc with a faint shadow, [scale] times its size (larger while held). */
-internal fun DrawScope.node(at: Offset, color: Color, scale: Float) {
-    shadow(at, 5.5.dp.toPx() * scale)
-    drawCircle(Color.White, 5.5.dp.toPx() * scale, at)
-    drawCircle(color, 3.5.dp.toPx() * scale, at)
-}
-
-private fun DrawScope.shadow(at: Offset, radius: Float) {
-    drawIntoCanvas { canvas ->
-        val paint = Paint().apply {
-            color = NodeShadow
-            asFrameworkPaint().maskFilter = BlurMaskFilter(1.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
-        }
-        canvas.drawCircle(at, radius + 0.5.dp.toPx(), paint)
     }
 }
 
