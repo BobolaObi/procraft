@@ -71,6 +71,13 @@ fn to_half(x: f32) -> f32 {
     return h;
 }
 
+// How far each channel of a pixel may be from the stroke's colour at its cover and still count as
+// in that colour (see `rule_laid`): what half floats keep of it from lot to lot.
+const RULE_OWN: f32 = 0.0009765625;
+// Set in a stamp's place in a tile's list: the stamp paints the stroke's own colour and nothing
+// else (see the canvas's `rule_tiles`).
+const RULE_OWN_STAMP: u32 = 0x80000000u;
+
 // `c` rounded to half floats
 fn halves(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(to_half(c.r), to_half(c.g), to_half(c.b), to_half(c.a));
@@ -83,6 +90,16 @@ fn halves(c: vec4<f32>) -> vec4<f32> {
 // stamp by stamp: read from the part's list inside the loop, the Adreno 750's compiler (Vulkan and
 // OpenGL ES alike) got it wrong, a stroke going towards its transfer laid as the strongest and a
 // gradual one fainter or stronger by turns, in the plain pass and the carried one each its own way.
+//
+// A stroke laid towards its transfer leaves a pixel that has reached a stamp's transfer as it is,
+// so such a stamp is passed over there unread (its shape, its grain, all it is given). A stamp in
+// the stroke's own colour (RULE_OWN_STAMP) over a pixel in it too is passed over as well where it
+// could raise the pixel by no more than `su.rule_near`: each stamp laid takes a pixel its cover of
+// the way to its transfer, so under the hundreds of stamps a big brush lays over each pixel (its
+// second's too) it is there, as near as half floats tell, after the first few dozen, and reading
+// the rest was most of the brush's work. Passed over so, a pixel is never more than
+// `su.rule_near` below what laying every stamp leaves; and what is passed over goes by the pixel
+// and the stamp alone, so a stroke laid frame by frame still comes out as laid whole again.
 fn rule_laid(paint_in: vec4<f32>, px: vec2<i32>, at: vec2<u32>, rule: u32) -> vec4<f32> {
     let tile = at / RULE_TILE;
     let across = rule_word(2u);
@@ -93,13 +110,31 @@ fn rule_laid(paint_in: vec4<f32>, px: vec2<i32>, at: vec2<u32>, rule: u32) -> ve
     let p = vec2<f32>(px) + 0.5;
     // the layer here as it was before the stroke, which stamps laid behind lay over their colour
     let before = rule_layer_at(px);
+    // how much of the pixel is selected, the same for each stamp
+    let within = stamp_selected(p);
     var stamp: StampOut;
     for (var j = 0u; j < count; j++) {
-        if (!rule_stamp(rule_word(first + j), p, &stamp)) {
+        let listed = rule_word(first + j);
+        let k = listed & (RULE_OWN_STAMP - 1u);
+        if (rule == 2u) {
+            // (its transfer, as the stamp is given it: see `rule_stamp`)
+            let room = clamp(rule_float(k * RULE_STAMP_FLOATS + 20u), 0.0, 1.0) - clamp(paint.a, 0.0, 1.0);
+            // the least room a stamp is read for (below -1: every stamp is read)
+            var least = min(su.rule_near, 0.0);
+            if (room <= su.rule_near && listed >= RULE_OWN_STAMP) {
+                if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
+                    least = su.rule_near;
+                }
+            }
+            if (!(room > least)) {
+                continue;
+            }
+        }
+        if (!rule_stamp(k, p, &stamp)) {
             continue;
         }
         let behind = stamp.behind == 1u;
-        let painted = stamp_paint(stamp);
+        let painted = stamp_paint_within(stamp, within);
         let laid = select(painted, laid_behind(painted, before), behind);
         if (rule == 3u) {
             // the strongest of each, as a blend by max keeps it

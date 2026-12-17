@@ -21,6 +21,11 @@ pub struct SlowModel {
     pub dry_rate: f64,
     /// A render that shows the canvas (compositing, the screen), ms, beside its stamps.
     pub render_ms: f64,
+    /// The pixels a millisecond the passes of a dual brush's parts laid by their rule go through,
+    /// each pixel of the part a pass is given read, written out and copied into the stroke,
+    /// whatever its stamps (see the canvas's `rule_passed`); infinite: they cost nothing beside
+    /// their stamps' work.
+    pub pass_rate: f64,
     /// A submission blocks while what was sent before it would keep the GPU busy for more than
     /// this (ms), as an OpenGL ES driver's queue fills (its own work doesn't hold it); none: it
     /// never blocks.
@@ -89,15 +94,19 @@ fn set(device: &wgpu::Device, model: Option<SlowModel>, by_piece: bool) {
     ANY.store(!all.is_empty(), Ordering::Relaxed);
 }
 
-/// A render about to be sent laid `in_place` and `dry` work of strokes' stamps (`shown`: it showed
-/// the canvas): its time, given to the next submission.
-pub(crate) fn laid(device: &wgpu::Device, in_place: u64, dry: u64, shown: bool) {
+/// A render about to be sent laid `in_place` and `dry` work of strokes' stamps, its rule's passes
+/// going through `passed` pixels (`shown`: it showed the canvas): its time, given to the next
+/// submission.
+pub(crate) fn laid(device: &wgpu::Device, (in_place, dry, passed): (u64, u64, u64), shown: bool) {
     let Some(m) = of(device) else { return };
     let mut m = lock(&m);
     let fixed = if shown { m.model.render_ms } else { 0.0 };
     let (pieces_in_place, pieces_dry) = std::mem::take(&mut m.pieces);
     let (in_place, dry) = (in_place.saturating_sub(pieces_in_place), dry.saturating_sub(pieces_dry));
-    let ms = fixed + in_place as f64 / m.model.in_place_rate.max(1e-9) + dry as f64 / m.model.dry_rate.max(1e-9);
+    let ms = fixed
+        + in_place as f64 / m.model.in_place_rate.max(1e-9)
+        + dry as f64 / m.model.dry_rate.max(1e-9)
+        + passed as f64 / m.model.pass_rate.max(1e-9);
     m.pending_ms += ms.max(0.0);
 }
 

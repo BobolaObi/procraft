@@ -699,7 +699,7 @@ impl Canvas {
                 while x0 < bounds.x1 {
                     let whole = IRect { x0, y0, x1: (x0 + step).min(bounds.x1), y1: (y0 + step).min(bounds.y1) };
                     x0 += step;
-                    for (rect, words) in rule_lists(chunk, 0, whole, rule, most) {
+                    for (rect, words) in rule_lists(chunk, 0, whole, (rule, None, false), most) {
                         let Some(bind) =
                             self.fragment_rule_list(gpu, (&words, &stamps), &binds, &fragments.rule_layout)
                         else {

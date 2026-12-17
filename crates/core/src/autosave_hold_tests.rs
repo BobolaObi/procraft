@@ -23,7 +23,13 @@ use crate::{CanvasSession, PenSample, PointerKind};
 /// The tablet's Xclipse 540 on Vulkan as its log had it at its slowest on these strokes: stamps in a
 /// stroke's textures at some 12k work a millisecond (the log saw 6k), a frame's own while 13 ms.
 fn xclipse_540() -> SlowModel {
-    SlowModel { in_place_rate: 400_000.0, dry_rate: 12_000.0, render_ms: 13.0, queue_ms: None }
+    SlowModel {
+        in_place_rate: 400_000.0,
+        dry_rate: 12_000.0,
+        render_ms: 13.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: None,
+    }
 }
 
 /// The longest the autosave may hold the canvas, and the longest a call of the studio's may take on

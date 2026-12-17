@@ -10274,3 +10274,842 @@ fn a_stamp_laid_behind_goes_under_the_paint_before_the_stroke() {
         }
     }
 }
+
+/// Which stamps of [`glaze_dual_frames`]' stroke have hues of their own: none (all in the stroke's
+/// own colour), each, or those of its later half.
+#[derive(Clone, Copy, PartialEq)]
+enum Hues {
+    Own,
+    Each,
+    Later,
+}
+
+/// The stroke of a big watercolour dual brush built up towards its transfer, as a reporter's set's
+/// (#554), frame by frame: its own stamps and its second's for each frame, on a canvas `side` square
+/// (sized by it: at 1024 the brush is 250 px across). Eight stamps a step, the steps under a
+/// hundredth of its size apart, each thrown a little off the path, through a shape and a moving
+/// grain; its second two and a half times its size, a soft round tip, sixteen a step every 2% of its
+/// size, thrown further. The pressure rises over the stroke's first sixth, wavers, and falls over
+/// its last tenth, the stamps' size, cover and transfer with it. `hues`: which stamps' hues are a
+/// little their own, so that a pixel takes each one's colour for itself.
+fn glaze_dual_frames(side: u32, hues: Hues) -> Vec<(Vec<Stamp>, Vec<Stamp>)> {
+    let u = side as f32 / 1024.0;
+    let steps = 292usize;
+    let mut seed = 0x9e37_79b9u32;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let pressure = |s: f32| {
+        if s < 0.16 {
+            0.3 + 0.5 * s / 0.16
+        } else if s > 0.9 {
+            0.8 - 0.4 * (s - 0.9) / 0.1
+        } else {
+            0.8 + 0.04 * (s * 40.0).sin()
+        }
+    };
+    let mut frames = Vec::new();
+    let (mut own, mut second) = (Vec::new(), Vec::new());
+    for i in 0..steps {
+        let p = pressure(i as f32 / steps as f32);
+        let tinted = match hues {
+            Hues::Own => false,
+            Hues::Each => true,
+            Hues::Later => i >= steps / 2,
+        };
+        let at = Vec2::new(u * (220.0 + 2.0 * i as f32), u * (512.0 + 60.0 * (i as f32 * 0.02).sin()));
+        for _ in 0..8 {
+            let center = at + Vec2::new(rand() * 2.0 - 1.0, rand() * 2.0 - 1.0) * (u * 22.0);
+            let hue = if tinted { 0.1 * (rand() - 0.5) } else { 0.0 };
+            own.push(Stamp {
+                angle: 0.3 * (i as f32 * 0.05).sin(),
+                transfer: 0.07 + 0.93 * p,
+                grain_offset: center * 0.7,
+                time_ms: i as f64,
+                distance: 2.0 * u * i as f32,
+                tint: Tint { hue, ..Tint::NONE },
+                ..Stamp::round(center, u * 125.0 * (0.5 + 0.5 * p), 0.2 + 0.6 * p)
+            });
+        }
+        if i.is_multiple_of(6) {
+            for _ in 0..16 {
+                let center = at + Vec2::new(rand() * 2.0 - 1.0, rand() * 2.0 - 1.0) * (u * 90.0);
+                let hue = if tinted { 0.1 * (rand() - 0.5) } else { 0.0 };
+                second.push(Stamp {
+                    time_ms: i as f64,
+                    distance: 2.0 * u * i as f32,
+                    tint: Tint { hue, ..Tint::NONE },
+                    ..Stamp::round(center, u * 311.0, 0.6)
+                });
+            }
+        }
+        if i % 8 == 7 || i + 1 == steps {
+            frames.push((std::mem::take(&mut own), std::mem::take(&mut second)));
+        }
+    }
+    frames
+}
+
+/// [`glaze_dual_frames`]' stroke drawn frame by frame on a canvas `side` square, its second cutting
+/// it by dual mode `mode`, the GPU waited for after each frame; `near`: passing over the stamps
+/// that can't change a pixel (as it does), else laying every stamp on every pixel under it (as it
+/// did). The layer it leaves, and how long the stroke took from its first stamp to its end laid.
+fn glaze_dual_laid(gpu: &Gpu, side: u32, mode: u32, near: bool, hues: Hues) -> (Vec<u8>, f64) {
+    let (layer, ms, _) = glaze_dual_laid_as(gpu, side, mode, (near, true), hues);
+    (layer, ms)
+}
+
+/// [`glaze_dual_laid`], each stamp listed only on the tiles it can paint (`tight`, as they are) or
+/// on every tile of the square about it (as they were); and besides, how many stamps the stroke's
+/// pixels went through.
+fn glaze_dual_laid_as(gpu: &Gpu, side: u32, mode: u32, (near, tight): (bool, bool), hues: Hues) -> (Vec<u8>, f64, u64) {
+    use procraft_gpu::SecondStroke;
+    let mut doc = Document::new(side, side);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.set_passes_near(near);
+    canvas.set_lists_tight(tight);
+    let colour = [0.9, 0.2, 0.1];
+    let first = StrokeStyle {
+        rendering: Rendering::Capped,
+        shape: Some(0),
+        grain: Some(0),
+        grain_mode: procraft_engine::brush::GrainMode::Moving,
+        grain_depth: 0.45,
+        grain_scale: 40.0,
+        ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0)
+    };
+    let second =
+        StrokeStyle { rendering: Rendering::Capped, hardness: 0.3, ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0) };
+    canvas.render(gpu, &mut doc, None);
+    gpu.flush();
+    let started = std::time::Instant::now();
+    canvas.begin_dual_stroke(
+        doc.current(),
+        first,
+        SecondStroke { style: second, mode, threshold: -1.0, classic: false },
+    );
+    for (own, seconds) in glaze_dual_frames(side, hues) {
+        canvas.add_second_stamps(&seconds);
+        canvas.add_stamps(&own);
+        canvas.render(gpu, &mut doc, None);
+        gpu.flush();
+    }
+    canvas.end_stroke();
+    for _ in 0..400 {
+        canvas.render(gpu, &mut doc, None);
+        gpu.flush();
+        if !canvas.lays_over_frames() {
+            break;
+        }
+    }
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    (canvas.read_layer(gpu, doc.current()).unwrap(), ms, canvas.rule_listed())
+}
+
+/// The second's stamps of [`glaze_dual_frames`]' stroke drawn as a stroke of their own, built up
+/// towards their transfer (full, each stamp's: a pixel under enough of them is as good as full, and
+/// goes on taking each later stamp's colour for its cover of the pixel's); `near` and what it gives
+/// as in [`glaze_dual_laid`].
+fn glaze_laid_alone(gpu: &Gpu, side: u32, near: bool, hues: Hues) -> (Vec<u8>, f64) {
+    let mut doc = Document::new(side, side);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.set_passes_near(near);
+    let style = StrokeStyle {
+        rendering: Rendering::Capped,
+        hardness: 0.3,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.9, 0.2, 0.1], 1.0)
+    };
+    canvas.render(gpu, &mut doc, None);
+    gpu.flush();
+    let started = std::time::Instant::now();
+    canvas.begin_stroke(doc.current(), style);
+    for (_, stamps) in glaze_dual_frames(side, hues) {
+        canvas.add_stamps(&stamps);
+        canvas.render(gpu, &mut doc, None);
+        gpu.flush();
+    }
+    canvas.end_stroke();
+    for _ in 0..400 {
+        canvas.render(gpu, &mut doc, None);
+        gpu.flush();
+        if !canvas.lays_over_frames() {
+            break;
+        }
+    }
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    (canvas.read_layer(gpu, doc.current()).unwrap(), ms)
+}
+
+/// How far two layers are apart: the pixels painted in either, those of them apart at all, those
+/// apart by more than a step of 8 bits in any channel, and the most any channel is apart.
+fn layers_apart(a: &[u8], b: &[u8]) -> (usize, usize, usize, u8) {
+    let by = |x: &[u8], y: &[u8]| x.iter().zip(y).map(|(p, q)| p.abs_diff(*q)).max().unwrap_or(0);
+    let pairs = || a.chunks(4).zip(b.chunks(4));
+    let painted = pairs().filter(|(x, y)| x[3] > 0 || y[3] > 0).count();
+    let apart = pairs().filter(|(x, y)| x != y).count();
+    let beyond = pairs().filter(|(x, y)| by(x, y) > 1).count();
+    (painted, apart, beyond, by(a, b))
+}
+
+/// A stroke built up towards its transfer passes over the stamps that can't change a pixel, and
+/// comes out as with every stamp laid (#554). A stamp whose transfer the pixel has reached changes
+/// nothing there: passed over unread, the stroke is the same bit for bit (shown with stamps each
+/// tinted its own way, where no more is passed over: a dual brush's, and a stroke of full transfer
+/// alone, whose pixels once full go on taking each stamp's colour). Where the stamps are all in the
+/// stroke's own colour, those that could raise a pixel by no more than a 262144th are passed over
+/// too: the stroke (a reporter's watercolour dual brush's, see [`glaze_dual_frames`]) then comes
+/// out within a step of 8 bits of every stamp laid where its second cuts it by Multiply and where
+/// it is laid alone, and by Linear Height (the reporter's, which makes up to a hundred times as
+/// much of a difference where its second is thin) all but a few pixels in a thousand do, none
+/// further than the half floats it is kept in already tell apart through that mode. Printed: how
+/// far apart each comes out.
+#[test]
+fn a_glaze_passing_over_the_stamps_a_pixel_is_past_comes_out_as_with_every_stamp_laid() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let side = 256;
+    for (name, mode) in [("Multiply", 1u32), ("Linear Height", 28)] {
+        let (every, _) = glaze_dual_laid(&gpu, side, mode, false, Hues::Own);
+        let (passed, _) = glaze_dual_laid(&gpu, side, mode, true, Hues::Own);
+        let (painted, apart, beyond, most) = layers_apart(&every, &passed);
+        println!(
+            "{name}, one colour: {painted} pixels painted; passing over, {apart} apart from every stamp laid, \
+             {beyond} by more than a step of 8 bits, {most} at most"
+        );
+        assert!(painted > 4000, "{name}: {painted} pixels painted");
+        if mode == 1 {
+            assert!(most <= 1, "{name}: {most} steps apart from every stamp laid");
+        } else {
+            assert!(
+                beyond * 200 <= painted && most <= 24,
+                "{name}: {beyond} of {painted} pixels apart, by {most} at most"
+            );
+        }
+        let (every, _) = glaze_dual_laid(&gpu, side, mode, false, Hues::Each);
+        let (passed, _) = glaze_dual_laid(&gpu, side, mode, true, Hues::Each);
+        let (painted, apart, _, most) = layers_apart(&every, &passed);
+        println!(
+            "{name}, each stamp tinted: {painted} pixels painted; passing over, {apart} apart (by {most} at most)"
+        );
+        assert!(painted > 4000, "{name}, tinted: {painted} pixels painted");
+        assert_eq!(apart, 0, "{name}, tinted: only stamps that change nothing are passed over");
+    }
+    // alone, at full transfer
+    let (every, _) = glaze_laid_alone(&gpu, side, false, Hues::Own);
+    let (passed, _) = glaze_laid_alone(&gpu, side, true, Hues::Own);
+    let own = passed.clone();
+    let (painted, apart, _, most) = layers_apart(&every, &passed);
+    println!("alone, one colour: {painted} pixels painted; passing over, {apart} apart (by {most} at most)");
+    assert!(painted > 4000 && most <= 1, "alone: {painted} pixels painted, {most} steps apart from every stamp laid");
+    let (every, _) = glaze_laid_alone(&gpu, side, false, Hues::Each);
+    let (passed, _) = glaze_laid_alone(&gpu, side, true, Hues::Each);
+    let (painted, apart, _, most) = layers_apart(&every, &passed);
+    println!("alone, each stamp tinted: {painted} pixels painted; passing over, {apart} apart (by {most} at most)");
+    assert!(painted > 4000, "alone, tinted: {painted} pixels painted");
+    // (a stroke alone isn't carried from lot to lot in full floats as a dual brush's parts are, and
+    // has come out a level apart in a few pixels from one run to the next, laid the same way)
+    assert!(
+        most <= 1 && apart * 500 <= painted,
+        "alone, tinted: only stamps that change nothing are passed over ({apart} pixels apart, by {most} at most)"
+    );
+    // its later half tinted: over pixels the first half left full, in the stroke's own colour, a
+    // tinted stamp is still read (the pixel takes its colour for its cover of it)
+    let (every, _) = glaze_laid_alone(&gpu, side, false, Hues::Later);
+    let (passed, _) = glaze_laid_alone(&gpu, side, true, Hues::Later);
+    let (_, apart, _, most) = layers_apart(&every, &passed);
+    let (_, recoloured, _, by) = layers_apart(&own, &passed);
+    println!(
+        "alone, its later half tinted: passing over, {apart} apart (by {most} at most); {recoloured} pixels \
+         otherwise than all in one colour (by {by} at most)"
+    );
+    assert!(by > 8, "the tinted half changed no pixel's colour: by {by} at most");
+    assert!(most <= 1, "alone, its later half tinted: {most} steps apart from every stamp laid");
+}
+
+/// A stroke of stamps of every kind laid by its rule in `style` on a canvas 256 px square, six
+/// frames of forty: turned every way, round and squashed, from under a pixel to 180 across, each
+/// with its own cover and transfer; each listed only on the tiles it can paint (`tight`, as they
+/// are) or on every tile of the square about it (as they were). The layer it leaves, and how many
+/// stamps its pixels went through.
+fn stamps_of_every_kind_laid(gpu: &Gpu, style: StrokeStyle, tight: bool) -> (Vec<u8>, u64) {
+    let mut doc = Document::new(256, 256);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.set_lists_tight(tight);
+    canvas.render(gpu, &mut doc, None);
+    let mut seed = 0x2545_f491u32;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    canvas.begin_stroke(doc.current(), style);
+    for frame in 0..6usize {
+        let stamps: Vec<Stamp> = (0..40usize)
+            .map(|k| {
+                let i = frame * 40 + k;
+                let center = Vec2::new(20.0 + 216.0 * rand(), 20.0 + 216.0 * rand());
+                let radius = [0.3, 1.2, 4.0, 11.0, 37.0, 90.0][i % 6] * (0.8 + 0.4 * rand());
+                Stamp {
+                    angle: 6.3 * rand(),
+                    roundness: [1.0, 1.0, 0.35, 0.8][i % 4],
+                    transfer: 0.3 + 0.7 * rand(),
+                    grain_offset: center * 0.7,
+                    ..Stamp::round(center, radius, 0.1 + 0.5 * rand())
+                }
+            })
+            .collect();
+        canvas.add_stamps(&stamps);
+        canvas.render(gpu, &mut doc, None);
+    }
+    canvas.end_stroke();
+    for _ in 0..400 {
+        canvas.render(gpu, &mut doc, None);
+        gpu.flush();
+        if !canvas.lays_over_frames() {
+            break;
+        }
+    }
+    (canvas.read_layer(gpu, doc.current()).unwrap(), canvas.rule_listed())
+}
+
+/// A stamp laid by its stroke's rule is listed only on the tiles it can paint, and the stroke comes
+/// out as with every stamp listed on every tile of the square about it (#554). That square, big
+/// enough for a stamp turned any way, is twice the stamp's quad, and a round tip covers nothing
+/// past its rim, which leaves a fifth of its quad out again: three in five of the stamps a pixel of
+/// a big watercolour brush went through weren't over it at all, each read as far as its place,
+/// size and turn. Shown with stamps turned, squashed, tiny and big (see
+/// [`stamps_of_every_kind_laid`]): the soft and the hard round tip, the round tip unfiltered, the
+/// round tip with a moving grain, and a shape with one, built up towards their transfer and
+/// gradually; and with a reporter's watercolour dual brush (see [`glaze_dual_frames`]), whose
+/// parts are carried in full floats and come out the same bit for bit. Printed: how many stamps
+/// the pixels went through each way.
+#[test]
+fn stamps_listed_only_on_the_tiles_they_can_paint_lay_the_same_stroke() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let paint = |rendering| StrokeStyle { rendering, ..StrokeStyle::new(StrokeTool::Paint, [0.9, 0.2, 0.1], 1.0) };
+    let moving = procraft_engine::brush::GrainMode::Moving;
+    for (name, style, most) in [
+        ("the soft round tip", StrokeStyle { hardness: 0.2, ..paint(Rendering::Capped) }, 0.92),
+        ("the hard round tip, gradual", StrokeStyle { hardness: 0.95, ..paint(Rendering::Gradual) }, 0.92),
+        ("the round tip unfiltered", StrokeStyle { shape_sharp: true, ..paint(Rendering::Capped) }, 0.92),
+        (
+            "the round tip with a moving grain",
+            StrokeStyle { grain: Some(0), grain_mode: moving, grain_depth: 0.6, ..paint(Rendering::Gradual) },
+            0.995,
+        ),
+        (
+            "a shape with a moving grain",
+            StrokeStyle {
+                shape: Some(0),
+                grain: Some(0),
+                grain_mode: moving,
+                grain_depth: 0.6,
+                ..paint(Rendering::Capped)
+            },
+            0.92,
+        ),
+    ] {
+        let (loose, loose_listed) = stamps_of_every_kind_laid(&gpu, style, false);
+        let (tight, tight_listed) = stamps_of_every_kind_laid(&gpu, style, true);
+        let (painted, apart, _, by) = layers_apart(&loose, &tight);
+        println!(
+            "{name}: {painted} pixels painted, {apart} apart (by {by} at most); its pixels went through \
+             {tight_listed} stamps, {loose_listed} listed on the squares about them ({:.2})",
+            tight_listed as f64 / loose_listed.max(1) as f64
+        );
+        assert!(painted > 20_000, "{name}: {painted} pixels painted");
+        // (a stroke alone isn't carried in full floats: two runs laid the same way have come a
+        // level apart in a few pixels)
+        assert!(by <= 1 && apart * 500 <= painted, "{name}: {apart} of {painted} pixels apart, by {by} at most");
+        // (counted where the rule's passes are compute passes)
+        assert!(
+            loose_listed == 0 || (tight_listed as f64) < loose_listed as f64 * most,
+            "{name}: its pixels went through {tight_listed} stamps, {loose_listed} before"
+        );
+    }
+    // the reporter's kind of dual brush, through both dual modes: the same bit for bit
+    for (name, mode) in [("Multiply", 1u32), ("Linear Height", 28)] {
+        for near in [false, true] {
+            let (loose, _, loose_listed) = glaze_dual_laid_as(&gpu, 256, mode, (near, false), Hues::Each);
+            let (tight, _, tight_listed) = glaze_dual_laid_as(&gpu, 256, mode, (near, true), Hues::Each);
+            let (painted, apart, _, by) = layers_apart(&loose, &tight);
+            println!(
+                "the dual brush, {name}, passing over {near}: {painted} pixels painted, {apart} apart (by {by} at \
+                 most); {tight_listed} stamps gone through, {loose_listed} before"
+            );
+            assert!(painted > 4000, "{name}: {painted} pixels painted");
+            assert_eq!(apart, 0, "{name}: the stamps left off a tile's list lay nothing on it");
+            assert!(
+                loose_listed == 0 || tight_listed * 4 < loose_listed * 3,
+                "{name}: {tight_listed} stamps, {loose_listed} before"
+            );
+        }
+    }
+}
+
+/// A big watercolour dual brush built up towards its transfer keeps its pixels from most of the
+/// stamps it lays (#554: a reporter's set of 128 such brushes lagged more the bigger they were
+/// set, all but the one with no second). Such a brush lays a thousand stamps over each pixel
+/// (eight a step, a step every hundredth of its size) and its second, two and a half times its
+/// size, as many again, whatever its size: the work for each pixel of the pen's way grows with
+/// the brush. Counted on its stroke (see [`glaze_dual_frames`]), of the stamps a pixel went
+/// through three in five weren't over it (listed on every tile of the square about them: see
+/// [`stamps_listed_only_on_the_tiles_they_can_paint_lay_the_same_stroke`]), and of those over it
+/// over half could no longer change it, its paint at their transfer already (see
+/// [`a_glaze_passing_over_the_stamps_a_pixel_is_past_comes_out_as_with_every_stamp_laid`]): each
+/// was read whole all the same, its shape, its grain and the selection. Now a pixel goes through
+/// under 0.6 of the stamps it did (0.51 on this stroke) and reads under a quarter as many whole.
+/// Timed on the system's software GPU, whose time goes into shading each pixel as a tablet's does
+/// (this machine's own gets through the stamps in a small part of what a frame takes it, and is
+/// held to no bound), the GPU waited for after each frame, the quickest of three strokes each way
+/// taken in turns: the stroke takes less than it did (0.63 to 0.75 of it measured, what is left
+/// mostly what each pixel of a part costs before its first stamp; with another job on the machine
+/// it has come to 0.94, so the time is held to no tighter bound, and the stamps a pixel goes
+/// through are counted exactly), and passing over the stamps a pixel is past shows on one GPU or
+/// the other: under 0.85 of reading them all there (0.71 to 0.88), or under 0.9 on this machine's
+/// own (0.70 to 0.80). Printed: the times on each GPU.
+#[test]
+fn a_big_glaze_dual_brush_keeps_its_pixels_from_most_of_its_stamps() {
+    // each way's quickest stroke of three on `gpu`, taken in turns: as it was (every stamp read, on
+    // every tile of the square about it), every stamp read on its own tiles only, and as it is; and
+    // the stamps the pixels went through as it was and as it is
+    let timed = |gpu: &Gpu, side: u32| {
+        // (the carry's check and the pipelines made first, on a stroke of its own)
+        gpu.check_carry();
+        glaze_dual_laid(gpu, 128, 28, true, Hues::Own);
+        let ways = [(false, false), (false, true), (true, true)];
+        let mut ms = [f64::MAX; 3];
+        let mut listed = [0u64; 3];
+        let mut layers = [Vec::new(), Vec::new(), Vec::new()];
+        for _ in 0..3 {
+            for (k, way) in ways.iter().enumerate() {
+                let (layer, took, went) = glaze_dual_laid_as(gpu, side, 28, *way, Hues::Own);
+                (ms[k], listed[k]) = (ms[k].min(took), went);
+                layers[k] = layer;
+            }
+        }
+        let (painted, apart, beyond, most) = layers_apart(&layers[0], &layers[2]);
+        let info = gpu.adapter.get_info();
+        println!(
+            "{} ({:?}), {side} px canvas: as it was {:.0} ms, each stamp on its own tiles only {:.0} ms, and \
+             passing over {:.0} ms ({:.2} of what it was); its pixels went through {} stamps, {} before ({:.2}); \
+             {painted} pixels painted, {apart} apart, {beyond} by more than a step of 8 bits, {most} at most",
+            info.name,
+            info.backend,
+            ms[0],
+            ms[1],
+            ms[2],
+            ms[2] / ms[0].max(1e-3),
+            listed[2],
+            listed[0],
+            listed[2] as f64 / listed[0].max(1) as f64
+        );
+        assert!(painted > (side * side / 16) as usize, "{painted} pixels painted");
+        assert!(beyond * 200 <= painted && most <= 24, "{beyond} of {painted} pixels apart, by {most} at most");
+        assert!(
+            listed[0] == 0 || listed[2] * 10 < listed[0] * 6,
+            "its pixels went through {} stamps, {} before",
+            listed[2],
+            listed[0]
+        );
+        ms
+    };
+    let own = gpu().map(|gpu| {
+        let _check = NoErrors(&gpu);
+        timed(&gpu, 1024)
+    });
+    let Ok(gpu) = Gpu::headless_software() else { return eprintln!("skipped: no software GPU") };
+    let _check = NoErrors(&gpu);
+    let [was, tiles, now] = timed(&gpu, 512);
+    assert!(now < was, "the stroke took {now:.0} ms, {was:.0} ms as it was");
+    // (on one GPU or the other: two ways that read the same stamps have come 11% apart on the
+    // software GPU with another job on the machine)
+    let shows = now < tiles * 0.85 || own.is_some_and(|[_, tiles, now]| now < tiles * 0.9);
+    assert!(shows, "passing over the stamps a pixel is past took {now:.0} ms, reading them all {tiles:.0} ms");
+}
+
+/// What [`glaze_frame_cut`] counted of the frame after a light one, and the layer its stroke left.
+struct FrameCut {
+    /// The submissions the frame's render sent, and the stamps' work it laid.
+    sent: u64,
+    laid: u64,
+    /// The pixels the rule's passes went through in it, and the bytes of what they wrote copied
+    /// into the stroke's textures.
+    passed: u64,
+    copied: u64,
+    /// From the render's beginning to the GPU done with it, ms.
+    ms: f64,
+    layer: Vec<u8>,
+}
+
+/// A reporter's watercolour dual brush (see [`glaze_dual_frames`]) set `across` px wide on their
+/// canvas, 2000 × 3000, shown in a window (#554): its stroke's first stamps laid by a light
+/// render, then a frame with the rest of the stroke waiting, each input frame's stamps queued as
+/// they came (the second's, then its own), the GPU last seen at 6k of work a millisecond (the light
+/// render's work over the wait for the next) and as having kept up with `kept` of work a render,
+/// as their log had it. `proven`: a piece holds its share of what the GPU kept up with (as it
+/// does), else what that rate alone says (as it did); `about`: the rule's passes given only the
+/// tiles their stamps are listed on (as they are), else the squares about them (as they were).
+/// `whole`: the rest of the stroke laid after and its layer read, else the stroke left there (no
+/// layer).
+fn glaze_frame_cut(gpu: &Gpu, across: f32, kept: u64, (proven, about, whole): (bool, bool, bool)) -> FrameCut {
+    use procraft_engine::geom::Affine;
+    use procraft_gpu::SecondStroke;
+    let mut doc = Document::new(2000, 3000);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.set_pieces_proven(proven);
+    canvas.set_lists_about(about);
+    // (by the work alone: no render stops for how long its recording took)
+    canvas.set_record_most(std::time::Duration::from_secs(3600));
+    let colour = [0.9, 0.2, 0.1];
+    let first = StrokeStyle {
+        rendering: Rendering::Capped,
+        shape: Some(0),
+        grain: Some(0),
+        grain_mode: procraft_engine::brush::GrainMode::Moving,
+        grain_depth: 0.45,
+        grain_scale: 40.0,
+        ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0)
+    };
+    let second =
+        StrokeStyle { rendering: Rendering::Capped, hardness: 0.3, ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0) };
+    let window = screen(gpu, (500, 750));
+    let view = window.create_view(&Default::default());
+    let show = |canvas: &mut Canvas, doc: &mut Document| {
+        canvas.render(
+            gpu,
+            doc,
+            Some(Target {
+                view: &view,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                size: (500, 750),
+                to_screen: Affine { a: 0.25, b: 0.0, c: 0.0, d: 0.25, e: 0.0, f: 0.0 },
+                surround: [0.2, 0.2, 0.2],
+                grid: None,
+                selection: None,
+                backdrop: None,
+                convert: None,
+                lut: None,
+                crisp_from: f32::INFINITY,
+                look: None,
+                traced: false,
+            }),
+        );
+    };
+    show(&mut canvas, &mut doc);
+    gpu.flush();
+    canvas.begin_dual_stroke(
+        doc.current(),
+        first,
+        SecondStroke { style: second, mode: 28, threshold: -1.0, classic: false },
+    );
+    let mut frames = glaze_dual_frames((1024.0 * across / 250.0).round() as u32, Hues::Own).into_iter();
+    let queue = |canvas: &mut Canvas, (own, seconds): (Vec<Stamp>, Vec<Stamp>)| {
+        canvas.add_second_stamps(&seconds);
+        canvas.add_stamps(&own);
+    };
+    queue(&mut canvas, frames.next().unwrap());
+    show(&mut canvas, &mut doc);
+    gpu.flush();
+    canvas.hold_dry_seen(Some((6000.0, kept)));
+    for frame in frames {
+        queue(&mut canvas, frame);
+    }
+    let before = canvas.rule_passed();
+    let started = std::time::Instant::now();
+    show(&mut canvas, &mut doc);
+    let note = canvas.last_render();
+    gpu.flush();
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let after = canvas.rule_passed();
+    let mut layer = Vec::new();
+    if whole {
+        canvas.end_stroke();
+        for _ in 0..4000 {
+            show(&mut canvas, &mut doc);
+            gpu.flush();
+            if !canvas.lays_over_frames() && !canvas.catching_up() {
+                break;
+            }
+        }
+        layer = canvas.read_layer(gpu, doc.current()).unwrap();
+    }
+    FrameCut { sent: note.sent, laid: note.dry, passed: after.0 - before.0, copied: after.1 - before.1, ms, layer }
+}
+
+/// The frames [`glaze_frame_cut`] is asked for: the reporter's brush at 55 px, a frame of 26.7M of
+/// work as their log had one (in 38 submissions, the GPU seen at 6k a millisecond), and at 587 px
+/// (its second 1462 px across), a frame of 96M.
+const GLAZE_FRAMES: [(f32, u64); 2] = [(55.0, 26_700_000), (587.0, 96 << 20)];
+
+/// The frame after a light one goes to the GPU in a few pieces, each pass over no more than its
+/// stamps' tiles, and the stroke comes out the same (#554: a reporter's set of watercolour dual
+/// brushes lagged, more the bigger they were set, on a canvas 2000 × 3000). A render lays what the
+/// GPU was seen to keep up with whatever the last sighting's rate says, but cut it by that rate:
+/// after a render that laid little (the stroke's first stamps, the pen slow for a moment), seen
+/// done only as the next began, the rate read a fortieth of what the GPU got through, and the
+/// frame's work went a million at a time, a submission each: 38 for 26.7M of a 55 px brush's (the
+/// reporter's log), and every stamp of a big brush's on its own, each a pass over the whole square
+/// about it, turned any way, and a copy of that into the stroke: for a 1462 px second 4.1 million
+/// pixels gone through and 98 MB copied a stamp. Counted here on such frames (see
+/// [`glaze_frame_cut`]), exactly: the submissions, the pixels the rule's passes went through and
+/// the bytes copied after them, as they were and as they are; and the stroke's layer, the same
+/// byte for byte either way.
+#[test]
+fn the_frame_after_a_light_one_goes_in_a_few_pieces_over_no_more_than_its_stamps_tiles() {
+    let Some(gpu) = gpu() else { return };
+    if gpu.is_gl() || !gpu.check_carry() {
+        return eprintln!("skipped: its parts aren't carried here");
+    }
+    let _check = NoErrors(&gpu);
+    for (across, kept) in GLAZE_FRAMES {
+        let was = glaze_frame_cut(&gpu, across, kept, (false, false, true));
+        let pieces = glaze_frame_cut(&gpu, across, kept, (true, false, true));
+        let now = glaze_frame_cut(&gpu, across, kept, (true, true, true));
+        let m = |n: u64| n as f64 / 1e6;
+        println!(
+            "{across} px on 2000 x 3000, a frame of {:.1}M of work: {} submissions, {:.2}M pixels gone through, \
+             {:.1} MB copied as it was; {} submissions, {:.2}M pixels, {:.1} MB in pieces of what the GPU kept up \
+             with ({:.1}M laid); {} submissions, {:.2}M pixels, {:.1} MB now ({:.1}M laid)",
+            m(was.laid),
+            was.sent,
+            m(was.passed),
+            m(was.copied),
+            pieces.sent,
+            m(pieces.passed),
+            m(pieces.copied),
+            m(pieces.laid),
+            now.sent,
+            m(now.passed),
+            m(now.copied),
+            m(now.laid)
+        );
+        assert!(was.laid * 2 > kept && now.laid * 2 > kept, "laid {} and {} of {kept}", was.laid, now.laid);
+        assert!(was.sent >= 20, "{across} px: {} submissions as it was", was.sent);
+        assert!(now.sent <= 8 && pieces.sent <= 8, "{across} px: {} submissions ({})", now.sent, pieces.sent);
+        // (for as much work or more: the pixels gone through and the bytes copied for each unit of it)
+        let each = |f: &FrameCut| (f.passed as f64 / f.laid.max(1) as f64, f.copied as f64 / f.laid.max(1) as f64);
+        let (was_each, pieces_each, now_each) = (each(&was), each(&pieces), each(&now));
+        assert!(
+            now_each.0 < pieces_each.0 * 0.95 && now_each.1 < pieces_each.1 * 0.95,
+            "{across} px: {now_each:?} pixels and bytes a unit of work, {pieces_each:?} over the squares"
+        );
+        // a big brush's stamps each went alone: now several a pass
+        let fewer = if across > 500.0 { 0.25 } else { 0.9 };
+        assert!(
+            now_each.0 < was_each.0 * fewer && now_each.1 < was_each.1 * fewer,
+            "{across} px: {now_each:?} pixels and bytes a unit of work, {was_each:?} as it was"
+        );
+        let (painted, apart, _, most) = layers_apart(&was.layer, &now.layer);
+        assert!(painted > 4000, "{across} px: {painted} pixels painted");
+        assert!(apart == 0, "{across} px: {apart} of {painted} pixels apart, by {most} at most");
+        assert!(was.layer == pieces.layer, "{across} px: cut into other pieces, the stroke came out otherwise");
+    }
+}
+
+/// The frame after a light one takes the GPU less time than it did (#554; see
+/// [`the_frame_after_a_light_one_goes_in_a_few_pieces_over_no_more_than_its_stamps_tiles`], which
+/// counts what it no longer does). Timed on the system's software GPU, whose time goes into each
+/// pixel gone through and each byte copied as a tablet's does, and on this machine's own: the
+/// quickest of three frames each way, taken in turns, from the render's beginning to the GPU done
+/// with it. Printed: each, as it was and as it is.
+#[test]
+fn the_frame_after_a_light_one_takes_the_gpu_less_time_than_it_did() {
+    let timed = |gpu: &Gpu| {
+        gpu.check_carry();
+        let mut all = Vec::new();
+        for (across, kept) in GLAZE_FRAMES {
+            let mut ms = [f64::MAX; 2];
+            for _ in 0..3 {
+                for (k, way) in [(false, false, false), (true, true, false)].into_iter().enumerate() {
+                    ms[k] = ms[k].min(glaze_frame_cut(gpu, across, kept, way).ms);
+                }
+            }
+            let info = gpu.adapter.get_info();
+            println!(
+                "{} ({:?}), {across} px on 2000 x 3000: the frame took {:.1} ms as it was, {:.1} ms now ({:.2} of it)",
+                info.name,
+                info.backend,
+                ms[0],
+                ms[1],
+                ms[1] / ms[0].max(1e-3)
+            );
+            all.push(ms);
+        }
+        all
+    };
+    let own = gpu().filter(|gpu| !gpu.is_gl() && gpu.check_carry()).map(|gpu| {
+        let _check = NoErrors(&gpu);
+        timed(&gpu)
+    });
+    let Ok(gpu) = Gpu::headless_software() else { return eprintln!("skipped: no software GPU") };
+    if !gpu.check_carry() {
+        return eprintln!("skipped: the software GPU's parts aren't carried");
+    }
+    let _check = NoErrors(&gpu);
+    let software = timed(&gpu);
+    let _ = own;
+    for ((across, _), [was, now]) in GLAZE_FRAMES.into_iter().zip(software) {
+        // (a small brush's stamps are most of its frame's time either way: no slower, by more than
+        // another job on the machine makes of it; a big brush's each went alone, the square about
+        // it gone through and copied for each)
+        let most = if across > 500.0 { 0.9 } else { 1.1 };
+        assert!(now < was * most, "{across} px: the frame took {now:.1} ms, {was:.1} ms as it was");
+    }
+}
+
+/// A reporter's watercolour dual brush's stroke (see [`glaze_dual_frames`]) set `across` px wide
+/// on a canvas 2000 × 3000, shown in a window frame by frame, each frame laying all that came, or
+/// (`held`) no more than a GPU taken to get through 40k of work a millisecond is given a frame (the
+/// least share, a third of what a frame of this stroke brings), the rest held back for the frames
+/// after and laid in those (by no clock either way). `within`: its second shown again only where
+/// the stroke's own stamps reach (as it is), else wherever the second's do (as it was). `faint`: its
+/// second's stamps a twentieth as strong, so that it builds up over hundreds of them and goes on
+/// changing where the stroke lies long after the stroke's own stamps there were laid (at full
+/// strength it soon reaches its transfer there, and its stamps after change nothing). What the
+/// canvas showed after every ninth frame and as the stroke ended, the pixels of the picture made
+/// again over its frames, and the most work a frame held back.
+fn glaze_shown_by_frames(
+    gpu: &Gpu,
+    across: f32,
+    (within, held, faint): (bool, bool, bool),
+) -> (Vec<Vec<u8>>, u64, u64) {
+    use procraft_engine::geom::Affine;
+    use procraft_gpu::SecondStroke;
+    let mut doc = Document::new(2000, 3000);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    canvas.set_second_within_first(within);
+    canvas.set_dry_paced(held, held.then_some(40_000.0));
+    canvas.set_record_most(std::time::Duration::from_secs(3600));
+    let colour = [0.9, 0.2, 0.1];
+    let first = StrokeStyle {
+        rendering: Rendering::Capped,
+        shape: Some(0),
+        grain: Some(0),
+        grain_mode: procraft_engine::brush::GrainMode::Moving,
+        grain_depth: 0.45,
+        grain_scale: 40.0,
+        ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0)
+    };
+    let second =
+        StrokeStyle { rendering: Rendering::Capped, hardness: 0.3, ..StrokeStyle::new(StrokeTool::Paint, colour, 1.0) };
+    let window = screen(gpu, (500, 750));
+    let view = window.create_view(&Default::default());
+    let show = |canvas: &mut Canvas, doc: &mut Document| {
+        canvas.render(
+            gpu,
+            doc,
+            Some(Target {
+                view: &view,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                size: (500, 750),
+                to_screen: Affine { a: 0.25, b: 0.0, c: 0.0, d: 0.25, e: 0.0, f: 0.0 },
+                surround: [0.2, 0.2, 0.2],
+                grid: None,
+                selection: None,
+                backdrop: None,
+                convert: None,
+                lut: None,
+                crisp_from: f32::INFINITY,
+                look: None,
+                traced: false,
+            }),
+        );
+    };
+    show(&mut canvas, &mut doc);
+    gpu.flush();
+    let before = canvas.composited_pixels();
+    canvas.begin_dual_stroke(
+        doc.current(),
+        first,
+        SecondStroke { style: second, mode: 28, threshold: -1.0, classic: false },
+    );
+    let mut shown = Vec::new();
+    let mut held_most = 0;
+    let frames = glaze_dual_frames((1024.0 * across / 250.0).round() as u32, Hues::Own);
+    for (i, (own, mut seconds)) in frames.into_iter().enumerate() {
+        if faint {
+            seconds.iter_mut().for_each(|s| s.alpha *= 0.05);
+        }
+        canvas.add_second_stamps(&seconds);
+        canvas.add_stamps(&own);
+        show(&mut canvas, &mut doc);
+        gpu.flush();
+        held_most = held_most.max(canvas.paced_held().1);
+        if i % 9 == 4 {
+            shown.push(canvas.read_composite(gpu).unwrap());
+        }
+    }
+    let made = canvas.composited_pixels() - before;
+    canvas.end_stroke();
+    for _ in 0..400 {
+        show(&mut canvas, &mut doc);
+        gpu.flush();
+        if !canvas.lays_over_frames() && !canvas.catching_up() {
+            break;
+        }
+    }
+    shown.push(canvas.read_composite(gpu).unwrap());
+    (shown, made, held_most)
+}
+
+/// A dual brush's second that cuts its stroke is shown again only where the stroke's own stamps
+/// reach, and the canvas shows the same at every frame (#554). The second of a reporter's
+/// watercolour brushes is two and a half times the brush's size and its stamps are thrown about:
+/// each frame made the picture again over the squares about them, most of it where the stroke
+/// had laid nothing and so showed nothing. Counted on the stroke of such a brush 587 px across
+/// (its second 1462 px) on a canvas 2000 × 3000: the pixels of the picture made again over the
+/// stroke's frames, and what the canvas showed after every ninth frame and at the stroke's end,
+/// the same byte for byte either way; and so too with the stroke's stamps held back and laid in
+/// the frames after those that brought them, as a GPU that can't keep up has them (each is then
+/// shown where it is laid, not where it was queued), and with a faint second, which goes on
+/// changing where the stroke lies long after its own stamps there were laid (held back or not).
+#[test]
+fn a_second_that_cuts_its_stroke_is_shown_again_only_where_the_stroke_reaches() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    gpu.check_carry();
+    for (held, faint) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (was, was_made, _) = glaze_shown_by_frames(&gpu, 587.0, (false, held, faint));
+        let (now, now_made, held_most) = glaze_shown_by_frames(&gpu, 587.0, (true, held, faint));
+        println!(
+            "a 587 px brush's stroke on 2000 x 3000{}{}: {:.1}M pixels of the picture made again over its frames, \
+             {:.1}M wherever its second reached ({:.2} of it); {:.1}M of work held back by a frame at most",
+            if held { ", its stamps held back" } else { "" },
+            if faint { ", its second faint" } else { "" },
+            now_made as f64 / 1e6,
+            was_made as f64 / 1e6,
+            now_made as f64 / was_made.max(1) as f64,
+            held_most as f64 / 1e6
+        );
+        // (held back: the frames after those that brought them laid some of the stroke's stamps)
+        assert_eq!(held, held_most > 0, "{:.1}M of work held back by a frame at most", held_most as f64 / 1e6);
+        assert_eq!(was.len(), now.len());
+        assert!(was.len() >= 4, "{} looks at the canvas", was.len());
+        let mut painted_looks = 0;
+        for (k, (a, b)) in was.iter().zip(&now).enumerate() {
+            let painted = a.chunks(4).filter(|p| p[..3] != a[..3]).count();
+            // (held back, the first looks can come before any of the stroke's own stamps is laid:
+            // its second's come first, and cut nothing; a faint second shows the stroke faintly)
+            assert!(
+                painted > 20_000 || ((held || faint) && k + 1 < was.len()),
+                "held {held} faint {faint}, look {k}: {painted} pixels painted"
+            );
+            painted_looks += usize::from(painted > 20_000);
+            let apart = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x != y).count();
+            assert!(apart == 0, "held {held} faint {faint}, look {k}: {apart} pixels of the canvas shown otherwise");
+        }
+        assert!(painted_looks >= 3, "held {held} faint {faint}: {painted_looks} looks with the stroke painted");
+        // (held back, the stroke's own stamps reach further than they are laid: less is left out)
+        let most = if held { 10 } else { 7 };
+        assert!(
+            now_made * 10 < was_made * most,
+            "held {held} faint {faint}: {now_made} pixels made again, {was_made} wherever the second reached"
+        );
+    }
+}

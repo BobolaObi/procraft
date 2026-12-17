@@ -36,6 +36,10 @@ struct StampUniform {
     // in their own colours; 2 lightness maps, their grey the colour's lightness; 3 gradient maps,
     // their grey a colour between the brush's and the secondary. All but masks RGBA, premultiplied.
     tip_kind: u32,
+    // how near its transfer a pixel is left by the stamps a stroke laid towards it passes over (see
+    // `rule_laid` in stamp_rule.wgsl): 0 where the stroke's shapes or grain give its stamps colours
+    // of their own, below -1 to pass over none
+    rule_near: f32,
 }
 
 @group(0) @binding(0) var<uniform> su: StampUniform;
@@ -272,8 +276,19 @@ fn fs_stamp(i: StampOut) -> @location(0) vec4<f32> {
     return select(laid, laid_behind(laid, before), i.behind == 1u);
 }
 
+// how much of the canvas pixel whose middle is `at` is selected
+fn stamp_selected(at: vec2<f32>) -> f32 {
+    return textureSampleLevel(selected, shape_smp, at / su.canvas_size, 0.0).r;
+}
+
 // a stamp's premultiplied paint at a pixel
 fn stamp_paint(i: StampOut) -> vec4<f32> {
+    return stamp_paint_within(i, stamp_selected(i.pos.xy));
+}
+
+// a stamp's premultiplied paint at a pixel of which `inside_selection` is selected (see
+// `stamp_selected`): the same for every stamp over the pixel, so a pass laying many reads it once
+fn stamp_paint_within(i: StampOut, inside_selection: f32) -> vec4<f32> {
     let r = i.radius;
     var a = 0.0;
     var colour = i.color;
@@ -364,7 +379,6 @@ fn stamp_paint(i: StampOut) -> vec4<f32> {
         a = a * small * small;
     }
     // paint keeps inside the selection
-    let inside_selection = textureSampleLevel(selected, shape_smp, i.pos.xy / su.canvas_size, 0.0).r;
     a = a * i.alpha * inside_selection;
     return vec4<f32>(colour * a, a);
 }

@@ -78,15 +78,19 @@ impl Screen for SlowScreen {
     }
 }
 
-/// How long the touches and the interface waited for the canvas, at most, ms; and the longest any
-/// call of theirs took, ms.
+/// How long the touches and the interface waited for the canvas, at most, ms, and what held it as
+/// each's longest wait ended (see `held::longest_wait_behind`); and the longest any call of theirs
+/// took, ms.
 #[derive(Debug, Default)]
 struct Waits {
     touch_wait: f64,
+    touch_behind: String,
     touch_call: f64,
     interface_wait: f64,
+    interface_behind: String,
     interface_call: f64,
     thumbnail_wait: f64,
+    thumbnail_behind: String,
     frames: u64,
     coalesced: u64,
     /// When the stroke was all laid, from the lift and from its first sample (the lift comes late
@@ -208,7 +212,7 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
                     call = call.max(t.elapsed().as_secs_f64() * 1e3);
                     std::thread::sleep(Duration::from_millis(8));
                 }
-                (longest_wait(), call)
+                (longest_wait(), call, crate::held::longest_wait_behind())
             })
             .unwrap()
     };
@@ -224,7 +228,7 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
                     let _ = s.layer_thumbnail(id, 96);
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                longest_wait()
+                (longest_wait(), crate::held::longest_wait_behind())
             })
             .unwrap()
     };
@@ -278,7 +282,7 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
         timed(&mut || drop(s.touch_tick(sample(SAMPLES).time_ms + 4.0 * f64::from(k + 1))));
     }
     let lifted = Instant::now();
-    let touch_wait = longest_wait();
+    let (touch_wait, touch_behind) = (longest_wait(), crate::held::longest_wait_behind());
     // until the stroke is all laid (the frames drawn as the GPU gets through them)
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
@@ -294,8 +298,8 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
     let laid_after_ms = lifted.elapsed().as_secs_f64() * 1e3;
     let laid_ms = began.elapsed().as_secs_f64() * 1e3;
     drawing.store(false, Ordering::Relaxed);
-    let (interface_wait, interface_call) = interface.join().unwrap();
-    let thumbnail_wait = thumbnails.join().unwrap();
+    let (interface_wait, interface_call, interface_behind) = interface.join().unwrap();
+    let (thumbnail_wait, thumbnail_behind) = thumbnails.join().unwrap();
     let after = s.activity().since(&before);
     let ((hold, hold_waited, holds, _, work), longest) = crate::frame_loop::holds::take();
     println!("the longest frame ({:.0} ms) spent {longest}", hold.as_secs_f64() * 1e3);
@@ -311,10 +315,13 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
     assert_eq!(gpu.errors(), 0, "GPU validation errors");
     Some(Waits {
         touch_wait,
+        touch_behind,
         touch_call,
         interface_wait,
+        interface_behind,
         interface_call,
         thumbnail_wait,
+        thumbnail_behind,
         frames: after.frames,
         coalesced: after.coalesced,
         laid_after_ms,
@@ -331,7 +338,13 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
 /// beside paint laid in place at 200k work a millisecond and stamps at 20k, its driver holding a
 /// call that sends work while what was sent before is more than two refreshes ahead.
 fn mali_gl() -> SlowModel {
-    SlowModel { in_place_rate: 200_000.0, dry_rate: 20_000.0, render_ms: 40.0, queue_ms: Some(33.0) }
+    SlowModel {
+        in_place_rate: 200_000.0,
+        dry_rate: 20_000.0,
+        render_ms: 40.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: Some(33.0),
+    }
 }
 
 /// The interface never freezes because the GPU is slow: on a modelled Mali on OpenGL ES, a wet dual
@@ -378,9 +391,19 @@ fn on_a_slow_gpu_the_interface_and_touches_never_wait_on_its_backlog() {
         before.interface_call,
         now.interface_call
     );
-    assert!(now.touch_wait <= 50.0, "the touches waited {:.0} ms for the canvas", now.touch_wait);
-    assert!(now.interface_wait <= 50.0, "the interface waited {:.0} ms for the canvas", now.interface_wait);
-    assert!(now.thumbnail_wait <= 50.0, "the thumbnails waited {:.0} ms for the canvas", now.thumbnail_wait);
+    assert!(now.touch_wait <= 50.0, "the touches waited {:.0} ms for the canvas, {}", now.touch_wait, now.touch_behind);
+    assert!(
+        now.interface_wait <= 50.0,
+        "the interface waited {:.0} ms for the canvas, {}",
+        now.interface_wait,
+        now.interface_behind
+    );
+    assert!(
+        now.thumbnail_wait <= 50.0,
+        "the thumbnails waited {:.0} ms for the canvas, {}",
+        now.thumbnail_wait,
+        now.thumbnail_behind
+    );
     assert!(now.laid_after_ms < 60_000.0, "the stroke wasn't all laid: {now:?}");
 }
 
@@ -517,7 +540,13 @@ fn a_read_whose_wait_runs_out_as_the_frames_have_laid_all_waits_for_the_gpu() {
     let id = s.layers().first().map(|l| l.id).unwrap_or_default();
     assert!(s.layer_thumbnail(id, 64).is_some(), "no thumbnail of the layer");
     s.shared.set_read_wait(Duration::from_millis(500));
-    let slow = SlowModel { in_place_rate: 1e9, dry_rate: 1e9, render_ms: 800.0, queue_ms: Some(33.0) };
+    let slow = SlowModel {
+        in_place_rate: 1e9,
+        dry_rate: 1e9,
+        render_ms: 800.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: Some(33.0),
+    };
     procraft_gpu::model_slow(&gpu.device, Some(slow));
     frame();
     assert!(!gpu.idle(), "the modelled GPU is through the frame's work at once");
@@ -557,7 +586,13 @@ fn a_read_whose_wait_runs_out_as_the_frames_have_laid_all_waits_for_the_gpu() {
 /// driver holding a call that sends work while what was sent before is more than two refreshes
 /// ahead.
 fn powervr_gl() -> SlowModel {
-    SlowModel { in_place_rate: 2_000_000.0, dry_rate: 20_000.0, render_ms: 30.0, queue_ms: Some(33.0) }
+    SlowModel {
+        in_place_rate: 2_000_000.0,
+        dry_rate: 20_000.0,
+        render_ms: 30.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: Some(33.0),
+    }
 }
 
 /// What leaving the app just after a wet stroke held up (see [`left_after_a_wet_stroke`]), ms.
@@ -944,7 +979,13 @@ fn trimming_memory_never_waits_on_a_held_canvas() {
 /// A tablet's Adreno 619 on Vulkan, roughly: the Mali's rates four times over, its frame's own
 /// while a third of the Mali's, and a driver that never holds a call that sends work.
 fn adreno_619_vulkan() -> SlowModel {
-    SlowModel { in_place_rate: 800_000.0, dry_rate: 80_000.0, render_ms: 13.0, queue_ms: None }
+    SlowModel {
+        in_place_rate: 800_000.0,
+        dry_rate: 80_000.0,
+        render_ms: 13.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: None,
+    }
 }
 
 /// Watercolour strokes don't freeze a tablet with an Adreno 619 on Vulkan (Discord: on a Tab S7
@@ -1257,7 +1298,13 @@ fn a_heavy_dual_brush_trailing_a_slow_gpu_goes_on_showing_after_the_lift() {
     assert!(all > 0, "the stroke laid whole again laid nothing: {:?}", AfterLift { layer: Vec::new(), ..whole });
     // the GPU modelled to take two seconds over the whole stroke's work
     let rate = all as f64 / 2000.0;
-    let model = SlowModel { in_place_rate: rate * 10.0, dry_rate: rate, render_ms: 8.0, queue_ms: None };
+    let model = SlowModel {
+        in_place_rate: rate * 10.0,
+        dry_rate: rate,
+        render_ms: 8.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: None,
+    };
     let Some(now) = tapered_dual_after_the_lift(Some(model), false) else { return };
     let shown = |a: &AfterLift| format!("{:?}", AfterLift { layer: Vec::new(), ..*a });
     println!("laid whole again on this GPU: {}", shown(&whole));
@@ -1343,7 +1390,13 @@ fn a_heavy_dual_brush_keeping_up_with_the_gpu_ends_laying_only_its_end() {
 /// frame holds the canvas longer for the GPU. Printed: the frames a second either way.
 #[test]
 fn a_light_brush_s_frames_overlap_a_gpu_that_keeps_up() {
-    let model = SlowModel { in_place_rate: 1e9, dry_rate: 1e9, render_ms: 10.0, queue_ms: Some(33.0) };
+    let model = SlowModel {
+        in_place_rate: 1e9,
+        dry_rate: 1e9,
+        render_ms: 10.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: Some(33.0),
+    };
     let framing = |overlap| Framing { coalesce: true, overlap, cpu_ms: 6, hz: 90.0 };
     let Some(alone) = stroke_framed("Round Pen", 12.0, model, framing(false)) else {
         return eprintln!("skipped: no GPU");
@@ -1364,4 +1417,508 @@ fn a_light_brush_s_frames_overlap_a_gpu_that_keeps_up() {
     );
     assert!(rate(&two) >= 1.3 * rate(&alone), "{:.0} frames a second against {:.0}", rate(&two), rate(&alone));
     assert!(two.frame_hold_waited <= 50.0, "a frame held the canvas {:.0} ms for the GPU", two.frame_hold_waited);
+}
+
+/// A tablet's Xclipse 540 on Vulkan, roughly, as a reporter's log had it with a watercolour set's
+/// dual brushes built up by their rule on a canvas 2000 × 3000 (#554): a 587 px one's strokes
+/// showed 6 to 12 frames in about a second and a half, the pen's samples shown 76 to 109 ms after
+/// they came (median), 210 to 334 ms (95th percentile); a frame's stamps at 1.5M work a
+/// millisecond, the passes of its parts laid by their rule (each pixel of a part read, written
+/// out and copied into the stroke) at 600k pixels, a frame's own while 8 ms, a driver that never
+/// holds a call that sends work. (Each submission's own cost on the processor isn't modelled.)
+fn xclipse_540() -> SlowModel {
+    SlowModel { in_place_rate: 15e6, dry_rate: 1.5e6, render_ms: 8.0, pass_rate: 600_000.0, queue_ms: None }
+}
+
+/// A frame [`light_then_heavy`] saw shown: when (ms from the pen's first sample) it was shown and
+/// the GPU done with it, its submissions and the work of the stroke's stamps it laid, the time of
+/// the newest sample it took (as the pen's clock has it), each part's stamps given by then and of
+/// them laid, and whether the stroke was all laid by it (ended, nothing left).
+#[derive(Clone, Debug, Default)]
+struct Framed {
+    shown_ms: f64,
+    done_ms: f64,
+    sent: u64,
+    work: u64,
+    newest: f64,
+    given: [usize; 2],
+    laid: [usize; 2],
+    settled: bool,
+}
+
+/// The window [`light_then_heavy`] draws into: as [`SlowScreen`], each frame shown noted (see
+/// [`Framed`]) and handed to a thread that waits for the GPU to be done with it.
+struct TimedScreen {
+    inner: SlowScreen,
+    shared: Arc<crate::Shared>,
+    began: Instant,
+    frames: std::sync::mpsc::Sender<(Framed, procraft_gpu::Sent)>,
+}
+
+impl Screen for TimedScreen {
+    type Image = wgpu::Texture;
+
+    fn configure(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        wide: bool,
+    ) -> Option<(wgpu::TextureFormat, procraft_engine::profile::Profile)> {
+        self.inner.configure(gpu, size, wide)
+    }
+
+    fn acquire(&mut self) -> Acquired<wgpu::Texture> {
+        self.inner.acquire()
+    }
+
+    fn view(&self, image: &wgpu::Texture) -> wgpu::TextureView {
+        self.inner.view(image)
+    }
+
+    fn present(&mut self, image: wgpu::Texture) {
+        let mut framed = {
+            let st = self.shared.lock();
+            let c = st.canvas.as_deref();
+            let part = |second: bool| c.map_or((0, 0), |c| c.part_stamps_queued(second));
+            let ((q1, g1), (q2, g2)) = (part(false), part(true));
+            let note = c.map(procraft_gpu::Canvas::last_render).unwrap_or_default();
+            let left = c.is_some_and(|c| c.lays_over_frames() || c.catching_up() || c.relaying());
+            Framed {
+                sent: note.sent,
+                work: note.in_place + note.dry,
+                newest: st.drawn_at,
+                given: [g1, g2],
+                laid: [g1.saturating_sub(q1), g2.saturating_sub(q2)],
+                settled: st.stroke.is_none() && !left,
+                ..Framed::default()
+            }
+        };
+        self.inner.present(image);
+        framed.shown_ms = self.began.elapsed().as_secs_f64() * 1e3;
+        let _ = self.frames.send((framed, self.inner.gpu.sent()));
+    }
+
+    fn laid(&mut self, light: bool) {
+        self.inner.laid(light);
+    }
+
+    fn gpu_idle(&mut self) -> bool {
+        self.inner.gpu_idle()
+    }
+
+    fn behind(&mut self) -> bool {
+        self.inner.behind()
+    }
+}
+
+/// What [`light_then_heavy`]'s stroke came to: when its first sample came (ms, as [`Framed`]
+/// times are), the frames (see [`Framed`]), each sample's pen to paint (ms: from its being handed
+/// over to the GPU done with the frame that laid all the stamps given with it) in the stroke's
+/// light part and its heavy part, the samples never painted, when the stroke was all laid from the
+/// lift (the GPU done), ms, and the layer it left.
+#[derive(Debug, Default)]
+struct Natural {
+    start_ms: f64,
+    frames: Vec<Framed>,
+    light: Vec<f64>,
+    heavy: Vec<f64>,
+    unpainted: usize,
+    laid_after_ms: f64,
+    layer: Vec<u8>,
+}
+
+/// The canvas laying a dual brush's parts by their rule as before #554's rounds 3 and 4: every
+/// stamp read on every pixel of the square about it, a frame's work cut in pieces by the last
+/// sighting's rate alone, each pass over the squares about its stamps, the second shown again
+/// wherever it reaches.
+fn as_it_was(c: &mut procraft_gpu::Canvas) {
+    c.set_passes_near(false);
+    c.set_lists_tight(false);
+    c.set_pieces_proven(false);
+    c.set_lists_about(false);
+    c.set_second_within_first(false);
+}
+
+/// A reporter's watercolour dual brush (#554) set `diameter` px across on their canvas, 2000 ×
+/// 3000, on a tablet's screen (2304 × 1440, upright, 90 Hz), the render loop drawing as the
+/// pen's samples come (480 a second, handed over as they come; frames waiting for the GPU, the
+/// canvas let go): the stroke begins lightly and slowly for `light` seconds (a few light stamps,
+/// as a stroke's start often is: the GPU then seen at its rate over the wait for the next frame,
+/// a small part of what it gets through), then is pressed and drawn fast for `heavy` seconds, and
+/// lifts; then frames until it is all laid. The brush: eight of its own stamps a step, a step every
+/// 1.3% of its size, thrown about, through a shape and a grain; its second two and a half times
+/// its size, sixteen a step every 2%, a soft round tip; both built up towards their transfer, the
+/// second cutting the first (no tapers, no StreamLine). `was`: the canvas as before (see
+/// [`as_it_was`]). The GPU as `model` says (none: as it is); `overlap`: the window draws a frame
+/// while the GPU is still at one of light work, as on OpenGL ES and weak GPUs (see
+/// `frame_loop::overlaps`), else one at a time, as on a Vulkan GPU that isn't weak (the
+/// reporter's).
+fn light_then_heavy(
+    gpu: Gpu,
+    model: Option<SlowModel>,
+    diameter: f32,
+    (light, heavy): (f64, f64),
+    (was, overlap): (bool, bool),
+) -> Natural {
+    use procraft_engine::brush::{Rendering, Taper};
+    use procraft_engine::curve::Curve;
+    let canvas = (2000u32, 3000u32);
+    let screen = (1440u32, 2304u32);
+    let s = CanvasSession::new(canvas.0, canvas.1);
+    {
+        let mut st = s.shared.lock();
+        st.window_size = screen;
+        st.view = Some(View::fit(canvas, screen));
+        st.gpu = Some(gpu.clone());
+        st.ensure_canvas();
+    }
+    s.shared.set_touch_mail_on(true);
+    let (set, index) = {
+        let mut st = s.shared.lock();
+        let (i, j) = st
+            .library
+            .iter()
+            .enumerate()
+            .find_map(|(i, entry)| Some((i, entry.brushes.iter().position(|b| b.name == "Ironwood")?)))
+            .expect("Ironwood");
+        let b = &mut st.library[i].brushes[j];
+        let none = Taper { start: 0.0, end: 0.0, size: 0.0, opacity: 0.0 };
+        let like = |b: &mut procraft_engine::brush::Brush, most: f32, spacing: f32, count: u32, throw: f32| {
+            b.set_setting("rendering_mode", 1.0);
+            assert_eq!(b.rendering, Rendering::Capped);
+            (b.spacing, b.streamline, b.pressure_smoothing) = (spacing, 0.0, 0.0);
+            (b.min_size, b.max_size, b.flow) = (most * 0.0044, most, 1.0);
+            (b.shape.count, b.shape.throw, b.shape.scatter) = (count, throw, 0.0);
+            (b.pen_taper, b.touch_taper) = (none.clone(), none.clone());
+            (b.pressure_curve, b.size_curve, b.opacity_curve) = (Curve::linear(), Curve::linear(), Curve::linear());
+        };
+        like(b, 587.24, 0.0129, 8, 0.18);
+        (b.pressure_size, b.pressure_opacity) = (0.5, 1.0);
+        b.set_setting("dual_blend", 28.0);
+        let second = b.secondary.as_deref_mut().expect("Ironwood's second");
+        like(second, 1462.2, 0.02, 16, 0.6);
+        (second.pressure_size, second.pressure_opacity, second.hardness) = (0.0, 0.0, 0.3);
+        second.shape.image = None;
+        (i as u32, j as u32)
+    };
+    assert!(s.select_brush(set, index));
+    crate::big_pictures::wait_for_big_pictures(Duration::from_secs(60));
+    s.shared.lock().load_brush_pictures();
+    let b = s.shared.lock().brush(crate::ToolKind::Paint).clone();
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if b.diameter(mid) < diameter { lo = mid } else { hi = mid }
+    }
+    s.set_brush_size(hi);
+    s.set_color(0.9, 0.2, 0.1);
+    {
+        let mut st = s.shared.lock();
+        let c = st.canvas.as_mut().expect("a canvas");
+        if was {
+            as_it_was(c);
+        }
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: screen.0, height: screen.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let began = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel::<(Framed, procraft_gpu::Sent)>();
+    // the GPU's end of each frame shown, looked for in turn
+    let ends = {
+        let gpu = gpu.clone();
+        std::thread::Builder::new()
+            .name("ends".into())
+            .spawn(move || {
+                let mut frames = Vec::new();
+                for (mut f, sent) in rx {
+                    while !gpu.finished(&sent) && !gpu.is_lost() {
+                        std::thread::sleep(Duration::from_micros(250));
+                    }
+                    f.done_ms = began.elapsed().as_secs_f64() * 1e3;
+                    frames.push(f);
+                }
+                frames
+            })
+            .unwrap()
+    };
+    let mut window = TimedScreen {
+        inner: SlowScreen {
+            in_flight: crate::frame_loop::InFlight::new(overlap),
+            ..SlowScreen::new(texture, gpu.clone(), true)
+        },
+        shared: Arc::clone(&s.shared),
+        began,
+        frames: tx,
+    };
+    {
+        let mut st = s.shared.lock();
+        st.reconfigure = true;
+        st.needs_frame = true;
+        st.frame_spacing = crate::frame::frame_spacing(90.0);
+    }
+    let shared = Arc::clone(&s.shared);
+    let render = std::thread::Builder::new()
+        .name("render".into())
+        .spawn(move || {
+            crate::frame_loop::draw_loop(&shared, &mut window, || {});
+        })
+        .unwrap();
+    crate::tests::settled(&s);
+    procraft_gpu::model_slow(&gpu.device, model);
+    let to_screen = s.shared.lock().view.unwrap().to_screen();
+    let pen = |(x, y): (f64, f64), pressure: f64, time_ms: f64| {
+        let p = to_screen.apply(procraft_engine::geom::Vec2::new(x as f32, y as f32));
+        PenSample { x: p.x, y: p.y, pressure: pressure as f32, tilt: 0.0, orientation: 0.0, time_ms, roll: 0.0 }
+    };
+    // first a stroke pressed and fast all along, as the brush's strokes before were: the canvas
+    // has seen what the GPU keeps up with of its work
+    let warm = |k: usize| {
+        let t = k as f64 / PEN_RATE;
+        pen((300.0 + 1200.0 * t, 1900.0 + 700.0 * t), 0.95, 40_000.0 + t * 1e3)
+    };
+    let _ = pen_stroke(&s, &gpu, &warm, (0.5 * PEN_RATE) as usize, began);
+    // then the stroke: a few light stamps, the pen resting a moment, then pressed and fast down
+    // the canvas
+    let light_n = (light * PEN_RATE) as usize;
+    let sample = |k: usize| {
+        let t = k as f64 / PEN_RATE;
+        if k < light_n {
+            let moved = t.min(0.05);
+            return pen((400.0 + 600.0 * moved, 500.0 + 400.0 * moved), 0.12, 50_000.0 + t * 1e3);
+        }
+        let u = t - light;
+        let pressure = 0.12 + 0.83 * (u / 0.08).min(1.0);
+        pen((430.0 + 1200.0 * u, 520.0 + 1600.0 * u + 220.0 * (u * 9.0).sin()), pressure, 50_000.0 + t * 1e3)
+    };
+    let total = light_n + (heavy * PEN_RATE) as usize;
+    let (arrived, laid_after_ms) = pen_stroke(&s, &gpu, &sample, total, began);
+    procraft_gpu::model_slow(&gpu.device, None);
+    {
+        let mut st = s.shared.lock();
+        st.stop = true;
+        s.shared.wake.notify_all();
+    }
+    render.join().unwrap();
+    let frames = ends.join().unwrap();
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    // each sample: the first frame to take it, then the first from there to lay all the stamps
+    // given by then (or the stroke all laid)
+    let (mut light_p2p, mut heavy_p2p, mut unpainted) = (Vec::new(), Vec::new(), 0);
+    for (k, &came) in arrived.iter().enumerate().take(total) {
+        let time = sample(k).time_ms;
+        let Some(f) = frames.iter().position(|f| f.shown_ms >= came && (f.newest >= time - 1e-6 || f.settled)) else {
+            unpainted += 1;
+            continue;
+        };
+        let given = frames[f].given;
+        let laid = frames[f..].iter().find(|g| g.settled || (g.laid[0] >= given[0] && g.laid[1] >= given[1]));
+        match laid {
+            Some(g) if k < light_n => light_p2p.push(g.done_ms - came),
+            Some(g) => heavy_p2p.push(g.done_ms - came),
+            None => unpainted += 1,
+        }
+    }
+    let current = s.layers().iter().find(|l| l.current).map_or(0, |l| l.id);
+    let layer = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(current)).unwrap();
+    let start_ms = arrived.first().copied().unwrap_or(0.0);
+    Natural { start_ms, frames, light: light_p2p, heavy: heavy_p2p, unpainted, laid_after_ms, layer }
+}
+
+/// The pen's samples a second in [`light_then_heavy`].
+const PEN_RATE: f64 = 480.0;
+
+/// A stroke of `total` samples (`sample`: the `k`th), each handed over as it comes, [`PEN_RATE`]
+/// a second, through the touches as the app's thread hands them over; then frames until it is
+/// all laid and the GPU done with it. When each sample came (ms from `began`), and when the stroke
+/// was all laid, ms from the lift.
+fn pen_stroke(
+    s: &CanvasSession,
+    gpu: &Gpu,
+    sample: &dyn Fn(usize) -> PenSample,
+    total: usize,
+    began: Instant,
+) -> (Vec<f64>, f64) {
+    let at = |since: Instant| since.duration_since(began).as_secs_f64() * 1e3;
+    let mut arrived = Vec::with_capacity(total + 1);
+    let pen = Instant::now();
+    arrived.push(at(Instant::now()));
+    drop(s.touch_down(1, PointerKind::Stylus, vec![sample(0)]));
+    for k in 1..total {
+        let due = pen + Duration::from_secs_f64(k as f64 / PEN_RATE);
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        arrived.push(at(Instant::now()));
+        drop(s.touch_move(1, vec![sample(k)]));
+        if s.kept_input_due().is_some() {
+            drop(s.touch_tick(sample(k).time_ms + 1.0));
+        }
+    }
+    let lifted = Instant::now();
+    arrived.push(at(lifted));
+    drop(s.touch_up(1, vec![sample(total)]));
+    for k in 0..2000 {
+        if s.kept_input_due().is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+        drop(s.touch_tick(sample(total).time_ms + 4.0 * f64::from(k + 1)));
+    }
+    let deadline = Instant::now() + Duration::from_secs(900);
+    while Instant::now() < deadline {
+        let laying = {
+            let st = s.shared.lock();
+            st.stroke.is_some()
+                || st.needs_frame
+                || st.canvas.as_deref().is_some_and(|c| c.lays_over_frames() || c.catching_up() || c.relaying())
+        };
+        if !laying && (gpu.is_lost() || gpu.idle()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    (arrived, lifted.elapsed().as_secs_f64() * 1e3)
+}
+
+/// The frames of [`light_then_heavy`]'s stroke, from its first sample on (not the stroke before it).
+fn stroke_frames(n: &Natural) -> Vec<&Framed> {
+    n.frames.iter().filter(|f| f.shown_ms >= n.start_ms).collect()
+}
+
+/// The median, 95th percentile and most of `v`.
+fn spread(v: &[f64]) -> [f64; 3] {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| v.get(((v.len().max(1) - 1) as f64 * q).round() as usize).copied().unwrap_or(0.0);
+    [at(0.5), at(0.95), v.last().copied().unwrap_or(0.0)]
+}
+
+/// [`light_then_heavy`]'s stroke as a line: its frames while the pen was pressed and fast (how
+/// many, apart at the median and at most, the GPU's while for each at most), its submissions a
+/// frame (median and most), and the pen to paint of its light and heavy parts.
+fn natural_said(n: &Natural, light: f64, heavy: f64) -> String {
+    let (from, to) = (n.start_ms + light * 1e3, n.start_ms + (light + heavy) * 1e3);
+    let pressed: Vec<&Framed> = n.frames.iter().filter(|f| f.shown_ms >= from && f.shown_ms <= to).collect();
+    let apart: Vec<f64> = pressed.windows(2).map(|w| w[1].shown_ms - w[0].shown_ms).collect();
+    let its = stroke_frames(n);
+    let gpu: Vec<f64> = its.windows(2).map(|w| w[1].done_ms - w[1].shown_ms.max(w[0].done_ms)).collect();
+    let sent: Vec<f64> = its.iter().filter(|f| f.work > 0).map(|f| f.sent as f64).collect();
+    let [am, _, ax] = spread(&apart);
+    let [_, _, gx] = spread(&gpu);
+    let [sm, _, sx] = spread(&sent);
+    let [lm, _, _] = spread(&n.light);
+    let [hm, h95, hx] = spread(&n.heavy);
+    format!(
+        "{} frames while pressed ({:.0} a second), {am:.0} ms apart (median), {ax:.0} at most; a frame's GPU \
+         while {gx:.0} ms at most; {sm:.0} submissions a frame (median), {sx:.0} at most; pen to paint {lm:.0} \
+         ms lightly (median), {hm:.0} ms pressed (median), {h95:.0} (95th), {hx:.0} at most; {} samples never \
+         painted; all laid {:.0} ms after the lift",
+        pressed.len(),
+        pressed.len() as f64 / heavy.max(1e-3),
+        n.unpainted,
+        n.laid_after_ms
+    )
+}
+
+/// A reporter's watercolour dual brush 587 px across, a stroke begun as strokes often are, a few
+/// light stamps and the pen resting a moment, then pressed and fast, after a stroke of the same
+/// brush, on a GPU modelled as their tablet's ([`xclipse_540`]), through the render loop as on the
+/// tablet (see [`light_then_heavy`]). The render of the light stamps was seen done only as the
+/// next began, after the rest: its rate, its work over that wait, a small part of what the GPU gets
+/// through; the frame after still laid what the GPU was seen to keep up with, but cut by that rate
+/// into a submission for each million of work, each a pass and a copy over the squares about its
+/// stamps (the reporter's log: 38 in a frame of 26.7M). Now no frame of the stroke sends more than
+/// 8 submissions (as it was: 12 at least and twice as many, which shows the model brings the cut
+/// about), the heavy part's pen to paint (to the GPU done with the frame laying a sample's stamps)
+/// is shorter at the 95th percentile, the stroke is all laid sooner after the lift, and it comes out
+/// the same byte for byte either way. Printed: each way's frames, submissions and pen to paint.
+#[test]
+fn a_heavy_glaze_after_a_light_start_on_a_modelled_tablet_comes_in_few_pieces_and_sooner() {
+    let (light, heavy) = (0.4, 1.2);
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    if gpu.is_gl() || !gpu.check_carry() {
+        return eprintln!("skipped: its parts aren't carried here");
+    }
+    let was = light_then_heavy(gpu, Some(xclipse_540()), 587.0, (light, heavy), (true, false));
+    let Ok(gpu) = Gpu::headless() else { return };
+    let now = light_then_heavy(gpu, Some(xclipse_540()), 587.0, (light, heavy), (false, false));
+    println!("as it was: {}", natural_said(&was, light, heavy));
+    println!("now:       {}", natural_said(&now, light, heavy));
+    let most = |n: &Natural| stroke_frames(n).iter().map(|f| f.sent).max().unwrap_or(0);
+    // (how fine the light render's rate cut the frames after goes by the clock about the pen's
+    // rest: 14 to 28 submissions a frame at most, as it was, on this machine)
+    assert!(
+        most(&was) >= 12 && most(&was) >= 2 * most(&now),
+        "as it was, {} submissions a frame at most ({} now): the model never cut a frame fine",
+        most(&was),
+        most(&now)
+    );
+    assert!(most(&now) <= 8, "{} submissions in a frame", most(&now));
+    let (was_heavy, now_heavy) = (spread(&was.heavy), spread(&now.heavy));
+    assert!(now.unpainted == 0 && !now.heavy.is_empty(), "{} samples never painted", now.unpainted);
+    println!(
+        "pen to paint pressed {:.2} of what it was (95th percentile; median {:.2}), all laid after the lift {:.2} of it",
+        now_heavy[1] / was_heavy[1].max(1e-3),
+        now_heavy[0] / was_heavy[0].max(1e-3),
+        now.laid_after_ms / was.laid_after_ms.max(1e-3)
+    );
+    // (the 95th percentile: cut fine, a stroke's first pressed samples were sometimes laid sooner
+    // as it was, its median the lower, while the rest waited seconds longer: 2.4 s at the median and
+    // 19.5 s at the 95th percentile as it was, 7.2 and 7.7 s now)
+    assert!(
+        now_heavy[1] < was_heavy[1],
+        "pen to paint {:.0} ms pressed (95th percentile), {:.0} as it was",
+        now_heavy[1],
+        was_heavy[1]
+    );
+    assert!(
+        now.laid_after_ms < was.laid_after_ms,
+        "all laid {:.0} ms after the lift, {:.0} as it was",
+        now.laid_after_ms,
+        was.laid_after_ms
+    );
+    let apart = was.layer.iter().zip(&now.layer).filter(|(a, b)| a != b).count();
+    assert!(was.layer.iter().skip(3).step_by(4).any(|&a| a > 0), "the stroke laid nothing");
+    assert_eq!(apart, 0, "{apart} channels apart from the stroke as it was laid");
+}
+
+/// [`light_then_heavy`]'s stroke on the system's software GPU, whose time goes into each pixel
+/// shaded and copied as a tablet's does (its real clock, no model), or on this machine's GPU
+/// modelled as `NATURAL_MODEL` says (`dry,pass,render`: see [`SlowModel`]): each way's frames,
+/// submissions and pen to paint, printed. Run alone with `--ignored --nocapture`; `NATURAL_SIZE`
+/// (px across, 236 unless said), `NATURAL_LIGHT` and `NATURAL_HEAVY` (seconds, 0.4 and 0.5),
+/// `NATURAL_WAYS` (`was,now`), `NATURAL_OVERLAP` (1: frames overlap after light ones, as on a weak
+/// GPU; else one at a time).
+#[test]
+#[ignore = "a timing on the software GPU: run alone with --ignored --nocapture"]
+fn a_heavy_glaze_after_a_light_start_on_the_software_gpu() {
+    let env = |name: &str, default: f64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+    let (size, light, heavy) =
+        (env("NATURAL_SIZE", 236.0) as f32, env("NATURAL_LIGHT", 0.4), env("NATURAL_HEAVY", 0.5));
+    let ways = std::env::var("NATURAL_WAYS").unwrap_or_else(|_| "was,now".to_owned());
+    let overlap = env("NATURAL_OVERLAP", 0.0) > 0.5;
+    let model = std::env::var("NATURAL_MODEL").ok().map(|m| {
+        let v: Vec<f64> = m.split(',').filter_map(|v| v.parse().ok()).collect();
+        let at = |i: usize, default: f64| v.get(i).copied().unwrap_or(default);
+        SlowModel { dry_rate: at(0, 1.5e6), pass_rate: at(1, 600_000.0), render_ms: at(2, 8.0), ..xclipse_540() }
+    });
+    let mut layers = Vec::new();
+    for way in ways.split(',') {
+        let gpu = if model.is_some() { Gpu::headless() } else { Gpu::headless_software() };
+        let Ok(gpu) = gpu else { return eprintln!("skipped: no such GPU") };
+        let n = light_then_heavy(gpu, model, size, (light, heavy), (way == "was", overlap));
+        println!("{size} px, {way}: {}", natural_said(&n, light, heavy));
+        layers.push(n.layer);
+    }
+    if let [a, b] = &layers[..] {
+        println!("{} channels apart", a.iter().zip(b).filter(|(a, b)| a != b).count());
+    }
 }

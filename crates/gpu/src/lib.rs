@@ -817,6 +817,20 @@ impl Gpu {
         Gpu::create_within(instance, None, Some(limits), false, false)
     }
 
+    /// [`Gpu::headless`] on the system's software GPU (Direct3D 12's WARP, Vulkan's lavapipe), where
+    /// it has one, with all that offers: a GPU whose time goes into shading each pixel, as a
+    /// tablet's does, for testing what a stroke's stamps cost one.
+    #[doc(hidden)]
+    pub fn headless_software() -> Result<Gpu, GpuError> {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::PRIMARY;
+        let gpu = Gpu::create(wgpu::Instance::new(with_compiler(desc)), None, false, true)?;
+        if gpu.adapter.get_info().device_type != wgpu::DeviceType::Cpu {
+            return Err(GpuError::NoAdapter("no software GPU".to_owned()));
+        }
+        Ok(gpu)
+    }
+
     /// [`Gpu::headless_old`] on the system's software GPU (Direct3D 12's WARP, Vulkan's lavapipe),
     /// where it has one: a GPU as slow as an old phone's, for testing what waits on the GPU.
     #[doc(hidden)]

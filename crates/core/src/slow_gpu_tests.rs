@@ -405,8 +405,13 @@ fn a_heavy_brush_after_a_light_one_on_a_slow_built_in_gpu_is_sent_in_short_piece
         }
         (notes, laid)
     };
-    let model =
-        |rate: f64| procraft_gpu::SlowModel { in_place_rate: rate, dry_rate: rate, render_ms: 4.0, queue_ms: None };
+    let model = |rate: f64| procraft_gpu::SlowModel {
+        in_place_rate: rate,
+        dry_rate: rate,
+        render_ms: 4.0,
+        pass_rate: f64::INFINITY,
+        queue_ms: None,
+    };
     let dual_wet = |b: &Brush| b.secondary.is_some() && b.mixes_wet();
     // the lighter brush, and frames until the GPU is seen done with it (its rates known)
     procraft_gpu::model_slow(&device, Some(model(LIGHT_RATE)));

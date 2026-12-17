@@ -1647,15 +1647,162 @@ fn rule_list_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
+/// How far a stroke's stamps reach past their size, for listing each only on the tiles it can
+/// paint (see [`rule_tiles`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TipReach {
+    /// The round tip read as a picture: its quad reaches as far as its picture's square (the
+    /// shaders' `round_apron`); else a pixel past the stamp.
+    picture: bool,
+    /// The round tip with no moving grain: it covers nothing past its rim.
+    disc: bool,
+}
+
+impl TipReach {
+    /// A stroke in `style`'s stamps'.
+    fn of(style: &StrokeStyle) -> TipReach {
+        let round = style.shape.is_none();
+        TipReach { picture: round && !style.shape_sharp, disc: round && style.moving_grain().is_none() }
+    }
+}
+
+/// The round tip's picture: its side, and the share of it the disc is across (blend.wgsl's
+/// ROUND_SIDE and ROUND_SHARE).
+const ROUND_SIDE: f32 = 1024.0;
+const ROUND_SHARE: f32 = 0.797;
+
+/// Where a stamp can paint, for telling the tiles it can't: its quad as the shaders turn and
+/// size it (see `rule_stamp` in stamp_rule.wgsl), half a pixel to spare for their own working out
+/// of the turn; and a round tip's rim, past which it covers nothing.
+struct TightReach {
+    at: [f32; 2],
+    cos: f32,
+    sin: f32,
+    half: [f32; 2],
+    rim: Option<f32>,
+}
+
+impl TightReach {
+    fn of(s: &StampInstance, reach: TipReach) -> TightReach {
+        let r = s.radius.max(0.25);
+        let half = [r, (r * s.roundness).max(1e-3)];
+        let apron = |h: f32| if reach.picture { (h * (1.0 / ROUND_SHARE - 1.0) + QUAD_REACH).max(1.0) } else { 1.0 };
+        let (sin, cos) = s.angle.sin_cos();
+        // the disc's edge is smoothed over three texels of the coarser level its size reads, each
+        // a canvas pixel or (past the picture's side) as many as the quad is pictures across (see
+        // `round_cover` in blend.wgsl); a pixel to spare
+        let quad = 2.0 * (r / ROUND_SHARE + QUAD_REACH);
+        let rim = (reach.disc && s.roundness == 1.0).then(|| r + 3.0 * (quad / ROUND_SIDE).max(1.0) + 1.0);
+        TightReach { at: s.center, cos, sin, half: half.map(|h| h + apron(h) + 0.5), rim }
+    }
+
+    /// Whether the stamp can paint a pixel of the tile whose corner is canvas pixel (`x`, `y`):
+    /// its quad and the tile overlap (no line along either's sides parts them), and the tile comes
+    /// inside a round tip's rim. A stamp that isn't finite is over every tile.
+    fn over(&self, x: i32, y: i32) -> bool {
+        let t = RULE_TILE as f32 * 0.5;
+        let (dx, dy) = (x as f32 + t - self.at[0], y as f32 + t - self.at[1]);
+        let (c, s) = (self.cos.abs(), self.sin.abs());
+        let [hx, hy] = self.half;
+        let apart = dx.abs() > c * hx + s * hy + t
+            || dy.abs() > s * hx + c * hy + t
+            || (dx * self.cos + dy * self.sin).abs() > hx + t * (c + s)
+            || (dy * self.cos - dx * self.sin).abs() > hy + t * (c + s);
+        if apart {
+            return false;
+        }
+        let Some(rim) = self.rim else { return true };
+        let (fx, fy) = ((dx.abs() - t).max(0.0), (dy.abs() - t).max(0.0));
+        fx * fx + fy * fy <= rim * rim
+    }
+
+    /// The tiles of row `y` of `part`, among its `x0`th to `x1`th across, the stamp can paint (see
+    /// [`TightReach::over`]): the first and last of them, or none (the first past the last). They
+    /// lie side by side (the tiles a quad overlaps in a row do, and those inside a rim), so the
+    /// row is worked out once where it begins and ends and [`TightReach::over`] is asked only
+    /// about the tiles at its ends, which it settles: the tiles are those it says, exactly. Asked
+    /// about every tile of the square about a stamp, twice (to count and then to list), a big
+    /// brush's second (1462 px across, #554) took 34,000 askings a stamp.
+    fn span(&self, part: IRect, y: u32, x0: u32, x1: u32) -> [u32; 2] {
+        let side = RULE_TILE as f32;
+        let t = side * 0.5;
+        let corner_y = part.y0.saturating_add((y * RULE_TILE) as i32);
+        let over = |x: i64| self.over(part.x0.saturating_add((x * i64::from(RULE_TILE)) as i32), corner_y);
+        let dy = corner_y as f32 + t - self.at[1];
+        let (c, s) = (self.cos.abs(), self.sin.abs());
+        let [hx, hy] = self.half;
+        // where the row's tiles' centres may be, across from the stamp's: within each of the
+        // bounds `over` holds them to
+        let reach = c * hx + s * hy + t;
+        // (from, to), none where the first is past the last; held within two more bounds
+        let mut bounds = if dy.abs() > s * hx + c * hy + t { (1.0, -1.0) } else { (-reach, reach) };
+        fn within((lo, hi): (f32, f32), p: f32, q: f32) -> (f32, f32) {
+            (lo.max(p.min(q)), hi.min(p.max(q)))
+        }
+        let along = hx + t * (c + s);
+        if c > 1e-6 {
+            bounds = within(bounds, (-along - dy * self.sin) / self.cos, (along - dy * self.sin) / self.cos);
+        }
+        let aside = hy + t * (c + s);
+        if s > 1e-6 {
+            bounds = within(bounds, (dy * self.cos - aside) / self.sin, (dy * self.cos + aside) / self.sin);
+        }
+        if let Some(rim) = self.rim {
+            let fy = (dy.abs() - t).max(0.0);
+            let room = rim * rim - fy * fy;
+            bounds = if room >= 0.0 { within(bounds, -(t + room.sqrt()), t + room.sqrt()) } else { (1.0, -1.0) };
+        }
+        let (lo, hi) = bounds;
+        let (x0, x1) = (i64::from(x0), i64::from(x1));
+        // (as tiles across the part; a stamp whose bounds aren't finite is asked about each)
+        let tile = |d: f32| (d + self.at[0] - t - part.x0 as f32) / side;
+        let (mut a, mut b) = match lo.is_finite() && hi.is_finite() {
+            true => (
+                (tile(lo).ceil().clamp(x0 as f32, x1 as f32 + 1.0) as i64).clamp(x0, x1 + 1),
+                (tile(hi).floor().clamp(x0 as f32 - 1.0, x1 as f32) as i64).clamp(x0 - 1, x1),
+            ),
+            false => (x0, x1),
+        };
+        if a > b {
+            a = a.min(b + 1).clamp(x0, x1 + 1);
+            b = a - 1;
+        }
+        while a > x0 && over(a - 1) {
+            a -= 1;
+        }
+        while b < x1 && over(b + 1) {
+            b += 1;
+        }
+        while a <= b && !over(a) {
+            a += 1;
+        }
+        while b >= a && !over(b) {
+            b -= 1;
+        }
+        if a > b { [1, 0] } else { [a as u32, b as u32] }
+    }
+}
+
 /// The lists of the rule's tiles (see [`rule_tiles`]) for part `rect` of the canvas, each with
 /// the part it is for: as many as it takes for none to hold more than `most` words, a part whose
 /// list would be cut in four on its tiles' edges. Every stamp over a pixel is in its part's list,
-/// so a pixel comes out the same however its part is cut.
-fn rule_lists(instances: &[StampInstance], first: u32, rect: IRect, rule: u32, most: usize) -> Vec<(IRect, Vec<u32>)> {
+/// so a pixel comes out the same however its part is cut. With `about`, each list is for no more
+/// of the part than the tiles its stamps are listed on lie in (see [`rule_tiles_about`]).
+fn rule_lists(
+    instances: &[StampInstance],
+    first: u32,
+    rect: IRect,
+    (rule, reach, about): (u32, Option<TipReach>, bool),
+    most: usize,
+) -> Vec<(IRect, Vec<u32>)> {
     let mut lists = Vec::new();
     let mut todo = vec![rect];
     while let Some(r) = todo.pop() {
-        let Some(list) = rule_tiles(instances, first, r, rule) else { continue };
+        let listed = match about {
+            true => rule_tiles_about(instances, first, r, (rule, reach), true),
+            false => rule_tiles(instances, first, r, (rule, reach)).map(|list| (r, list)),
+        };
+        let Some((r, list)) = listed else { continue };
         let (wide, tall) = (r.width() > RULE_TILE, r.height() > RULE_TILE);
         if list.len() <= most || !(wide || tall) {
             lists.push((r, list));
@@ -1677,68 +1824,134 @@ fn rule_lists(instances: &[StampInstance], first: u32, rect: IRect, rule: u32, m
 
 /// What the rule shader is given for a part `part` of the canvas: its corner, tiles across and
 /// the rule, then each tile's first stamp and count in the list after the table, then the list:
-/// the stamps (as their places among the frame's, `first` on) whose quads reach each tile, in
-/// order. None if none reach the part.
-fn rule_tiles(instances: &[StampInstance], first: u32, part: IRect, rule: u32) -> Option<Vec<u32>> {
+/// the stamps (as their places among the frame's, `first` on, with [`RULE_OWN_STAMP`] for one in
+/// the stroke's own colour) whose quads reach each tile, in order. None if none reach the part.
+/// With `reach`, a stamp is listed only on the tiles it can paint (see [`TightReach`]): the square
+/// about a stamp turned any way is twice its quad, and a round tip's quad over a quarter more than
+/// its disc, so that most of the stamps a pixel went through were none of its own (three in five
+/// of a big watercolour brush's, #554). A pixel's paint is the same either way: the stamps left out
+/// lay nothing on it.
+fn rule_tiles(
+    instances: &[StampInstance],
+    first: u32,
+    part: IRect,
+    (rule, reach): (u32, Option<TipReach>),
+) -> Option<Vec<u32>> {
+    rule_tiles_about(instances, first, part, (rule, reach), false).map(|(_, list)| list)
+}
+
+/// [`rule_tiles`] for `part`, or (`about`) for no more of it than the tiles its stamps are listed
+/// on lie in, with that part of it: the rule's pass goes through every pixel of the part it is
+/// given, reading the stroke as it stands there and writing it out again, and what it wrote is
+/// copied into the stroke, a pixel under no stamp as much as any other. The square about a stamp
+/// turned any way is twice the square about a round one, so a lot of few stamps (a big brush's,
+/// cut into short pieces for a GPU seen to be slow: one of its second's stamps a piece, #554)
+/// went through and copied twice the pixels its stamps could paint. A pixel left out is under no
+/// stamp of the list: it stays as it is, which is what the pass wrote for it.
+fn rule_tiles_about(
+    instances: &[StampInstance],
+    first: u32,
+    part: IRect,
+    (rule, reach): (u32, Option<TipReach>),
+    about: bool,
+) -> Option<(IRect, Vec<u32>)> {
     let (across, down) = (part.width().div_ceil(RULE_TILE), part.height().div_ceil(RULE_TILE));
     let tiles = (across * down) as usize;
     if tiles == 0 {
         return None;
     }
     let tile = |v: i32, from: i32| (v - from).max(0) as u32 / RULE_TILE;
-    // each stamp's tiles: first and last across and down
-    let reaches: Vec<Option<[u32; 4]>> = instances
-        .iter()
-        .map(|s| {
-            let b = quad_reach(s).intersect(part);
-            let finite = s.radius.is_finite() && s.center.iter().all(|v| v.is_finite());
-            (finite && !b.is_empty()).then(|| {
-                let [x0, y0] = [tile(b.x0, part.x0), tile(b.y0, part.y0)];
-                [x0, y0, tile(b.x1 - 1, part.x0).min(across - 1), tile(b.y1 - 1, part.y0).min(down - 1)]
-            })
-        })
-        .collect();
+    // each stamp's rows of tiles (the first, and where their spans begin in `spans`), and in each
+    // row the first and last tile across it is listed on (none: the first past the last)
+    let mut rows: Vec<Option<(u32, usize, usize)>> = Vec::with_capacity(instances.len());
+    let mut spans: Vec<[u32; 2]> = Vec::new();
+    for s in instances {
+        let b = quad_reach(s).intersect(part);
+        let finite = s.radius.is_finite() && s.center.iter().all(|v| v.is_finite());
+        if !finite || b.is_empty() {
+            rows.push(None);
+            continue;
+        }
+        let [x0, y0] = [tile(b.x0, part.x0), tile(b.y0, part.y0)];
+        let [x1, y1] = [tile(b.x1 - 1, part.x0).min(across - 1), tile(b.y1 - 1, part.y0).min(down - 1)];
+        let at = spans.len();
+        match reach.map(|r| TightReach::of(s, r)) {
+            Some(tight) => spans.extend((y0..=y1).map(|y| tight.span(part, y, x0, x1))),
+            None => spans.extend((y0..=y1).map(|_| [x0, x1])),
+        }
+        rows.push(Some((y0, at, spans.len())));
+    }
+    // each stamp's spans, row by row: (row, first tile across, last)
+    fn listed_on(
+        rows: &[Option<(u32, usize, usize)>],
+        spans: &[[u32; 2]],
+        k: usize,
+    ) -> impl Iterator<Item = (u32, u32, u32)> {
+        let (y0, from, to) = rows.get(k).copied().flatten().unwrap_or((0, 0, 0));
+        let own = spans.get(from..to).unwrap_or_default();
+        own.iter().zip(y0..).map(|(&[x0, x1], y)| (y, x0, x1)).filter(|&(_, x0, x1)| x0 <= x1)
+    }
     let mut counts = vec![0u32; tiles];
-    for &[x0, y0, x1, y1] in reaches.iter().flatten() {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                if let Some(c) = counts.get_mut((y * across + x) as usize) {
-                    *c += 1;
-                }
+    // the tiles listed on lie within these: the first and last across and down
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    for k in 0..instances.len() {
+        for (y, x0, x1) in listed_on(&rows, &spans, k) {
+            (left, right) = (left.min(x0), right.max(x1));
+            (top, bottom) = (top.min(y), bottom.max(y));
+            let row = (y * across) as usize;
+            for c in counts.get_mut(row + x0 as usize..=row + x1 as usize).unwrap_or_default() {
+                *c += 1;
             }
         }
     }
-    let listed: u32 = counts.iter().sum();
-    if listed == 0 {
+    if left > right {
         return None;
     }
-    let head = 4 + 2 * tiles as u32;
+    if !about {
+        (left, top, right, bottom) = (0, 0, across - 1, down - 1);
+    }
+    let side = RULE_TILE as i32;
+    let about = IRect {
+        x0: part.x0 + left as i32 * side,
+        y0: part.y0 + top as i32 * side,
+        x1: (part.x0 + (right as i32 + 1) * side).min(part.x1),
+        y1: (part.y0 + (bottom as i32 + 1) * side).min(part.y1),
+    };
+    let wide = right - left + 1;
+    // a tile of the part's place among the tiles the list is for
+    let place = |x: u32, y: u32| ((y - top) * wide + (x - left)) as usize;
+    let within = (wide * (bottom - top + 1)) as usize;
+    let listed: u32 = counts.iter().sum();
+    let head = 4 + 2 * within as u32;
     let mut out = Vec::with_capacity((head + listed) as usize);
-    out.extend_from_slice(&[part.x0 as u32, part.y0 as u32, across, rule]);
+    out.extend_from_slice(&[about.x0 as u32, about.y0 as u32, wide, rule]);
     // each tile's first place in the list, and how many
-    let mut next = vec![0u32; tiles];
+    let mut next = vec![0u32; within];
     let mut at = head;
-    for (i, &c) in counts.iter().enumerate() {
-        out.extend_from_slice(&[at, c]);
-        if let Some(n) = next.get_mut(i) {
-            *n = at;
+    for y in top..=bottom {
+        for x in left..=right {
+            let c = counts.get((y * across + x) as usize).copied().unwrap_or(0);
+            out.extend_from_slice(&[at, c]);
+            if let Some(n) = next.get_mut(place(x, y)) {
+                *n = at;
+            }
+            at += c;
         }
-        at += c;
     }
     out.resize((head + listed) as usize, 0);
-    for (k, r) in reaches.iter().enumerate() {
-        let Some([x0, y0, x1, y1]) = *r else { continue };
-        for y in y0..=y1 {
+    for (k, s) in instances.iter().enumerate() {
+        let listed = ((first + k as u32) & (RULE_OWN_STAMP - 1)) | if own_colour(s) { RULE_OWN_STAMP } else { 0 };
+        for (y, x0, x1) in listed_on(&rows, &spans, k) {
             for x in x0..=x1 {
-                let Some(n) = next.get_mut((y * across + x) as usize) else { continue };
+                let Some(n) = next.get_mut(place(x, y)) else { continue };
                 if let Some(slot) = out.get_mut(*n as usize) {
-                    *slot = first + k as u32;
+                    *slot = listed;
                 }
                 *n += 1;
             }
         }
     }
-    Some(out)
+    Some((about, out))
 }
 
 /// A dual brush's part laid by its rule in the stroke's textures (its stroke, or its second),
@@ -1950,7 +2163,47 @@ struct StampUniform {
     grain_side: f32,
     /// What its shapes are (see [`TipKind`]).
     tip_kind: u32,
+    /// How near its transfer a pixel is left by the stamps a stroke laid towards it passes over
+    /// (see [`rule_near`]), and room for more.
+    rule_near: f32,
+    room: [u32; 3],
 }
+
+/// How near its transfer a stroke laid towards it leaves a pixel under stamps all in its own colour
+/// (see `rule_laid` in stamp_rule.wgsl): a stamp that could raise the pixel by no more is passed
+/// over there unread. Over a hundred times finer than the half floats the stroke is kept in tell
+/// apart near full (a 2048th), so that few pixels round to another half float for it. Each stamp
+/// takes a pixel its cover of the way, so a pixel is this near after some thirty-five stamps
+/// covering it by a third; a big watercolour dual brush lays a thousand over each (eight or
+/// sixteen a step, the steps a hundredth of its size apart), and a second two and a half times its
+/// size as many again.
+const RULE_NEAR: f32 = 1.0 / 262144.0;
+
+/// What the rule's passes are given as their `rule_near` for a stroke in `style`: [`RULE_NEAR`]
+/// where its shapes are masks and its grain isn't a colour's, so that a stamp with no colour of its
+/// own (see [`own_colour`]) paints the stroke's and a pixel's colour is the same whichever of them
+/// it takes; 0 where they aren't (only stamps that change nothing at all are passed over then);
+/// and with none passed over (`on` false, for tests comparing the two), -2.
+fn rule_near(style: &StrokeStyle, on: bool) -> f32 {
+    if !on {
+        return -2.0;
+    }
+    // (a grain that sets the colour: stamp.wgsl's TEXTURE_LIGHTNESS and TEXTURE_GRADIENT)
+    let coloured =
+        style.tip_kind != TipKind::Mask || (style.moving_grain().is_some() && matches!(style.grain_blend, 46 | 47));
+    if coloured { 0.0 } else { RULE_NEAR }
+}
+
+/// Whether stamp `s` paints its stroke's own colour and nothing else: no tint, none of the secondary
+/// colour, not laid behind what its layer held.
+fn own_colour(s: &StampInstance) -> bool {
+    s.tint == [0.0, 1.0, 0.0, 1.0] && s.brightness_add == 0.0 && s.look[2] == 0.0 && s.tip >= 0.0
+}
+
+/// Set in a stamp's place in a tile's list (see [`rule_tiles`]): it paints the stroke's own colour
+/// (see [`own_colour`]), told stamp by stamp so that what a pixel passes over (see [`RULE_NEAR`])
+/// is the same however the stroke's stamps fall into frames and lots.
+const RULE_OWN_STAMP: u32 = 1 << 31;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -4465,6 +4718,32 @@ pub struct Canvas {
     held_backups: [Option<wgpu::Texture>; 2],
     holds_ends: bool,
     held_tips_stay: bool,
+    /// Whether a stroke laid towards its transfer passes over the stamps that can't change a pixel
+    /// (see [`rule_near`]): for tests comparing it with every stamp laid.
+    passes_near: bool,
+    /// Whether stamps laid by their rule are listed only on the tiles they can paint (see
+    /// [`rule_tiles`]), and the stamps its pixels have gone through since made (each stamp listed
+    /// over a tile, for each of its pixels): for tests.
+    lists_tight: bool,
+    rule_listed: u64,
+    /// The pixels the rule's passes have gone through since made (each part they were given), and
+    /// the bytes of what they wrote copied into the stroke's textures.
+    rule_passed: u64,
+    rule_copied: u64,
+    /// Whether a piece of a stroke's textures' stamps holds at least its share of what the GPU was
+    /// seen to keep up with (see [`Canvas::pieces_within`]).
+    pieces_proven: bool,
+    /// Whether the rule's passes are given no more of a part than the tiles its stamps are listed
+    /// on lie in (see [`rule_tiles_about`]).
+    lists_about: bool,
+    /// What the GPU is taken as last seen at whatever the renders show (see
+    /// [`Canvas::hold_dry_seen`]).
+    dry_seen_held: Option<(f64, u64)>,
+    /// Whether a second that cuts its stroke is shown again only where the stroke's own stamps
+    /// reach (see [`Canvas::second_shows`]), and the last stroke put into its layer (as
+    /// [`Canvas::strokes_ended`] counts them).
+    second_within_first: bool,
+    commit_laid: u64,
     /// The work a render that shows the canvas gives the tips (see [`TIP_WORK_FIRST`]), and the last
     /// such render's work sent, to see whether it was done as the next began.
     tip_work: u64,
@@ -5228,6 +5507,16 @@ impl Canvas {
             held_backups: [None, None],
             holds_ends: true,
             held_tips_stay: true,
+            passes_near: true,
+            lists_tight: true,
+            rule_listed: 0,
+            rule_passed: 0,
+            rule_copied: 0,
+            pieces_proven: true,
+            lists_about: true,
+            dry_seen_held: None,
+            second_within_first: true,
+            commit_laid: 0,
             tip_work: TIP_WORK_FIRST,
             tip_ceiling: TIP_WORK_MOST,
             tip_sent: None,
@@ -6307,6 +6596,92 @@ impl Canvas {
         self.held_tips_stay = on;
     }
 
+    /// Whether a stroke laid towards its transfer passes over the stamps that can't change a pixel
+    /// (see `rule_laid` in stamp_rule.wgsl), else lays every stamp on every pixel under it: for
+    /// tests comparing the two.
+    #[doc(hidden)]
+    pub fn set_passes_near(&mut self, on: bool) {
+        self.passes_near = on;
+    }
+
+    /// Whether stamps laid by their rule are listed only on the tiles they can paint (as they
+    /// are), else on every tile of the square about them turned any way (as they were): for tests
+    /// comparing the two.
+    #[doc(hidden)]
+    pub fn set_lists_tight(&mut self, on: bool) {
+        self.lists_tight = on;
+    }
+
+    /// How many stamps the pixels laid by their rule have gone through since the canvas was made:
+    /// each stamp listed over a tile, for each of the tile's pixels. For tests.
+    #[doc(hidden)]
+    pub fn rule_listed(&self) -> u64 {
+        self.rule_listed
+    }
+
+    /// The pixels the rule's passes have gone through since the canvas was made (every pixel of
+    /// each part they were given, under a stamp or not), and the bytes of what they wrote that
+    /// were copied into the stroke's textures: what a piece of a stroke's work costs the GPU
+    /// whatever its stamps. For tests.
+    #[doc(hidden)]
+    pub fn rule_passed(&self) -> (u64, u64) {
+        (self.rule_passed, self.rule_copied)
+    }
+
+    /// Whether a piece of a stroke's textures' stamps holds at least its share of what the GPU was
+    /// seen to keep up with (as it does), else what the last sighting's rate alone says (as it
+    /// did): for tests comparing the two (see [`Canvas::pieces_within`]).
+    #[doc(hidden)]
+    pub fn set_pieces_proven(&mut self, on: bool) {
+        self.pieces_proven = on;
+    }
+
+    /// Whether the rule's passes are given no more of a part of the canvas than the tiles its
+    /// stamps are listed on lie in (as they are), else all of the squares about its stamps turned
+    /// any way (as they were): for tests comparing the two (see [`rule_tiles_about`]).
+    #[doc(hidden)]
+    pub fn set_lists_about(&mut self, on: bool) {
+        self.lists_about = on;
+    }
+
+    /// Whether a second that cuts its stroke is shown again only where the stroke's own stamps
+    /// reach (as it is), else wherever its stamps do (as it was): for tests comparing the two (see
+    /// [`Canvas::second_shows`]).
+    #[doc(hidden)]
+    pub fn set_second_within_first(&mut self, on: bool) {
+        self.second_within_first = on;
+    }
+
+    /// Where stamps of a dual brush's second reaching `reach`, on `layer`, change the picture
+    /// (`laid_on`: laid on what the second holds, not its tip's): only where the open stroke's own
+    /// stamps reach, where the second cuts the stroke (any dual mode but Normal, which shows the
+    /// second where the first isn't: see `dual_rise` in blend.wgsl) and neither part is laid in
+    /// place. Where the stroke laid nothing, its second shows nothing. A second two and a half
+    /// times its brush's size, its stamps thrown about, had every frame make the picture again
+    /// over the squares about them: for a 587 px brush's 1462 px second, 4 million pixels of a
+    /// canvas 2000 px wide each frame, of which the stroke was in a quarter (#554). Elsewhere,
+    /// and while a stroke ended before the open one may still have stamps waiting (the open
+    /// stroke's own stamps tell nothing of that one's), all of `reach`.
+    fn second_shows(&self, reach: IRect, laid_on: bool, layer: LayerId) -> IRect {
+        let cut = |a: &ActiveStroke| {
+            a.layer == layer
+                && !a.pencil
+                && !a.style.in_place()
+                && a.second.is_some_and(|d| d.mode != 0 && !d.classic && !d.style.in_place())
+        };
+        let open = laid_on && self.second_within_first && self.commit_laid == self.strokes_ended;
+        self.active.filter(|a| open && cut(a)).map_or(reach, |a| reach.intersect(a.first))
+    }
+
+    /// The GPU taken, from now on and whatever the renders after show, as last seen getting
+    /// through a stroke's textures' stamps at `rate` (work a millisecond) and as having kept up
+    /// with `kept` of them a render (none: as the renders show again). For tests of what a render
+    /// then lays and how it cuts it, which by the clock would come out otherwise each time.
+    #[doc(hidden)]
+    pub fn hold_dry_seen(&mut self, seen: Option<(f64, u64)>) {
+        self.dry_seen_held = seen;
+    }
+
     /// The open stroke goes on without its second (it was made into a shape).
     pub fn drop_second(&mut self) {
         self.untip();
@@ -6351,6 +6726,7 @@ impl Canvas {
         let bounds = bounds.intersect(full);
         self.first_parts = None;
         active.bounds = active.bounds.union(bounds);
+        active.first = active.first.union(bounds);
         self.dirty = self.dirty.union(bounds);
     }
 
@@ -6962,7 +7338,17 @@ impl Canvas {
                 self.first_parts = Some((active.bounds, parts));
             }
             None => {
-                self.dirty = self.dirty.union(bounds);
+                // (a second that cuts its stroke shows only where the stroke's own stamps reach:
+                // see `Canvas::second_shows`)
+                let cuts = self.second_within_first
+                    && second
+                    && !clear
+                    && !tip
+                    && !active.pencil
+                    && !style.in_place()
+                    && !active.style.in_place()
+                    && active.second.is_some_and(|d| d.mode != 0 && !d.classic);
+                self.dirty = self.dirty.union(if cuts { bounds.intersect(active.first) } else { bounds });
                 if !second && !instances.is_empty() {
                     self.first_parts = None;
                 }
@@ -7625,6 +8011,10 @@ impl Canvas {
             if at >= self.kept_up_since {
                 self.kept_up.1 = kept_up_after(self.kept_up.1, work, ms, done, busy);
             }
+        }
+        if let Some((rate, kept)) = self.dry_seen_held {
+            (self.dry_sent, self.dry_rate, self.dry_unproven) = (None, Some(rate), false);
+            (self.kept_up.1, self.kept_beside) = (kept, 0);
         }
         match self.dry_rate_set.or(self.dry_rate) {
             Some(_) if shown && self.dry_paced && self.dry_unproven && self.dry_rate_set.is_none() => {
@@ -9963,7 +10353,18 @@ impl Canvas {
     /// The most work of paint laid in place, and of the rest, a render sends as one piece (see
     /// [`PIECE_MOST_MS`]): what the GPU was seen to get through in that while, [`PIECE_LEAST`] at
     /// least; before it has been seen (in a render that shows the canvas), [`PACED_WORK`]; and never
-    /// more than [`Canvas::set_work_at_once`] says. On OpenGL, on a paced canvas, and while the
+    /// more than [`Canvas::set_work_at_once`] says. A piece of the rest holds no less than its
+    /// share of what the GPU was seen to keep up with (see [`Canvas::kept_up_floor`]), which a
+    /// render lays whatever the last sighting's rate says: the GPU was seen through that much
+    /// within [`PACED_MOST_MS`] of a render's beginning, so through a third of it in a piece's
+    /// while. A rate seen counts the
+    /// wait for the next render too, so after a render that laid little (the pen slow for a
+    /// moment, a stroke's first stamps) it is far under what the GPU gets through; the render
+    /// after still laid what the GPU had kept up with, but cut by that rate: a tablet's frame of a
+    /// watercolour dual brush laid 26.7M of work in 38 submissions, its GPU seen at 6k a
+    /// millisecond (#554). Each piece of a part laid by its rule is a pass over all its stamps
+    /// reach and a copy of that into the stroke, twice over for a part carried, and a submission
+    /// of its own: the pieces cost more than the stamps. On OpenGL, on a paced canvas, and while the
     /// open stroke is the shape it snapped to (as its least shares are, see [`Canvas::least_share`]),
     /// as ever: cut finer, paint laid in place came out otherwise on an Adreno's OpenGL ES, a paced
     /// canvas cuts the same each time, and a shape laid in place of the stroke as drawn (a dual
@@ -9974,16 +10375,22 @@ impl Canvas {
         if self.as_on_gl || self.paced || self.drawn_replaced {
             return (whole, whole);
         }
-        let within = |rate: Option<f64>| match rate {
+        let within = |rate: Option<f64>, proven: u64| match rate {
             Some(rate) if rate.is_finite() && rate >= 0.0 => {
-                ((rate * PIECE_MOST_MS) as u64).max(PIECE_LEAST).min(whole)
+                ((rate * PIECE_MOST_MS) as u64).max(PIECE_LEAST).max(proven).min(whole)
             }
             _ if shown => PACED_WORK.min(whole),
             _ => whole,
         };
         let in_place = self.in_place_rate.filter(|_| !self.in_place_unproven);
         let dry = self.dry_rate.filter(|_| !self.dry_unproven);
-        (within(self.in_place_rate_set.or(in_place)), within(self.dry_rate_set.or(dry)))
+        // (what a render lays whatever the rate says, the GPU seen through it within a render's
+        // share: a piece's share of that while; and of what it was seen to keep up with beside a
+        // render's own while, twice the work for a share longer at most, half as much)
+        let kept = if self.pieces_proven { self.kept_up_floor(false) } else { 0 };
+        let beside = if self.pieces_proven && self.dry_floor() > 0 { self.kept_beside / 2 } else { 0 };
+        let proven = (kept.max(beside) as f64 * PIECE_MOST_MS / PACED_MOST_MS) as u64;
+        (within(self.in_place_rate_set.or(in_place), 0), within(self.dry_rate_set.or(dry), proven))
     }
 
     /// A render's least share of a kind of a stroke's work (`least`), the GPU's rate at it as
@@ -10002,6 +10409,7 @@ impl Canvas {
     /// once (not a stroke laid again, or catching up, which the renders that show the canvas lay).
     fn render_piece(&mut self, gpu: &Gpu, doc: &mut Document, target: Option<Target<'_>>) -> bool {
         let started = std::time::Instant::now();
+        let passed_before = self.rule_passed;
         // the brush images given as strokes began, before anything reads them
         self.put_images_due(gpu);
         self.sync_layers(gpu, doc);
@@ -10410,6 +10818,7 @@ impl Canvas {
             }
             if let Op::Commit(stroke) = &op {
                 committed.push(stroke.layer);
+                self.commit_laid = stroke.number;
             }
             // the step a stroke put into its layer makes, noted for `step_of_stroke`
             let ending = match &op {
@@ -10522,7 +10931,10 @@ impl Canvas {
                         .flatten();
                     match parts {
                         Some(parts) => self.parted.extend(parts),
-                        None => self.dirty = self.dirty.union(reach.intersect(full)),
+                        None => {
+                            let shown = self.second_shows(reach.intersect(full), second && !clear && !tip, layer);
+                            self.dirty = self.dirty.union(shown);
+                        }
                     }
                     let (grain, grain_scale, grain_depth) =
                         style.moving_grain().map_or((-1, 1.0, 0.0), |(g, s, d)| (g as i32, s, d));
@@ -10545,6 +10957,8 @@ impl Canvas {
                         grain_side: style.grain_side,
                         tip_kind: style.tip_kind as u32,
                         secondary: [style.secondary[0], style.secondary[1], style.secondary[2], 1.0],
+                        rule_near: rule_near(&style, self.passes_near),
+                        room: [0; 3],
                     });
                     let load = if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
                     // a stroke building up gradually or towards its transfer takes its rule pixel
@@ -10625,7 +11039,7 @@ impl Canvas {
                                 instances.get(run).unwrap_or_default(),
                                 from,
                                 (&texture, &target, &before),
-                                (rule, carry.then_some((part, begins))),
+                                (rule, carry.then_some((part, begins)), TipReach::of(&style)),
                             );
                         }
                     } else {
@@ -11771,7 +12185,8 @@ impl Canvas {
         self.write_uniforms(gpu, &uniforms);
         let at = std::time::Instant::now();
         self.note_piece();
-        crate::slow_model::laid(&gpu.device, in_place_laid, dry_laid, target_shown && !self.a_share);
+        let passed = self.rule_passed.saturating_sub(passed_before);
+        crate::slow_model::laid(&gpu.device, (in_place_laid, dry_laid, passed), target_shown && !self.a_share);
         let sent = gpu.queue.submit([encoder.finish()]);
         self.sent_whole();
         self.strokes_in_a_piece = self.strokes_in_a_piece.max(ended);
@@ -14592,10 +15007,11 @@ impl Canvas {
         instances: &[StampInstance],
         first: u32,
         (texture, target, before): (&wgpu::Texture, &wgpu::TextureView, &wgpu::TextureView),
-        (rule, carry): (u32, Option<(usize, bool)>),
+        (rule, carry, reach): (u32, Option<(usize, bool)>, TipReach),
     ) {
         let pipelines = Arc::clone(&self.pipelines);
         let Some(compute) = pipelines.compute.as_ref() else { return };
+        let reach = self.lists_tight.then_some(reach);
         let carry = carry.and_then(|(part, begins)| {
             let made = self.carried_made(gpu, part);
             let carried = self.carried.get_mut(part)?;
@@ -14675,8 +15091,13 @@ impl Canvas {
             }
         }
         for whole in wholes {
-            for (rect, mut words) in rule_lists(instances, first, whole, rule, most) {
+            let about = reach.is_some() && self.lists_about;
+            for (rect, mut words) in rule_lists(instances, first, whole, (rule, reach, about), most) {
                 let (width, height) = (self.width, self.height);
+                // (each stamp listed over a tile goes through its 256 pixels)
+                let tiles = u64::from(rect.width().div_ceil(RULE_TILE)) * u64::from(rect.height().div_ceil(RULE_TILE));
+                let listed = (words.len() as u64).saturating_sub(4 + 2 * tiles);
+                self.rule_listed = self.rule_listed.saturating_add(listed * u64::from(RULE_TILE * RULE_TILE));
                 if let Some(carried) = carry.and_then(|at| self.carried.get_mut(at)) {
                     words.extend(carried.fresh(rect, width, height));
                 }
@@ -14695,6 +15116,10 @@ impl Canvas {
                 drop(pass);
                 self.dispatched.fetch_add(1, Ordering::Relaxed);
                 let size = extent(rect.width(), rect.height());
+                // (its half floats, and a carried part's full floats, copied where it lies)
+                let pixels = u64::from(rect.width()) * u64::from(rect.height());
+                self.rule_passed = self.rule_passed.saturating_add(pixels);
+                self.rule_copied = self.rule_copied.saturating_add(pixels * if carried.is_some() { 24 } else { 8 });
                 let RulePartOut::Buffer(out) = &out else {
                     // the part's textures copied on the GPU, its half floats and a carried
                     // part's full floats
@@ -23222,6 +23647,355 @@ mod tests {
         assert!(wet_mixture(&style, 264.0, 1.0, 0.0, 1.0, 1.0).0.abs() < 1e-5);
     }
 
+    /// A stamp is listed only on the tiles it can paint, and on every one of those (#554): stamps
+    /// turned, squashed, under a pixel and hundreds across, as a shape, as the round tip with a
+    /// moving grain and as the round tip alone. Every pixel of the square about the stamp that is
+    /// inside the quad the shaders give it (see `rule_stamp` in stamp_rule.wgsl), and inside the
+    /// round tip's rim as far as its smoothed edge covers anything (three texels of the coarser
+    /// level it reads: see `round_cover` in blend.wgsl), is on a tile it is listed on; and it is
+    /// listed on far fewer tiles than that square holds.
+    #[test]
+    fn a_stamp_is_listed_on_every_tile_it_can_paint_and_on_few_others() {
+        let mut seed = 0x1234_5678u32;
+        let mut rand = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / 16_777_216.0
+        };
+        let side = 512usize;
+        let part = IRect { x0: 0, y0: 0, x1: side as i32, y1: side as i32 };
+        let across = side / RULE_TILE as usize;
+        // the tiles `s` is listed on
+        let listed = |s: StampInstance, reach: Option<TipReach>| -> Vec<bool> {
+            match rule_tiles(&[s], 0, part, (2, reach)) {
+                Some(t) => (0..across * across).map(|i| t[5 + 2 * i] > 0).collect(),
+                None => vec![false; across * across],
+            }
+        };
+        for (name, reach, most) in [
+            ("a shape", TipReach { picture: false, disc: false }, 0.85),
+            ("the round tip with a moving grain", TipReach { picture: true, disc: false }, 0.97),
+            ("the round tip", TipReach { picture: true, disc: true }, 0.7),
+        ] {
+            let (mut loose_tiles, mut tight_tiles) = (0usize, 0usize);
+            for i in 0..60 {
+                let s = StampInstance {
+                    center: [40.0 + 430.0 * rand(), 40.0 + 430.0 * rand()],
+                    radius: [0.3, 2.0, 9.0, 40.0, 130.0][i % 5] * (0.7 + 0.6 * rand()),
+                    angle: 7.0 * rand() - 3.5,
+                    roundness: if reach.disc || i % 3 == 0 { 1.0 } else { 0.2 + 0.8 * rand() },
+                    ..bytemuck::Zeroable::zeroed()
+                };
+                let (loose, tight) = (listed(s, None), listed(s, Some(reach)));
+                // (as the shaders size and turn its quad)
+                let r = s.radius.max(0.25);
+                let half = [r, (r * s.roundness).max(1e-3)];
+                let apron =
+                    |h: f32| if reach.picture { (h * (1.0 / ROUND_SHARE - 1.0) + QUAD_REACH).max(1.0) } else { 1.0 };
+                let (sin, cos) = s.angle.sin_cos();
+                let rim = r + 3.0 * (2.0 * (r / ROUND_SHARE + QUAD_REACH) / ROUND_SIDE).max(1.0);
+                for y in 0..side {
+                    for x in 0..side {
+                        let d = [x as f32 + 0.5 - s.center[0], y as f32 + 0.5 - s.center[1]];
+                        let local = [d[0] * cos + d[1] * sin, d[1] * cos - d[0] * sin];
+                        let in_quad =
+                            local[0].abs() <= half[0] + apron(half[0]) && local[1].abs() <= half[1] + apron(half[1]);
+                        let in_rim = !(reach.disc && s.roundness == 1.0) || d[0].hypot(d[1]) < rim;
+                        let tile = y / RULE_TILE as usize * across + x / RULE_TILE as usize;
+                        assert!(
+                            !(in_quad && in_rim && loose[tile]) || tight[tile],
+                            "{name}, stamp {i} ({s:?}): it can paint ({x}, {y}), on a tile it isn't listed on",
+                            s = (s.center, s.radius, s.angle, s.roundness)
+                        );
+                        assert!(!tight[tile] || loose[tile], "{name}, stamp {i}: listed past the square about it");
+                    }
+                }
+                loose_tiles += loose.iter().filter(|l| **l).count();
+                tight_tiles += tight.iter().filter(|l| **l).count();
+            }
+            let share = tight_tiles as f32 / loose_tiles as f32;
+            println!("{name}: listed on {tight_tiles} tiles, of {loose_tiles} of the squares about them ({share:.2})");
+            assert!(share < most, "{name}: listed on {tight_tiles} tiles of {loose_tiles}");
+        }
+    }
+
+    /// The list of the rule's tiles for `part` made by asking of each stamp, for every tile of the
+    /// square about it, whether it can paint it (once to count, once to list): as the lists were
+    /// made before each row of a stamp's tiles was worked out at once.
+    fn rule_tiles_asked(instances: &[StampInstance], first: u32, part: IRect, reach: TipReach) -> Option<Vec<u32>> {
+        let (across, down) = (part.width().div_ceil(RULE_TILE), part.height().div_ceil(RULE_TILE));
+        let tile = |v: i32, from: i32| (v - from).max(0) as u32 / RULE_TILE;
+        let boxes: Vec<Option<[u32; 4]>> = instances
+            .iter()
+            .map(|s| {
+                let b = quad_reach(s).intersect(part);
+                let finite = s.radius.is_finite() && s.center.iter().all(|v| v.is_finite());
+                (finite && !b.is_empty()).then(|| {
+                    let [x0, y0] = [tile(b.x0, part.x0), tile(b.y0, part.y0)];
+                    [x0, y0, tile(b.x1 - 1, part.x0).min(across - 1), tile(b.y1 - 1, part.y0).min(down - 1)]
+                })
+            })
+            .collect();
+        let tight: Vec<TightReach> = instances.iter().map(|s| TightReach::of(s, reach)).collect();
+        let over = |k: usize, x: u32, y: u32| {
+            tight[k].over(part.x0 + (x * RULE_TILE) as i32, part.y0 + (y * RULE_TILE) as i32)
+        };
+        let mut counts = vec![0u32; (across * down) as usize];
+        for (k, b) in boxes.iter().enumerate() {
+            let Some([x0, y0, x1, y1]) = *b else { continue };
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    counts[(y * across + x) as usize] += u32::from(over(k, x, y));
+                }
+            }
+        }
+        let listed: u32 = counts.iter().sum();
+        if listed == 0 {
+            return None;
+        }
+        let head = 4 + 2 * across * down;
+        let mut out = vec![part.x0 as u32, part.y0 as u32, across, 2];
+        let mut next = Vec::with_capacity(counts.len());
+        let mut at = head;
+        for &c in &counts {
+            out.extend_from_slice(&[at, c]);
+            next.push(at);
+            at += c;
+        }
+        out.resize((head + listed) as usize, 0);
+        for (k, (b, s)) in boxes.iter().zip(instances).enumerate() {
+            let Some([x0, y0, x1, y1]) = *b else { continue };
+            let listed = ((first + k as u32) & (RULE_OWN_STAMP - 1)) | if own_colour(s) { RULE_OWN_STAMP } else { 0 };
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if over(k, x, y) {
+                        let n = &mut next[(y * across + x) as usize];
+                        out[*n as usize] = listed;
+                        *n += 1;
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Stamps of every kind over a part of the canvas, `n` of them: turned every way, round and
+    /// squashed, from under a pixel to twice the part across, on it, across its edges and off it,
+    /// and some whose turn or roundness isn't a number at all.
+    fn stamps_of_every_kind(n: usize, part: IRect, disc: bool) -> Vec<StampInstance> {
+        let mut seed = 0x2545_f491u32;
+        let mut rand = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / 16_777_216.0
+        };
+        let (w, h) = (part.width() as f32, part.height() as f32);
+        (0..n)
+            .map(|i| StampInstance {
+                center: [part.x0 as f32 + w * (1.6 * rand() - 0.3), part.y0 as f32 + h * (1.6 * rand() - 0.3)],
+                radius: [0.3, 2.0, 9.0, 40.0, 130.0, 500.0, w][i % 7] * (0.7 + 0.6 * rand()),
+                angle: match i % 23 {
+                    21 => f32::NAN,
+                    22 => f32::INFINITY,
+                    k if k < 6 => [0.0, std::f32::consts::FRAC_PI_2, std::f32::consts::PI][k % 3],
+                    _ => 7.0 * rand() - 3.5,
+                },
+                roundness: match (disc, i % 5) {
+                    (true, _) | (_, 0) => 1.0,
+                    (_, 4) if i % 35 == 34 => f32::INFINITY,
+                    _ => 0.05 + 0.95 * rand(),
+                },
+                ..bytemuck::Zeroable::zeroed()
+            })
+            .collect()
+    }
+
+    /// Each row of a stamp's tiles is worked out at once (#554), and the tiles are those asked for
+    /// one by one, exactly: for stamps of every kind (see [`stamps_of_every_kind`]) of each tip,
+    /// over parts that begin anywhere, the list comes out word for word as the one made by asking
+    /// about every tile of the square about each stamp. And the list for no more of the part than
+    /// its stamps' tiles lie in holds, tile for tile, what the whole part's holds there, the tiles
+    /// left out holding nothing.
+    #[test]
+    fn a_stamp_s_tiles_worked_out_row_by_row_are_those_asked_for_one_by_one() {
+        let parts = [
+            IRect { x0: 0, y0: 0, x1: 512, y1: 512 },
+            IRect { x0: 304, y0: 1040, x1: 304 + 1024, y1: 1040 + 700 },
+            IRect { x0: 7, y0: 13, x1: 7 + 90, y1: 13 + 333 },
+        ];
+        let tips = [
+            TipReach { picture: false, disc: false },
+            TipReach { picture: true, disc: false },
+            TipReach { picture: true, disc: true },
+        ];
+        let (mut lists, mut listed) = (0usize, 0usize);
+        for part in parts {
+            for reach in tips {
+                let stamps = stamps_of_every_kind(140, part, reach.disc);
+                // one at a time, and several together
+                let lots = stamps.chunks(1).chain(stamps.chunks(17));
+                for (k, lot) in lots.enumerate() {
+                    let asked = rule_tiles_asked(lot, 5, part, reach);
+                    let now = rule_tiles(lot, 5, part, (2, Some(reach)));
+                    assert!(
+                        asked == now,
+                        "lot {k} of {reach:?} over {part:?}: its tiles worked out row by row aren't those asked for"
+                    );
+                    let Some(whole) = now else {
+                        assert!(rule_tiles_about(lot, 5, part, (2, Some(reach)), true).is_none());
+                        continue;
+                    };
+                    lists += 1;
+                    let (rect, about) = rule_tiles_about(lot, 5, part, (2, Some(reach)), true).unwrap();
+                    let tile = RULE_TILE as i32;
+                    assert!(
+                        rect.intersect(part) == rect
+                            && (rect.x0 - part.x0) % tile == 0
+                            && (rect.y0 - part.y0) % tile == 0
+                            && (rect.x1 == part.x1 || (rect.x1 - part.x0) % tile == 0)
+                            && (rect.y1 == part.y1 || (rect.y1 - part.y0) % tile == 0),
+                        "{rect:?} isn't of {part:?}'s tiles"
+                    );
+                    assert_eq!(about[..4], [rect.x0 as u32, rect.y0 as u32, rect.width().div_ceil(RULE_TILE), 2]);
+                    let (across, down) = (part.width().div_ceil(RULE_TILE), part.height().div_ceil(RULE_TILE));
+                    let of = |t: &[u32], i: usize| {
+                        let (first, count) = (t[4 + 2 * i] as usize, t[5 + 2 * i] as usize);
+                        t[first..first + count].to_vec()
+                    };
+                    let (left, top) = ((rect.x0 - part.x0) / tile, (rect.y0 - part.y0) / tile);
+                    let wide = rect.width().div_ceil(RULE_TILE) as i32;
+                    let tall = rect.height().div_ceil(RULE_TILE) as i32;
+                    for y in 0..down as i32 {
+                        for x in 0..across as i32 {
+                            let there = of(&whole, (y * across as i32 + x) as usize);
+                            let inside = (left..left + wide).contains(&x) && (top..top + tall).contains(&y);
+                            match inside {
+                                true => assert_eq!(of(&about, ((y - top) * wide + x - left) as usize), there),
+                                false => assert!(there.is_empty(), "tile ({x}, {y}) of {part:?} left out of {rect:?}"),
+                            }
+                            listed += there.len();
+                        }
+                    }
+                    // (and as tight as they lie: a stamp on each of its edges' rows and columns)
+                    let stamped = |x: i32, y: i32| !of(&whole, (y * across as i32 + x) as usize).is_empty();
+                    assert!((0..wide).any(|x| stamped(left + x, top)), "{rect:?}: nothing on its top row");
+                    assert!((0..wide).any(|x| stamped(left + x, top + tall - 1)), "{rect:?}: nothing on its last row");
+                    assert!((0..tall).any(|y| stamped(left, top + y)), "{rect:?}: nothing on its first column");
+                    assert!(
+                        (0..tall).any(|y| stamped(left + wide - 1, top + y)),
+                        "{rect:?}: nothing on its last column"
+                    );
+                }
+            }
+        }
+        println!("{lists} lists alike, {listed} stamps on tiles");
+        assert!(lists > 500 && listed > 100_000, "{lists} lists, {listed} stamps on tiles");
+    }
+
+    /// Listing a big brush's stamps only on the tiles they can paint costs the processor no more
+    /// than listing them on every tile of the squares about them did (#554). A frame's lot of a
+    /// watercolour dual brush set 587 px across on a canvas 2000 × 3000: 64 of its own stamps (a
+    /// shape with a moving grain, turned), and 32 of its second's, a soft round tip 1462 px across;
+    /// the canvas's parts under them listed as a render lists them, each stamp a piece of its own
+    /// (as a GPU seen to be slow has them) and all in one. Asked about every tile of the square
+    /// about it twice, a stamp of the second took 34,000 askings; worked out a row at a time it
+    /// takes a few a row. Printed: the time each way.
+    #[test]
+    fn listing_a_big_brush_s_stamps_on_their_tiles_costs_no_more_than_on_their_squares() {
+        let full = IRect::from_size(2000, 3000);
+        let mut seed = 0x9e37_79b9u32;
+        let mut rand = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / 16_777_216.0
+        };
+        let mut stamp = |radius: f32, thrown: f32, k: usize, turned: bool| StampInstance {
+            center: [
+                700.0 + 4.7 * (k / 8) as f32 + thrown * (2.0 * rand() - 1.0),
+                1400.0 + thrown * (2.0 * rand() - 1.0),
+            ],
+            radius,
+            angle: if turned { 6.0 * rand() } else { 0.0 },
+            roundness: 1.0,
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let own: Vec<StampInstance> = (0..64).map(|k| stamp(293.5, 52.0, k, true)).collect();
+        let second: Vec<StampInstance> = (0..32).map(|k| stamp(731.0, 211.0, k, false)).collect();
+        let lots =
+            [(&own, TipReach { picture: false, disc: false }), (&second, TipReach { picture: true, disc: true })];
+        // the parts of the canvas under `stamps`, as a render lays them
+        let parts = |stamps: &[StampInstance]| {
+            let bounds = stamps.iter().fold(IRect::EMPTY, |b, s| b.union(quad_reach(s))).intersect(full);
+            let part = RULE_PART as i32;
+            let mut parts = Vec::new();
+            let mut y0 = bounds.y0;
+            while y0 < bounds.y1 {
+                let mut x0 = bounds.x0;
+                while x0 < bounds.x1 {
+                    parts.push(IRect { x0, y0, x1: (x0 + part).min(bounds.x1), y1: (y0 + part).min(bounds.y1) });
+                    x0 += part;
+                }
+                y0 += part;
+            }
+            parts
+        };
+        // (way 0: on the squares; 1: on their tiles, each asked for; 2: on their tiles, as now)
+        let listed = |way: usize, each: bool| {
+            let mut words = 0usize;
+            for (stamps, reach) in lots {
+                for lot in stamps.chunks(if each { 1 } else { stamps.len() }) {
+                    for part in parts(lot) {
+                        words += match way {
+                            0 => rule_lists(lot, 0, part, (2, None, false), usize::MAX).iter().map(|l| l.1.len()).sum(),
+                            1 => rule_tiles_asked(lot, 0, part, reach).map_or(0, |l| l.len()),
+                            _ => rule_lists(lot, 0, part, (2, Some(reach), true), usize::MAX)
+                                .iter()
+                                .map(|l| l.1.len())
+                                .sum(),
+                        };
+                    }
+                }
+            }
+            words
+        };
+        let mut ms = [[f64::MAX; 3]; 2];
+        let mut words = [[0usize; 3]; 2];
+        for _ in 0..5 {
+            for (e, each) in [true, false].into_iter().enumerate() {
+                for way in 0..3 {
+                    let started = std::time::Instant::now();
+                    words[e][way] = listed(way, each);
+                    ms[e][way] = ms[e][way].min(started.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+        }
+        for (e, name) in ["a stamp a piece", "in one piece"].into_iter().enumerate() {
+            println!(
+                "a 587 px brush's frame of 64 stamps and 32 of its 1462 px second, {name}: listed on their squares \
+                 in {:.2} ms ({} words), on their tiles each asked for in {:.2} ms, on their tiles now in {:.2} ms \
+                 ({} words)",
+                ms[e][0], words[e][0], ms[e][1], ms[e][2], words[e][2]
+            );
+            assert!(words[e][2] < words[e][0], "{name}: {} words, {} on their squares", words[e][2], words[e][0]);
+            // (the quickest of five each: with a margin for another job on the machine)
+            assert!(
+                ms[e][2] < ms[e][0] * 1.25,
+                "{name}: on their tiles {:.2} ms, on their squares {:.2} ms",
+                ms[e][2],
+                ms[e][0]
+            );
+            assert!(
+                ms[e][2] < ms[e][1] * 0.8,
+                "{name}: on their tiles {:.2} ms, each tile asked for {:.2} ms",
+                ms[e][2],
+                ms[e][1]
+            );
+        }
+    }
+
     #[test]
     fn stamps_laid_by_their_rule_are_listed_in_order_for_each_tile_they_reach() {
         let stamp = |x: f32, y: f32, radius: f32| StampInstance {
@@ -23233,7 +24007,7 @@ mod tests {
         // one over the first tile, one over the first two across and down, one past the part
         let stamps = [stamp(5.0, 5.0, 2.0), stamp(16.0, 14.0, 3.0), stamp(500.0, 500.0, 2.0)];
         let part = IRect { x0: 0, y0: 0, x1: 40, y1: 20 };
-        let t = rule_tiles(&stamps, 7, part, 2).unwrap();
+        let t = rule_tiles(&stamps, 7, part, (2, None)).unwrap();
         // the corner, three tiles across (40 px), the rule
         assert_eq!(t[..4], [0, 0, 3, 2]);
         let tile = |i: usize| {
@@ -23248,7 +24022,16 @@ mod tests {
         assert_eq!(tile(4), [8]);
         assert!(tile(5).is_empty());
         // and none reaching the part: nothing to lay
-        assert!(rule_tiles(&stamps[2..], 0, part, 1).is_none());
+        assert!(rule_tiles(&stamps[2..], 0, part, (1, None)).is_none());
+        // a stamp in the stroke's own colour (no tint, none of the secondary colour, not laid
+        // behind) is listed as one, for the rule's passes to pass over where it changes nothing
+        let own = StampInstance { tint: [0.0, 1.0, 0.0, 1.0], ..stamp(5.0, 5.0, 2.0) };
+        let tinted = StampInstance { tint: [0.1, 1.0, 0.0, 1.0], ..own };
+        let behind = StampInstance { tip: -1.0, ..own };
+        let secondary = StampInstance { look: [0.0, 0.0, 0.5, 0.0], ..own };
+        let t = rule_tiles(&[own, tinted, behind, secondary, own], 7, part, (2, None)).unwrap();
+        let first_tile = t[t[4] as usize..(t[4] + t[5]) as usize].to_vec();
+        assert_eq!(first_tile, [7 | RULE_OWN_STAMP, 8, 9, 10, 11 | RULE_OWN_STAMP]);
         // the strokes that take their rule this way
         assert_eq!(by_rule(Rendering::Gradual), Some(1));
         assert_eq!(by_rule(Rendering::Capped), Some(2));
