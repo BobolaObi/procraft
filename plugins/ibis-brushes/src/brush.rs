@@ -7,9 +7,10 @@
 //!   the studio follow (fields 3 to 5: its pattern, texture and blur shape, each a width, a height
 //!   and a byte of coverage a pixel, the MD5 of the picture's own pixels, and how many of them a
 //!   pixel of it stands for).
-//! - Loading: the data read again, and how the brush looks to the app: its tips (a round one at a
-//!   few softnesses for its blur, the hardest all or nothing with anti-aliasing off, spread by its attached blur shape if it has one, and its attached
-//!   pattern), its attached texture, how its dabs build up, its blend mode, and for a Watercolor
+//! - Loading: the data read again, and how the brush looks to the app: its tips (a round one, or a
+//!   square one if its pattern is one white pixel, at a few softnesses for its blur, the hardest all
+//!   or nothing with anti-aliasing off, spread by its attached blur shape if it has one, and its
+//!   attached pattern), its attached texture, how its dabs build up, its blend mode, and for a Watercolor
 //!   brush that it moves paint.
 
 use crate::format::{Ibis, Kind, switch};
@@ -17,7 +18,8 @@ use crate::rec::{Record, fields, u32_of};
 
 /// What a brush is called that keeps its base brush's name (which isn't in its code).
 pub const UNNAMED: &str = "Untitled Brush";
-/// How many round tips there are, from hard to fully soft, and how many pixels across.
+/// How many plain tips (round or square) there are, from hard to fully soft, and how many pixels
+/// across.
 pub const SOFT_TIPS: u32 = 6;
 const TIP_SIDE: u32 = 64;
 /// The tip of a brush's own pattern, when the person attached one.
@@ -243,28 +245,45 @@ pub fn digest(rgba: &[u8], colour: bool) -> [u8; 16] {
     md5::compute(&held).0
 }
 
-/// The hard round tip of a brush with anti-aliasing off: each pixel whose middle is within the
-/// round paints fully, the rest not at all (no rim smoothed).
-fn aliased_tip() -> Mask {
+/// What a brush without a picture for its pattern stamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outline {
+    Round,
+    Square,
+}
+
+impl Outline {
+    /// How far out (`x`, `y`) lies from its middle: on its rim at the distance its sides are at.
+    fn reach(self, x: f32, y: f32) -> f32 {
+        match self {
+            Outline::Round => (x * x + y * y).sqrt(),
+            Outline::Square => x.abs().max(y.abs()),
+        }
+    }
+}
+
+/// The hard tip of a brush with anti-aliasing off: each pixel whose middle is within its outline
+/// paints fully, the rest not at all (no rim smoothed).
+fn aliased_tip(outline: Outline) -> Mask {
     let half = TIP_SIDE as f32 / 2.0;
     let pixels = (0..TIP_SIDE * TIP_SIDE)
         .map(|i| {
             let (x, y) = ((i % TIP_SIDE) as f32 + 0.5 - half, (i / TIP_SIDE) as f32 + 0.5 - half);
-            if x * x + y * y <= half * half { 255 } else { 0 }
+            if outline.reach(x, y) <= half { 255 } else { 0 }
         })
         .collect();
     Mask::plain(TIP_SIDE, TIP_SIDE, pixels)
 }
 
-/// A round tip `k` of [`SOFT_TIPS`]: 0 hard (its rim smoothed over a pixel), the last soft from its
+/// A plain tip `k` of [`SOFT_TIPS`]: 0 hard (its rim smoothed over a pixel), the last soft from its
 /// middle out.
-fn round_tip(k: u32) -> Mask {
+fn plain_tip(outline: Outline, k: u32) -> Mask {
     let soft = (k as f32 / (SOFT_TIPS - 1) as f32).max(1.5 / TIP_SIDE as f32);
     let half = TIP_SIDE as f32 / 2.0;
     let pixels = (0..TIP_SIDE * TIP_SIDE)
         .map(|i| {
             let (x, y) = ((i % TIP_SIDE) as f32 + 0.5 - half, (i / TIP_SIDE) as f32 + 0.5 - half);
-            let r = (x * x + y * y).sqrt() / half;
+            let r = outline.reach(x, y) / half;
             let u = ((1.0 - r) / soft).clamp(0.0, 1.0);
             (255.0 * u * u * (3.0 - 2.0 * u)).round() as u8
         })
@@ -275,10 +294,10 @@ fn round_tip(k: u32) -> Mask {
 /// How many pixels a side a tip spread by a blur shape is made at.
 const SHAPED_SIDE: u32 = 32;
 
-/// Round tip `k` of [`SOFT_TIPS`] blurred by the shape the person attached: a hard round as much
-/// smaller as its blur takes, spread by the shape (as wide across as the round lost), so that the
-/// softest is the shape itself.
-fn shaped_tip(k: u32, shape: &Mask) -> Mask {
+/// Plain tip `k` of [`SOFT_TIPS`] blurred by the shape the person attached: a hard one as much
+/// smaller as its blur takes, spread by the shape (as wide across as it lost), so that the softest is
+/// the shape itself.
+fn shaped_tip(outline: Outline, k: u32, shape: &Mask) -> Mask {
     let soft = k as f32 / (SOFT_TIPS - 1) as f32;
     let half = SHAPED_SIDE as f32 / 2.0;
     let side = ((soft * SHAPED_SIDE as f32).round() as u32).max(1);
@@ -290,17 +309,17 @@ fn shaped_tip(k: u32, shape: &Mask) -> Mask {
         })
         .collect();
     if kernel.is_empty() {
-        return round_tip(k);
+        return plain_tip(outline, k);
     }
     let r = (half * (1.0 - soft)).max(0.5);
     let mut sums = vec![0.0_f32; (SHAPED_SIDE * SHAPED_SIDE) as usize];
     for (i, s) in sums.iter_mut().enumerate() {
         let (x, y) = ((i as u32 % SHAPED_SIDE) as f32 + 0.5 - half, (i as u32 / SHAPED_SIDE) as f32 + 0.5 - half);
-        *s = kernel.iter().filter(|(dx, dy, _)| (x - dx).powi(2) + (y - dy).powi(2) <= r * r).map(|k| k.2).sum();
+        *s = kernel.iter().filter(|(dx, dy, _)| outline.reach(x - dx, y - dy) <= r).map(|k| k.2).sum();
     }
     let most = sums.iter().copied().fold(0.0, f32::max);
     if most <= 0.0 {
-        return round_tip(k);
+        return plain_tip(outline, k);
     }
     Mask::plain(SHAPED_SIDE, SHAPED_SIDE, sums.iter().map(|s| (255.0 * s / most).round() as u8).collect())
 }
@@ -377,7 +396,8 @@ const ERASER: u16 = 6;
 impl Brush {
     /// The brush as it draws: each picture its code names and the person hasn't attached is our
     /// own drawing of it if the plugin carries one ([`crate::pictures`]); any other stays a plain
-    /// round tip and no texture, as a code alone can't bring a picture its brush's maker drew.
+    /// round tip and no texture, as a code alone can't bring a picture its brush's maker drew. A
+    /// pattern of one white pixel is no picture to look for: it stamps a square ([`Ibis::square`]).
     pub fn with_built_in(mut self) -> Brush {
         let named = self.ibis.pictures();
         for (k, slot) in self.pictures.iter_mut().enumerate() {
@@ -392,11 +412,12 @@ impl Brush {
     pub fn look(&self) -> Vec<u8> {
         let mut look = Record::new();
         let aliased = self.ibis.switches() & switch::ANTI_ALIASING == 0;
+        let outline = if self.ibis.square() { Outline::Square } else { Outline::Round };
         for k in 0..SOFT_TIPS {
             let tip = match &self.pictures[2] {
-                Some(shape) if k > 0 => shaped_tip(k, shape),
-                _ if k == 0 && aliased => aliased_tip(),
-                _ => round_tip(k),
+                Some(shape) if k > 0 => shaped_tip(outline, k, shape),
+                _ if k == 0 && aliased => aliased_tip(outline),
+                _ => plain_tip(outline, k),
             };
             look.field(1, &tip.record());
         }
@@ -562,8 +583,8 @@ pub mod tests {
         assert!(look.contains(&(2, vec![1])), "constant opacity: built up to its opacity");
         assert!(!look.iter().any(|(i, _)| *i == 9));
         // the hard tip is solid to its rim, the softest fades from its middle
-        let hard = round_tip(0);
-        let soft = round_tip(SOFT_TIPS - 1);
+        let hard = plain_tip(Outline::Round, 0);
+        let soft = plain_tip(Outline::Round, SOFT_TIPS - 1);
         let mid = (TIP_SIDE * (TIP_SIDE / 2) + TIP_SIDE / 2) as usize;
         let near_rim = (TIP_SIDE * (TIP_SIDE / 2) + TIP_SIDE - 3) as usize;
         assert!(hard.pixels[mid] == 255 && hard.pixels[near_rim] > 200);
@@ -589,7 +610,7 @@ pub mod tests {
             let tips: Vec<Mask> =
                 fields(&b.look()).filter(|(i, _)| *i == 1).map(|(_, v)| Mask::read(v).unwrap()).collect();
             assert_eq!(tips.len(), SOFT_TIPS as usize);
-            assert_eq!(tips[1..], (1..SOFT_TIPS).map(round_tip).collect::<Vec<_>>()[..]);
+            assert_eq!(tips[1..], (1..SOFT_TIPS).map(|k| plain_tip(Outline::Round, k)).collect::<Vec<_>>()[..]);
             tips[0].clone()
         };
         let (hard, smooth) = (tip(FRESH_A & !switch::ANTI_ALIASING), tip(FRESH_A));

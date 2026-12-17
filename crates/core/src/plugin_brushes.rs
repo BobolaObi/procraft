@@ -2356,6 +2356,74 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A QR code pen whose pattern is one white pixel (our own code: no anti-aliasing, its ends 40 %
+    /// thick), tapped through the bundled plugin: an upright square, as wide as it is tall, inked to
+    /// its corners, as the app the brushes come from draws such a pen; not a round dot, nor one the
+    /// ends' 40 % makes a sixth of the size.
+    #[test]
+    fn a_qr_code_pen_of_one_white_pixel_taps_an_upright_square() {
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+        let s = crate::CanvasSession::new(200, 120);
+        {
+            let mut st = s.shared.lock();
+            st.window_size = (200, 120);
+            st.view = Some(procraft_engine::view::View::fit((200, 120), (200, 120)));
+            st.gpu = Some(gpu);
+            st.ensure_canvas();
+        }
+        let dir = std::env::temp_dir().join(format!("procraft-qr-square-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+        let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
+        assert_eq!(plugins.install(packed.to_vec()), None);
+        let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+        assert!(plugins.set_on(id, true));
+        crate::plugin_migrate_tests::settled(&plugins);
+        s.use_plugins(Arc::clone(&plugins));
+        let code = procraft_engine::base64::decode("SVBCWgACI0RjZGBiYmBgrGQAkgwM6gJAgtHxAwMDCNudOXMWhO0bGBhAGARslK9zgdgrFJhEYGLoAJc4PoCux27mzFlASmCpP4PjyofRrPyqR5I/3i7xxCrG7pxflJdaVAzS+B8I7IG0rc+Zsw4LsNqFzVA8gAmnIHLA4BDD4IM9Bw1YiHv/1QMA").unwrap();
+        let q = qrcode::QrCode::with_error_correction_level(&code, qrcode::EcLevel::M).unwrap();
+        let (scale, margin) = (4, 16);
+        let side = q.width() * scale + 2 * margin;
+        let mut grey = vec![255_u8; side * side];
+        for y in 0..q.width() * scale {
+            for x in 0..q.width() * scale {
+                if q[(x / scale, y / scale)] == qrcode::Color::Dark {
+                    grey[(margin + y) * side + margin + x] = 0;
+                }
+            }
+        }
+        let png = crate::brush_files::sized_gray_png(side as u32, side as u32, &grey);
+        let read = crate::read_brushes(png, Some("square.png".to_owned())).unwrap();
+        let set = s.add_brushes_read(read, 0).unwrap();
+        assert!(s.select_brush(set, 0));
+        s.wait_for_look();
+        let layer = s.add_layer();
+        s.set_color(0.0, 0.0, 0.0);
+        let at = |time_ms: f64| crate::PenSample {
+            x: 100.5,
+            y: 60.5,
+            pressure: 1.0,
+            tilt: 0.0,
+            orientation: 0.0,
+            time_ms,
+            roll: 0.0,
+        };
+        s.stroke_begin(crate::PointerKind::Stylus, vec![at(0.0)]);
+        s.stroke_end(vec![]);
+        let px = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(layer)).unwrap();
+        let on: Vec<(usize, usize)> =
+            (0..200 * 120).filter(|i| px[i * 4 + 3] > 127).map(|i| (i % 200, i / 200)).collect();
+        let soft = px.as_chunks::<4>().0.iter().filter(|p| p[3] != 0 && p[3] != 255).count();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!on.is_empty(), "the tap laid ink");
+        let span = |v: Vec<usize>| v.iter().max().unwrap() + 1 - v.iter().min().unwrap();
+        let (wide, tall) = (span(on.iter().map(|p| p.0).collect()), span(on.iter().map(|p| p.1).collect()));
+        println!("the tap: {wide} x {tall}, {} inked, {soft} soft", on.len());
+        assert!(wide >= 8 && wide == tall, "{wide} x {tall}");
+        assert_eq!(on.len(), wide * tall, "inked to its corners");
+        assert_eq!(soft, 0, "without anti-aliasing every pixel whole or clear");
+    }
+
     /// QR code brushes with a blend mode (#591), drawn through the bundled plugin in orange across a
     /// clear layer and across pale blue paint on it: Multiply and Darken lay the colour itself where
     /// the layer is clear, as either mode does over nothing; over the paint a plain brush multiplies

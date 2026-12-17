@@ -38,11 +38,16 @@ the photo's own size.
   at any speed; past 100 % they last longer (up to half a second at 500 %). Width eases in and out,
   opacity and blur change evenly over the same time. Above 100 % the ends swell (200 % is twice the
   width).
+- **Taps.** A tap has no ends to thin: it lays one dab as thick as the brush, pressed as hard as the
+  pen got, whatever its start and end are set to.
+- **Square tips.** A code whose pattern is one white pixel means a solid square as wide as the brush,
+  upright unless the brush turns it: straight strokes are as thick as the brush, slanted ones up to
+  1.41 times, and ends and corners are cut square.
 - **Spacing** as a share of each dab's width, counting a dab as at most 30 px across (Max spacing
   for 30 px) and at least 3 px (Spacing for less than 3 px) when those are on; a dab under 48 px
   steps at least 0.45 px with anti-aliasing and MSAA both on.
 - **Thickness** as the stroke's width: the size slider's px across, as the app that made it measures it.
-- **Anti-aliasing off**: whole-pixel sizes, each dab on the pixel grid, hard edges stepped by whole pixels (a blurred brush stays soft) and no line under a pixel thin, in ProCraft. ToonCraft draws them smooth for now.
+- **Anti-aliasing off**: whole-pixel sizes, each dab on the pixel grid, hard edges stepped by whole pixels (a blurred brush stays soft) and no line under a pixel thin.
 - **Pressure** on thickness, opacity and blur (each taking a share), thickness and opacity through
   their curves when the curves are on: smooth through their points, bending along the circle
   through each point and its neighbours.
@@ -82,6 +87,9 @@ once; it never writes over a file.
 Measured on the app itself, with brushes exported one setting at a time and strokes captured at
 known speeds: every setting's place in the code, the end ramps and their times, swelling, opacity
 by speed at four speeds, Double's body and outline, and Watercolor at four settings.
+
+Seen in pictures users drew in the app, not measured with known settings: a tap as thick as the
+brush's strokes, and the square tip.
 
 Our own reading, not measured yet: how a blur shape softens the tip, the pressure curves' ends, and
 speed at other zooms. Not drawn yet: the texture's size relative to the canvas (Absolute Texture

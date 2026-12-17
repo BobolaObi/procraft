@@ -5,10 +5,10 @@
 
 use std::rc::Rc;
 
-use crate::brush::{Brush, load};
+use crate::brush::{Brush, Mask, load};
 use crate::engine::{ASKS, BEHIND, Begin, Dab, MOVES_PAINT, OWN_COLOUR, Sample, Stroke, VIEW_SCALE, speed_share};
-use crate::format::Kind;
-use crate::format::tests::{FRESH_A, FRESH_B, chunk};
+use crate::format::tests::{FRESH_A, FRESH_B, PEN, chunk, naming};
+use crate::format::{Kind, NO_PICTURE};
 
 fn brush(kind: u16, set: &[(&str, f32)], a: u32, b: u32) -> Rc<Brush> {
     let mut ibis = crate::format::Ibis::read(140100, chunk(kind, "", &[], a, b)).unwrap();
@@ -1119,4 +1119,241 @@ fn a_pressure_curve_bends_along_the_circle_through_each_point_and_its_neighbours
         let x = k as f32 / 10.0;
         assert!((crate::engine::curve_at(&line, x) - x).abs() < 1e-5, "{x}");
     }
+}
+
+/// The pixels `dabs` lay on a `w` × `h` canvas with `b`'s own tips, as the app stamps them: the tip
+/// its look hands over read between its pixels where a pixel's middle falls within the dab's square,
+/// all or nothing past the dab's threshold, times its opacity; the strongest dab kept.
+fn stamped(b: &Brush, dabs: &[Dab], w: usize, h: usize) -> Vec<f32> {
+    let look = b.look();
+    let tips: Vec<Mask> =
+        crate::rec::fields(&look).filter(|(i, _)| *i == 1).map(|(_, v)| Mask::read(v).unwrap()).collect();
+    let mut px = vec![0.0_f32; w * h];
+    for d in dabs.iter().filter(|d| d.flags & ASKS == 0) {
+        let tip = &tips[(d.tip as usize).min(tips.len() - 1)];
+        let (tw, th) = (tip.width as usize, tip.height as usize);
+        let at = |i: f32, j: f32| {
+            let (i, j) = (i.clamp(0.0, tw as f32 - 1.0) as usize, j.clamp(0.0, th as f32 - 1.0) as usize);
+            f32::from(tip.pixels[j * tw + i]) / 255.0
+        };
+        let (r, c, s) = (d.diameter / 2.0, d.angle.cos(), d.angle.sin());
+        let most = r * std::f32::consts::SQRT_2;
+        for y in (d.y - most - 1.0).max(0.0) as usize..((d.y + most + 2.0).max(0.0) as usize).min(h) {
+            for x in (d.x - most - 1.0).max(0.0) as usize..((d.x + most + 2.0).max(0.0) as usize).min(w) {
+                let (dx, dy) = (x as f32 + 0.5 - d.x, y as f32 + 0.5 - d.y);
+                let (u, v) = ((dx * c + dy * s) / r, (-dx * s + dy * c) / (r * d.ratio.clamp(0.05, 1.0)));
+                if u.abs() > 1.0 || v.abs() > 1.0 {
+                    continue;
+                }
+                let (i, j) = ((u + 1.0) / 2.0 * tw as f32 - 0.5, (v + 1.0) / 2.0 * th as f32 - 0.5);
+                let (i0, j0) = (i.floor(), j.floor());
+                let (fi, fj) = (i - i0, j - j0);
+                let mut cover = (at(i0, j0) * (1.0 - fi) + at(i0 + 1.0, j0) * fi) * (1.0 - fj)
+                    + (at(i0, j0 + 1.0) * (1.0 - fi) + at(i0 + 1.0, j0 + 1.0) * fi) * fj;
+                if d.threshold > 0.0 {
+                    cover = if cover > 1.0 - d.threshold { 1.0 } else { 0.0 };
+                }
+                let p = &mut px[y * w + x];
+                *p = p.max(cover * d.opacity);
+            }
+        }
+    }
+    px
+}
+
+/// A pen whose pattern is one white pixel, as a user shared one (its numbers here are our own): no
+/// anti-aliasing, the least spacing, its ends 40 % thick, its size pressed. It comes in as a picture of
+/// its code does, named `digest` for its pattern.
+fn shared_pen(digest: [u8; 16], set: &[(&str, f32)], more: u32) -> Rc<Brush> {
+    let a = (FRESH_A & !crate::format::switch::ANTI_ALIASING & !crate::format::switch::THIN_SPACING) | more;
+    let mut ibis = crate::format::Ibis::read(140100, naming(chunk(0, "Corners", &[], a, FRESH_B), digest)).unwrap();
+    let own = [("spacing", 0.01), ("start_thickness", 0.4), ("end_thickness", 0.4)];
+    for &(k, v) in own.iter().chain(set) {
+        assert!(ibis.set(k, v), "{k}");
+    }
+    let (w, h, px) = crate::brush::tests::picture_of(&[&crate::brush::tests::code_of(&ibis.data)], 3);
+    let made = crate::brush::import("pen.png", &crate::brush::tests::grey_png(w, h, &px));
+    let (_, record) = crate::rec::fields(&made).next().expect("its code read");
+    let data = crate::rec::fields(record).find(|(i, _)| *i == 2).unwrap().1;
+    Rc::new(load(data).unwrap().with_built_in())
+}
+
+/// The inked box of a picture (left, top, width, height) and how many of its pixels are inked.
+fn ink(px: &[f32], w: usize) -> (usize, usize, usize, usize, usize) {
+    let on: Vec<(usize, usize)> = (0..px.len()).filter(|&i| px[i] > 0.5).map(|i| (i % w, i / w)).collect();
+    let (x0, x1) = (on.iter().map(|p| p.0).min().unwrap(), on.iter().map(|p| p.0).max().unwrap());
+    let (y0, y1) = (on.iter().map(|p| p.1).min().unwrap(), on.iter().map(|p| p.1).max().unwrap());
+    (x0, y0, x1 - x0 + 1, y1 - y0 + 1, on.len())
+}
+
+/// A brush whose pattern is one white pixel stamps that pixel stretched over the dab: a tap is an
+/// upright square as wide as the brush is thick, every pixel of it inked to its corners (the app's
+/// own drawing of such a pen: 23 x 23 px, all 529 inked), where a pen naming its round, or a picture
+/// its maker drew, which a code can't bring, lays a round.
+#[test]
+fn a_pattern_of_one_white_pixel_stamps_an_upright_square() {
+    let tap = |b: &Rc<Brush>, size: f32| ink(&stamped(b, &drawn(b, size, &[(50.3, 50.6)]), 100, 100), 100);
+    for size in [14.0, 23.0, 40.0] {
+        let t = size as usize;
+        let (_, _, wide, tall, inked) = tap(&shared_pen(NO_PICTURE, &[], 0), size);
+        println!("{size} px square tap: {wide} x {tall}, {inked} inked");
+        assert_eq!((wide, tall, inked), (t, t, t * t), "{size} px: filled to its corners");
+        for (what, digest) in [("the pen's round", PEN), ("its maker's own", [0x5a; 16])] {
+            let (_, _, wide, tall, inked) = tap(&shared_pen(digest, &[], 0), size);
+            let share = inked as f32 / (wide * tall) as f32;
+            println!("{size} px, {what}: {wide} x {tall}, {share:.2} of its box inked");
+            assert!((share - std::f32::consts::FRAC_PI_4).abs() < 0.06, "{what}: a round: {share}");
+        }
+    }
+    // squeezed by its aspect, an upright rectangle (a shared thin rectangle pen's kind)
+    let (_, _, wide, tall, inked) = tap(&shared_pen(NO_PICTURE, &[("aspect", -0.6)], 0), 30.0);
+    assert!(tall == 30 && (12..=14).contains(&wide) && inked == wide * tall, "{wide} x {tall}, {inked}");
+    // with anti-aliasing, square too, its rim smoothed at most over a pixel
+    let smooth = shared_pen(NO_PICTURE, &[], crate::format::switch::ANTI_ALIASING);
+    let (_, _, wide, tall, inked) = tap(&smooth, 24.0);
+    assert!((23..=25).contains(&wide) && (23..=25).contains(&tall) && inked == wide * tall, "{wide} x {tall}");
+}
+
+/// Drawn along an S, the upright square makes the stroke's thickness: straight across or down it is
+/// as thick as the brush, on a slant up to the square's diagonal (1.41 times), its edges straight
+/// and its end cut square: the outermost column of ink at least as tall as the last dab is wide.
+/// (In the app's own drawing of such a pen: 23 px across and down, 46 px of a row on a 45 degree
+/// slant.)
+#[test]
+fn a_square_tip_sweeps_a_stroke_thicker_on_a_slant_with_square_ends() {
+    // along y 40, down x 200, back on a 45 degree slant, along y 220: 10 px a sample
+    let corners: [(f32, f32); 5] = [(60.0, 40.5), (200.5, 40.5), (200.5, 140.5), (120.5, 220.5), (260.5, 220.5)];
+    let mut points = vec![corners[0]];
+    for w in corners.windows(2) {
+        let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+        let n = (dx * dx + dy * dy).sqrt().div_euclid(10.0).max(1.0) as usize;
+        points.extend((1..=n).map(|k| (w[0].0 + dx * k as f32 / n as f32, w[0].1 + dy * k as f32 / n as f32)));
+    }
+    let measure = |b: &Rc<Brush>| {
+        let px = stamped(b, &drawn(b, 23.0, &points), 320, 270);
+        let on = |x: usize, y: usize| usize::from(px[y * 320 + x] > 0.5);
+        let across = (0..100).map(|y| on(130, y)).sum::<usize>();
+        let down = (100..320).map(|x| on(x, 90)).sum::<usize>();
+        let slant = (60..320).map(|x| on(x, 180)).sum::<usize>();
+        // the last column inked past the lower leg's end
+        let last = (0..320).rev().find(|&x| (200..270).any(|y| on(x, y) > 0)).unwrap();
+        let end = (200..270).map(|y| on(last, y)).sum::<usize>();
+        (across, down, slant, end)
+    };
+    let square = measure(&shared_pen(NO_PICTURE, &[], 0));
+    let round = measure(&shared_pen(PEN, &[], 0));
+    println!("across, down, a row of the slant, the end's last column: square {square:?}, round {round:?}");
+    assert_eq!((square.0, square.1), (23, 23), "as thick as the brush, straight across and down");
+    assert!((45..=47).contains(&square.2), "a row of the slant twice the brush: {}", square.2);
+    assert!(square.3 >= 9, "the end at least as tall as its last dab (40 % of 23) is wide: {}", square.3);
+    assert!(round.2 <= 35 && round.3 <= 5, "a round: the slant 1.41 times, its end to a point: {round:?}");
+}
+
+/// A tap lays one dab as thick as the brush is pressed, whatever its start and end are set to (the
+/// app's own drawings show a tap as big as its pen's strokes are thick): for one sample, for a pen
+/// resting or wobbling within a tenth of the brush, at the hardest it was pressed. A stroke that goes
+/// on from there still starts and ends thin.
+#[test]
+fn a_tap_is_as_thick_as_the_brush_whatever_its_ends() {
+    let lay = |b: &Rc<Brush>, samples: &[(f32, f32, f64)]| {
+        let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter: 60.0, seed: 7, canvas: [0.0; 2] });
+        for &(x, pressure, ms) in samples {
+            s.add(&[Sample { x, y: 50.0, pressure, ms }]);
+        }
+        s.finish();
+        std::mem::take(&mut s.out)
+    };
+    for (start, end) in [(0.0, 0.0), (0.4, 0.4), (1.0, 1.0), (2.0, 2.0)] {
+        let b =
+            shared_pen(NO_PICTURE, &[("start_thickness", start), ("end_thickness", end), ("start_opacity", 0.01)], 0);
+        let widest = |dabs: &[Dab]| dabs.iter().map(|d| d.diameter).fold(0.0, f32::max);
+        let once = lay(&b, &[(50.0, 1.0, 0.0)]);
+        assert_eq!((once.len(), once[0].diameter, once[0].opacity), (1, 60.0, 1.0), "ends {start}: one whole dab");
+        let resting = lay(&b, &[(50.0, 0.1, 0.0), (50.0, 0.5, 30.0), (50.0, 0.2, 60.0), (50.0, 0.0, 90.0)]);
+        assert!((widest(&resting) - 30.0).abs() < 1e-3, "pressed half at most: {}", widest(&resting));
+        let wobble = lay(&b, &[(50.0, 1.0, 0.0), (54.0, 1.0, 16.0), (52.0, 1.0, 40.0)]);
+        assert!((widest(&wobble) - 60.0).abs() < 1e-3, "ends {start}: {}", widest(&wobble));
+        let stroke = lay(&b, &[(50.0, 1.0, 0.0), (70.0, 1.0, 16.0), (90.0, 1.0, 32.0), (110.0, 1.0, 300.0)]);
+        let (first, last) = (stroke[0].diameter, stroke.last().unwrap().diameter);
+        for (got, want) in [(first, start), (last, end)] {
+            // (the last dab laid can be a millisecond short of the lift: a few hundredths thicker)
+            assert!((got - (60.0 * want).max(1.0)).abs() < 2.0, "a stroke's ends stay {want}: {got}");
+        }
+    }
+}
+
+/// However fast a stroke goes, its dabs overlap: 1 % spacing steps a hundredth of each dab, also at a
+/// stroke's thin ends, so dots apart from each other are taps, never a stroke's.
+#[test]
+fn a_fast_stroke_leaves_no_gaps() {
+    let b = shared_pen(NO_PICTURE, &[], 0);
+    for size in [14.0, 129.0] {
+        let points: Vec<(f32, f32)> = (0..=12).map(|k| (100.0 + 130.0 * k as f32, 50.0)).collect();
+        let dabs = drawn(&b, size, &points);
+        let widest = dabs.windows(2).map(|w| (w[1].x - w[0].x) / w[0].diameter).fold(0.0, f32::max);
+        println!("{size} px at 7800 px/s: {} dabs, at most {widest:.3} of a dab apart", dabs.len());
+        assert!(widest < 0.25, "{widest}");
+    }
+}
+
+/// A pixel brush users share (its numbers here in a code of our own): Dot 81 %, anti-aliasing on, its
+/// tip a picture its maker drew, which a code can't bring. Its dabs sit on the Dot grid (the size
+/// times 0.81 apart), so a slanted stroke steps by whole cells. With no picture its tip is the soft
+/// round that stands in for one; with a square attached in the studio, as the person can, every
+/// pixel it lays is whole or clear and the stroke is exactly the square blocks on the grid: the hard
+/// pixel look the brush has in its own app.
+#[test]
+fn a_dot_brush_steps_on_its_grid_and_with_a_square_attached_lays_hard_blocks() {
+    let mut ibis =
+        crate::format::Ibis::read(140100, naming(chunk(0, "Pixel", &[], FRESH_A, FRESH_B), [0x5a; 16])).unwrap();
+    let own = [
+        ("spacing", 0.01),
+        ("dot", 0.81),
+        ("aspect", 0.01),
+        ("pressure_thickness", 0.36),
+        ("pressure_opacity", -0.63),
+        ("start_thickness", 1.0),
+        ("end_thickness", 1.0),
+    ];
+    for (k, v) in own {
+        assert!(ibis.set(k, v), "{k}");
+    }
+    let points: Vec<(f32, f32)> = (0..=40).map(|k| (20.0 + 4.0 * k as f32, 20.0 + 2.0 * k as f32)).collect();
+    let square = Mask::plain(8, 8, vec![255; 64]);
+    let drawn_with = |tip: Option<Mask>| {
+        let b = Rc::new(load(&crate::brush::data_of(&ibis, &[tip, None, None])).unwrap().with_built_in());
+        let dabs = drawn(&b, 10.0, &points);
+        let px = stamped(&b, &dabs, 200, 120);
+        (dabs, px)
+    };
+    let (dabs, round) = drawn_with(None);
+    let (blocks_dabs, blocks) = drawn_with(Some(square));
+    let grid = 10.0 * 0.81;
+    let on_grid = |v: f32| ((v / grid) - (v / grid).round()).abs() < 1e-3;
+    assert!(dabs.len() > 10 && dabs.iter().all(|d| on_grid(d.x) && on_grid(d.y)), "on the Dot grid, 8.1 px");
+    let cells: std::collections::BTreeSet<(i32, i32)> =
+        dabs.iter().map(|d| ((d.x / grid).round() as i32, (d.y / grid).round() as i32)).collect();
+    // the square blocks themselves, worked out from where the dabs sit: a pixel whose middle lies in
+    // any dab's 10 px square
+    let want: Vec<f32> = (0..200 * 120)
+        .map(|i| {
+            let (x, y) = ((i % 200) as f32 + 0.5, (i / 200) as f32 + 0.5);
+            let inside = blocks_dabs.iter().any(|d| {
+                (x - d.x).abs() <= d.diameter / 2.0 && (y - d.y).abs() <= d.diameter / 2.0 * d.ratio.clamp(0.05, 1.0)
+            });
+            if inside { 1.0 } else { 0.0 }
+        })
+        .collect();
+    let soft = |px: &[f32]| px.iter().filter(|&&v| v > 0.02 && v < 0.98).count();
+    let differ = blocks.iter().zip(&want).filter(|(a, b)| (*a - *b).abs() > 0.02).count();
+    println!(
+        "{} dabs in {} grid cells; with a square: {} soft pixels, {differ} off the blocks; the round stand-in: {} soft",
+        dabs.len(),
+        cells.len(),
+        soft(&blocks),
+        soft(&round)
+    );
+    assert!(cells.len() >= 15, "a slant steps through the grid's cells: {}", cells.len());
+    assert_eq!((soft(&blocks), differ), (0, 0), "hard square blocks on the grid");
+    assert!(soft(&round) > 50, "without its picture: the soft round stand-in");
 }

@@ -3,7 +3,8 @@
 //! body's length, the body, and the chunk's length again, negated. The body is big-endian numbers
 //! in a fixed order, a name (a u16 byte count and Java's modified UTF-8, a u16 0 after it when it
 //! isn't empty) and more numbers after it; later versions add to the end. Pictures are named only
-//! by the MD5 of their pixels (one white pixel's for none).
+//! by the MD5 of their pixels; one white pixel's is no texture and no blur shape, and as a pattern
+//! a solid square, that pixel stretched over the dab ([`Ibis::square`]).
 //!
 //! A brush is kept as its unpacked chunk, and each setting is read from (and written to) its place
 //! in it ([`SETTINGS`]), so a brush edited in the studio is the same bytes with those numbers
@@ -15,7 +16,8 @@ pub const MAGIC: &[u8; 4] = b"IPBZ";
 const BRUSH_CHUNK: u32 = 0x0100_0202;
 /// The most a code unpacks to (a brush is under 1 KB).
 pub const MOST_UNPACKED: usize = 64 << 10;
-/// The MD5 of one white pixel (`ff ff ff ff`): a picture of none.
+/// The MD5 of one white pixel (`ff ff ff ff`): a texture or a blur shape of none, a pattern that is
+/// a solid square.
 pub const NO_PICTURE: [u8; 16] =
     [0xa5, 0x4f, 0x00, 0x41, 0xa9, 0xe1, 0x5b, 0x05, 0x0f, 0x25, 0xc4, 0x63, 0xf1, 0xdb, 0x74, 0x49];
 /// The most points a curve may have.
@@ -373,7 +375,14 @@ impl Ibis {
         be32(&self.data, self.name_end + COLOUR_AT).unwrap_or(u32::MAX).to_be_bytes()
     }
 
-    /// The pictures it names by digest: its pattern, its texture, its blur shape (none for none).
+    /// Whether its pattern is one white pixel: no picture to look for, but the dab filled from side to
+    /// side, a square as wide as the brush is thick (its round pens name a picture of a round).
+    pub fn square(&self) -> bool {
+        self.data.get(0x9c..0xb0).is_some_and(|d| d[..4] == 16_u32.to_be_bytes() && d[4..] == NO_PICTURE)
+    }
+
+    /// The pictures it names by digest: its pattern, its texture, its blur shape (none for one white
+    /// pixel).
     pub fn pictures(&self) -> [Option<[u8; 16]>; 3] {
         let digest = |at: usize| {
             (be32(&self.data, at) == Some(16))
@@ -464,9 +473,20 @@ fn modified_utf8(bytes: &[u8]) -> String {
 pub mod tests {
     use super::*;
 
+    /// The digest a fresh copy of a hard pen names its pattern by: a picture of a round.
+    pub const PEN: [u8; 16] =
+        [0xb0, 0xe8, 0x39, 0x36, 0x69, 0xc5, 0xdb, 0xd4, 0x84, 0xf4, 0x54, 0x40, 0x91, 0xf2, 0x7a, 0x46];
+
+    /// Chunk `d` naming its pattern by `digest`.
+    pub fn naming(mut d: Vec<u8>, digest: [u8; 16]) -> Vec<u8> {
+        d[0xa0..0xb0].copy_from_slice(&digest);
+        d
+    }
+
     /// The unpacked chunk of a code as version 14.1.0 writes one, as exports with one control
     /// changed at a time showed it: `kind`, `name`, numbers by their place, the rest as a fresh copy
-    /// of a hard pen has them (30 px, spacing 0.22, pressure on its thickness).
+    /// of a hard pen has them (30 px, spacing 0.22, pressure on its thickness, its pattern the pen's
+    /// round, no texture or blur shape).
     pub fn chunk(kind: u16, name: &str, set: &[(At, f32)], switches_a: u32, switches_b: u32) -> Vec<u8> {
         let mut d = vec![0_u8; NAME_AT];
         let put = |d: &mut Vec<u8>, at: usize, b: &[u8]| d[at..at + b.len()].copy_from_slice(b);
@@ -476,7 +496,7 @@ pub mod tests {
         put(&mut d, 0x10, &1_u32.to_be_bytes());
         put(&mut d, 0x38, &switches_a.to_be_bytes());
         let none = [&16_u32.to_be_bytes()[..], &NO_PICTURE].concat();
-        put(&mut d, 0x9c, &none);
+        put(&mut d, 0x9c, &[&16_u32.to_be_bytes()[..], &PEN].concat());
         put(&mut d, 0xb0, &none);
         let name = name.as_bytes();
         d.extend_from_slice(&(name.len() as u16).to_be_bytes());
@@ -603,7 +623,7 @@ pub mod tests {
         assert_eq!(b.kind(), Kind::Double);
         assert!((b.get("shadow_size") - 0.26).abs() < 1e-6);
         assert_eq!(b.colour(), [255; 4]);
-        assert_eq!(b.pictures(), [None; 3]);
+        assert_eq!(b.pictures(), [Some(PEN), None, None]);
         assert_eq!(b.curves.len(), 2);
         assert_eq!(b.get("start_duration"), 1.0);
         assert_eq!(b.curve(0), None, "off until switched on");

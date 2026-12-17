@@ -2,7 +2,8 @@
 //! pictures a brush's code can name that the app it comes from has built in. A code names its
 //! pattern, texture and blur shape only by a digest; one of these drawn for that digest, the brush
 //! draws with it rather than a plain round tip. Any other digest (a picture the brush's maker drew)
-//! stays as before: a plain round tip, no texture, until the person attaches it in the studio.
+//! stays as before: a plain round tip, no texture, until the person attaches it in the studio. One
+//! white pixel needs none: as a pattern it is a square ([`crate::format::Ibis::square`]).
 
 use crate::brush::{Mask, decode, fitted, mask_of};
 use crate::grain::{Recipe, SIDE, draw};
@@ -135,8 +136,8 @@ mod tests {
     use super::*;
     use crate::brush::{PATTERN_TIP, SOFT_TIPS, attached, brushes_in, data_of, digest, load};
     use crate::engine::{Begin, Sample, Stroke};
-    use crate::format::tests::{FRESH_A, FRESH_B, chunk};
-    use crate::format::{Ibis, Kind};
+    use crate::format::tests::{FRESH_A, FRESH_B, chunk, naming};
+    use crate::format::{Ibis, Kind, NO_PICTURE};
     use crate::rec::fields;
 
     fn hex(d: [u8; 16]) -> String {
@@ -343,8 +344,8 @@ mod tests {
         let look: Vec<u16> = fields(&b.look()).map(|(i, _)| i).collect();
         assert_eq!(look.iter().filter(|&&i| i == 1).count(), SOFT_TIPS as usize, "the round tips alone");
         assert!(!look.contains(&5), "no texture");
-        // and a plain brush naming none stays as it was
-        let plain = Ibis::read(140100, chunk(0, "", &[], FRESH_A, FRESH_B)).unwrap();
+        // and a brush whose pattern is one white pixel names none to look for
+        let plain = Ibis::read(140100, naming(chunk(0, "", &[], FRESH_A, FRESH_B), NO_PICTURE)).unwrap();
         assert_eq!(plain.kind(), Kind::Mono);
         assert_eq!(load(&data_of(&plain, &[None, None, None])).unwrap().with_built_in().pictures, [None, None, None]);
     }

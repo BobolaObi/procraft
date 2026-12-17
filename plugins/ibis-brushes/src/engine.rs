@@ -7,7 +7,8 @@
 //!   and the end over [`END_RAMP_MS`] times its end duration before the pen lifts (thickness eased
 //!   out squared, opacity evenly); past 100 % each grows on towards [`MOST_RAMP_MS`]
 //!   at 500 %. A value above 100 % swells the end. So the last part of a stroke is held until the pen
-//!   lifts, when its end is known.
+//!   lifts, when its end is known. A tap (the pen lifted where it went down) has no ends to ease: it
+//!   lays one dab as thick as the brush is, at the hardest it was pressed.
 //! - Pressure sets thickness and opacity (through their curves, smooth through their points, when
 //!   switched on: cubic pieces whose handles follow the circle through each point and its neighbours), speed (on the screen, smoothed, its change per second capped) sets thickness,
 //!   opacity and blur (a setting above 0 thins a slow stroke and fills out a fast one, below 0
@@ -18,7 +19,7 @@
 //!   each dab's texture is moved with it, away from where it lies fixed to the canvas.
 //! - With anti-aliasing off, the size is whole pixels (at least one), each dab sits on the pixel
 //!   grid (on a pixel's middle at an odd size, between four at an even one, unless the brush has
-//!   dots), and its round tip says it is hard (the dab's threshold word): the pixels it covers more
+//!   dots), and its plain tip says it is hard (the dab's threshold word): the pixels it covers more
 //!   than half of paint fully and the rest not at all, so its edges step by whole pixels. A blurred
 //!   dab stays soft, and no dab is under a pixel across.
 //! - Scatter lays particles (density of them a dab, or by the dab's area with an absolute particle
@@ -59,7 +60,10 @@ pub const LEAST_STEP_BELOW: f32 = 48.0;
 const SAFE_STEP: f32 = 0.05;
 /// How far past the last dab the pen must lift for a dab of its own there, canvas pixels.
 const END_DAB_GAP: f32 = 0.5;
-/// A brush with anti-aliasing off: each pixel its round tip covers more than half of paints fully,
+/// A stroke whose pen never got further from where it went down than this share of the brush's size
+/// (a pixel at least) is a tap.
+pub const TAP_REACH: f32 = 0.1;
+/// A brush with anti-aliasing off: each pixel its tip covers more than half of paints fully,
 /// the rest not at all, and a dab is never under a pixel across (turning anti-aliasing off raises the
 /// least thickness to 1 px).
 pub const HARD_THRESHOLD: f32 = 0.5;
@@ -436,6 +440,10 @@ pub struct Stroke {
     shift: f32,
     /// When the pen lifted, ms.
     end_ms: Option<f32>,
+    /// Whether a dab was laid past the start's ramp, its whole size; and whether the one laid now is a
+    /// tap's, which no ramp thins.
+    whole: bool,
+    tap: bool,
     /// A Double brush's bodies, held until the outlines after them can't reach them, by the length
     /// of path they wait for.
     held: Vec<(f32, Dab)>,
@@ -461,6 +469,8 @@ impl Stroke {
             laid_at: 0.0,
             shift: 0.0,
             end_ms: None,
+            whole: false,
+            tap: false,
             held: Vec::new(),
             carried: [0.0; 4],
             stroke_colour: None,
@@ -537,6 +547,15 @@ impl Stroke {
     /// The pen lifted: the rest of the stroke, its end known.
     pub fn finish(&mut self) {
         self.end_ms = self.points.last().map(|q| q.t);
+        if let Some(q) = self.tapped() {
+            if !self.whole {
+                self.tap = true;
+                self.lay(q, (1.0, 0.0));
+            }
+            let held = std::mem::take(&mut self.held);
+            self.out.extend(held.into_iter().map(|(_, d)| d));
+            return;
+        }
         self.walk(f32::MAX);
         // where the pen lifted gets a dab of its own: a stroke ends there, at its end's thickness
         let n = self.points.len();
@@ -549,6 +568,14 @@ impl Stroke {
         }
         let held = std::mem::take(&mut self.held);
         self.out.extend(held.into_iter().map(|(_, d)| d));
+    }
+
+    /// If the stroke is a tap (see [`TAP_REACH`]), where the pen went down, pressed as hard as it got.
+    fn tapped(&self) -> Option<Point> {
+        let first = *self.points.first()?;
+        let reach = (TAP_REACH * self.size()).max(1.0);
+        let stayed = self.points.iter().all(|q| (q.x - first.x).hypot(q.y - first.y) <= reach);
+        stayed.then(|| Point { p: self.points.iter().map(|q| q.p).fold(0.0, f32::max), ..first })
     }
 
     /// The colours under the dabs it asked about (premultiplied, in order): each taken into what a
@@ -605,13 +632,20 @@ impl Stroke {
     /// The thickness and opacity (shares of the brush's) and blur (0..1) at `q`.
     fn dynamics(&self, q: Point) -> (f32, f32, f32) {
         let i = &self.brush.ibis;
-        let es = ease(q.t / ramp_ms(START_RAMP_MS, i.get("start_duration")));
-        let ee = self.end_ms.map_or(1.0, |e| ease((e - q.t) / self.end_ramp()));
+        // how far through the start's ramp, and how far before the end's is over (a tap has neither)
+        let (us, ue) = if self.tap {
+            (1.0, 1.0)
+        } else {
+            (
+                q.t / ramp_ms(START_RAMP_MS, i.get("start_duration")),
+                self.end_ms.map_or(1.0, |e| (e - q.t) / self.end_ramp()),
+            )
+        };
+        let (es, ee) = (ease(us), ease(ue));
         let ramp = |start: f32, end: f32, es: f32, ee: f32| (start + (1.0 - start) * es) * (end + (1.0 - end) * ee);
         let mut thick = ramp(i.get("start_thickness"), i.get("end_thickness"), es, ee);
         // opacity eases in and out evenly over the same times
-        let ls = linear(q.t / ramp_ms(START_RAMP_MS, i.get("start_duration")));
-        let le = self.end_ms.map_or(1.0, |e| linear((e - q.t) / self.end_ramp()));
+        let (ls, le) = (linear(us), linear(ue));
         let mut opacity = ramp(i.get("start_opacity"), i.get("end_opacity"), ls, le);
         if i.switches() & switch::CONSTANT_OPACITY != 0 {
             opacity = opacity.min(1.0);
@@ -650,6 +684,7 @@ impl Stroke {
         let brush = Rc::clone(&self.brush);
         let i = &brush.ibis;
         let (thick, opacity, blur) = self.dynamics(q);
+        self.whole |= q.t >= ramp_ms(START_RAMP_MS, i.get("start_duration"));
         let r = [0; 6].map(|_| self.random.next());
         // blur jitter takes a share off each dab's (drawn only when it jitters, so others keep theirs)
         let jitter_blur = i.get("jitter_blur");
@@ -716,7 +751,7 @@ impl Stroke {
             tip,
             texture: if brush.pictures[1].is_some() { i.get("texture_opacity").clamp(0.0, 1.0) } else { 0.0 },
             texture_shift,
-            // only the hard round (or the attached pattern) is made hard: a blurred dab stays soft
+            // only the hard plain tip (or the pattern's) is made hard: a blurred dab stays soft
             threshold: if hard && (tip == 0 || tip == PATTERN_TIP) { HARD_THRESHOLD } else { 0.0 },
             ..Dab::default()
         };
