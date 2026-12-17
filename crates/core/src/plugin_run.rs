@@ -935,7 +935,7 @@ fn memory_available() -> Option<u64> {
     if told > 0 {
         return Some(told);
     }
-    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let info = crate::device::proc_file("meminfo")?;
     let line = info.lines().find(|l| l.starts_with("MemAvailable:"))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     kib.checked_mul(1024)

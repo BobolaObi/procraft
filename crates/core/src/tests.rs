@@ -568,7 +568,7 @@ fn memory_cost() {
     let mb = |b: u64| b as f64 / f64::from(1u32 << 20);
     // the process's resident memory, where the system tells it, and what of it is the heap's
     let resident = || {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let status = crate::device::proc_file("self/status").unwrap_or_default();
         let mb_of = |key: &str| {
             status
                 .lines()
@@ -27066,7 +27066,7 @@ fn gpu_mappings() -> Option<usize> {
     if !cfg!(target_os = "android") {
         return None;
     }
-    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let maps = crate::device::proc_file("self/maps")?;
     Some(maps.lines().filter(|line| line.contains("kgsl")).count())
 }
 

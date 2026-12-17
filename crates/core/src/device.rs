@@ -67,12 +67,29 @@ fn memory_free() -> Option<u64> {
 
 #[cfg(all(target_os = "android", not(test)))]
 fn memory_free() -> Option<u64> {
-    available_in(&std::fs::read_to_string("/proc/meminfo").ok()?)
+    available_in(&proc_file("meminfo")?)
 }
 
 #[cfg(not(any(target_os = "android", test)))]
 fn memory_free() -> Option<u64> {
     None
+}
+
+/// A file of the system's `/proc` read whole (`name`: as "meminfo", "self/status"), where the
+/// system has one (Android and Linux); none elsewhere, and nothing asked there. The one place such
+/// a file is asked for: a file that isn't there is not free to ask for (looked for on a Windows PC
+/// with its disk busy, `/proc/self/status` took up to 14 s to be found missing, and over 50 ms 21
+/// times in four minutes in which a file missing from a folder that is there took 30 ms at most).
+pub(crate) fn proc_file(name: &str) -> Option<String> {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        std::fs::read_to_string(format!("/proc/{name}")).ok()
+    }
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    {
+        let _ = name;
+        None
+    }
 }
 
 /// The memory `/proc/meminfo`'s text says is available, bytes.
@@ -527,6 +544,46 @@ fn next_start(saved: &str, count: usize) -> usize {
 mod tests {
     use super::*;
     use procraft_gpu::wgpu::Backends;
+
+    /// The core's sources (`folder` and below), each with its text.
+    fn sources(folder: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                found.push((path, text));
+            }
+        }
+    }
+
+    /// A file of `/proc` is asked for in one place, [`proc_file`], which asks only where the
+    /// system has one: no other source of the core names such a file to open. (Two did, on every
+    /// system: the frames' look at the app's memory and an import's at the memory to spare, and
+    /// where there is no `/proc` the system took its time to say so, the first with the canvas
+    /// held.)
+    #[test]
+    fn a_file_of_proc_is_asked_for_in_one_place_only() {
+        let mut found = Vec::new();
+        sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.len() > 100, "{} sources found", found.len());
+        // (the path as a string of the code's begins it, not as the notes write it)
+        let asked = format!("{}/proc/", '"');
+        let asked = asked.as_str();
+        let asking: Vec<String> = found
+            .iter()
+            .filter(|(path, text)| !path.ends_with("device.rs") && text.contains(asked))
+            .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(asking.is_empty(), "asking for a file of /proc themselves: {asking:?}");
+        let door = found.iter().find(|(path, _)| path.ends_with("src/device.rs"));
+        assert_eq!(door.map(|(_, text)| text.matches(asked).count()), Some(1), "the one place");
+        // where there is none, nothing comes of asking (and nothing is asked)
+        if cfg!(not(any(target_os = "android", target_os = "linux"))) {
+            assert_eq!(proc_file("self/status"), None);
+        }
+    }
 
     /// Android's backends, Vulkan first.
     const TWO: [Backends; 2] = [Backends::VULKAN, Backends::GL];

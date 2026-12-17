@@ -61,17 +61,24 @@ impl CanvasSession {
         self.shared.lands_on.note(&st);
         // (for a slow frame's line: see `CanvasSession::slow_frame_note`)
         self.shared.frame_notes.note(&st);
-        // among the run's worst moments, if it is one (see `worst.rs`)
-        crate::worst::offer(began.elapsed(), "a canvas frame", || self.shared.frame_notes.about());
+        let took = began.elapsed();
         crate::activity::Counts::add(&self.shared.counts.frames);
         // what the frame laid (a stroke committed) may be new to save
         self.shared.nudge.nudge();
-        if st.needs_frame {
-            return Some(Duration::ZERO);
-        }
         // (the history being packed: a frame then takes in what is done, as this loop draws only
         // frames)
-        st.frame_due.into_iter().chain(st.pack_look).min().map(|at| at.saturating_duration_since(Instant::now()))
+        let next = if st.needs_frame {
+            Some(Duration::ZERO)
+        } else {
+            st.frame_due.into_iter().chain(st.pack_look).min().map(|at| at.saturating_duration_since(Instant::now()))
+        };
+        drop(st);
+        // with the canvas let go (the system may take its time: see `FrameNotes::look`): the app's
+        // memory looked at where that is due, and the frame among the run's worst moments, if it
+        // is one (see `worst.rs`)
+        self.shared.frame_notes.look();
+        crate::worst::offer(took, "a canvas frame", || self.shared.frame_notes.about());
+        next
     }
 
     /// Something changed since the last frame was drawn.

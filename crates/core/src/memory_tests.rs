@@ -365,7 +365,7 @@ fn soak(
 
 /// The process's resident memory, MB, where the system says (Linux and Android's `/proc`).
 fn resident_mb() -> Option<u64> {
-    crate::log_notes::resident_in(&std::fs::read_to_string("/proc/self/status").ok()?)
+    crate::log_notes::resident_in(&crate::device::proc_file("self/status")?)
 }
 
 /// What one long stroke held (see [`long_dual_stroke`]), MB: the canvas and the process's

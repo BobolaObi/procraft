@@ -428,6 +428,8 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let left;
         // whether the frame laid light work of strokes (see `light`)
         let laid_light;
+        // how long the frame held the canvas
+        let took;
         {
             let mut guard = shared.lock();
             // frames held since the image was asked for (the brush studio's pad being drawn again
@@ -492,8 +494,8 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
                 st.frame_interval_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
             }
             last_present = Some(now);
-            // everything else waits on the lock meanwhile (said with what the frame drew with)
-            let took = held.elapsed();
+            // everything else waits on the lock meanwhile
+            took = held.elapsed();
             #[cfg(test)]
             holds::note(
                 took,
@@ -501,14 +503,6 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
                 (input_took, draw_took),
                 st.canvas.as_deref().map(procraft_gpu::Canvas::last_render),
             );
-            if took > SLOW_FRAME {
-                let note = shared.frame_notes.said(Instant::now());
-                log::warn!("{}{note}", slow_frame_line(took, waited));
-            }
-            // among the run's worst moments, if it is one (see `worst.rs`)
-            crate::worst::offer(took, "a canvas frame", || {
-                format!("; {}{}", slow_frame_line(took, waited), shared.frame_notes.about())
-            });
             // a second display showing the canvas draws it again now
             shared.wake.notify_all();
             // whoever waited on the lock meanwhile (a touch) has it next, before this thread's
@@ -530,6 +524,18 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         // what the frame laid (a stroke committed) may be new to save
         shared.nudge.nudge();
         presented();
+        // what the system is asked and the log told of the frame, the canvas let go and the frame
+        // shown (the system may take its time over either: see `FrameNotes::look`): the app's
+        // memory looked at where that is due, then a slow frame's line (said with what the frame
+        // drew with), and the run's worst moments, if it is one (see `worst.rs`)
+        shared.frame_notes.look();
+        if took > SLOW_FRAME {
+            let note = shared.frame_notes.said(Instant::now());
+            log::warn!("{}{note}", slow_frame_line(took, gpu_waited));
+        }
+        crate::worst::offer(took, "a canvas frame", || {
+            format!("; {}{}", slow_frame_line(took, gpu_waited), shared.frame_notes.about())
+        });
         if left {
             return Ended::Unshown;
         }

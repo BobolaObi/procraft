@@ -110,8 +110,7 @@ pub(crate) fn take_longest_wait() -> Option<(Duration, &'static Location<'static
 /// The calling thread's name, as the log says it: the system's name for it where there is one
 /// (the app's own thread, which Rust didn't start, has no name of Rust's).
 pub(crate) fn thread_name() -> String {
-    #[cfg(any(target_os = "android", target_os = "linux"))]
-    if let Ok(name) = std::fs::read_to_string("/proc/thread-self/comm")
+    if let Some(name) = crate::device::proc_file("thread-self/comm")
         && !name.trim().is_empty()
     {
         return name.trim().to_owned();

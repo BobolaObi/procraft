@@ -512,6 +512,11 @@ pub(crate) const CANVAS_BORDER_PT: f32 = 1.0;
 /// The longest a read beside the frames waits for them to lay what they lay a share at a time
 /// (see [`Shared::await_frames_laid`]): past it, it lays the rest itself.
 pub(crate) const FRAMES_LAY_MOST: std::time::Duration = std::time::Duration::from_secs(3);
+/// How much longer a read beside the frames, its wait run out, waits for the GPU alone where the
+/// frames have laid all their work and the GPU is still at the last of it (see
+/// [`Shared::lock_beside_frames`]): a frame's work, which the frames wait for themselves; no
+/// longer than the wait itself was.
+const GPU_BEHIND_MOST: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest a thread laying a share of the canvas's work at a time waits for the GPU to get
 /// through one before it lays the next (a driver that never says it is done).
 const SHARE_WAIT_MOST: std::time::Duration = std::time::Duration::from_secs(10);
@@ -2959,12 +2964,16 @@ impl Shared {
     /// GPU has got through what the frames sent it (or the wait runs out): the read's own work
     /// would wait its turn behind theirs, and its copy back, started under the lock, queued behind
     /// them (on a slow GPU's OpenGL ES the driver can hold the call that sends it until there is
-    /// room).
+    /// room). Where the wait runs out with the frames' work all laid and the GPU still at the last
+    /// of it, the GPU alone is waited for a little longer ([`GPU_BEHIND_MOST`]): a thumbnail's read
+    /// whose wait ran out just after a heavy stroke's last frame sent its own work behind that
+    /// frame's, and a modelled Mali's driver held it 115 ms with the canvas held.
     #[track_caller]
     pub(crate) fn lock_beside_frames(&self) -> (parking_lot::MutexGuard<'_, State>, bool) {
         let at = std::panic::Location::caller();
         let wait = std::time::Duration::from_millis(self.read_wait_ms.load(std::sync::atomic::Ordering::Relaxed));
         let until = std::time::Instant::now() + wait;
+        let until_gpu = until + wait.min(GPU_BEHIND_MOST);
         let here = std::thread::current().id();
         loop {
             let guard = self.state.try_lock().unwrap_or_else(|| self.wait_for(at));
@@ -2976,7 +2985,10 @@ impl Shared {
                 return (guard, true);
             }
             let laid = !guard.paced_work_waiting() && !guard.stamps_for_frames();
-            if (laid && !guard.gpu_behind_frames()) || std::time::Instant::now() >= until {
+            let behind = guard.gpu_behind_frames();
+            let now = std::time::Instant::now();
+            let out = if laid && behind { now >= until_gpu } else { now >= until };
+            if (laid && !behind) || out {
                 return (guard, laid);
             }
             drop(guard);

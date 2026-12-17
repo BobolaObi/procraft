@@ -384,6 +384,174 @@ fn on_a_slow_gpu_the_interface_and_touches_never_wait_on_its_backlog() {
     assert!(now.laid_after_ms < 60_000.0, "the stroke wasn't all laid: {now:?}");
 }
 
+/// A system slow to say what memory the app holds never holds the canvas: the frames look at it
+/// each second, and asked while a frame held the canvas, a system that took its time held the
+/// canvas as long, the interface waiting on it (a Windows PC with its disk busy took up to 14 s
+/// to say the file it was asked for wasn't there). With the system taking 300 ms over each answer
+/// and frames drawn by the render loop for three seconds, the interface reading the layers each
+/// 4 ms and the thread asking for the frames never wait more than 100 ms for the canvas, while the
+/// app's memory is looked at all the same, twice or more.
+#[test]
+fn a_system_slow_to_tell_the_app_s_memory_never_holds_the_canvas() {
+    const ANSWER: Duration = Duration::from_millis(300);
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    let side = 256u32;
+    let s = CanvasSession::new(side, side);
+    {
+        let mut st = s.shared.lock();
+        st.window_size = (side, side);
+        st.view = Some(View::fit((side, side), (side, side)));
+        st.gpu = Some(gpu.clone());
+        st.ensure_canvas();
+        st.reconfigure = true;
+        st.needs_frame = true;
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut window = SlowScreen::new(texture, gpu.clone(), false);
+    let shared = Arc::clone(&s.shared);
+    // the render thread, the system slow to answer it: how many times it asked
+    let render = std::thread::Builder::new()
+        .name("render".into())
+        .spawn(move || {
+            let _ = crate::log_notes::asking::take_asked();
+            crate::log_notes::asking::takes(ANSWER);
+            crate::frame_loop::draw_loop(&shared, &mut window, || {});
+            crate::log_notes::asking::take_asked()
+        })
+        .unwrap();
+    // (the canvas's first frames, which pay its one-offs with the canvas held, drawn first)
+    crate::tests::settled(&s);
+    let drawing = Arc::new(AtomicBool::new(true));
+    let interface = {
+        let (s, drawing) = (Arc::clone(&s), Arc::clone(&drawing));
+        std::thread::Builder::new()
+            .name("interface".into())
+            .spawn(move || {
+                let _ = longest_wait();
+                while drawing.load(Ordering::Relaxed) {
+                    let _ = s.layers();
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                longest_wait()
+            })
+            .unwrap()
+    };
+    // frames asked for, for three seconds
+    let _ = longest_wait();
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        s.shared.lock().needs_frame = true;
+        s.shared.wake.notify_all();
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    let asking_wait = longest_wait();
+    drawing.store(false, Ordering::Relaxed);
+    let interface_wait = interface.join().unwrap();
+    s.shared.lock().stop = true;
+    s.shared.wake.notify_all();
+    let asked = render.join().unwrap();
+    println!(
+        "the system {ANSWER:?} over each answer, asked {asked} times in three seconds of frames: the interface waited \
+         {interface_wait:.1} ms for the canvas at most, the thread asking for frames {asking_wait:.1} ms"
+    );
+    assert!(asked >= 2, "the app's memory was looked at {asked} times");
+    assert!(interface_wait <= 100.0, "the interface waited {interface_wait:.0} ms for the canvas");
+    assert!(asking_wait <= 100.0, "the thread asking for frames waited {asking_wait:.0} ms for the canvas");
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+}
+
+/// A read beside the frames whose wait runs out just as the frames have laid all their work, the
+/// GPU still at the last of it, waits a little longer for the GPU alone, and sends none of its own
+/// work behind the frame's with the canvas held (a driver whose queue is full holds the call that
+/// sends it: in the first test above, a thumbnail's read begun as its wait ran out just after the
+/// stroke's last frame held the canvas 115 ms, the interface waiting 95 ms). A frame's work 800 ms
+/// of a modelled GPU's and the read's wait 500 ms: a layer's thumbnail read just after the frame
+/// comes once the GPU is through, and the interface, reading the layers each 4 ms meanwhile, never
+/// waits more than 100 ms for the canvas (the read begun as its wait ran out, it waited the rest
+/// of the frame's work, some 270 ms).
+#[test]
+fn a_read_whose_wait_runs_out_as_the_frames_have_laid_all_waits_for_the_gpu() {
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    let side = 256u32;
+    let s = CanvasSession::new(side, side);
+    {
+        let mut st = s.shared.lock();
+        st.window_size = (side, side);
+        st.view = Some(View::fit((side, side), (side, side)));
+        st.gpu = Some(gpu.clone());
+        st.ensure_canvas();
+    }
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    // a frame, drawn on a thread of its own as the frames are (the read's is another)
+    let frame = || {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let profile = procraft_engine::profile::Profile::Srgb;
+                let mut st = s.shared.lock();
+                st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (side, side), profile, Instant::now());
+            });
+        });
+    };
+    // (the canvas's first frame, with its one-offs)
+    frame();
+    let _ = gpu.wait();
+    let id = s.layers().first().map(|l| l.id).unwrap_or_default();
+    assert!(s.layer_thumbnail(id, 64).is_some(), "no thumbnail of the layer");
+    s.shared.set_read_wait(Duration::from_millis(500));
+    let slow = SlowModel { in_place_rate: 1e9, dry_rate: 1e9, render_ms: 800.0, queue_ms: Some(33.0) };
+    procraft_gpu::model_slow(&gpu.device, Some(slow));
+    frame();
+    assert!(!gpu.idle(), "the modelled GPU is through the frame's work at once");
+    let drawing = Arc::new(AtomicBool::new(true));
+    let interface = {
+        let (s, drawing) = (Arc::clone(&s), Arc::clone(&drawing));
+        std::thread::Builder::new()
+            .name("interface".into())
+            .spawn(move || {
+                let _ = longest_wait();
+                while drawing.load(Ordering::Relaxed) {
+                    let _ = s.layers();
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                longest_wait()
+            })
+            .unwrap()
+    };
+    let began = Instant::now();
+    let thumbnail = s.layer_thumbnail(id, 64);
+    let took = began.elapsed();
+    drawing.store(false, Ordering::Relaxed);
+    let interface_wait = interface.join().unwrap();
+    procraft_gpu::model_slow(&gpu.device, None);
+    println!(
+        "a thumbnail read just after a frame of 800 ms of the GPU's, its wait 500 ms: read in {:.0} ms, the interface \
+         waiting {interface_wait:.1} ms for the canvas at most",
+        took.as_secs_f64() * 1e3
+    );
+    assert!(thumbnail.is_some(), "no thumbnail read");
+    assert!(interface_wait <= 100.0, "the interface waited {interface_wait:.0} ms for the canvas");
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+}
+
 /// A stroke's look doesn't depend on how its input falls into frames: frames that wait for the GPU
 /// take all the input that came meanwhile at once (see `frame_loop::COALESCE_MOST`), so the same
 /// samples are laid by fewer, fuller renders on a slow GPU than on a fast one. Wet, dual wet, dry
