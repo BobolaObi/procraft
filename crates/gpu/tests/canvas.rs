@@ -4695,6 +4695,144 @@ fn smudge_windows_drawn_back_come_out_as_copied_back() {
     }
 }
 
+/// Each smudge stamp is worked out only where its tip can lay (#596), and comes out bit for bit as
+/// over the whole square its quad fits in turned any way: the round tip drawn by its formula, hard,
+/// soft and unfiltered, squashed and turned, and a tip picture, upright and turned, of 1 to 1200
+/// pixels across (past the 1024 of the round tip's picture). Printed: the pixels worked out, of
+/// those before; an upright round tip's of 60 pixels and more are 60% at most (the disc's own box is
+/// half the square).
+#[test]
+fn smudge_stamps_worked_out_only_where_they_lay_come_out_the_same() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let round = |hardness: f32, sharp: bool| StrokeStyle {
+        hardness,
+        shape_sharp: sharp,
+        pull: 0.6,
+        ..StrokeStyle::new(StrokeTool::Smudge, [0.0; 3], 1.0)
+    };
+    let picture = StrokeStyle { shape: Some(procraft_engine::textures::shape::SMUDGE), ..round(1.0, false) };
+    let mut worked = 0;
+    for (name, style, roundness, angle) in [
+        ("hard", round(1.0, false), 1.0, 0.0),
+        ("soft", round(0.0, false), 1.0, 0.0),
+        ("soft, turned", round(0.3, false), 1.0, 0.7),
+        ("unfiltered", round(0.8, true), 1.0, 0.0),
+        ("squashed, turned", round(0.5, false), 0.2, 1.1),
+        ("squashed, unfiltered", round(0.5, true), 0.05, -2.3),
+        ("a picture", picture, 1.0, 0.0),
+        ("a picture squashed, turned", picture, 0.4, 2.6),
+    ] {
+        for diameter in [1.0f32, 5.0, 24.0, 60.0, 190.0, 1200.0] {
+            let side = (diameter * 2.0).clamp(160.0, 1500.0) as u32;
+            let laid = |loose: bool| {
+                let mut doc = Document::new(side, side);
+                let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+                canvas.smudge_loosely(loose);
+                let layer = doc.current();
+                canvas.put_layer(layer, noise(side * side, 0x596));
+                canvas.render(&gpu, &mut doc, None);
+                canvas.begin_stroke(layer, style);
+                canvas.brush_across(diameter);
+                let middle = side as f32 * 0.5;
+                // (through pixels' middles and between them, a render a few stamps, passes of several)
+                let stamps: Vec<Stamp> = (0..14)
+                    .map(|i| {
+                        let along = (i as f32 - 7.0) * (diameter * 0.07).max(0.37);
+                        Stamp {
+                            time_ms: f64::from(i) * 6.0,
+                            distance: along + 1000.0,
+                            roundness,
+                            angle: angle + i as f32 * if angle == 0.0 { 0.0 } else { 0.11 },
+                            ..Stamp::round(Vec2::new(middle + along, middle + along * 0.43), diameter * 0.5, 0.9)
+                        }
+                    })
+                    .collect();
+                for lot in stamps.chunks(5) {
+                    canvas.add_stamps(lot);
+                    canvas.render(&gpu, &mut doc, None);
+                }
+                canvas.end_stroke();
+                canvas.render(&gpu, &mut doc, None);
+                (canvas.read_layer(&gpu, layer).unwrap(), canvas.smudged_pixels())
+            };
+            let ((before, square), (after, tight)) = (laid(true), laid(false));
+            let unlike = before.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a != b).count();
+            let share = tight as f64 / square.max(1) as f64;
+            println!("{name}, {diameter} across: {:.0}% of the pixels worked out, {unlike} unlike", share * 100.0);
+            assert_eq!(unlike, 0, "{name}, {diameter} across");
+            assert!(tight <= square, "{name}, {diameter} across: {tight} of {square}");
+            if style.shape.is_none() && roundness == 1.0 && angle == 0.0 && (60.0..1200.0).contains(&diameter) {
+                assert!(share <= 0.6, "{name}, {diameter} across: {share:.2} of the pixels before");
+            }
+            worked += 1;
+        }
+    }
+    assert_eq!(worked, 48);
+}
+
+/// What a smudge costs a frame, each stamp worked out only where it lays against over the whole
+/// square (as before, #596), a display frame's stamps a render, on an A4 canvas, waiting for the GPU
+/// each time; the two take turns frame by frame, so that a busy machine slows each alike. Printed:
+/// the middle frame's time of each, and the pixels; a 500 pixel soft round tip's frames take less
+/// time, and none take a fifth longer. (Alone: `--ignored --nocapture --test-threads=1`.)
+#[test]
+#[ignore = "times the GPU: run alone"]
+fn smudge_stamps_worked_out_only_where_they_lay_take_less_time() {
+    let Some(gpu) = gpu() else { return };
+    let (width, height) = (2480u32, 3508u32);
+    println!("{}", gpu.adapter.get_info().name);
+    for diameter in [60.0f32, 190.0, 500.0] {
+        let style = StrokeStyle { hardness: 0.1, pull: 0.5, ..StrokeStyle::new(StrokeTool::Smudge, [0.0; 3], 1.0) };
+        let mut kinds: Vec<(Document, Canvas, Vec<f64>)> = [true, false]
+            .into_iter()
+            .map(|loose| {
+                let mut doc = Document::new(width, height);
+                let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+                canvas.smudge_loosely(loose);
+                canvas.fill_layer(doc.current(), [164, 92, 72]);
+                canvas.render(&gpu, &mut doc, None);
+                canvas.begin_stroke(doc.current(), style);
+                canvas.brush_across(diameter);
+                (doc, canvas, Vec::new())
+            })
+            .collect();
+        // 22,000 pixels a second, a stamp each twentieth of the tip, 60 frames a second
+        let step = diameter * 0.05;
+        let each = (22_000.0 / 60.0 / step) as usize;
+        for frame in 0..80usize {
+            let stamps: Vec<Stamp> = (frame * each..(frame + 1) * each)
+                .map(|i| {
+                    let along = i as f32 * step;
+                    let (line, x) = ((along / 1600.0).floor(), along % 1600.0);
+                    let x = if line as i32 % 2 == 0 { 400.0 + x } else { 2000.0 - x };
+                    Stamp {
+                        time_ms: f64::from(along) / 22.0,
+                        distance: along,
+                        ..Stamp::round(Vec2::new(x, 500.0 + along / 1600.0 * 130.0), diameter * 0.5, 0.7)
+                    }
+                })
+                .collect();
+            for (doc, canvas, times) in &mut kinds {
+                let began = std::time::Instant::now();
+                canvas.add_stamps(&stamps);
+                canvas.render(&gpu, doc, None);
+                gpu.wait().unwrap();
+                times.push(began.elapsed().as_secs_f64() * 1e3);
+            }
+        }
+        let middle: Vec<f64> = kinds.iter().map(|(_, _, times)| median_and_p90(times).0).collect();
+        let pixels: Vec<u64> = kinds.iter().map(|(_, canvas, _)| canvas.smudged_pixels()).collect();
+        println!(
+            "a smudge {diameter} across: {:.2} ms a frame over the squares, {:.2} where it lays ({:.0}% of the pixels)",
+            middle[0],
+            middle[1],
+            pixels[1] as f64 / pixels[0] as f64 * 100.0
+        );
+        assert!(middle[1] <= middle[0] * if diameter < 500.0 { 1.2 } else { 1.0 }, "{diameter} across: {middle:?}");
+    }
+}
+
 /// A wet stroke's window parts copied back from offsets not placed go through a buffer the window
 /// keeps (see the gpu crate's `placed.rs`), let go with the window as the stroke ends. Kept by the
 /// device instead, the one made as a library drew its brushes' sample strokes stayed after all

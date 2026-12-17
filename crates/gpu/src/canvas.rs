@@ -2770,6 +2770,52 @@ fn stamp_paint(s: &StampInstance, style: &StrokeStyle) -> [f32; 3] {
     [towards(r, other_r), towards(g, other_g), towards(b, other_b)]
 }
 
+/// Where smudge stamp `s` can lay anything, within `bbox` (the square its quad fits in turned any
+/// way): the box round its quad as it is turned, as far as `deposit` in smudge.wgsl tells its pixels,
+/// and for the round tip drawn by its formula no further than its disc's edge reaches softened (see
+/// `round_cover` in blend.wgsl: 1.5 texels of the coarser level, 2 pixels wide at most, wider past
+/// the picture's side). Every pixel past it was worked out to lay nothing: upright, half of those the
+/// square holds. The round tip's quad, the square its picture would fill, came to over half as many
+/// pixels again as its disc's own since its edge was softened so, and smudging got that much slower,
+/// the pen a second ahead of it on a tablet (#596).
+fn smudge_box(s: &StampInstance, style: &StrokeStyle, bbox: IRect) -> IRect {
+    // (`ROUND_SIDE`, `ROUND_SHARE` and `ROUND_QUAD_REACH` in blend.wgsl)
+    const SIDE: f32 = 1024.0;
+    const SHARE: f32 = 0.797;
+    let r = s.radius.max(0.5);
+    let across = [r, (r * s.roundness).max(1e-3)];
+    let round = style.shape.is_none();
+    let half = across.map(|half| match (round, style.shape_sharp) {
+        (true, false) => half + (half * (1.0 / SHARE - 1.0) + QUAD_REACH).max(1.0),
+        _ => half + QUAD_REACH,
+    });
+    let half = if round {
+        let rim = if style.shape_sharp {
+            0.5
+        } else {
+            let quad = 2.0 * (r / SHARE + QUAD_REACH);
+            1.5 * (quad / SIDE).max(2.0)
+        };
+        // (the disc squashed, its edge with it)
+        let disc = [r + rim, (r + rim) * across[1] / r];
+        [half[0].min(disc[0]), half[1].min(disc[1])]
+    } else {
+        half
+    };
+    let (sin, cos) = s.angle.sin_cos();
+    let (sin, cos) = (sin.abs(), cos.abs());
+    // (room for the GPU's own sine and cosine, a 2048th off at worst)
+    let spare = 0.1 + half[0].max(half[1]) / 1024.0;
+    let (x, y) = (half[0] * cos + half[1] * sin + spare, half[0] * sin + half[1] * cos + spare);
+    let [cx, cy] = s.center;
+    if ![x, y, cx, cy].iter().all(|v| v.is_finite()) {
+        return bbox;
+    }
+    let tight =
+        IRect::new((cx - x).floor() as i32, (cy - y).floor() as i32, (cx + x).ceil() as i32, (cy + y).ceil() as i32);
+    tight.intersect(bbox)
+}
+
 /// A smudge stamp's uniform: what every pass reads of the stamp `s` and the stroke's `style`
 /// (the rest as the pass sets it).
 fn smudge_uniform(s: &StampInstance, style: &StrokeStyle, bbox: IRect, (width, height): (u32, u32)) -> SmudgeUniform {
@@ -4635,6 +4681,10 @@ pub struct Canvas {
     marks_made: u64,
     /// How many windows strokes painting in place have been laid in (see `smudge.rs`): for tests.
     windows_laid: u64,
+    /// The pixels smudge stamps have been worked out over, and whether each is over the whole square
+    /// its quad fits in turned any way (see [`smudge_box`]).
+    smudged_pixels: u64,
+    smudges_loose: bool,
     rewound: u64,
     /// Whether the open stroke's end may lay again what it has laid (see [`Canvas::may_lay_again`]).
     may_lay_again: bool,
@@ -5258,6 +5308,8 @@ impl Canvas {
             rewind_most: None,
             marks_made: 0,
             windows_laid: 0,
+            smudged_pixels: 0,
+            smudges_loose: false,
             rewound: 0,
             may_lay_again: true,
             second_marks: None,
@@ -7744,6 +7796,20 @@ impl Canvas {
     #[doc(hidden)]
     pub fn set_wet_settle(&mut self, on: bool) {
         self.wet_settle = on;
+    }
+
+    /// Works each smudge stamp out over the whole square its quad fits in turned any way, as before
+    /// [`smudge_box`], or (`false`) only where it can lay: for tests, which compare the two.
+    #[doc(hidden)]
+    pub fn smudge_loosely(&mut self, on: bool) {
+        self.smudges_loose = on;
+    }
+
+    /// The pixels smudge stamps have been worked out over (see [`Canvas::smudge_loosely`]): for
+    /// tests.
+    #[doc(hidden)]
+    pub fn smudged_pixels(&self) -> u64 {
+        self.smudged_pixels
     }
 
     /// How many windows smudges and paint laid in place have been laid in (see `smudge.rs`): for
@@ -12042,6 +12108,7 @@ impl Canvas {
                 let bbox =
                     IRect::around(center, (s.radius + QUAD_REACH) * s.roundness.max(1.0) * std::f32::consts::SQRT_2)
                         .intersect(full);
+                let bbox = if self.smudges_loose { bbox } else { smudge_box(s, style, bbox) };
                 if bbox.is_empty() || s.radius <= 0.0 {
                     continue;
                 }
@@ -12075,6 +12142,7 @@ impl Canvas {
                 };
                 carry.started = true;
                 carry.kept = half;
+                self.smudged_pixels += u64::from(bbox.width()) * u64::from(bbox.height());
                 laid.push((uniform, bbox, blur > 0.0, paced.copy));
             }
             let mut pieces = self.smudged_pieces(laid);
