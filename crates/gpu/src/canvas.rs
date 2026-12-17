@@ -711,6 +711,9 @@ impl StrokeStyle {
         preserve_alpha: bool,
     ) -> StrokeStyle {
         let wet = brush.mixes_wet();
+        // a smudge lays down what it picked up, so its blur goes by its own setting, water or not;
+        // painting, only wet paint has anything to blur
+        let blurs = wet || tool == StrokeTool::Smudge;
         StrokeStyle {
             tool,
             color,
@@ -746,10 +749,10 @@ impl StrokeStyle {
             wetness: 1.0,
             // the grade goes both ways (below 0 the stamps lay down less than their mixture)
             grade: if wet { brush.setting("wet_grade").clamp(-1.0, 1.0) } else { 0.0 },
-            blur: if wet { brush.setting("wet_blur").clamp(0.0, 1.0) } else { 0.0 },
+            blur: if blurs { brush.setting("wet_blur").clamp(0.0, 1.0) } else { 0.0 },
             wet_jitter: if wet { brush.setting("wet_jitter").clamp(0.0, 1.0) } else { 0.0 },
             blend: brush.setting("blend_mode").round().clamp(0.0, BRUSH_BEHIND as f32) as u32,
-            blur_jitter: if wet { brush.setting("wet_blur_jitter").clamp(0.0, 1.0) } else { 0.0 },
+            blur_jitter: if blurs { brush.setting("wet_blur_jitter").clamp(0.0, 1.0) } else { 0.0 },
             grain_blend: brush.setting("grain_blend").round().clamp(0.0, GRAIN_LINEAR_HEIGHT as f32) as u32,
             burnt_blend: brush.setting("burnt_blend").round().clamp(0.0, BRUSH_BEHIND as f32) as u32,
             // a brush's rotation turns its grain the other way to the shaders' angle
@@ -22958,6 +22961,22 @@ mod tests {
         assert_eq!(StrokeStyle::new(StrokeTool::Smudge, [0.0; 3], 1.0).pull, 0.75);
         brush.set_setting("smudge_pull", 0.3);
         assert_eq!(style(&brush), 0.3);
+    }
+
+    #[test]
+    fn a_smudge_takes_its_brush_s_blur_without_dilution_and_painting_only_with_it() {
+        let mut brush = Brush::round_pen();
+        brush.set_setting("wet_blur", 0.5);
+        brush.set_setting("wet_blur_jitter", 0.25);
+        let blur = |brush: &Brush, tool: StrokeTool| {
+            let style = StrokeStyle::for_brush(brush, tool, [0.0; 3], 1.0, false);
+            (style.blur, style.blur_jitter)
+        };
+        assert_eq!(blur(&brush, StrokeTool::Smudge), (0.5, 0.25));
+        assert_eq!(blur(&brush, StrokeTool::Paint), (0.0, 0.0));
+        brush.set_setting("wet_dilution", 0.5);
+        assert_eq!(blur(&brush, StrokeTool::Smudge), (0.5, 0.25));
+        assert_eq!(blur(&brush, StrokeTool::Paint), (0.5, 0.25));
     }
 
     #[test]

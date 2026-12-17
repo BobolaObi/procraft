@@ -5545,6 +5545,47 @@ fn the_wet_mix_blur_softens_what_a_smudge_lays_down() {
 }
 
 #[test]
+fn a_smudge_that_pulls_nothing_still_blurs_in_place_as_its_brush_says() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    // black on the left of x = 64, clear on the right, and a smudge drawn down the edge: with no
+    // smudge pull it drags nothing, and softens the edge as far as the brush's blur says
+    let edge = |pull: f32, blur: f32, dilution: f32| {
+        let mut brush = Brush::round_pen();
+        for (key, value) in [("smudge_pull", pull), ("wet_blur", blur), ("wet_dilution", dilution)] {
+            brush.set_setting(key, value);
+        }
+        let mut doc = Document::new(128, 128);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.begin_stroke(doc.current(), StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0));
+        canvas.add_stamps(&(0..128).map(|y| dot(Vec2::new(0.0, y as f32), 64.0)).collect::<Vec<_>>());
+        canvas.end_stroke();
+        canvas.render(&gpu, &mut doc, None);
+        let before = canvas.read_layer(&gpu, doc.current()).unwrap();
+        canvas.begin_stroke(doc.current(), StrokeStyle::for_brush(&brush, StrokeTool::Smudge, [0.0; 3], 1.0, false));
+        canvas.add_stamps(&(0..24).map(|i| dot(Vec2::new(64.0, 30.0 + i as f32 * 3.0), 24.0)).collect::<Vec<_>>());
+        canvas.end_stroke();
+        canvas.render(&gpu, &mut doc, None);
+        let after = canvas.read_layer(&gpu, doc.current()).unwrap();
+        // how many pixels across the edge are neither paint nor clear
+        let soft = (40..88).filter(|&x| (13..=242).contains(&pixel(&after, 128, x, 64)[3])).count();
+        (before, after, soft)
+    };
+    let most = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+    // neither pull nor blur: nothing to do
+    let (before, after, sharp) = edge(0.0, 0.0, 0.0);
+    assert!(most(&before, &after) <= 1 && sharp <= 2, "{} {sharp}", most(&before, &after));
+    // no pull, blurred by half and whole: softer and softer
+    let (_, half, half_soft) = edge(0.0, 0.5, 0.0);
+    let (_, _, whole_soft) = edge(0.0, 1.0, 0.0);
+    println!("pixels softened across the edge: {sharp} unblurred, {half_soft} at 50%, {whole_soft} at 100%");
+    assert!(half_soft >= sharp + 8 && whole_soft > half_soft, "{sharp} {half_soft} {whole_soft}");
+    // the dilution is the painting's: a smudge is the same with it
+    let (_, diluted, _) = edge(0.0, 0.5, 0.5);
+    assert_eq!(most(&half, &diluted), 0);
+}
+
+#[test]
 fn a_stamp_picking_up_behind_it_moves_what_lay_under_the_last() {
     let Some(gpu) = gpu() else { return };
     let _check = NoErrors(&gpu);
