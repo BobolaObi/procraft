@@ -11,6 +11,9 @@ import io.github.artcraftandroid.procraft.tr
  */
 val LocalInterfaceSwitch = staticCompositionLocalOf<((String?) -> Unit)?> { null }
 
+/** The app's log handed on (Help's Share log), given by an app that keeps one; none given, Help has no such row. */
+val LocalShareLog = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** The interfaces Prefs' row names, this one first. */
 val INTERFACE_CHOICES by localized { listOf("Pocket", tr("Full")) }
 

@@ -474,7 +474,8 @@ fun newTextInfo(rgb: List<Float>, style: String): TextInfo = TextInfo(
 
 /**
  * Actions' rows for [tab], in their grouped cards; Add's first card asks for what [add] is given,
- * Help's Advanced settings opens [settings] (the app's settings page, its language among them).
+ * Help's Advanced settings opens [settings] (the app's settings page, its language among them) and
+ * its Share log hands on the app's log ([shareLog]; an app that keeps none has no such row).
  */
 fun actionGroups(
     tab: ActionsTab,
@@ -482,6 +483,7 @@ fun actionGroups(
     session: CanvasSession?,
     switchInterface: ((String?) -> Unit)? = null,
     settings: () -> Unit = {},
+    shareLog: (() -> Unit)? = null,
     add: (AddAsk) -> Unit = {},
 ): List<List<ActionRow>> = when (tab) {
     ActionsTab.Add -> listOf(
@@ -545,13 +547,21 @@ fun actionGroups(
             listOf(ActionRow.Choice(tr("Interface"), INTERFACE_CHOICES, INTERFACE_SHOWN) { if (interfaceSwitchPicked(it)) vm.leaveForSwitch(to) })
         },
     )
-    ActionsTab.Help -> listOf(
-        listOf(ActionRow.Plain(tr("Restore brush libraries")) { session?.restoreShippedBrushes(); vm.changed() }),
-        listOf(ActionRow.Plain(tr("Community")), ActionRow.Plain(tr("Handbook")), ActionRow.Plain(tr("Advanced settings"), act = settings)),
-    )
+    ActionsTab.Help -> helpRows({ session?.restoreShippedBrushes(); vm.changed() }, settings, shareLog)
     // the plugins' list ([PluginsList]), not rows
     ActionsTab.Plugins -> emptyList()
 }
+
+/** Help's rows, in their grouped cards: Share log ends them, where the app keeps a log to hand on ([shareLog]). */
+fun helpRows(restoreBrushes: () -> Unit, settings: () -> Unit, shareLog: (() -> Unit)?): List<List<ActionRow>> = listOf(
+    listOf(ActionRow.Plain(tr("Restore brush libraries"), act = restoreBrushes)),
+    listOfNotNull(
+        ActionRow.Plain(tr("Community")),
+        ActionRow.Plain(tr("Handbook")),
+        ActionRow.Plain(tr("Advanced settings"), act = settings),
+        shareLog?.let { ActionRow.Plain(tr("Share log"), act = it) },
+    ),
+)
 
 private val ACTIONS_ICONS = listOf(PcIcons.TabAdd, PcIcons.TabCanvas, PcIcons.TabShare, PcIcons.TabVideo, PcIcons.TabPrefs, PcIcons.TabHelp, PcIcons.TabPlugins)
 
@@ -646,7 +656,7 @@ fun ActionsSheet(vm: PocketViewModel, session: CanvasSession) {
         Spacer(Modifier.height(8.dp))
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (tab == ActionsTab.Plugins) PluginsList(vm)
-            for (group in actionGroups(tab, vm, session, LocalInterfaceSwitch.current, { openAppSettings(context) }) { add(it) }) {
+            for (group in actionGroups(tab, vm, session, LocalInterfaceSwitch.current, { openAppSettings(context) }, LocalShareLog.current) { add(it) }) {
                 (group.firstOrNull() as? ActionRow.Header)?.let { SectionHeader(it.name) }
                 RowGroup {
                     for (row in group) {

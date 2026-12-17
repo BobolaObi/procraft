@@ -23,7 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
  * Its screens learn how much wider than the measured phone this one is ([LocalWidthExtra]).
  */
 @Composable
-fun PocketRoot(vm: PocketViewModel = viewModel(), switchInterface: ((String?) -> Unit)? = null) {
+fun PocketRoot(vm: PocketViewModel = viewModel(), shareLog: (() -> Unit)? = null, switchInterface: ((String?) -> Unit)? = null) {
     // the clock and the status icons dark over the light interface, light over the dark one
     val view = LocalView.current
     val light = vm.lightInterface
@@ -39,7 +39,7 @@ fun PocketRoot(vm: PocketViewModel = viewModel(), switchInterface: ((String?) ->
         onDispose { lifecycle.removeObserver(watch) }
     }
     PocketTheme(light = vm.lightInterface) {
-        CompositionLocalProvider(LocalInterfaceSwitch provides switchInterface) {
+        CompositionLocalProvider(LocalInterfaceSwitch provides switchInterface, LocalShareLog provides shareLog) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 CompositionLocalProvider(LocalWidthExtra provides widthExtra(maxWidth, maxWidth > maxHeight)) {
                     when (vm.screen) {

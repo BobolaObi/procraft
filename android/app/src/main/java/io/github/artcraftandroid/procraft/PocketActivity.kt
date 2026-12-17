@@ -6,7 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.viewModelScope
 import io.github.artcraftandroid.procraft.core.InterfaceChoice
+import io.github.artcraftandroid.procraft.ui.LOG_NOT_READY
+import io.github.artcraftandroid.procraft.ui.shareLog
 import io.github.artcraftandroid.procraftpocket.PocketRoot
 import io.github.artcraftandroid.procraftpocket.PocketViewModel
 
@@ -47,7 +50,10 @@ class PocketActivity : ComponentActivity() {
         model.openPluginFolderPicker = pluginFolderOpener
         model.pluginFiles.opener = pluginFileOpener
         setContent {
-            PocketRoot(model) { dir -> InterfaceSwitch.switch(this, InterfaceChoice.FULL, dir) }
+            PocketRoot(
+                model,
+                shareLog = { shareLog(this, model.viewModelScope) { model.tell(LOG_NOT_READY) } },
+            ) { dir -> InterfaceSwitch.switch(this, InterfaceChoice.FULL, dir) }
         }
         // made again (turned, or the system ended the app meanwhile), what it was started with was done
         if (savedInstanceState == null) takeIn(intent)

@@ -30,7 +30,7 @@ class PocketActionsPluginsTest {
     @Test
     fun prefsListsNoPluginsRow() {
         val tools = source("PocketTools.kt")
-        val prefs = tools.substringAfter("    ActionsTab.Prefs -> listOfNotNull(").substringBefore("    ActionsTab.Help -> listOf(")
+        val prefs = tools.substringAfter("    ActionsTab.Prefs -> listOfNotNull(").substringBefore("    ActionsTab.Help -> ")
         assertTrue(prefs.contains("tr(\"Delays & Timers\")"))
         assertFalse(prefs, prefs.contains("tr(\"Plugins\")"))
         assertFalse(prefs, prefs.contains("plugins"))

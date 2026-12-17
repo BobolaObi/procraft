@@ -40,8 +40,9 @@ differs on purpose, in plain words.
   size; there is no face painting, so there is no preset for it.
 - **No cloud storage row.** Prefs has no row for keeping brushes in a cloud; Pocket keeps them on
   the phone.
-- **Help lists only what Pocket has.** Restore brush libraries, Community, Handbook and Advanced
-  settings. There is no support chat and no store review row.
+- **Help lists only what Pocket has.** Restore brush libraries, Community, Handbook, Advanced
+  settings and Share log (the app's log handed on, as the full interface's Help does). There is no
+  support chat and no store review row.
 - **A selection being made shows as in the full interface.** The lasso's dashed path and the dot
   that closes it, a rectangle or ellipse as it is dragged, the paths of the shapes joined, the cross
   where Automatic picks its colour and its threshold (in the message bar's place) weren't watched on
