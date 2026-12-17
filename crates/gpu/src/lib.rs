@@ -963,7 +963,10 @@ impl Gpu {
             log::info!("the canvas's textures kept uncompressed on this GPU");
         }
         if weak(&info) {
-            log::info!("a weak GPU: the frosted glass is blurred from a smaller picture");
+            log::info!(
+                "a weak GPU: the frosted glass is blurred from a smaller picture, the canvas zoomed out shown from \
+                 smaller copies of it, light frames not waiting for the GPU one at a time"
+            );
         }
         let stale = clears_new_textures(&info);
         if starts_stale(&info) {
@@ -1806,6 +1809,8 @@ mod tests {
             "Mali-G52 MC2",
             "Mali-G57 MC2",
             "Mali-G53 MC2",
+            "Mali-G71",
+            "Mali-G72",
             "Mali-G310 MC1",
             "Mali-T830 MP2",
             "Adreno (TM) 610",

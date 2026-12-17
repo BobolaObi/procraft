@@ -4606,6 +4606,9 @@ pub struct Canvas {
     display_check: Option<DisplayCheck>,
     /// Whether that check is made to draw nothing (see [`Canvas::emulate_blank_display`]).
     blank_display: bool,
+    /// Whether a test has the copies of the composite draw nothing (see
+    /// [`Canvas::emulate_blank_copies`]).
+    blank_copies: bool,
     /// The table that leaves colours as they are, bound when a target has none.
     identity_lut: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
@@ -5271,6 +5274,7 @@ impl Canvas {
             trace: None,
             display_check: None,
             blank_display: false,
+            blank_copies: false,
             identity_lut,
             uniform_buffer,
             uniform_bind,
@@ -5450,7 +5454,7 @@ impl Canvas {
             windows_glass: None,
             frost_stale: IRect::from_size(width, height),
             frosts: 0,
-            copies: Copies::new(Copies::wanted(gpu)),
+            copies: Copies::new(Copies::wanted(gpu.is_gl(), gpu.is_weak())),
             shapes,
             grains,
             brush_images: images,
@@ -11699,7 +11703,7 @@ impl Canvas {
             let glass = backdrop.map(|b| (b, self.frost_ready(gpu, &mut encoder, &mut uniforms, &target, b, None)));
             // (once, before the canvas is first shown: that its display draws here at all)
             self.check_display(gpu, &target);
-            // zoomed out on OpenGL ES, from copies of the composite (see `Copies`)
+            // zoomed out, from copies of the composite where it has them (see `Copies`)
             let traced = self.trace.is_some() && target.traced;
             let (_, shown) = shown_uniform((self.width, self.height), &target);
             let copy =
@@ -15667,7 +15671,7 @@ impl Canvas {
         let to_clip = Affine { a: 2.0 / w, b: 0.0, c: 0.0, d: -2.0 / h, e: -1.0, f: 1.0 };
         let unit_to_canvas = Affine { a: self.width as f32, b: 0.0, c: 0.0, d: self.height as f32, e: 0.0, f: 0.0 };
         let (m, display_uniform) = shown_uniform((self.width, self.height), target);
-        // zoomed out on OpenGL ES, from copies of the composite made for it (see `Copies`)
+        // zoomed out, from copies of the composite where it has them made for it (see `Copies`)
         let copies = copy.and_then(|c| self.copies.bind(c).map(|bind| (c, bind)));
         let size = (self.width, self.height);
         let (average, display_uniform) = match copies {
@@ -16223,7 +16227,7 @@ impl Canvas {
         )
         .looking(target.look)
         .smoothed(&m, (w, h));
-        // (zoomed out on OpenGL ES, from copies of the composite: see `Copies`)
+        // (zoomed out, from copies of the composite where it has them: see `Copies`)
         let traced = self.trace.is_some() && target.traced;
         let copy = self
             .copy_for(&display_uniform, traced || other.is_some())
@@ -16387,7 +16391,7 @@ impl Canvas {
         )
         .looking(target.look)
         .smoothed(&m, (tw, th));
-        // (zoomed out on OpenGL ES, from copies of the composite: see `Copies`)
+        // (zoomed out, from copies of the composite where it has them: see `Copies`)
         let traced = self.trace.is_some() && target.traced;
         let copy = self.copy_for(&display_uniform, traced).filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
         let canvas_size = (self.width, self.height);

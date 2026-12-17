@@ -8,9 +8,14 @@
 //! colour drawn onto a small picture of the target's format, and read back. Where nothing of it
 //! shows on Vulkan, the app goes to OpenGL ES, as where Vulkan couldn't make the canvas at all
 //! (the core's `device::lost`); and either way the log says what the check found.
+//!
+//! Where the canvas is shown from copies of its composite (see `copies.rs`), they are tried the same
+//! way, a copy made of the stand-in as theirs are: where that comes out wrong, the canvas is shown
+//! from its composite, checked then as any.
 
 use std::time::Instant;
 
+use super::copies::{reduce_pipeline, reduce_uniform};
 use super::{
     Affine, Average, Canvas, DisplayUniform, LAYER_FORMAT, Pipelines, display_pipeline, read_texture, render_pass,
     sampled_bind, texture, uniforms,
@@ -102,6 +107,16 @@ impl Canvas {
     pub fn emulate_blank_display(&mut self, on: bool) {
         self.blank_display = on;
         self.display_check = None;
+        self.copies.tried = false;
+    }
+
+    /// Makes the check find the copies of the composite drawing nothing (see `copies.rs`), or
+    /// right again (`false`): for tests.
+    #[doc(hidden)]
+    pub fn emulate_blank_copies(&mut self, on: bool) {
+        self.blank_copies = on;
+        self.display_check = None;
+        self.copies.tried = false;
     }
 
     /// Checks, once a canvas and before it is first shown on `target`, that its display draws
@@ -109,17 +124,35 @@ impl Canvas {
     /// colour table if it has one, the average for its zoom) draws a stand-in canvas onto a small
     /// picture, which is read back. What it found is said in the log and kept
     /// ([`Canvas::display_check`]).
+    ///
+    /// Shown from copies (see `copies.rs`), they are tried so before they first are, whenever that
+    /// is; wrong, the canvas goes to its composite for good, checked in turn if it hasn't been.
     pub(super) fn check_display(&mut self, gpu: &Gpu, target: &super::Target<'_>) {
-        if self.display_check.is_some() {
-            return;
-        }
-        let started = Instant::now();
         let (_, shown) = super::shown_uniform((self.width, self.height), target);
         let traced = self.trace.is_some() && target.traced;
-        let average = match self.copy_for(&shown, traced) {
-            Some((_, blend)) => Average::Copies { blend },
-            None => shown.average((self.width, self.height)),
-        };
+        if let Some((_, blend)) = self.copy_for(&shown, traced)
+            && !std::mem::replace(&mut self.copies.tried, true)
+        {
+            match self.checked(gpu, target, Average::Copies { blend }) {
+                check @ (DisplayCheck::Shows | DisplayCheck::Unread) => {
+                    self.display_check.get_or_insert(check);
+                }
+                DisplayCheck::Blank | DisplayCheck::Other(_) => {
+                    log::warn!("the canvas is shown zoomed out from its composite, not from copies of it");
+                    self.show_from_copies(false);
+                }
+            }
+        }
+        if self.display_check.is_none() {
+            let average = shown.average((self.width, self.height));
+            self.display_check = Some(self.checked(gpu, target, average));
+        }
+    }
+
+    /// The check of [`Canvas::check_display`] through the pipeline `average` takes, what it found
+    /// said in the log.
+    fn checked(&mut self, gpu: &Gpu, target: &super::Target<'_>, average: Average) -> DisplayCheck {
+        let started = Instant::now();
         let table = target.lut.is_some();
         let check = match self.display_draws(gpu, target.format, table, average) {
             Ok(check) => check,
@@ -145,7 +178,7 @@ impl Canvas {
             }
             DisplayCheck::Unread => {}
         }
-        self.display_check = Some(check);
+        check
     }
 
     /// The stand-in canvas drawn through the pipeline the screen draws the canvas with onto a
@@ -183,16 +216,37 @@ impl Canvas {
         });
         let Pipelines { sampled_layout, uniform_layout, copies_layout, .. } = &*self.pipelines;
         let bind = match average {
-            // (from copies: the stand-in read as both)
-            Average::Copies { .. } => device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("display check copies"),
-                layout: copies_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
-                ],
-            }),
+            // (from copies: one of the stand-in, made as theirs are, read as both)
+            Average::Copies { .. } => {
+                let copy = texture(gpu, "display check copy", side.div_ceil(2), side.div_ceil(2), LAYER_FORMAT)
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let (reduced, reduced_bind) = uniforms(device, uniform_layout, 1);
+                gpu.queue.write_buffer(&reduced, 0, bytemuck::bytes_of(&reduce_uniform(1)));
+                let read = sampled_bind(device, sampled_layout, &view, &sampler);
+                let reduce = reduce_pipeline(&mut self.screen.reduce, gpu, &self.pipelines);
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("display check") });
+                {
+                    let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+                    let mut pass = render_pass(&mut encoder, "display check copy", &copy, clear);
+                    if !self.blank_copies {
+                        pass.set_pipeline(reduce);
+                        pass.set_bind_group(0, &read, &[]);
+                        pass.set_bind_group(1, &reduced_bind, &[0]);
+                        pass.draw(0..3, 0..1);
+                    }
+                }
+                gpu.queue.submit([encoder.finish()]);
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("display check copies"),
+                    layout: copies_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&copy) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&copy) },
+                    ],
+                })
+            }
             _ => sampled_bind(device, sampled_layout, &view, &sampler),
         };
         let (buffer, uniform_bind) = uniforms(device, uniform_layout, 1);

@@ -963,6 +963,41 @@ fn from_copies_a_canvas_painted_on_shows_its_paint_and_remakes_only_there() {
     println!("from copies against the composite itself: {off} of {} pixels differ", size.0 * size.1);
 }
 
+/// The copies of the composite are tried before they first show the canvas (a weak GPU's driver may
+/// draw a pipeline wrong, #595): where one comes out with nothing in it, the canvas shows from the
+/// composite itself from then on, the same picture as without copies, its display checked as any;
+/// right, it goes on showing from them. Printed: what each check found.
+#[test]
+fn copies_that_come_out_wrong_are_left_for_the_composite() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let (side, size) = (512u32, (200u32, 200u32));
+    let target = screen(&gpu, size);
+    let zoomed = |span: f32| View::centred(Vec2::new(256.0, 256.0), 1.0 / span, 0.0, size).unwrap();
+    // (the copies on, and drawing nothing: what shows at 100%, then at 39%; whether still on)
+    let shown = |copies: bool, blank: bool| {
+        let mut doc = Document::new(side, side);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.show_from_copies(copies);
+        canvas.emulate_blank_copies(blank);
+        canvas.put_layer(doc.current(), noise(side * side, 0x1234_5678));
+        // (the first frame whole: the copies are tried once they are wanted)
+        let whole = shown_through(&gpu, &mut canvas, &mut doc, &target, size, &zoomed(1.0));
+        let out = shown_through(&gpu, &mut canvas, &mut doc, &target, size, &zoomed(2.56));
+        let read = canvas.last_copies_read();
+        println!("copies {copies}, blank {blank}: the check found {:?}, read {read:?}", canvas.display_check());
+        assert_eq!(canvas.display_check(), Some(procraft_gpu::DisplayCheck::Shows), "the canvas shows");
+        (whole, out, canvas.shows_from_copies(), read)
+    };
+    let (whole, out, _, none) = shown(false, false);
+    assert_eq!(none, None, "read from the composite");
+    let (left_whole, left_out, still, read) = shown(true, true);
+    assert!(!still && read.is_none(), "copies that drew nothing still read: {read:?}");
+    assert!((left_whole, left_out) == (whole, out), "not the composite's own picture");
+    let (.., still, read) = shown(true, false);
+    assert!(still && read == Some((1, false)), "copies that draw left: {read:?}");
+}
+
 /// What showing the canvas costs a frame on a tablet's screen (2560 by 1600) zoomed out, a 4096
 /// pixel square canvas of noise, from the composite itself and from smaller copies of it (as
 /// OpenGL ES shows it), ten frames sent at a time and waited for: from copies 4 taps a target

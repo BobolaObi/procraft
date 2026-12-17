@@ -206,14 +206,14 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
     };
     let Some((queue, gpu)) = queue else { return Ended::Stopped };
 
-    let gpu_on_gl = gpu.is_gl();
+    let overlap = crate::frame_loop::overlaps(gpu.is_gl(), gpu.is_weak());
     let mut screen = WindowScreen {
         surface,
         queue,
         gpu,
         caps: None,
         config: None,
-        in_flight: crate::frame_loop::InFlight::new(gpu_on_gl),
+        in_flight: crate::frame_loop::InFlight::new(overlap),
         #[cfg(target_os = "android")]
         refreshes: crate::window::Refreshes::start(),
     };
@@ -239,8 +239,8 @@ struct WindowScreen {
     caps: Option<wgpu::SurfaceCapabilities>,
     config: Option<wgpu::SurfaceConfiguration>,
     /// The work sent up to the frames shown, until the GPU is through it (see
-    /// [`crate::frame_loop::Screen::behind`]): on OpenGL ES a frame is drawn while the GPU is still
-    /// at the last one, where that laid light work (see [`crate::frame_loop::InFlight`]).
+    /// [`crate::frame_loop::Screen::behind`]): on OpenGL ES, and on weak GPUs, a frame is drawn while
+    /// the GPU is still at the last one, where that laid light work (see [`crate::frame_loop::InFlight`]).
     in_flight: crate::frame_loop::InFlight<procraft_gpu::Sent>,
     #[cfg(target_os = "android")]
     refreshes: Option<crate::window::Refreshes>,

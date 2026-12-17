@@ -4,17 +4,21 @@
 //! to 2 canvas pixels a target pixel, 9 to 3 and 16 further out (see `canvas_at` in
 //! display.wgsl). On a tablet's OpenGL ES that doubled a frame's cost: 5.3 ms a 2560 by 1600 frame
 //! at 39% on a Legion Tab's, against 2.8 ms at one tap, the frosted glass behind panels paying it
-//! again (#592). So on OpenGL ES the canvas is shown from copies of the composite 2, 4, 8... times
-//! smaller each way, each of their pixels the average of the composite's under it (`fs_reduce`),
+//! again (#592). So on OpenGL ES, and on a weak GPU whatever draws on it (a Galaxy A30s's Mali-G71
+//! on Vulkan, #595), the canvas is shown from copies of the composite 2, 4, 8... times smaller each
+//! way, each of their pixels the average of the composite's under it (`fs_reduce`),
 //! and a target pixel spans 2 of the copy's pixels at most: 4 taps however far out (`copies_at`). A
 //! copy is made as the display first wants it and made again as it wants it, only where the
-//! composite changed since.
+//! composite changed since. Before the copies first show the canvas, they are tried as its display
+//! is (see `display_check.rs`): where they come out wrong, it shows from the composite itself.
 
 use std::collections::HashMap;
 
 use procraft_engine::geom::IRect;
 
-use super::{Canvas, DisplayUniform, LAYER_FORMAT, UniformData, render_pass, sampled_pipeline, scissor, texture};
+use super::{
+    Canvas, DisplayUniform, LAYER_FORMAT, Pipelines, UniformData, render_pass, sampled_pipeline, scissor, texture,
+};
 use crate::Gpu;
 
 /// From where a copy is blended into the next to where the next shows alone (2), a target pixel
@@ -27,8 +31,10 @@ const COPIES_MOST: u8 = 10;
 
 /// The copies of a canvas's composite (see the module's note).
 pub(super) struct Copies {
-    /// Whether the canvas is shown from them zoomed out (OpenGL ES's: see [`Copies::wanted`]).
+    /// Whether the canvas is shown from them zoomed out (see [`Copies::wanted`]).
     pub(super) on: bool,
+    /// Whether they have been tried (see [`Canvas::check_display`]).
+    pub(super) tried: bool,
     /// Those made, by level from 1 (2 to the level times smaller each way).
     made: Vec<Option<Smaller>>,
     /// The display's bind groups reading them, by the level read first (0 the composite itself)
@@ -48,15 +54,16 @@ struct Smaller {
 }
 
 impl Copies {
-    /// Whether a canvas on `gpu` is shown from copies: on OpenGL ES, where a target pixel's taps
-    /// are dear (a Galaxy Tab S9 FE's Mali-G68 among them, #592). Not yet on Vulkan's weak GPUs,
-    /// whose drivers have drawn a new display pipeline wrong before (see `display_check.rs`).
-    pub(super) fn wanted(gpu: &Gpu) -> bool {
-        gpu.is_gl()
+    /// Whether a canvas on a GPU is shown from copies: on OpenGL ES (`gl`), where a target pixel's
+    /// taps are dear (a Galaxy Tab S9 FE's Mali-G68 among them, #592), and on a `weak` GPU (see
+    /// [`Gpu::is_weak`]) whatever draws on it: 16 taps over a phone's 720 by 1560 are some 12 ms of
+    /// a Mali-G71 MP2's whole texture rate, each frame of every stroke (#595).
+    pub(super) const fn wanted(gl: bool, weak: bool) -> bool {
+        gl || weak
     }
 
     pub(super) fn new(on: bool) -> Copies {
-        Copies { on, made: Vec::new(), binds: HashMap::new(), made_pixels: 0, last: None }
+        Copies { on, tried: false, made: Vec::new(), binds: HashMap::new(), made_pixels: 0, last: None }
     }
 
     /// The composite changed in `rect`: each copy made is made again there when next read.
@@ -246,21 +253,8 @@ impl Canvas {
         if rect.is_empty() {
             return;
         }
-        let pipelines = &*self.pipelines;
-        let pipeline = self.screen.reduce.get_or_insert_with(|| {
-            sampled_pipeline(
-                &gpu.device,
-                pipelines.cache.as_ref(),
-                &pipelines.display_pipeline_layout,
-                &pipelines.display_module,
-                "composite copy",
-                "vs_thumb",
-                "fs_reduce",
-                LAYER_FORMAT,
-            )
-        });
-        let n = n as f32;
-        let offset = uniforms.push(&DisplayUniform::new([n, n * 0.5, 0.0, 0.0], [0.0; 4], None, false));
+        let pipeline = reduce_pipeline(&mut self.screen.reduce, gpu, &self.pipelines);
+        let offset = uniforms.push(&reduce_uniform(level));
         let mut pass = render_pass(encoder, "composite copy", &copy.view, wgpu::LoadOp::Load);
         scissor(&mut pass, rect);
         pass.set_pipeline(pipeline);
@@ -271,10 +265,44 @@ impl Canvas {
     }
 }
 
+/// What a pass making copy `level` is told (see `fs_reduce` in display.wgsl).
+pub(super) fn reduce_uniform(level: u8) -> DisplayUniform {
+    let n = 1u32.checked_shl(u32::from(level)).unwrap_or(u32::MAX) as f32;
+    DisplayUniform::new([n, n * 0.5, 0.0, 0.0], [0.0; 4], None, false)
+}
+
+/// The pipeline a copy is made with, made into `kept` the first time.
+pub(super) fn reduce_pipeline<'a>(
+    kept: &'a mut Option<wgpu::RenderPipeline>,
+    gpu: &Gpu,
+    pipelines: &Pipelines,
+) -> &'a wgpu::RenderPipeline {
+    kept.get_or_insert_with(|| {
+        sampled_pipeline(
+            &gpu.device,
+            pipelines.cache.as_ref(),
+            &pipelines.display_pipeline_layout,
+            &pipelines.display_module,
+            "composite copy",
+            "vs_thumb",
+            "fs_reduce",
+            LAYER_FORMAT,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{Affine, Average};
     use super::*;
+
+    /// The canvas is shown from copies on OpenGL ES, and on a weak GPU on any backend (#595).
+    #[test]
+    fn opengl_and_weak_gpus_show_the_canvas_from_copies() {
+        assert!(Copies::wanted(true, false) && Copies::wanted(true, true), "OpenGL ES");
+        assert!(Copies::wanted(false, true), "a weak GPU on Vulkan");
+        assert!(!Copies::wanted(false, false), "a fast GPU on Vulkan");
+    }
 
     /// The uniform showing a canvas `size` pixels onto a target `target` pixels, `span` canvas
     /// pixels to a target pixel, upright.

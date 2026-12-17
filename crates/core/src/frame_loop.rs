@@ -80,7 +80,8 @@ pub(crate) fn light(note: Option<procraft_gpu::RenderNote>) -> bool {
 /// heavy brush's frames still wait one at a time (a frame drawn behind one made the canvas's own
 /// waits for the GPU, and a call sending work held while the driver's queue was full, hold the
 /// canvas: a Watercolor stroke 400 px wide on a modelled Adreno 619 held it 172 ms, against 48).
-/// Light or not is the frame's own count of the work it laid, not the GPU's timing.
+/// Light or not is the frame's own count of the work it laid, not the GPU's timing. On OpenGL ES and
+/// on weak GPUs (see [`overlaps`]).
 pub(crate) struct InFlight<S> {
     last: Option<S>,
     before: Option<S>,
@@ -88,6 +89,16 @@ pub(crate) struct InFlight<S> {
     /// Whether the last frame shown laid light work, and the frame being shown.
     light: bool,
     laid_light: bool,
+}
+
+/// Whether a window's frames go on while the GPU is still at one of light work (see [`InFlight`]): on
+/// OpenGL ES (`gl`), and on a `weak` GPU whatever draws on it. A phone's Mali-G71 takes most of a
+/// refresh over each frame on Vulkan too, and its slow processor the rest: one after the other
+/// since frames came to wait for the GPU on every backend (#595), where they overlapped before.
+// (only the tablets' window asks: see `render.rs`)
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(crate) const fn overlaps(gl: bool, weak: bool) -> bool {
+    gl || weak
 }
 
 impl<S> InFlight<S> {
@@ -658,6 +669,13 @@ mod tests {
         }
         let n = shown_at.len();
         ((shown_at[n - 1] - shown_at[n / 2]) / (n - 1 - n / 2) as u64, ahead, behind_heavy)
+    }
+
+    /// Frames overlap on OpenGL ES (#592) and on weak GPUs on any backend (#595).
+    #[test]
+    fn opengl_and_weak_gpus_overlap_light_frames() {
+        assert!(super::overlaps(true, false) && super::overlaps(false, true) && super::overlaps(true, true));
+        assert!(!super::overlaps(false, false), "a fast GPU on Vulkan waits for each frame");
     }
 
     /// Frames of light work (6 ms of the processor's, 10 of the GPU's) come as often as the busier
