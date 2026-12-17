@@ -416,7 +416,7 @@ impl Gallery {
     }
 
     /// The gallery of the artworks kept in `store`.
-    fn with_store(store: Arc<ArtworkStore>) -> Gallery {
+    pub(crate) fn with_store(store: Arc<ArtworkStore>) -> Gallery {
         let presets = presets_from_json(std::fs::read_to_string(presets_path()).ok());
         let mut gallery = Gallery {
             store,

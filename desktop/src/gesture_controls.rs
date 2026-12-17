@@ -11,7 +11,7 @@ use procraft_core::{GestureOption, GesturePurpose, GestureSettings, gesture_opti
 
 use crate::alert::{Alert, Answer};
 use crate::icons::{self, Icon};
-use crate::look::{Look, Themed, Weight, argb, pc, text};
+use crate::look::{Look, Themed, Weight, argb, pc, text, text_in};
 use crate::transform::switch;
 
 const SCREEN_FILL: Themed = Themed(0xFF1F1F1F, 0xFFF3F3F3);
@@ -139,7 +139,8 @@ impl GestureControls {
         ui.painter().rect_filled(card, 20, argb(RAIL_FILL));
         ui.painter().rect_stroke(card, 20, Stroke::new(1.0, argb(CARD_EDGE)), egui::StrokeKind::Inside);
         let title = pos2(card.left() + 24.0, card.top() + 19.0);
-        text(ui.painter(), title, Align2::LEFT_TOP, tr("Gesture controls"), 24.0, Weight::Bold, argb(INK));
+        let room = card.width() - 48.0;
+        text_in(ui.painter(), title, Align2::LEFT_TOP, tr("Gesture controls"), 24.0, Weight::Bold, argb(INK), room);
         let mut y = card.top() + 65.0;
         for p in gesture_purposes() {
             let row = Rect::from_min_size(pos2(card.left() + 8.0, y), vec2(card.width() - 16.0, 53.0));
@@ -151,7 +152,7 @@ impl GestureControls {
             look.icon(ui, icon(p), pos2(row.left() + 27.0, row.center().y), 37.0, tint);
             let name = procraft_core::gesture_purpose_title(p);
             let ink = if chosen { Color32::WHITE } else { argb(PAGE_INK) };
-            text(
+            text_in(
                 ui.painter(),
                 pos2(row.left() + 54.0, row.center().y),
                 Align2::LEFT_CENTER,
@@ -159,6 +160,7 @@ impl GestureControls {
                 17.0,
                 Weight::Regular,
                 ink,
+                row.width() - 54.0 - 12.0,
             );
             if ui.interact(row, ui.scope_id().with(("gesture page", p)), Sense::click()).clicked() {
                 self.page = p;
@@ -262,8 +264,11 @@ impl GestureControls {
 fn option_row(ui: &Ui, o: &GestureOption, on: bool, row: Rect) -> bool {
     let ink = argb(INK);
     let x = row.left() + 28.0;
-    text(ui.painter(), pos2(x, row.top() + 28.0), Align2::LEFT_CENTER, &o.label, 18.0, Weight::Medium, ink);
-    text(ui.painter(), pos2(x, row.top() + 47.0), Align2::LEFT_CENTER, &o.detail, 13.0, Weight::Regular, argb(DETAIL));
+    // up to the switch, 12 clear of it
+    let room = row.right() - 16.0 - 63.0 - 12.0 - x;
+    text_in(ui.painter(), pos2(x, row.top() + 28.0), Align2::LEFT_CENTER, &o.label, 18.0, Weight::Medium, ink, room);
+    let (at, detail) = (pos2(x, row.top() + 47.0), argb(DETAIL));
+    text_in(ui.painter(), at, Align2::LEFT_CENTER, &o.detail, 13.0, Weight::Regular, detail, room);
     switch(ui, pos2(row.right() - 16.0 - 63.0, row.center().y - 14.0), on, &o.label);
     ui.interact(row, ui.scope_id().with(("gesture switch", &o.key)), Sense::click()).clicked()
 }

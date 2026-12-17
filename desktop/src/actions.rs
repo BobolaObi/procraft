@@ -22,7 +22,7 @@ use crate::alert::{Alert, Answer};
 use crate::animated_export::Animated;
 use crate::files::Format;
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, text, text_width, wrapped};
+use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, text, text_in, wrapped};
 use crate::menu::{Glass, Menu};
 use crate::panel::{self, PANEL_TITLE};
 use crate::prefs::{CursorShows, CursorStyle, Prefs, RAPID_UNDO_MAX_S, RAPID_UNDO_MIN_S};
@@ -298,30 +298,16 @@ pub(crate) const PLUGINS_TAB: usize = 6;
 const TABS_LEFT: f32 = 10.0;
 const TABS_WIDTH: f32 = 374.0;
 /// Room kept each side of a tab's name, so names never touch.
+/// The least room kept between a row's label and what is beside it (its value, its switch).
+const LABEL_GAP: f32 = 12.0;
 const TAB_LABEL_INSET: f32 = 2.0;
-/// A tab's name: 12 at most, smaller in quarter steps just enough to fit its tab whole (never cut
-/// or wrapped); never under 5.
+/// A tab's name: 12, smaller where it doesn't fit its tab as all text is (see
+/// [`crate::look::text_in`]).
 const TAB_LABEL_MOST: f32 = 12.0;
-const TAB_LABEL_LEAST: f32 = 5.0;
 
 /// The room a tab's name has, of `count` tabs.
 fn tab_label_room(count: usize) -> f32 {
     TABS_WIDTH / count.max(1) as f32 - 2.0 * TAB_LABEL_INSET
-}
-
-/// The size a tab's `label` is drawn at in `room`: [`TAB_LABEL_MOST`], or less in quarter steps,
-/// just enough that it fits whole.
-fn tab_label_size(painter: &Painter, label: &str, room: f32) -> f32 {
-    let mut size = TAB_LABEL_MOST;
-    let width = text_width(painter, label, size, Weight::Medium);
-    if width > room {
-        // near it in proportion, then down until it fits
-        size = (size * room / width * 4.0).floor() / 4.0;
-        while size > TAB_LABEL_LEAST && text_width(painter, label, size, Weight::Medium) > room {
-            size -= 0.25;
-        }
-    }
-    size.max(TAB_LABEL_LEAST)
 }
 
 /// What the rows show besides the settings: something to paste, and Animation or Page Assist,
@@ -1037,6 +1023,22 @@ impl Actions {
             || self.restricting.is_open()
     }
 
+    /// Tests: the tab `tab` shown at once, on its first page.
+    #[cfg(test)]
+    pub(crate) fn show_tab(&mut self, tab: usize) {
+        self.closed();
+        self.tab = Some(tab);
+        self.shown_tab = Some(tab);
+    }
+
+    /// Tests: Prefs' page `page` shown at once.
+    #[cfg(test)]
+    pub(crate) fn show_page(&mut self, page: Page) {
+        self.show_tab(4);
+        self.page = page;
+        self.last_page = page;
+    }
+
     /// The panel's pages go back to the tabs (as it closes).
     pub fn closed(&mut self) {
         self.page = Page::Tabs;
@@ -1098,9 +1100,7 @@ impl Actions {
             look.icon(ui, icon, pos2(cell.center().x, cell.top() + 24.0), 50.0, tint);
             let ink = if lit { argb(pc::TEXT) } else { argb(TAB_IDLE) };
             let at = pos2(cell.center().x, cell.top() + 41.0);
-            let name = tr(label);
-            let size = tab_label_size(ui.painter(), name, room);
-            text(ui.painter(), at, Align2::CENTER_TOP, name, size, Weight::Medium, ink);
+            text_in(ui.painter(), at, Align2::CENTER_TOP, tr(label), TAB_LABEL_MOST, Weight::Medium, ink, room);
         }
         if plugins {
             let list = Rect::from_min_max(
@@ -1283,7 +1283,8 @@ impl Actions {
         let back = Rect::from_min_size(pos2(body.left() + 8.0, body.top() + 12.0 + 5.0), vec2(44.0, 34.0));
         look.icon(ui, &icons::CHEVRON_LEFT, back.center(), 22.0, argb(PANEL_TITLE));
         let at = pos2(back.right(), body.top() + 12.0 + 22.0);
-        text(ui.painter(), at, Align2::LEFT_CENTER, title, 22.0, Weight::Bold, argb(PANEL_TITLE));
+        let room = body.right() - 12.0 - at.x;
+        text_in(ui.painter(), at, Align2::LEFT_CENTER, title, 22.0, Weight::Bold, argb(PANEL_TITLE), room);
         let tapped = ui.interact(back, ui.scope_id().with("back"), Sense::click()).clicked();
         if tapped {
             self.page = Page::Tabs;
@@ -1522,7 +1523,7 @@ impl Actions {
             let mut y = top;
             for (k, heading) in [tr("Pen button"), tr("Pen second button")].into_iter().enumerate() {
                 y += 6.0;
-                text(
+                text_in(
                     ui.painter(),
                     pos2(left + 14.0, y),
                     Align2::LEFT_TOP,
@@ -1530,6 +1531,7 @@ impl Actions {
                     17.0,
                     Weight::Bold,
                     argb(CURSOR_HEADING),
+                    right - left - 28.0,
                 );
                 y += 21.0 + 8.0;
                 let row = Rect::from_min_size(pos2(left, y), vec2(right - left, CHOICE_HEIGHT));
@@ -1598,7 +1600,8 @@ impl Actions {
         for (k, heading) in [tr("Brush cursor visibility"), tr("Brush outline style")].into_iter().enumerate() {
             y += if k == 0 { 6.0 } else { 28.0 };
             let ink = argb(CURSOR_HEADING);
-            text(ui.painter(), pos2(left + 14.0, y), Align2::LEFT_TOP, heading, 17.0, Weight::Bold, ink);
+            let room = right - left - 28.0;
+            text_in(ui.painter(), pos2(left + 14.0, y), Align2::LEFT_TOP, heading, 17.0, Weight::Bold, ink, room);
             y += 21.0 + 8.0;
             let (labels, chosen) = if k == 0 {
                 ([tr("Show while hovering"), tr("Show while painting"), tr("Show both")], prefs.cursor_shows as usize)
@@ -1654,7 +1657,7 @@ impl Actions {
                     tapped = tapped.or(group_view(ui, &tip, 1, &mut self.swipes).0);
                     ui.add_space(24.0);
                     let (label, _) = ui.allocate_exact_size(vec2(width, 19.0), Sense::hover());
-                    text(
+                    text_in(
                         ui.painter(),
                         pos2(label.left() + 13.0, label.center().y),
                         Align2::LEFT_CENTER,
@@ -1662,6 +1665,7 @@ impl Actions {
                         13.0,
                         Weight::SemiBold,
                         argb(SLIDE_LABEL),
+                        label.width() - 26.0,
                     );
                     let (band, _) = ui.allocate_exact_size(vec2(width, width - 14.0), Sense::hover());
                     let square = band.shrink2(vec2(7.0, 0.0));
@@ -2591,7 +2595,7 @@ fn choice_group(ui: &Ui, rect: Rect, labels: &[&str], chosen: usize, g: usize) -
         }
         let ink = if i == chosen { Color32::WHITE } else { argb(PANEL_TITLE) };
         let at = pos2(row.left() + 16.0, row.center().y);
-        text(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
+        text_in(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, row.width() - 32.0);
         if ui.interact(row, ui.scope_id().with(("choice", g, i)), Sense::click()).clicked() {
             tapped = Some(i);
         }
@@ -2608,7 +2612,8 @@ fn group_view(ui: &mut Ui, rows: &[Row], g: usize, swipes: &mut Swipes) -> (Opti
     let mut rows = rows.iter().peekable();
     if let Some(Row::Heading(label)) = rows.peek() {
         let (band, _) = ui.allocate_exact_size(vec2(width, HEADING_HEIGHT), Sense::hover());
-        text(ui.painter(), band.min + vec2(13.0, 7.0), Align2::LEFT_TOP, label, 14.0, Weight::Bold, argb(PANEL_TITLE));
+        let (at, room) = (band.min + vec2(13.0, 7.0), width - 2.0 * 13.0);
+        text_in(ui.painter(), at, Align2::LEFT_TOP, label, 14.0, Weight::Bold, argb(PANEL_TITLE), room);
         rows.next();
     }
     let rows: Vec<&Row> = rows.collect();
@@ -2651,14 +2656,25 @@ fn group_view(ui: &mut Ui, rows: &[Row], g: usize, swipes: &mut Swipes) -> (Opti
                 }
             }
             Row::Switch(label, on, Some(act)) => {
-                text(ui.painter(), label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
+                let room = switch_at.x - LABEL_GAP - label_at.x;
+                text_in(
+                    ui.painter(),
+                    label_at,
+                    Align2::LEFT_CENTER,
+                    label,
+                    17.0,
+                    Weight::Regular,
+                    argb(ACTIONS_ROW),
+                    room,
+                );
                 crate::transform::switch(ui, switch_at, *on, label);
                 if ui.interact(cell, ui.scope_id().with(("switch", g, i)), Sense::click()).clicked() {
                     tapped = Some(Tapped::Act(*act));
                 }
             }
             Row::Switch(label, on, None) => {
-                text(ui.painter(), label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, argb(ACTIONS_DISABLED));
+                let (ink, room) = (argb(ACTIONS_DISABLED), switch_at.x - LABEL_GAP - label_at.x);
+                text_in(ui.painter(), label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, room);
                 // a 63 x 28 switch, shown as it is: it can't be changed here
                 let track = Rect::from_min_size(switch_at, vec2(63.0, 28.0));
                 ui.painter().rect_filled(track, 14, argb(SWITCH_FIXED));
@@ -2696,20 +2712,15 @@ fn button_row(
     }
     let idle = if acts { argb(ACTIONS_ROW) } else { argb(ACTIONS_DISABLED) };
     let ink = mix(idle, Color32::WHITE, lit);
-    text(
-        ui.painter(),
-        pos2(cell.left() + 16.0, cell.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        17.0,
-        Weight::Regular,
-        ink,
-    );
+    // its value first, the label in the room left of it
+    let mut end = cell.right() - 16.0;
     if let Some(v) = value {
         let shown = mix(argb(TAB_IDLE), Color32::WHITE, lit);
         let at = pos2(cell.right() - 16.0, cell.center().y);
-        text(ui.painter(), at, Align2::RIGHT_CENTER, v, 15.0, Weight::Regular, shown);
+        end = text(ui.painter(), at, Align2::RIGHT_CENTER, v, 15.0, Weight::Regular, shown).left() - LABEL_GAP;
     }
+    let at = pos2(cell.left() + 16.0, cell.center().y);
+    text_in(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, end - at.x);
 }
 
 /// A row with a private action at `cell`: a swipe to the left slides it open (let go past halfway
@@ -2750,14 +2761,16 @@ fn private_row(
     // slid aside, the row only closes again when tapped
     let ink = if act.is_some() { argb(ACTIONS_ROW) } else { argb(ACTIONS_DISABLED) };
     let label_at = pos2(cell.left() + 16.0 - slide, cell.center().y);
-    text(&painter, label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
     let left = cell.right() - PRIVATE_WIDTH + (PRIVATE_SLIDE - slide);
+    let room = cell.width() - 32.0;
+    text_in(&painter, label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, room);
     let button = Rect::from_min_size(pos2(left, cell.top()), vec2(PRIVATE_WIDTH, cell.height()));
     // rounded 13, its outer corners as round as the group's where it meets them
     let round = egui::CornerRadius { nw: 13, sw: 13, ne: corners.ne.max(13), se: corners.se.max(13) };
     painter.rect_filled(button, round, argb(PRIVATE_FILL));
     let ink = if private_act.is_some() { argb(PRIVATE_INK) } else { argb(ACTIONS_DISABLED) };
-    text(&painter, button.center(), Align2::CENTER_CENTER, private, 17.0, Weight::Regular, ink);
+    let room = PRIVATE_WIDTH - 32.0;
+    text_in(&painter, button.center(), Align2::CENTER_CENTER, private, 17.0, Weight::Regular, ink, room);
     let pressed = ui.interact(button.intersect(cell), id.with("private"), Sense::click()).clicked();
     if pressed && private_act.is_some() {
         *swipe = Swipe::default();
@@ -2786,8 +2799,9 @@ fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (
         .map(|p| ((p.x - cell.left() - inset) / (cell.width() - 2.0 * inset)).clamp(0.0, 1.0));
     let painter = ui.painter();
     let (name_at, value_at) = (pos2(cell.left() + 16.0, cell.top() + 9.0), pos2(cell.right() - 19.0, cell.top() + 9.0));
-    text(painter, name_at, Align2::LEFT_TOP, label, 17.0, Weight::Regular, argb(SLIDE_LABEL));
-    text(painter, value_at, Align2::RIGHT_TOP, value, 17.0, Weight::Regular, argb(SLIDE_VALUE));
+    let shown = text(painter, value_at, Align2::RIGHT_TOP, value, 17.0, Weight::Regular, argb(SLIDE_VALUE));
+    let room = shown.left() - LABEL_GAP - name_at.x;
+    text_in(painter, name_at, Align2::LEFT_TOP, label, 17.0, Weight::Regular, argb(SLIDE_LABEL), room);
     let y = cell.bottom() - 17.5;
     let (from, to) = (cell.left() + inset, cell.right() - inset);
     let x = from + fraction.clamp(0.0, 1.0) * (to - from);
@@ -3503,41 +3517,49 @@ mod tests {
         out
     }
 
+    /// Each tab's name in every shipped language is drawn in its tab: whole at 12, or smaller down
+    /// to four fifths of that, or else cut short there (its whole name in a tip); never as tiny as
+    /// it once was (5.75 points).
     #[test]
     fn every_tab_s_name_fits_its_tab_in_every_shipped_language() {
+        use crate::look::{FIT_LEAST, fitted_size, text_width};
         let ctx = egui::Context::default();
-        crate::look::install_fonts(&ctx);
+        crate::look::install_fonts_now(&ctx);
         let sources: Vec<&str> = TABS.iter().chain(MODEL_TABS.iter()).map(|(name, _)| *name).collect();
         let mut languages = catalog_words(&sources);
         languages.push(("english".to_owned(), sources.iter().map(|s| (*s).to_owned()).collect()));
         let room = tab_label_room(TABS.len());
-        let (mut least, mut shrunk) = ((f32::MAX, String::new()), 0);
+        let (mut shrunk, mut cut) = (Vec::new(), Vec::new());
         for _ in 0..2 {
+            shrunk.clear();
+            cut.clear();
             let mut output = ctx.clone().run_ui(RawInput::default(), |ui| {
                 for (language, words) in &languages {
                     for word in words {
-                        let size = tab_label_size(ui.painter(), word, room);
-                        let width = text_width(ui.painter(), word, size, Weight::Medium);
-                        assert!(width <= room + 0.01, "{language} {word}: {width} at {size} in {room}");
-                        assert!((TAB_LABEL_LEAST..=TAB_LABEL_MOST).contains(&size), "{language} {word}: {size}");
-                        if size < TAB_LABEL_MOST {
-                            shrunk += 1;
-                        }
-                        if size < least.0 {
-                            least = (size, format!("{language} {word}"));
+                        match fitted_size(ui.painter(), word, TAB_LABEL_MOST, Weight::Medium, room) {
+                            Some(size) => {
+                                let width = text_width(ui.painter(), word, size, Weight::Medium);
+                                assert!(width <= room + 0.01, "{language} {word}: {width} at {size} in {room}");
+                                assert!(size >= TAB_LABEL_MOST * FIT_LEAST, "{language} {word}: {size}");
+                                if size < TAB_LABEL_MOST {
+                                    shrunk.push(format!("{language} {word} {size}"));
+                                }
+                            }
+                            None => cut.push(format!("{language} {word}")),
                         }
                     }
                 }
             });
             output.textures_delta.clear();
         }
-        eprintln!("tab names drawn smaller to fit: {shrunk}; the smallest {:.2} ({})", least.0, least.1);
+        eprintln!("tab names drawn smaller to fit: {} {shrunk:?}; cut short: {} {cut:?}", shrunk.len(), cut.len());
         // (the measuring is real: long words need it; English fits whole at 12)
-        assert!(shrunk > 0 && least.0 < TAB_LABEL_MOST);
+        assert!(!shrunk.is_empty());
         let english = ["Add", "Canvas", "Share", "Video", "Prefs", "Help", "Plugins"];
         let mut output = ctx.clone().run_ui(RawInput::default(), |ui| {
             for word in english {
-                assert_eq!(tab_label_size(ui.painter(), word, room), TAB_LABEL_MOST, "{word}");
+                let size = fitted_size(ui.painter(), word, TAB_LABEL_MOST, Weight::Medium, room);
+                assert_eq!(size, Some(TAB_LABEL_MOST), "{word}");
             }
         });
         output.textures_delta.clear();

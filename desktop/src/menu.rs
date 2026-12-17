@@ -8,7 +8,7 @@ use egui::emath::TSTransform;
 use egui::{Align2, Id, LayerId, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, cubic_bezier, text, text_width};
+use crate::look::{Look, Themed, Weight, argb, cubic_bezier};
 
 /// How long a menu takes to open or close, seconds.
 const MENU_TIME: f32 = 0.3;
@@ -134,6 +134,13 @@ impl Menu {
         self.open
     }
 
+    /// Tests: open, and whole already (its coming in goes by the clock).
+    #[cfg(test)]
+    pub fn open_whole(&mut self) {
+        self.open = true;
+        self.since = Instant::now().checked_sub(std::time::Duration::from_secs_f32(MENU_TIME));
+    }
+
     /// How it shows now, opacity and scale; none once it has closed.
     fn presence(&self) -> Option<(f32, f32)> {
         let t = (self.since?.elapsed().as_secs_f32() / MENU_TIME).clamp(0.0, 1.0);
@@ -235,10 +242,8 @@ pub fn option(
     };
     let tail = if checked { 38.0 } else { 16.0 };
     let room = row.width() - 19.0 - tail;
-    let width = text_width(ui.painter(), label, 17.0, Weight::Regular);
-    let size = (17.0 * room / width.max(room)).max(12.0);
-    let painter = ui.painter().with_clip_rect(row.with_max_x(row.right() - tail));
-    text(&painter, pos2(row.left() + 19.0, row.center().y), Align2::LEFT_CENTER, label, size, Weight::Regular, ink);
+    let at = pos2(row.left() + 19.0, row.center().y);
+    crate::look::text_in(ui.painter(), at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, room);
     if checked {
         look.icon(ui, &icons::TICK, pos2(row.right() - 16.0 - 9.0, row.center().y), 18.0, ink);
     }
@@ -296,7 +301,9 @@ pub fn entries(ui: &Ui, look: &mut Look, rect: Rect, entries: &[Entry]) -> Optio
                     }
                     Entry::Rule(_) => {}
                 }
-                text(
+                // up to the chevron (a 40 frame 7.5 in), or the row's end
+                let end = if matches!(e, Entry::More(..)) { row.right() - 7.5 - 30.0 } else { row.right() - 12.0 };
+                crate::look::text_in(
                     ui.painter(),
                     pos2(row.left() + 52.0, row.center().y),
                     Align2::LEFT_CENTER,
@@ -304,6 +311,7 @@ pub fn entries(ui: &Ui, look: &mut Look, rect: Rect, entries: &[Entry]) -> Optio
                     18.0,
                     Weight::Regular,
                     ink,
+                    end - (row.left() + 52.0),
                 );
                 if matches!(e, Entry::More(..)) {
                     look.icon(ui, &icons::MENU_CHEVRON, pos2(row.right() - 7.5 - 20.0, row.center().y), 40.0, ink);

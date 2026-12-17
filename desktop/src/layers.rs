@@ -378,6 +378,21 @@ fn items<'a>(
 }
 
 impl Layers {
+    /// Tests: the options of layer `id` open at once.
+    #[cfg(test)]
+    pub(crate) fn open_options(&mut self, id: u64) {
+        self.options = Some(id);
+        self.options_menu.open_whole();
+    }
+
+    /// Tests: the blend editor of layer `id` open at once.
+    #[cfg(test)]
+    pub(crate) fn open_blend(&mut self, id: u64) {
+        self.blend = Some(Blend { id, scroll: 0.0, motion: BlendMotion::Resting });
+    }
+}
+
+impl Layers {
     /// Another artwork is shown: its thumbnails are read anew.
     pub fn forget(&mut self) {
         self.thumbnails.clear();
@@ -1185,7 +1200,17 @@ impl Layers {
             let rect = Rect::from_min_max(pos2(right - SWIPE_BUTTON, row.top()), pos2(right, row.bottom()));
             right -= SWIPE_BUTTON + SWIPE_GAP;
             painter.rect_filled(rect, 8, argb(fill));
-            text(&painter, rect.center(), Align2::CENTER_CENTER, tr(label), 15.0, Weight::Medium, argb(ink));
+            let room = SWIPE_BUTTON - 8.0;
+            crate::look::text_in(
+                &painter,
+                rect.center(),
+                Align2::CENTER_CENTER,
+                tr(label),
+                15.0,
+                Weight::Medium,
+                argb(ink),
+                room,
+            );
             let seen = rect.intersect(shown);
             if seen.is_positive()
                 && ui.interact(seen, ui.scope_id().with(("swipe", l.id, label)), Sense::click()).clicked()

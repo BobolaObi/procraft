@@ -163,8 +163,11 @@ fn option_slider_let_go(
     label_ink: impl Shade,
 ) -> (Option<f32>, bool) {
     let top = at.y + 6.0;
-    text(ui.painter(), pos2(at.x + 10.0, top), Align2::LEFT_TOP, label, 16.0, Weight::Regular, argb(label_ink));
-    text(ui.painter(), pos2(at.x + width - 15.0, top), Align2::RIGHT_TOP, shown, 16.0, Weight::Regular, argb(VALUE));
+    let value_at = pos2(at.x + width - 15.0, top);
+    let drawn = text(ui.painter(), value_at, Align2::RIGHT_TOP, shown, 16.0, Weight::Regular, argb(VALUE));
+    let (name_at, ink) = (pos2(at.x + 10.0, top), argb(label_ink));
+    let room = drawn.left() - 12.0 - name_at.x;
+    crate::look::text_in(ui.painter(), name_at, Align2::LEFT_TOP, label, 16.0, Weight::Regular, ink, room);
     let bar = Rect::from_min_max(pos2(at.x + 10.0, at.y + 30.0), pos2(at.x + width - 11.0, at.y + 54.0));
     let y = bar.center().y;
     let t = if both { (value + 1.0) / 2.0 } else { value };
@@ -312,7 +315,17 @@ impl Toolbars {
                     let on = shown.noise_multi == multi;
                     ui.painter().rect_filled(b, 20, if on { argb(pc::ACCENT) } else { argb(NOISE_BUTTON) });
                     let ink = if on { Color32::WHITE } else { argb(MODES_TEXT) };
-                    text(ui.painter(), b.center(), Align2::CENTER_CENTER, label, 15.0, Weight::Regular, ink);
+                    let room = b.width() - 16.0;
+                    crate::look::text_in(
+                        ui.painter(),
+                        b.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        15.0,
+                        Weight::Regular,
+                        ink,
+                        room,
+                    );
                     if ui.interact(b, ui.scope_id().with(("noise channels", k)), Sense::click()).clicked() {
                         session.adjustment_noise_ways(multi, shown.noise_added);
                     }
@@ -386,7 +399,17 @@ impl Toolbars {
                     let chosen = tone == i;
                     ui.painter().rect_filled(b, 20, if chosen { argb(pc::ACCENT) } else { argb(PANEL_BUTTON) });
                     let ink = if chosen { Color32::WHITE } else { argb(PANEL_BUTTON_TEXT) };
-                    text(ui.painter(), b.center(), Align2::CENTER_CENTER, tr(name), 15.0, Weight::Regular, ink);
+                    let room = b.width() - 16.0;
+                    crate::look::text_in(
+                        ui.painter(),
+                        b.center(),
+                        Align2::CENTER_CENTER,
+                        tr(name),
+                        15.0,
+                        Weight::Regular,
+                        ink,
+                        room,
+                    );
                     if ui.interact(b, ui.scope_id().with(("tone", i)), Sense::click()).clicked() {
                         session.adjustment_balance_tone(i as u32);
                     }
@@ -502,7 +525,17 @@ impl Toolbars {
                 let chosen = channel as usize == i;
                 ui.painter().rect_filled(cell, corners, if chosen { argb(pc::ACCENT) } else { argb(PANEL_BUTTON) });
                 let ink = if chosen { Color32::WHITE } else { argb(PANEL_BUTTON_TEXT) };
-                text(ui.painter(), cell.center(), Align2::CENTER_CENTER, name, 16.0, Weight::Regular, ink);
+                let room = cell.width() - 12.0;
+                crate::look::text_in(
+                    ui.painter(),
+                    cell.center(),
+                    Align2::CENTER_CENTER,
+                    name,
+                    16.0,
+                    Weight::Regular,
+                    ink,
+                    room,
+                );
                 if ui.interact(cell, ui.scope_id().with(("channel", i)), Sense::click()).clicked() {
                     session.adjustment_curve_channel(i as u32);
                     self.curve_tapped = None;
@@ -650,8 +683,21 @@ pub(crate) fn options_choices(
 /// was. Returns the value dragged to.
 fn balance_row(ui: &Ui, row: Rect, left: &str, right: &str, value: f32, colours: &[u32; 3]) -> Option<f32> {
     let top = row.top() + 6.0;
-    text(ui.painter(), pos2(row.left(), top), Align2::LEFT_TOP, left, 16.0, Weight::Regular, argb(MENU_TEXT));
-    text(ui.painter(), pos2(row.right(), top), Align2::RIGHT_TOP, right, 16.0, Weight::Regular, argb(VALUE));
+    // the two colours share the row, each its half
+    let room = row.width() / 2.0 - 6.0;
+    let ink = argb(MENU_TEXT);
+    crate::look::text_in(ui.painter(), pos2(row.left(), top), Align2::LEFT_TOP, left, 16.0, Weight::Regular, ink, room);
+    let ink = argb(VALUE);
+    crate::look::text_in(
+        ui.painter(),
+        pos2(row.right(), top),
+        Align2::RIGHT_TOP,
+        right,
+        16.0,
+        Weight::Regular,
+        ink,
+        room,
+    );
     let bar = Rect::from_min_size(pos2(row.left(), row.bottom() - 24.0), vec2(row.width(), 24.0));
     let y = bar.center().y;
     let [a, m, b] = colours.map(argb);

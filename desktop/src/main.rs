@@ -34,6 +34,8 @@ mod files;
 mod filter_list;
 #[cfg(target_os = "macos")]
 mod finder;
+#[cfg(test)]
+mod fit_audit;
 mod floating_panels;
 mod frame_pace;
 mod frame_parts;

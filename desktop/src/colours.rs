@@ -897,7 +897,7 @@ impl Colours {
                 );
                 let clear = Rect::from_min_size(pos2(body.right() - 16.0 - 86.0, y + 11.0), vec2(86.0, 22.5));
                 ui.painter().rect_filled(clear, 7, argb(SET_CELL));
-                text(
+                crate::look::text_in(
                     ui.painter(),
                     clear.center(),
                     Align2::CENTER_CENTER,
@@ -905,6 +905,7 @@ impl Colours {
                     13.0,
                     Weight::Regular,
                     argb(CLEAR_TEXT),
+                    clear.width() - 8.0,
                 );
                 if ui.interact(clear, ui.scope_id().with("clear history"), Sense::click()).clicked() {
                     self.history.clear();
@@ -2433,7 +2434,8 @@ fn mode_tabs(ui: &Ui, look: &mut Look, rect: Rect, mode: Mode) -> Option<Mode> {
             if selected { argb(pc::ACCENT) } else { argb(PANEL_TITLE) },
         );
         let ink = if selected { argb(pc::MENU_INK) } else { argb(PANEL_TITLE) };
-        text(ui.painter(), pos2(x, rect.top() + 41.0), Align2::CENTER_TOP, label, 13.0, Weight::Medium, ink);
+        let at = pos2(x, rect.top() + 41.0);
+        crate::look::text_in(ui.painter(), at, Align2::CENTER_TOP, label, 13.0, Weight::Medium, ink, w - 4.0);
     }
     chosen
 }

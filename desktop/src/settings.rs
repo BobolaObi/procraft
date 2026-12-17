@@ -415,7 +415,8 @@ fn draw_row(ui: &egui::Ui, row: &Row, at: Rect, prefs: &mut Prefs, id: (usize, u
         Row::Toggle(setting, name, what) => {
             let words =
                 Rect::from_min_max(at.min + vec2(16.0, 10.0), pos2(at.right() - 16.0 - 63.0 - 12.0, at.bottom()));
-            text(ui.painter(), words.min, Align2::LEFT_TOP, tr(name), 17.0, Weight::Regular, argb(INK));
+            let (ink, room) = (argb(INK), words.width());
+            crate::look::text_in(ui.painter(), words.min, Align2::LEFT_TOP, tr(name), 17.0, Weight::Regular, ink, room);
             let galley = detail(ui, what, words.width());
             crate::look::draw_layout(ui.painter(), words.min + vec2(0.0, 21.0), galley, argb(DIM));
             let on = *setting.of(prefs);
@@ -470,10 +471,11 @@ fn draw_row(ui: &egui::Ui, row: &Row, at: Rect, prefs: &mut Prefs, id: (usize, u
 /// a menu of them. Returns the option tapped in the menu.
 fn choice(ui: &egui::Ui, at: Rect, name: &str, options: &[&str], chosen: usize, id: (usize, usize)) -> Option<usize> {
     let cy = at.center().y;
-    text(ui.painter(), pos2(at.left() + 16.0, cy), Align2::LEFT_CENTER, name, 17.0, Weight::Regular, argb(INK));
     let shown = options.get(chosen).copied().unwrap_or_default();
     let value =
         text(ui.painter(), pos2(at.right() - 16.0, cy), Align2::RIGHT_CENTER, shown, 17.0, Weight::Regular, argb(DIM));
+    let (name_at, room) = (pos2(at.left() + 16.0, cy), value.left() - 12.0 - (at.left() + 16.0));
+    crate::look::text_in(ui.painter(), name_at, Align2::LEFT_CENTER, name, 17.0, Weight::Regular, argb(INK), room);
     // which choice's menu is open (one at a time)
     let key = Id::unique("settings choice open");
     let open = ui.ctx().data(|d| d.get_temp::<Option<(usize, usize)>>(key)).flatten();

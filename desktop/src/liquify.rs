@@ -169,7 +169,17 @@ impl Liquify {
         let name = KINDS.iter().find(|k| k.0 == shown.liquify_kind).map_or("", |k| tr(k.1));
         let way = cell(0.0);
         ui.painter().rect_filled(way, 20, argb(PANEL_BUTTON));
-        text(ui.painter(), way.center(), Align2::CENTER_CENTER, name, 15.0, Weight::Regular, argb(MENU_TEXT));
+        let room = way.width() - 16.0;
+        crate::look::text_in(
+            ui.painter(),
+            way.center(),
+            Align2::CENTER_CENTER,
+            name,
+            15.0,
+            Weight::Regular,
+            argb(MENU_TEXT),
+            room,
+        );
         if ui.interact(way, ui.scope_id().with("liquify way"), Sense::click()).clicked() {
             self.popup = if self.popup == Popup::Kinds { Popup::None } else { Popup::Kinds };
         }
@@ -240,7 +250,8 @@ impl Liquify {
                     );
                 }
                 let ink = if chosen { Color32::WHITE } else { argb(MENU_TEXT) };
-                text(
+                // (the tick's 29 at 14 in)
+                crate::look::text_in(
                     ui.painter(),
                     pos2(row.left() + 16.0, row.center().y),
                     Align2::LEFT_CENTER,
@@ -248,6 +259,7 @@ impl Liquify {
                     17.0,
                     Weight::Regular,
                     ink,
+                    row.width() - 16.0 - 14.0 - 29.0 - 8.0,
                 );
                 if chosen {
                     look.icon(
@@ -321,7 +333,8 @@ fn button(
 ) -> bool {
     let cell = Rect::from_min_size(at, vec2(75.0, 60.0));
     look.icon(ui, glyph, pos2(cell.center().x, cell.top() + 9.0), size, argb(ink));
-    text(
+    // the buttons are 94 apart: each name has that, 4 clear of the next
+    crate::look::text_in(
         ui.painter(),
         pos2(cell.center().x, cell.top() + 22.0),
         Align2::CENTER_TOP,
@@ -329,6 +342,7 @@ fn button(
         13.0,
         Weight::Regular,
         argb(words),
+        94.0 - 4.0,
     );
     enabled && ui.interact(cell, ui.scope_id().with(("liquify button", label)), Sense::click()).clicked()
 }
