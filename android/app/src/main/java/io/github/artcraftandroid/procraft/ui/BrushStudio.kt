@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -1127,28 +1128,63 @@ private val PadMenuLine = Color(0xFFBDBDBD)
 
 /**
  * The drawing pad's settings: preview size, the pad's colour, and clearing or resetting. It opens
- * under the Drawing Pad button, centred on it but kept 14 in from the screen's sides ([width]).
+ * under the Drawing Pad button, centred on it but kept 14 in from the screen's sides ([width]), and
+ * as far down a screen [height] tall as [padMenuRoom] leaves it.
  */
 @Composable
-fun PadMenu(vm: CanvasViewModel, width: Dp) {
+fun PadMenu(vm: CanvasViewModel, width: Dp, height: Dp) {
     if (!vm.studioOpen || !vm.padMenuOpen) return
     val centre = with(androidx.compose.ui.platform.LocalDensity.current) { vm.padButtonCentre.toDp() }
     val left = (centre - 160.dp).coerceIn(14.dp, (width - 334.dp).coerceAtLeast(14.dp))
+    val pad = PadSettings(
+        vm.studio("preview_size"), vm.padColor, vm.pad3d, { vm.setStudio("preview_size", it) }, vm::choosePadColor,
+        { vm.pad3d = !vm.pad3d }, vm::clearPad, { vm.resetStudio() },
+    )
+    PadMenuCard(pad, left, padMenuRoom(height))
+}
+
+/** What the pad's settings show and do: the preview's size (0..1), the pad's colour (of [CanvasViewModel.PAD_COLORS]), its 3D preview. */
+internal class PadSettings(
+    val previewSize: Float,
+    val colour: Int,
+    val threeD: Boolean,
+    val setPreviewSize: (Float) -> Unit,
+    val setColour: (Int) -> Unit,
+    val switch3d: () -> Unit,
+    val clear: () -> Unit,
+    val reset: () -> Unit,
+)
+
+/** Where the pad's settings stand from the screen's top, and how far they keep from its foot (as from its sides). */
+internal val PadMenuTop = 79.dp
+internal val PadMenuFoot = 14.dp
+
+/**
+ * How tall the pad's settings may stand on a screen [height] tall: down to [PadMenuFoot] above its foot. On a phone
+ * on its side (411 tall) they ran past it, Clear drawing pad and Reset all brush settings out of reach; now they
+ * scroll in that room. Never less than a row's.
+ */
+internal fun padMenuRoom(height: Dp): Dp = (height - PadMenuTop - PadMenuFoot).coerceAtLeast(41.dp)
+
+/** The pad's settings ([pad]) as a card [left] across, at most [room] tall, their rows scrolling in it ([scroll]). */
+@Composable
+internal fun PadMenuCard(pad: PadSettings, left: Dp, room: Dp, scroll: Modifier = Modifier.kineticVerticalScroll(rememberScrollState())) {
     Column(
-        Modifier.offset(left, 79.dp).width(320.dp).clip(RoundedCornerShape(26.dp)).background(PadMenuFill).padding(start = 10.dp, end = 10.dp, top = 17.dp, bottom = 10.dp),
+        Modifier.offset(left, PadMenuTop).width(320.dp).heightIn(max = room).clip(RoundedCornerShape(26.dp)).background(PadMenuFill)
+            .then(scroll).padding(start = 10.dp, end = 10.dp, top = 17.dp, bottom = 10.dp),
     ) {
         Text(tr("Settings"), color = PadMenuText, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
             Text(tr("Preview size"), color = PadMenuText, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Text("${(vm.studio("preview_size") * 100).roundToInt()}%", color = PadMenuText, fontSize = 16.sp, maxLines = 1)
+            Text("${(pad.previewSize * 100).roundToInt()}%", color = PadMenuText, fontSize = 16.sp, maxLines = 1)
         }
-        PadSizeSlider(vm.studio("preview_size")) { vm.setStudio("preview_size", it) }
+        PadSizeSlider(pad.previewSize, pad.setPreviewSize)
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             CanvasViewModel.PAD_COLORS.forEachIndexed { i, c ->
-                val chosen = vm.padColor == i
-                Box(Modifier.size(37.dp).clip(CircleShape).background(if (chosen) Color(0xFFEBEBEB) else Color.Transparent).tap { vm.choosePadColor(i) }, contentAlignment = Alignment.Center) {
+                val chosen = pad.colour == i
+                Box(Modifier.size(37.dp).clip(CircleShape).background(if (chosen) Color(0xFFEBEBEB) else Color.Transparent).tap { pad.setColour(i) }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(19.dp).clip(CircleShape).background(CanvasSpace.color(c)))
                 }
             }
@@ -1160,20 +1196,20 @@ fun PadMenu(vm: CanvasViewModel, width: Dp) {
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(PadMenuLine))
             Row(
-                Modifier.fillMaxWidth().height(45.dp).tap { vm.pad3d = !vm.pad3d }.padding(start = 16.dp, end = 8.dp),
+                Modifier.fillMaxWidth().height(45.dp).tap { pad.switch3d() }.padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(tr("3D preview"), color = PadMenuText, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                Switch(vm.pad3d, enabled = true)
+                Switch(pad.threeD, enabled = true)
             }
         }
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(PadMenuGroup)) {
-            Box(Modifier.fillMaxWidth().height(41.dp).tap { vm.clearPad() }.padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().height(41.dp).tap { pad.clear() }.padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
                 Text(tr("Clear drawing pad"), color = PadMenuText, fontSize = 17.sp, maxLines = 1)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(PadMenuLine))
-            Box(Modifier.fillMaxWidth().height(41.dp).tap { vm.resetStudio() }.padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().height(41.dp).tap { pad.reset() }.padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {
                 Text(tr("Reset all brush settings"), color = PadMenuText, fontSize = 17.sp, maxLines = 1)
             }
         }

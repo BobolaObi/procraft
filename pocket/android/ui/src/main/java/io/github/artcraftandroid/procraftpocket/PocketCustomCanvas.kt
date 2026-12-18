@@ -342,7 +342,7 @@ fun CustomCanvasPage(vm: PocketViewModel) {
         val rowsWidth = maxWidth - s.RowsX - s.RowsEnd
         val keypadShown = tab == 0 && field != null
         Column(
-            Modifier.offset(s.RowsX, safeTop + s.RowsTop).width(rowsWidth).height((maxHeight - safeTop - s.RowsTop - if (keypadShown) s.KeypadHeight else 0.dp).coerceAtLeast(0.dp))
+            Modifier.offset(s.RowsX, safeTop + s.RowsTop).width(rowsWidth).height(customRowsHeight(maxHeight, safeTop, footButtons(), keypadShown))
                 .verticalScroll(rememberScrollState()),
         ) {
             when (tab) {
@@ -420,7 +420,7 @@ fun CustomCanvasPage(vm: PocketViewModel) {
             }
         }
         if (keypadShown) {
-            Keypad(k, c.light, maxWidth, unit, Modifier.align(Alignment.BottomStart), onUnit = { convert(it) }, onKey = { typed = customTyped(typed, it) }, onNext = {
+            Keypad(k, c.light, maxWidth, unit, Modifier.align(Alignment.BottomStart).padding(bottom = footButtons()), onUnit = { convert(it) }, onKey = { typed = customTyped(typed, it) }, onNext = {
                 val f = field ?: CustomField.Width
                 focus(CustomField.entries[(f.ordinal + 1) % CustomField.entries.size])
             }, onDone = { focus(null) })
@@ -506,3 +506,11 @@ private fun Key(label: String, fill: Color, ink: Color, size: androidx.compose.u
         Text(label, color = ink, fontSize = size, maxLines = 1)
     }
 }
+
+/**
+ * How tall the page's rows stand on a screen [maxHeight] tall: from under the title ([safeTop], the status bar's foot)
+ * to the phone's buttons ([foot]), or to the keypad standing on them while a size is typed ([keypad]). The rows ran
+ * under the buttons, a colour profile imported out of reach, and the keypad's foot lay under them.
+ */
+fun customRowsHeight(maxHeight: Dp, safeTop: Dp, foot: Dp, keypad: Boolean): Dp =
+    (maxHeight - safeTop - CustomSize.RowsTop - foot - if (keypad) CustomSize.KeypadHeight else 0.dp).coerceAtLeast(0.dp)

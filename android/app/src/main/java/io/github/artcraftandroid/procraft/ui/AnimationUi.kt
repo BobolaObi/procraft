@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -157,16 +158,18 @@ fun BoxScope.AnimationBar(vm: CanvasViewModel) {
         // where Settings' middle is along the bar, for the arrow of its popover
         var settingsAt by remember { mutableStateOf(281.5.dp) }
         val density = LocalDensity.current
-        Column(Modifier.align(Alignment.BottomCenter)) {
+        // (under the top bar: a popover taller than the room left scrolls, measured after the bar so the bar keeps its
+        // place, where on a phone on its side the settings took the whole height and the bar none)
+        Column(Modifier.align(Alignment.BottomCenter).padding(top = Pc.BarHeight)) {
             // Onion skin colors opens a page in the settings' place; closed, they open on settings again
             var colorsPage by remember { mutableStateOf(false) }
             if (!vm.animationSettingsOpen) colorsPage = false
             if (vm.animationSettingsOpen) {
-                DownPopover(SettingsWidth, SettingsWidth / 2, Modifier.offset(x = settingsPopoverLeft(settingsAt, barWidth))) {
+                DownPopover(SettingsWidth, SettingsWidth / 2, Modifier.weight(1f, fill = false).offset(x = settingsPopoverLeft(settingsAt, barWidth))) {
                     if (colorsPage) OnionColorsPage(vm) { colorsPage = false } else AnimationSettingsPage(vm) { colorsPage = true }
                 }
             } else if (vm.frameOptionsOpen) {
-                DownPopover(260.dp, 130.dp, Modifier.offset(x = barWidth / 2 - 130.dp)) { FrameOptionsPage(vm) }
+                DownPopover(260.dp, 130.dp, Modifier.weight(1f, fill = false).offset(x = barWidth / 2 - 130.dp)) { FrameOptionsPage(vm) }
             }
             // the whole bar takes its touches: none reach the canvas under it (a swipe would paint)
             Box(Modifier.padding(bottom = BarGap).size(barWidth, BarHeight).clip(RoundedCornerShape(30.dp)).background(BarFill).pointerInput(Unit) { detectTapGestures { } }) {
@@ -297,7 +300,7 @@ private fun frameLabel(vm: CanvasViewModel, slot: Int, frame: Int): String {
     return tr("Frame {0}", frame - first + 1)
 }
 
-/** A panel standing on the bar, its arrow pointing down at [arrowX] from its left edge. */
+/** A panel standing on the bar, its arrow pointing down at [arrowX] from its left edge; held shorter than it is, it scrolls. */
 @Composable
 private fun DownPopover(width: Dp, arrowX: Dp, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val fill = Pc.PopoverFill
@@ -315,7 +318,7 @@ private fun DownPopover(width: Dp, arrowX: Dp, modifier: Modifier, content: @Com
             drawPath(outline, fill)
         }.pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = Pc.ArrowHeight + 8.dp), content = content)
+        Column(Modifier.padding(bottom = Pc.ArrowHeight).kineticVerticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), content = content)
     }
 }
 

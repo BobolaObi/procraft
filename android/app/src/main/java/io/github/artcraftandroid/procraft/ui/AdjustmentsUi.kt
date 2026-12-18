@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -723,7 +724,10 @@ private fun GradientEditor(vm: CanvasViewModel, index: Int) {
                     onDismissRequest = { colouring = null },
                     properties = androidx.compose.ui.window.PopupProperties(focusable = true, clippingEnabled = false),
                 ) {
-                    CompactColors(vm, held, arrowX = with(density) { (centre - left).toDp() }, modifier = Modifier.padding(PopupShadowRoom), side = ArrowSide.BOTTOM)
+                    // never taller than the room over the stop (8 kept above it): on a phone on its side the
+                    // picker scrolls, its tabs staying, where its top and tabs ran off the screen
+                    val most = with(density) { (tip.toDp() - 8.dp).coerceAtLeast(120.dp) }
+                    CompactColors(vm, held, arrowX = with(density) { (centre - left).toDp() }, modifier = Modifier.padding(PopupShadowRoom).heightIn(max = most), side = ArrowSide.BOTTOM)
                 }
             }
             holding?.let { i ->
@@ -853,7 +857,7 @@ private fun LiquifyPanelAndMenus(vm: CanvasViewModel, screenWidth: Dp, screenHei
         1 -> if (!wide) {
             val centre = panelLeft + 16.dp + (654.dp - 32.dp - 16.dp) / 6
             val left = (centre - 130.dp).coerceIn(0.dp, screenWidth - 260.dp)
-            MenuPopover(centre - left, left, buttonsTop) {
+            MenuPopover(centre - left, left, buttonsTop, scrolls = true) {
                 MenuTitle(tr("Liquify Mode"))
                 Spacer(Modifier.height(10.dp))
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(MenuGroup)) {

@@ -64,9 +64,10 @@ internal fun FilterLayerList(filters: List<PluginLayerFilter>, onPick: (String) 
     }
     val groups = remember(filters) { groupedFilters(filters) }
     PcPopup(atOrigin, onDismissRequest = onClose, properties = PopupProperties(focusable = true, clippingEnabled = false)) {
-        Box(Modifier.fillMaxSize().background(FiltersVeil).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); onClose() } }) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(FiltersVeil).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); onClose() } }) {
             Column(
-                Modifier.align(Alignment.TopCenter).offset(y = 74.dp).width(440.dp).heightIn(max = 640.dp).clip(RoundedCornerShape(26.dp)).background(FiltersSheet)
+                // as tall as the screen leaves it under its 74 (and 12 above the foot): a phone on its side cut its last 74 off
+                Modifier.align(Alignment.TopCenter).offset(y = 74.dp).width(440.dp).heightIn(max = (maxHeight - 74.dp - 12.dp).coerceIn(120.dp, 640.dp)).clip(RoundedCornerShape(26.dp)).background(FiltersSheet)
                     .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } },
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 19.dp, end = 19.dp, top = 30.dp).height(39.dp), verticalAlignment = Alignment.CenterVertically) {

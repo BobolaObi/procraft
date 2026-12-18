@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -295,7 +297,9 @@ fun CustomCanvasScreen(vm: CanvasViewModel, onMade: () -> Unit) {
                 Icon(PcIcons.DoneTick, contentDescription = tr("Create"), tint = Color.White, modifier = Modifier.requiredSize(40.dp))
             }
         }
-        Column(Modifier.padding(start = fit.pageStart, end = 32.dp, top = 120.dp)) {
+        // the page's rows scroll on a screen too short for them (a phone on its side: Time-lapse's last rows, a
+        // profile imported, out of reach)
+        Column(Modifier.padding(start = fit.pageStart, end = 32.dp, top = 120.dp).kineticVerticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             when (section) {
                 0 -> {
                     Group {
@@ -386,7 +390,8 @@ fun CustomCanvasScreen(vm: CanvasViewModel, onMade: () -> Unit) {
         if (picking && section == 3) {
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { picking = false } })
             val pick = remember { HeldColor(background) { background = it } }
-            CompactColors(vm, pick, arrowX = 200.dp, modifier = Modifier.offset(x = maxWidth - 260.dp, y = 168.dp))
+            // (on a short screen as far as 14 above its foot, the picker scrolling)
+            CompactColors(vm, pick, arrowX = 200.dp, modifier = Modifier.offset(x = maxWidth - 260.dp, y = 168.dp).heightIn(max = (maxHeight - 168.dp - 14.dp).coerceAtLeast(120.dp)))
         }
     }
 }

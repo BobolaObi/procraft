@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
@@ -565,7 +566,8 @@ private fun DesignCard(vm: CanvasViewModel, info: TextInfo, modifier: Modifier) 
     // the letters chosen's, but the leading the whole text's
     val look = shownLook(vm, info)
     Card(tr("Design"), modifier) {
-        Column(Modifier.padding(horizontal = 4.dp)) {
+        // its rows scroll in a sheet shorter than they are (a phone on its side: Baseline and Opacity out of reach)
+        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             DesignRow(tr("Size"), sizeToSlider(look.size), "%.1fpt".format(pt(look.size)), fromMiddle = false) { v -> vm.restyleText(TextStyleChange.Size(sliderToSize(v))) }
             DesignRow(tr("Kerning"), look.kerning / 2f + 0.5f, "%.1f%%".format(look.kerning * 100f)) { v -> vm.restyleText(TextStyleChange.Kerning(v * 2f - 1f)) }
             DesignRow(tr("Tracking"), look.tracking / 2f + 0.5f, "%.1f%%".format(look.tracking * 100f)) { v -> vm.restyleText(TextStyleChange.Tracking(v * 2f - 1f)) }
@@ -591,8 +593,10 @@ private fun AttributesCard(vm: CanvasViewModel, info: TextInfo, modifier: Modifi
     // underline and outline the letters chosen's (on for all of them unless all have it already)
     val look = shownLook(vm, info)
     Card(tr("Attributes"), modifier) {
+        // scrolling as Design's rows do
         Column(
-            Modifier.padding(start = if (wide) 10.dp else 6.5.dp, end = if (wide) 10.dp else 6.5.dp, top = if (wide) 6.dp else 7.dp),
+            Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())
+                .padding(start = if (wide) 10.dp else 6.5.dp, end = if (wide) 10.dp else 6.5.dp, top = if (wide) 6.dp else 7.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 4.dp),
         ) {
             for (row in aligns.chunked(if (wide) 4 else 2)) {

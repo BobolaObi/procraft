@@ -732,7 +732,8 @@ private fun CursorPage(vm: CanvasViewModel, onBack: () -> Unit) {
         }
         Text(tr("Advanced cursor"), color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
-    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 13.dp)) {
+    // scrolling, as the other pages do, where the panel is shorter than the page (a phone on its side)
+    Column(Modifier.kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 13.dp)) {
         Text(tr("Brush cursor visibility"), color = CursorHeading, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 8.dp))
         ChoiceGroup(listOf(tr("Show while hovering"), tr("Show while painting"), tr("Show both")), vm.cursorShows.ordinal) {
             vm.changeCursorShows(CanvasViewModel.CursorShows.entries[it])

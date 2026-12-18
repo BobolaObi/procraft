@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -248,6 +249,9 @@ object SelectionPageSize {
     val AddEnd = 27.dp
     val SavedRow = 52.dp
     val SavedPicture = 40.dp
+
+    /** Under the kept selections' group, scrolled to its end. */
+    val SavedFoot = 8.dp
 }
 
 /** A kept selection's picture fits this (pixels), as the tablet's list. */
@@ -287,16 +291,23 @@ fun SavedSelectionsPage(saved: List<androidx.compose.ui.graphics.ImageBitmap?>, 
         if (saved.isEmpty()) {
             Text(tr("Empty list"), Modifier.align(Alignment.Center), color = c.secondaryText, fontSize = 17.sp, maxLines = 1)
         } else {
-            PageGroup(k.GroupTop, saved.map { k.SavedRow }) {
-                saved.forEachIndexed { i, picture ->
-                    Row(
-                        Modifier.fillMaxWidth().height(k.SavedRow).clickable { onLoad(i) }.padding(horizontal = t.TextX),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(k.SavedPicture).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color.Black)) {
-                            picture?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize()) }
+            // the kept ones scroll under the title in the page's room: past three the fourth showed a sliver, the
+            // rest none (the group placed at the room's top, where it stood)
+            androidx.compose.foundation.layout.Column(
+                Modifier.padding(top = k.GroupTop - t.Grabber).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(bottom = k.SavedFoot),
+            ) {
+                PageGroup(t.Grabber, saved.map { k.SavedRow }) {
+                    saved.forEachIndexed { i, picture ->
+                        Row(
+                            Modifier.fillMaxWidth().height(k.SavedRow).clickable { onLoad(i) }.padding(horizontal = t.TextX),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(k.SavedPicture).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(androidx.compose.ui.graphics.Color.Black)) {
+                                picture?.let { androidx.compose.foundation.Image(it, null, Modifier.matchParentSize()) }
+                            }
+                            Text(tr("Selection {0}", i + 1), Modifier.padding(start = t.TextX), color = c.rowText, fontSize = 17.sp, maxLines = 1)
                         }
-                        Text(tr("Selection {0}", i + 1), Modifier.padding(start = t.TextX), color = c.rowText, fontSize = 17.sp, maxLines = 1)
                     }
                 }
             }

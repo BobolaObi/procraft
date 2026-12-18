@@ -447,7 +447,7 @@ fun TransformPopover(vm: CanvasViewModel, screenWidth: Dp, screenHeight: Dp) {
     val layout = toolbarLayout(screenWidth, 7, TransformButtonRoomy, TransformIcon, TransformPill)
     val buttonCentre = toolbarButtonCentre(screenWidth, layout, if (popup == TransformPopup.SNAPPING) 0 else 5, 7)
     val left = (buttonCentre - MenuWidth / 2).coerceIn(0.dp, screenWidth - MenuWidth)
-    MenuPopover(buttonCentre - left, left, bottom = toolbarButtonsTop(screenHeight)) {
+    MenuPopover(buttonCentre - left, left, bottom = toolbarButtonsTop(screenHeight), scrolls = true) {
         when (popup) {
             TransformPopup.INTERPOLATION -> InterpolationMenu(vm)
             TransformPopup.SNAPPING -> SnappingMenu(vm)
@@ -456,13 +456,17 @@ fun TransformPopover(vm: CanvasViewModel, screenWidth: Dp, screenHeight: Dp) {
     }
 }
 
-/** A popover [left] from the screen's left whose arrow points down at its button, the tip at [bottom] from the top. */
+/**
+ * A popover [left] from the screen's left whose arrow points down at its button, the tip at [bottom] from the top. One
+ * that [scrolls] (a list of rows, none of its own that scroll) stands no higher than [MenuTopRoom] from the top and
+ * scrolls in that room: on a phone on its side Liquify's modes and the guide's options ran off the top.
+ */
 @Composable
-internal fun MenuPopover(arrowX: Dp, left: Dp, bottom: Dp, width: Dp = MenuWidth, content: @Composable ColumnScope.() -> Unit) {
+internal fun MenuPopover(arrowX: Dp, left: Dp, bottom: Dp, width: Dp = MenuWidth, scrolls: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
-                .layoutAbove(left, bottom)
+                .layoutAbove(left, bottom, if (scrolls) MenuTopRoom else null)
                 .width(width)
                 .drawBehind {
                     val arrowH = MenuArrow.toPx()
@@ -487,15 +491,29 @@ internal fun MenuPopover(arrowX: Dp, left: Dp, bottom: Dp, width: Dp = MenuWidth
                     drawPath(outline, MenuFill)
                 }
                 .tap {}
-                .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp + MenuArrow),
+                .then(
+                    if (scrolls) {
+                        // the rows scroll above the arrow
+                        Modifier.padding(bottom = MenuArrow).kineticVerticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp)
+                    } else {
+                        Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp + MenuArrow)
+                    },
+                ),
             content = content,
         )
     }
 }
 
-/** Places a node [left] from its parent's left with its bottom edge [bottom] from the parent's top. */
-private fun Modifier.layoutAbove(left: Dp, bottom: Dp): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+/** How near the top a toolbar's popover may reach: under the top bar. */
+internal val MenuTopRoom = 52.dp
+
+/**
+ * Places a node [left] from its parent's left with its bottom edge [bottom] from the parent's top, no taller than
+ * reaches up to [top] if given.
+ */
+private fun Modifier.layoutAbove(left: Dp, bottom: Dp, top: Dp?): Modifier = layout { measurable, constraints ->
+    val most = if (top == null) constraints.maxHeight else (bottom - top).roundToPx().coerceIn(0, constraints.maxHeight)
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = most))
     layout(placeable.width, placeable.height) {
         placeable.place(left.roundToPx(), bottom.roundToPx() - placeable.height)
     }

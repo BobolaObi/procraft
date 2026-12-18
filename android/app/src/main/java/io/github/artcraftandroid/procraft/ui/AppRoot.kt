@@ -675,7 +675,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             GuideEditor(vm)
             LightingStudio(vm)
             BrushStudio(vm)
-            PadMenu(vm, maxWidth)
+            PadMenu(vm, maxWidth, maxHeight)
             // a colour dragged out goes over everything
             DropDot(vm)
             // and the panels' menus drawn in the window, as popups would be

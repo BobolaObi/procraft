@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -237,15 +240,33 @@ internal fun menuColors(): MenuColors {
 /** How tall a menu opened [y] down a screen [screenHeight] tall may stand: to the screen's foot, its rows scrolling inside (a long one on a turned phone). */
 fun menuRoom(screenHeight: Dp, y: Dp): Dp = (screenHeight - y - MenuSize.BottomMargin).coerceAtLeast(MenuSize.PlainRow)
 
-/** The menu over everything: a tap on a row does it and closes the menu; a tap outside closes it. */
+/** A menu's height as its rows and sections make it, unscrolled. */
+fun menuHeight(menu: MenuShown): Dp = if (menu.plain) plainMenuHeight(menu.sections.sumOf { it.size }) else glassMenuHeight(menu.sections.map { it.size })
+
+/**
+ * Where a menu [height] tall placed at [y] stands on a screen whose room ends at [bottom] (above a phone's buttons): as
+ * placed if it ends above that, else raised to end there, though never above [least] (the status bar's foot) nor
+ * above where it was placed. The menus are placed by the whole screen, which runs under the buttons (Android 15 on,
+ * the app drawn to the edges): a layer's options from a low row ended under them, their last rows out of reach.
+ */
+fun menuTop(y: Dp, height: Dp, bottom: Dp, least: Dp): Dp =
+    if (y + height <= bottom - MenuSize.BottomMargin) y else (bottom - MenuSize.BottomMargin - height).coerceAtLeast(minOf(y, least))
+
+/**
+ * The menu over everything: a tap on a row does it and closes the menu; a tap outside closes it. It stands above the
+ * phone's buttons ([foot]), its rows scrolling when it has less room than they need.
+ */
 @Composable
-fun MenuLayer(menu: MenuShown, close: () -> Unit) {
+fun MenuLayer(menu: MenuShown, foot: Dp = footButtons(), close: () -> Unit) {
     val k = menuColors()
+    val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(menu) { detectTapGestures { close() } }) {
         val shape = SmoothCornerShape(MenuSize.Corner)
         val inset = if (!menu.plain && menu.sections.sumOf { it.size } == 1) MenuSize.GlassLoneInset else MenuSize.GlassInset
+        val room = maxHeight - foot
+        val y = menuTop(menu.y, menuHeight(menu), room, safeTop)
         Column(
-            Modifier.offset(menu.x, menu.y).width(if (menu.plain) MenuSize.PlainWidth else MenuSize.GlassWidth).heightIn(max = menuRoom(maxHeight, menu.y)).shadow(14.dp, shape).clip(shape)
+            Modifier.offset(menu.x, y).width(if (menu.plain) MenuSize.PlainWidth else MenuSize.GlassWidth).heightIn(max = menuRoom(room, y)).shadow(14.dp, shape).clip(shape)
                 .background(k.fill).pointerInput(Unit) { detectTapGestures { } }.verticalScroll(remember(menu) { ScrollState(0) }).padding(horizontal = MenuSize.GlassInset, vertical = inset),
         ) {
             menu.sections.filter { it.isNotEmpty() }.forEachIndexed { i, section ->

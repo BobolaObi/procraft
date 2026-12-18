@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -163,7 +164,11 @@ fun BoxScope.CropOverlay(vm: CanvasViewModel) {
         modifier = Modifier.align(Alignment.TopCenter),
     )
     // 9 from the screen's right edge, its arrow up at Settings (183 from that edge)
-    if (vm.cropSettingsOpen) CropSettings(vm, Modifier.align(Alignment.TopEnd).offset(x = (-9).dp, y = 66.dp))
+    // (on a short screen to 10 above its foot, its rows scrolling)
+    if (vm.cropSettingsOpen) {
+        val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+        CropSettings(vm, Modifier.align(Alignment.TopEnd).offset(x = (-9).dp, y = 66.dp).heightIn(max = (screen - 66.dp - 10.dp).coerceAtLeast(120.dp)))
+    }
 }
 
 /**
@@ -202,7 +207,7 @@ private fun ReadoutRow(name: String, value: UInt, modifier: Modifier) {
 @Composable
 private fun CropSettings(vm: CanvasViewModel, modifier: Modifier) {
     Popover(348.dp, 174.5.dp, modifier, fill = PopoverFill, corner = 24.dp) {
-        Column(Modifier.padding(10.dp)) {
+        Column(Modifier.kineticVerticalScroll(androidx.compose.foundation.rememberScrollState()).padding(10.dp)) {
             Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
                 Text(tr("Settings"), color = SettingsInk, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp))
             }

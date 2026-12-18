@@ -668,7 +668,8 @@ private val CompactHexField = Color(0xFF343434)
 
 /**
  * The compact colour picker other screens open (Custom Canvas's background): "Colors", a picker
- * per mode and the mode tabs as icons, 260 wide; no swatches, history or palette.
+ * per mode and the mode tabs as icons, 260 wide; no swatches, history or palette. Held shorter than
+ * it is ([modifier]: a phone on its side), the picker scrolls between the title and the tabs.
  */
 @Composable
 fun CompactColors(vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modifier = Modifier, side: ArrowSide = ArrowSide.TOP) {
@@ -676,7 +677,7 @@ fun CompactColors(vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modif
     Popover(CompactWidth, arrowX, modifier, fill = CompactFill, side = side) {
         // a 16.5 cap, as measured over a gradient stop
         Text(tr("Colors"), color = Pc.PanelTitle, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 9.dp, bottom = 5.dp))
-        CompactBody(vm, c, mode)
+        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) { CompactBody(vm, c, mode) }
         CompactTabs(mode) { mode = it }
     }
 }
@@ -982,11 +983,10 @@ private fun Disc(c: ColorPick, compact: Boolean = false, short: Boolean = false,
                 var tappedAt = Offset.Unspecified
                 var tappedMs = 0L
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    val centre = Offset(size.width / 2f, size.height / 2f)
                     // grown, the disc covers as much of the ring as it reaches
                     val discEdge = discRadius.toPx() * zoom.value
+                    val down = awaitPickerDown(pickerReach(ringOuter.toPx(), discEdge, zoom.value)) ?: return@awaitEachGesture
+                    val centre = Offset(size.width / 2f, size.height / 2f)
                     val onRing = (down.position - centre).getDistance() > maxOf(((discRadius + ringInner) / 2).toPx(), discEdge)
                     val snap = !onRing &&
                         tappedAt.isSpecified &&
@@ -1164,11 +1164,10 @@ private fun ModelDisc(m: ModelColor, compact: Boolean, short: Boolean) {
                 var tappedAt = Offset.Unspecified
                 var tappedMs = 0L
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    val centre = Offset(size.width / 2f, size.height / 2f)
                     // grown, the disc covers as much of the ring as it reaches
                     val discEdge = discRadius.toPx() * zoom.value
+                    val down = awaitPickerDown(pickerReach(ringOuter.toPx(), discEdge, zoom.value)) ?: return@awaitEachGesture
+                    val centre = Offset(size.width / 2f, size.height / 2f)
                     val onRing = (down.position - centre).getDistance() > maxOf(((discRadius + ringInner) / 2).toPx(), discEdge)
                     val snap = !onRing &&
                         tappedAt.isSpecified &&

@@ -501,9 +501,9 @@ private fun ActionPicker(
 ) {
     var page by remember { mutableStateOf(if (current.adjustment != null) PickerPage.ADJUSTMENTS else PickerPage.ACTIONS) }
     var set by remember { mutableStateOf(0) }
-    val below = buttonBottom + PickerArrow + PickerHeight <= maxHeight - PickerMargin
     val left = (centreX - PickerWidth / 2).coerceIn(PickerMargin, (maxWidth - PickerWidth - PickerMargin).coerceAtLeast(PickerMargin))
-    val top = if (below) buttonBottom + PickerArrow else buttonTop - PickerArrow - PickerHeight
+    val (below, tall) = pickerPlace(buttonTop, buttonBottom, maxHeight)
+    val top = if (below) buttonBottom + PickerArrow else buttonTop - PickerArrow - tall
     // the arrow, its point on the button
     Canvas(Modifier.fillMaxSize()) {
         val x = centreX.toPx()
@@ -547,7 +547,7 @@ private fun ActionPicker(
         PickerPage.BRUSHES -> brush?.takeIf { it.set.toInt() == set }?.index?.toInt() ?: 0
     }
     Column(
-        Modifier.offset(x = left, y = top).size(PickerWidth, PickerHeight).shadow(24.dp, RoundedCornerShape(PickerCorner))
+        Modifier.offset(x = left, y = top).size(PickerWidth, tall).shadow(24.dp, RoundedCornerShape(PickerCorner))
             .clip(RoundedCornerShape(PickerCorner)).background(PickerFill).pointerInput(Unit) { detectTapGestures { } },
     ) {
         // the title; in a list of its own a way back
@@ -614,6 +614,18 @@ private val RowTracking = (-0.024).em
 private val RowTextDrop = 0.75.dp
 private val PickerHeight = PickerHeader + PickerRowPitch * 6 - PickerRowGap + 6.dp
 private val PickerMargin = 8.dp
+
+/**
+ * Whether the action picker opens below its button (from [buttonTop] to [buttonBottom]) on a screen [screenHeight] tall,
+ * and how tall: below where it fits, else on the side with more room, as tall as that leaves it (its rows scrolling).
+ * On a phone on its side it opened above the button at its full height, its title and way back over the screen's top.
+ */
+internal fun pickerPlace(buttonTop: Dp, buttonBottom: Dp, screenHeight: Dp): Pair<Boolean, Dp> {
+    val roomBelow = screenHeight - PickerMargin - buttonBottom - PickerArrow
+    val roomAbove = buttonTop - PickerArrow - PickerMargin
+    val below = roomBelow >= PickerHeight || (roomAbove < PickerHeight && roomBelow >= roomAbove)
+    return below to minOf(PickerHeight, if (below) roomBelow else roomAbove).coerceAtLeast(PickerHeader + PickerRowPitch)
+}
 /** How far below the list's top the chosen row shows. */
 private val PickerChosenAt = 89.dp
 private val PickerFill = Color(0xFF373737)

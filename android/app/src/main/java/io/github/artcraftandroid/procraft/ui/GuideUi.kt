@@ -424,7 +424,7 @@ private fun SymmetryOptions(vm: CanvasViewModel, screenWidth: androidx.compose.u
     val upright = guideUpright(screenWidth)
     val buttonMiddle = if (wide) 8.dp + 16.dp + (slider + 19.dp) * 2 + slider / 2 else (screenWidth - upright.panel) / 2 + 16.dp + upright.half / 2
     val left = (buttonMiddle - 150.dp).coerceIn(0.dp, screenWidth - 300.dp)
-    MenuPopover(buttonMiddle - left, left, if (wide) screenHeight - 89.dp else screenHeight - 98.dp) {
+    MenuPopover(buttonMiddle - left, left, if (wide) screenHeight - 89.dp else screenHeight - 98.dp, scrolls = true) {
         MenuTitle(tr("Guide Options"))
         Spacer(Modifier.height(10.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(MenuGroup)) {

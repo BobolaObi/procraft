@@ -1411,62 +1411,86 @@ private fun LayerOptions(open: Boolean, vm: CanvasViewModel, l: LayerInfo, rowY:
     val place = remember(rowY, density) {
         with(density) { OptionsPlace((-183).dp.roundToPx(), rowY, OptionsTop.roundToPx(), OptionsShadowRoom.roundToPx()) }
     }
+    val top = with(density) { OptionsTop.roundToPx() }
     MenuPresence(open, androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)) { look ->
         PcPopup(textScale = MATCHED_POPUP_TEXT, popupPositionProvider = place, onDismissRequest = onDone, properties = PopupProperties(focusable = true)) {
-            // frosted over the canvas, as the library's menus are; empty (a locked group's or
-            // mask's), as measured, a pill 64 tall with the frost alone, untinted
             val rows = vm.layerOptions(l)
             // a plugin's actions for the layer, after the app's own
             val actions = remember { vm.plugins.actionsIn(io.github.artcraftandroid.procraft.core.PluginPlace.LAYER) }
-            val tint = if (rows.isEmpty() && actions.isEmpty()) Color.Transparent else Pc.GlassMenu
-            val room = with(density) { OptionsShadowRoom.toPx() }
-            // the room round it for its shadow: a tap there closes it, as one further out does
-            Box(
-                look.pointerInput(Unit) {
-                    detectTapGestures { p ->
-                        if (p.x < room || p.y < room || p.x > size.width - room || p.y > size.height - room) onDone()
-                    }
-                }.padding(OptionsShadowRoom).drawBehind { optionsShadow() },
-            ) {
-            Column(Modifier.width(194.dp).heightIn(min = 64.dp).clip(RoundedCornerShape(24.dp)).then(rememberFrost(24.dp)).background(tint).padding(vertical = 7.dp)) {
-                // the core's rows: each closes the menu, a switch's too (it shows ticked next time)
-                for (r in rows) {
-                    val act: () -> Unit = when (r.option) {
-                        LayerOption.RENAME -> onRename
-                        LayerOption.UNGROUP -> { { vm.ungroup(l) } }
-                        LayerOption.FLATTEN -> { { vm.flattenGroup(l) } }
-                        LayerOption.SELECT -> { { vm.selectLayerContents(l) } }
-                        LayerOption.COPY -> { { vm.copyLayerContents(l) } }
-                        LayerOption.FILL -> { { vm.fillLayer(l) } }
-                        LayerOption.CLEAR -> { { vm.clear(l) } }
-                        LayerOption.ALPHA_LOCK -> { { vm.toggleAlphaLock(l) } }
-                        LayerOption.MASK -> { { vm.addMask(l) } }
-                        LayerOption.CLIPPING_MASK -> { { vm.toggleClipped(l) } }
-                        LayerOption.DRAWING_ASSIST -> { { vm.setGuideAssisted(!l.assisted) } }
-                        LayerOption.INVERT -> { { vm.invertLayer(l) } }
-                        LayerOption.REFERENCE -> { { vm.toggleReference(l) } }
-                        LayerOption.EDIT_TEXT -> { { vm.editText(l) } }
-                        LayerOption.FILTER_SETTINGS -> { { vm.startFilterLayerSettings(l) } }
-                        LayerOption.RASTERIZE -> { { vm.rasterize(l) } }
-                        LayerOption.RECOLOUR -> { { vm.restyleStrokes(l, colour = true) } }
-                        LayerOption.APPLY_BRUSH -> { { vm.restyleStrokes(l, colour = false) } }
-                        LayerOption.MERGE_DOWN -> { { vm.mergeDown(l) } }
-                        LayerOption.COMBINE_DOWN -> { { vm.combineDown(l) } }
-                        LayerOption.MERGE_MASK -> { { vm.mergeMask(l) } }
-                    }
-                    Option(r.label, checked = r.switchOn, enabled = r.enabled, onClick = { act(); onDone() })
+            // the core's rows: each closes the menu, a switch's too (it shows ticked next time)
+            val lines = rows.map { r ->
+                val act: () -> Unit = when (r.option) {
+                    LayerOption.RENAME -> onRename
+                    LayerOption.UNGROUP -> { { vm.ungroup(l) } }
+                    LayerOption.FLATTEN -> { { vm.flattenGroup(l) } }
+                    LayerOption.SELECT -> { { vm.selectLayerContents(l) } }
+                    LayerOption.COPY -> { { vm.copyLayerContents(l) } }
+                    LayerOption.FILL -> { { vm.fillLayer(l) } }
+                    LayerOption.CLEAR -> { { vm.clear(l) } }
+                    LayerOption.ALPHA_LOCK -> { { vm.toggleAlphaLock(l) } }
+                    LayerOption.MASK -> { { vm.addMask(l) } }
+                    LayerOption.CLIPPING_MASK -> { { vm.toggleClipped(l) } }
+                    LayerOption.DRAWING_ASSIST -> { { vm.setGuideAssisted(!l.assisted) } }
+                    LayerOption.INVERT -> { { vm.invertLayer(l) } }
+                    LayerOption.REFERENCE -> { { vm.toggleReference(l) } }
+                    LayerOption.EDIT_TEXT -> { { vm.editText(l) } }
+                    LayerOption.FILTER_SETTINGS -> { { vm.startFilterLayerSettings(l) } }
+                    LayerOption.RASTERIZE -> { { vm.rasterize(l) } }
+                    LayerOption.RECOLOUR -> { { vm.restyleStrokes(l, colour = true) } }
+                    LayerOption.APPLY_BRUSH -> { { vm.restyleStrokes(l, colour = false) } }
+                    LayerOption.MERGE_DOWN -> { { vm.mergeDown(l) } }
+                    LayerOption.COMBINE_DOWN -> { { vm.combineDown(l) } }
+                    LayerOption.MERGE_MASK -> { { vm.mergeMask(l) } }
                 }
-                for (action in actions) {
-                    Option(action.label, onClick = { onDone(); vm.runPluginAction(action.key) })
-                }
+                OptionLine(r.label, checked = r.switchOn, enabled = r.enabled) { act(); onDone() }
+            } + actions.map { action -> OptionLine(action.label) { onDone(); vm.runPluginAction(action.key) } }
+            LayerOptionsCard(look, lines, top, onDone)
+        }
+    }
+}
+
+/** A row of the options as shown: its words, a tick when it is on ([checked]), whether it may be chosen, what it does. */
+internal class OptionLine(val label: String, val checked: Boolean? = null, val enabled: Boolean = true, val act: () -> Unit)
+
+/**
+ * The options' card as their popup holds it ([look]: its growing in): [lines] in a frosted column, frosted over the
+ * canvas as the library's menus are; empty (a locked group's or mask's), as measured, a pill 64 tall with the frost
+ * alone, untinted. The room round it is for its shadow: a tap there closes it ([onDone]), as one further out does.
+ * Laid out in a window with less room than they need (a phone on its side: a plain layer's thirteen ran past its
+ * foot, all after Mask out of reach), the card stands from their highest place ([top], the window's pixels) down to
+ * its shadow's room above the foot ([optionsMost]) and the rows scroll in it ([scroll]).
+ */
+@Composable
+internal fun LayerOptionsCard(look: Modifier, lines: List<OptionLine>, top: Int, onDone: () -> Unit, scroll: Modifier = Modifier.kineticVerticalScroll(androidx.compose.foundation.rememberScrollState())) {
+    val density = LocalDensity.current
+    val tint = if (lines.isEmpty()) Color.Transparent else Pc.GlassMenu
+    val room = with(density) { OptionsShadowRoom.roundToPx() }
+    // (as tall as the window at most, as a popup is laid out)
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        look.pointerInput(Unit) {
+            detectTapGestures { p ->
+                if (p.x < room || p.y < room || p.x > size.width - room || p.y > size.height - room) onDone()
             }
+        },
+    ) {
+        val most = if (constraints.hasBoundedHeight) with(density) { optionsMost(constraints.maxHeight, top, room, 64.dp.roundToPx()).toDp() } else Dp.Unspecified
+        Box(Modifier.padding(OptionsShadowRoom).drawBehind { optionsShadow() }) {
+            Column(Modifier.width(194.dp).heightIn(min = 64.dp, max = most).clip(RoundedCornerShape(24.dp)).then(rememberFrost(24.dp)).background(tint).then(scroll).padding(vertical = 7.dp)) {
+                for (line in lines) Option(line.label, checked = line.checked, enabled = line.enabled, onClick = line.act)
             }
         }
     }
 }
 
+/**
+ * The most the options' card may stand in a window [window] pixels tall: from their highest place ([top]) down to its
+ * shadow's [room] above the foot, so that placed as high as they go ([OptionsPlace]) the card and its shadow are in
+ * the window; never less than [least] (an empty card's pill).
+ */
+internal fun optionsMost(window: Int, top: Int, room: Int, least: Int): Int = maxOf(window - top - room, least)
+
 /** Room round the options for their shadow, which has faded out by then. */
-private val OptionsShadowRoom = 52.dp
+internal val OptionsShadowRoom = 52.dp
 
 /**
  * The options' shadow round this (their size), as measured: black at 14%, blurred by 15 (its

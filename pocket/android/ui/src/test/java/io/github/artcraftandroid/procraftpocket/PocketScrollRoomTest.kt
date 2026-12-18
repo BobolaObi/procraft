@@ -34,4 +34,27 @@ class PocketScrollRoomTest {
         assertEquals(390f - MenuSize.BottomMargin.value, menuRoom(390.dp, 0.dp).value, 0.01f)
         assertEquals(MenuSize.PlainRow.value, menuRoom(390.dp, 400.dp).value, 0.01f)
     }
+
+    @Test
+    fun aMenuOverThePhonesButtonsIsRaisedAboveThem() {
+        // a layer's twelve options (472 tall) from a low row on a 640 screen: placed at 160 by the whole screen, they
+        // ran to 632, under buttons from 592; raised to end 8 above them
+        assertEquals(592f - 8f - 472f, menuTop(160.dp, 472.dp, 592.dp, 24.dp).value, 0.01f)
+        // one that ends above them stays where it was put
+        assertEquals(100f, menuTop(100.dp, 300.dp, 592.dp, 24.dp).value, 0.01f)
+        // too tall for the room: no higher than the status bar's foot, and it scrolls in what is left
+        assertEquals(24f, menuTop(160.dp, 800.dp, 592.dp, 24.dp).value, 0.01f)
+        assertEquals(592f - 24f - 8f, menuRoom(592.dp, 24.dp).value, 0.01f)
+        // never raised above where it was put when that was already higher (a menu over its button at 16)
+        assertEquals(16f, menuTop(16.dp, 800.dp, 592.dp, 24.dp).value, 0.01f)
+        assertEquals(MenuSize.GlassInset * 2 + MenuSize.PlainRow * 12, menuHeight(MenuShown(listOf(List(12) { MenuItem("") {} }), 0.dp, 0.dp, plain = true)))
+    }
+
+    @Test
+    fun customCanvasRowsEndAboveThePhonesButtonsAndTheKeypad() {
+        val (screen, top) = 640.dp to 24.dp
+        assertEquals(640f - 24f - CustomSize.RowsTop.value - 48f, customRowsHeight(screen, top, 48.dp, keypad = false).value, 0.01f)
+        assertEquals(640f - 24f - CustomSize.RowsTop.value - 48f - CustomSize.KeypadHeight.value, customRowsHeight(screen, top, 48.dp, keypad = true).value, 0.01f)
+        assertEquals(0f, customRowsHeight(300.dp, top, 48.dp, keypad = true).value, 0f)
+    }
 }

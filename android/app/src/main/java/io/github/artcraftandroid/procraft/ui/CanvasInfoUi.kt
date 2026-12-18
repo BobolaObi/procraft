@@ -100,7 +100,8 @@ private fun InfoPagesCard(page: Int, onPage: (Int) -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Column(Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp).width(320.dp).fillMaxHeight().clip(shape).background(RailFill).border(1.dp, CardEdge, shape)) {
         Text(tr("Canvas Info"), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 24.dp, top = 19.dp))
-        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 17.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        // scrolling on a screen too short for them all (a phone on its side: Statistics out of reach)
+        Column(Modifier.kineticVerticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 17.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             InfoTabs.forEachIndexed { i, tab ->
                 val chosen = i == page
                 Row(

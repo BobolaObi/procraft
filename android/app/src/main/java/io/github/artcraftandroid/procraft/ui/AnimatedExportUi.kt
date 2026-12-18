@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -217,7 +218,8 @@ private fun ExportScreen(
             ) {
                 Text(title, color = TitleInk, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 24.dp, top = 19.dp).height(36.dp))
                 Spacer(Modifier.height(11.5.dp))
-                panel()
+                // its settings scroll where the panel is shorter than they are (a phone on its side)
+                Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) { panel() }
             }
         }
     }

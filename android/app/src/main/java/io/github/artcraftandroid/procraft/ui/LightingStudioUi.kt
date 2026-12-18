@@ -198,7 +198,7 @@ fun LightingStudio(vm: CanvasViewModel) {
             } else {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val (x, y, reach) = with(density) { Triple(at[0].toDp(), at[1].toDp(), at[2].toDp()) }
-                LightSettings(vm, index, light, x, y, reach, maxWidth, onDone = { lightOpen = null })
+                LightSettings(vm, index, light, x, y, reach, maxWidth, maxHeight, onDone = { lightOpen = null })
             }
         }
     }
@@ -207,6 +207,19 @@ fun LightingStudio(vm: CanvasViewModel) {
 /** The popover's size: its body and the arrow under it. */
 private val SettingsWidth = 280.dp
 private val SettingsHeight = 347.dp
+
+/**
+ * Whether a light's settings open above it (a light [y] down a screen [screenHeight] tall, [reach] its handle's radius)
+ * and how tall their body stands: above where they fit under the top bar (85 and 8), else below where they fit, else
+ * on the side with more room, as tall as it leaves them (their rows scrolling). On a phone on its side they opened
+ * below at their full height, Delete and Duplicate under the screen's foot.
+ */
+internal fun lightSettingsPlace(y: androidx.compose.ui.unit.Dp, reach: androidx.compose.ui.unit.Dp, screenHeight: androidx.compose.ui.unit.Dp): Pair<Boolean, androidx.compose.ui.unit.Dp> {
+    val roomAbove = y - reach - Pc.ArrowHeight - 85.dp - 8.dp
+    val roomBelow = screenHeight - (y + reach) - Pc.ArrowHeight - 12.dp
+    val above = roomAbove > SettingsHeight || (roomBelow < SettingsHeight && roomAbove > roomBelow)
+    return above to minOf(SettingsHeight, if (above) roomAbove else roomBelow).coerceAtLeast(120.dp)
+}
 
 /**
  * Light Settings, pointing at the light from above it (below it when there's no room): its hue,
@@ -221,20 +234,21 @@ private fun LightSettings(
     y: androidx.compose.ui.unit.Dp,
     reach: androidx.compose.ui.unit.Dp,
     screenWidth: androidx.compose.ui.unit.Dp,
+    screenHeight: androidx.compose.ui.unit.Dp,
     onDone: () -> Unit,
 ) {
-    val above = y - reach - Pc.ArrowHeight - SettingsHeight > 85.dp + 8.dp
+    val (above, tall) = lightSettingsPlace(y, reach, screenHeight)
     val left = (x - SettingsWidth / 2).coerceIn(12.dp, (screenWidth - SettingsWidth - 12.dp).coerceAtLeast(12.dp))
-    val top = if (above) y - reach - Pc.ArrowHeight - SettingsHeight else y + reach
+    val top = if (above) y - reach - Pc.ArrowHeight - tall else y + reach
     Popover(
         SettingsWidth,
         (x - left).coerceIn(28.dp, SettingsWidth - 28.dp),
-        Modifier.offset(left, top).pointerInput(Unit) { detectTapGestures { } },
+        Modifier.offset(left, top).heightIn(max = tall + Pc.ArrowHeight).pointerInput(Unit) { detectTapGestures { } },
         fill = SettingsFill,
         side = if (above) ArrowSide.BOTTOM else ArrowSide.TOP,
     ) {
         Text(tr("Light Settings"), color = Pc.PanelTitle, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = 16.dp, top = 5.dp).height(40.dp))
-        Column(Modifier.padding(horizontal = 10.dp)) {
+        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 10.dp)) {
             Spacer(Modifier.height(10.dp))
             Column(Modifier.clip(RoundedCornerShape(14.dp)).background(SettingsGroup).padding(vertical = 5.dp)) {
                 val hue = hueColor(light.hue)

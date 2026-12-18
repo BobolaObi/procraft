@@ -9,6 +9,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -126,11 +129,22 @@ fun pocketTouchSettings(d: PocketDelays, shapeHold: Boolean = true, modelFinger:
 @Composable
 fun DelaysSheet(vm: PocketViewModel) {
     PocketSheet(Detent.Half, {}, { vm.delaysOpen = false }, detents = listOf(Detent.Half)) {
+        DelayRows(vm.delays, vm::changeDelay)
+    }
+}
+
+/**
+ * The delays' card in their sheet ([delays], each changed by [onChange]), scrolling in it where the sheet, which has
+ * one height only, is shorter than the card (a short phone with its buttons: Selection mask visibility was cut off).
+ */
+@Composable
+fun ColumnScope.DelayRows(delays: PocketDelays, onChange: (DelayRow, Float) -> Unit) {
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
         RowGroup {
             for (row in DelayRow.entries) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 3.dp).height(PocketSize.DelayRowPitch - 6.dp)) {
-                    val v = vm.delays[row]
-                    SliderRow(row.label, delaySlider(row, v), text = delayText(row, v), width = Dp.Unspecified) { vm.changeDelay(row, delayAt(row, it)) }
+                    val v = delays[row]
+                    SliderRow(row.label, delaySlider(row, v), text = delayText(row, v), width = Dp.Unspecified) { onChange(row, delayAt(row, it)) }
                 }
             }
         }
