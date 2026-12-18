@@ -64,3 +64,14 @@ pub(crate) fn create_surface(instance: &wgpu::Instance, layer: &Layer) -> Result
     // SAFETY: a live CAMetalLayer (checked as it was handed over), which the surface retains too
     unsafe { instance.create_surface_unsafe(target) }.map_err(|e| e.to_string())
 }
+
+/// Now on the clock the iPad times its touches on (`UITouch`'s timestamps: the time since the
+/// system started, as `NSProcessInfo`'s `systemUptime` says it), ms: see `stroke_lag.rs`.
+pub(crate) fn event_clock_ms() -> Option<f64> {
+    let class = AnyClass::get(c"NSProcessInfo")?;
+    // SAFETY: `processInfo` asked of its class, which returns the process's shared object
+    let info: Option<Retained<AnyObject>> = unsafe { msg_send![class, processInfo] };
+    // SAFETY: `systemUptime` asked of that object, which returns an `NSTimeInterval` (seconds)
+    let seconds: f64 = unsafe { msg_send![&*info?, systemUptime] };
+    Some(seconds * 1000.0)
+}

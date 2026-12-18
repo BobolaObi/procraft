@@ -28385,6 +28385,12 @@ impl crate::frame_loop::Screen for TestScreen {
     fn refreshes(&mut self, _drawing: bool) -> Option<crate::pacing::Timeline> {
         self.refreshes.map(|t| crate::pacing::Timeline { told: std::time::Instant::now(), ..t })
     }
+
+    /// (a refresh and 2 ms after a latch, where the refreshes are told, as a tablet's compositor
+    /// shows what it took)
+    fn shows_after(&mut self) -> Option<std::time::Duration> {
+        self.refreshes.map(|t| t.period + std::time::Duration::from_millis(2))
+    }
 }
 
 /// The render loop running on a thread of its own for a session, into a [`TestScreen`]; stopped

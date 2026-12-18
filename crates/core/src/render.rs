@@ -284,6 +284,11 @@ impl crate::frame_loop::Screen for WindowScreen {
         self.refreshes.as_ref().and_then(|r| r.timeline(drawing))
     }
 
+    #[cfg(target_os = "android")]
+    fn shows_after(&mut self) -> Option<Duration> {
+        self.refreshes.as_ref().and_then(crate::window::Refreshes::shows_after)
+    }
+
     fn behind(&mut self) -> bool {
         // (looked at by a poll that waits for nothing, as `gpu_idle`; a device lost is behind no
         // more: nothing more comes of it)

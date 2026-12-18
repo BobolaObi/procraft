@@ -1342,6 +1342,44 @@ impl CanvasSession {
         !self.touches().down.is_empty()
     }
 
+    /// What pointer `id` is doing as it lifts (or is taken back), as the log's ring of touches says
+    /// it (see `touch_ring.rs`), and whether that is anything: the hand's touch left alone, a
+    /// stroke, or what the touches are at.
+    pub(crate) fn doing(&self, id: u64) -> (&'static str, bool) {
+        let t = self.touches();
+        if t.palms.contains(&id) {
+            return ("the hand's, left alone", true);
+        }
+        if t.strokes(id) {
+            return ("a stroke", true);
+        }
+        let said = match t.mode {
+            Mode::None => return ("nothing", false),
+            Mode::Idle => return ("nothing (the touches idle)", false),
+            Mode::Picture => "a picture placed on the model",
+            Mode::Pen => "beside the pen's stroke",
+            Mode::Finger => "beside a finger's stroke",
+            Mode::Gesture => "a gesture",
+            Mode::Pick => "the eyedropper",
+            Mode::Shape(_) | Mode::ShapePin | Mode::ShapeMove => "a shape edited",
+            Mode::Pour => "a fill",
+            Mode::Transform => "a transform",
+            Mode::Select => "a selection",
+            Mode::Adjust => "an adjustment",
+            Mode::Puck => "the clone source",
+            Mode::Opacity => "the layer's opacity",
+            Mode::Recolor => "recolor",
+            Mode::Companion => "the companion's zoom or move",
+            Mode::Turn => "the model turned",
+            Mode::Hover => "hover's touch",
+            Mode::Held => "a touch by an open panel",
+            Mode::Guide => "the guide editor",
+            Mode::Crop => "crop and resize",
+            Mode::QuickMenu => "the quick menu",
+        };
+        (said, true)
+    }
+
     /// Whether pointer `id` lifting now only leaves its stroke's end to the frames (see
     /// [`CanvasSession::stroke_lift`]), the canvas never asked for: the stroke's own pointer, the
     /// only one down, its input waiting for the frames.

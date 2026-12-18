@@ -902,6 +902,8 @@ pub fn log_crash_trail() {
     tell_pace(true);
     crate::worst::tell(why);
     crate::trail::write_recent(why, CRASH_ACTIONS);
+    // and the touches' last presses and lifts (see `touch_ring.rs`)
+    crate::touch_ring::write_recent(why);
 }
 
 /// Writes into the log what waits to be told as the app goes to the background (see

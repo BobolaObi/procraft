@@ -140,11 +140,13 @@ pub(crate) struct Refreshes {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// What the refreshes' thread shares: the timeline last told, until when it is asked for, whether
-/// a refresh is asked for and not yet told, and its stop.
+/// What the refreshes' thread shares: the timeline last told, how long after a latch the refresh
+/// showing what it took comes (as last told), until when it is asked for, whether a refresh is
+/// asked for and not yet told, and its stop.
 struct Told {
     choreographer: Choreographer,
     timeline: parking_lot::Mutex<Option<Timeline>>,
+    shows_after: parking_lot::Mutex<Option<Duration>>,
     wanted_until: parking_lot::Mutex<Option<Instant>>,
     asked: AtomicBool,
     stop: AtomicBool,
@@ -163,6 +165,7 @@ impl Refreshes {
         let told = Arc::new(Told {
             choreographer,
             timeline: parking_lot::Mutex::new(None),
+            shows_after: parking_lot::Mutex::new(None),
             // (told from the first, so the first stroke's frames are timed)
             wanted_until: parking_lot::Mutex::new(Some(Instant::now() + KEEP_ASKING)),
             asked: AtomicBool::new(false),
@@ -196,6 +199,12 @@ impl Refreshes {
             }
         }
         *self.told.timeline.lock()
+    }
+
+    /// How long after a latch the refresh that shows what it took comes, as last told: for when a
+    /// frame shows on the screen (see `stroke_lag.rs`).
+    pub(crate) fn shows_after(&self) -> Option<Duration> {
+        *self.told.shows_after.lock()
     }
 }
 
@@ -241,7 +250,7 @@ fn listen(told: &Arc<Told>, ready: &std::sync::mpsc::Sender<ndk::looper::Foreign
 }
 
 /// A refresh told: the compositor's deadline for the frame shown at the refresh the choreographer
-/// prefers, and the time between refreshes.
+/// prefers, the time between refreshes, and how long after that deadline the frame shows.
 unsafe extern "C" fn on_refresh(frame: *const c_void, data: *mut c_void) {
     if frame.is_null() || data.is_null() {
         return;
@@ -257,8 +266,12 @@ unsafe extern "C" fn on_refresh(frame: *const c_void, data: *mut c_void) {
         return;
     }
     // SAFETY: as above, at indices it has
-    let (deadline, first, second) =
-        unsafe { ((c.deadline)(frame, preferred), (c.shows)(frame, 0), (c.shows)(frame, 1)) };
+    let (deadline, first, second, shows) = unsafe {
+        ((c.deadline)(frame, preferred), (c.shows)(frame, 0), (c.shows)(frame, 1), (c.shows)(frame, preferred))
+    };
+    // (believed only within a tenth of a second)
+    let after = u64::try_from(shows.saturating_sub(deadline)).ok().filter(|&n| n > 0 && n < 100_000_000);
+    *told.shows_after.lock() = after.map(Duration::from_nanos);
     let (Some(at), Ok(period)) = (at, u64::try_from(second.saturating_sub(first))) else { return };
     let latch = if deadline >= at {
         now.checked_add(Duration::from_nanos(u64::try_from(deadline - at).unwrap_or(0)))
@@ -268,6 +281,12 @@ unsafe extern "C" fn on_refresh(frame: *const c_void, data: *mut c_void) {
     if let Some(latch) = latch {
         *told.timeline.lock() = Some(Timeline { latch, period: Duration::from_nanos(period), told: now });
     }
+}
+
+/// Now on the clock Android times its input events on (`MotionEvent`'s, as
+/// `SystemClock.uptimeMillis` reads it: the monotonic one), ms: see `stroke_lag.rs`.
+pub(crate) fn event_clock_ms() -> Option<f64> {
+    monotonic_nanos().map(|n| n as f64 / 1e6)
 }
 
 /// The monotonic clock the choreographer's times are on (nanoseconds).

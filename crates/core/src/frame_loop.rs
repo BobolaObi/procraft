@@ -52,6 +52,28 @@ pub(crate) trait Screen {
     /// The frame about to be shown laid light work of strokes (see [`light`]), or not: told before
     /// it is presented, for [`Screen::behind`] (see [`InFlight`]).
     fn laid(&mut self, _light: bool) {}
+
+    /// How long after a latch of the compositor's (see [`Timeline`]) the refresh that shows what it
+    /// took comes, where the system tells it: for when a frame shows on the screen (see
+    /// [`on_screen`]).
+    fn shows_after(&mut self) -> Option<Duration> {
+        None
+    }
+}
+
+/// When a frame handed over at `handed` shows on the screen, as far as the refreshes tell it (an
+/// estimate: see `stroke_lag.rs`): at the refresh `shows_after` the compositor's first latch at
+/// `handed` or after it (or the one it was planned to be taken at, `taken`, if later: its GPU's
+/// part not done by the one before), on the `timeline` told. None where either isn't told.
+pub(crate) fn on_screen(
+    timeline: Option<Timeline>,
+    taken: Option<Instant>,
+    handed: Instant,
+    shows_after: Option<Duration>,
+) -> Option<crate::stroke_lag::OnScreen> {
+    let (timeline, after) = (timeline?, shows_after?);
+    let latch = timeline.latch_from(handed).max(taken.unwrap_or(handed));
+    Some(crate::stroke_lag::OnScreen { at: latch.checked_add(after)?, told: false })
 }
 
 /// The most work of strokes' stamps a frame lays (see [`procraft_gpu::Canvas::last_render`]) and
@@ -512,7 +534,12 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         screen.laid(laid_light);
         screen.present(image);
         crate::log_notes::frame_shown(inked);
-        shared.stroke_lag.lock().shown(Instant::now(), gpu_waited);
+        // (and when it shows on the screen, as the refreshes tell it: see `stroke_lag.rs`)
+        let handed = Instant::now();
+        let shows_after = screen.shows_after();
+        let told = planned.map(|(t, _)| t).or_else(|| screen.refreshes(false).filter(|t| t.fresh(handed)));
+        let shows = on_screen(told, planned.map(|(_, p)| p.taken), handed, shows_after);
+        shared.stroke_lag.lock().shown(handed, gpu_waited, shows);
         // timed from when it was to begin (a wait for the canvas or a late wake counts in it); its
         // GPU work, which the compositor waits for before it takes the frame, is looked at while
         // the next frame is waited for
@@ -532,7 +559,11 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         if took > SLOW_FRAME {
             let note = shared.frame_notes.said(Instant::now());
             log::warn!("{}{note}", slow_frame_line(took, gpu_waited));
+            // with the touches' last presses and lifts (see `touch_ring.rs`)
+            crate::touch_ring::write("with a slow frame");
         }
+        // (and those a stroke that lagged asked for, the canvas let go)
+        crate::touch_ring::write_wanted();
         crate::worst::offer(took, "a canvas frame", || {
             format!("; {}{}", slow_frame_line(took, gpu_waited), shared.frame_notes.about())
         });
@@ -750,6 +781,33 @@ mod tests {
             slow_frame_line(ms(300), ms(900)),
             "a frame held the canvas 300 ms (300 ms of it waiting for the GPU)"
         );
+    }
+
+    /// A frame shows on the screen at the refresh after the compositor's first latch at or after
+    /// its handing over (or the latch it was planned to be taken at, if later: its GPU's part not
+    /// done by the one before), as estimated; not known without the refreshes told, or without how
+    /// long after a latch its refresh comes.
+    #[test]
+    fn a_frame_shows_on_the_screen_a_refresh_after_its_latch() {
+        use super::on_screen;
+        use std::time::Instant;
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let timeline = crate::pacing::Timeline { latch: t0 + ms(5), period: ms(10), told: t0 };
+        let tl = Some(timeline);
+        let after = Some(ms(12));
+        let shows = |taken: Option<Instant>, handed: u64| on_screen(tl, taken, t0 + ms(handed), after).map(|o| o.at);
+        // handed over at 7 ms: the latch at 15, shown at 27
+        assert_eq!(shows(None, 7), Some(t0 + ms(27)));
+        // exactly at a latch: that one
+        assert_eq!(shows(None, 15), Some(t0 + ms(27)));
+        // planned for the latch at 25 (its GPU's part late for 15's): shown at 37
+        assert_eq!(shows(Some(t0 + ms(25)), 7), Some(t0 + ms(37)));
+        // handed over after the latch it was planned for (5): the next one's
+        assert_eq!(shows(Some(t0 + ms(5)), 7), Some(t0 + ms(27)));
+        assert!(on_screen(tl, None, t0, after).is_some_and(|o| !o.told), "estimated");
+        assert_eq!(on_screen(None, None, t0, after), None);
+        assert_eq!(on_screen(tl, None, t0, None), None);
     }
 
     /// Each wait on the GPU counts for the thread that waits: two looks around a frame tell how

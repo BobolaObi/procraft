@@ -142,6 +142,7 @@ impl CanvasSession {
     /// the app, from the input taken.
     pub(crate) fn take_input(&self, input: Input) -> Vec<TouchCommand> {
         let input = input.sane();
+        self.received(&input);
         if !self.shared.touch_mail_on() {
             return self.run_input(input);
         }
@@ -158,6 +159,30 @@ impl CanvasSession {
             return told;
         }
         self.take_gated(input)
+    }
+
+    /// `input` reached the app now: each sample's delay from its event (as the platform timed it)
+    /// counts for the stroke being laid, or the one the touch landing last may begin (see
+    /// `stroke_lag.rs`). Nothing where the event clock can't be read.
+    fn received(&self, input: &Input) {
+        let landed = match input {
+            Input::Down(..) => true,
+            Input::Moves(_) | Input::Move(..) | Input::Up(..) => false,
+            _ => return,
+        };
+        let Some(now) = crate::stroke_lag::event_clock_ms() else { return };
+        let mut lag = self.shared.stroke_lag.lock();
+        match input {
+            Input::Down(_, _, samples) | Input::Move(_, samples) | Input::Up(_, samples) => {
+                lag.received(now, samples.iter().map(|s| s.time_ms), landed);
+            }
+            Input::Moves(moves) => {
+                for m in moves {
+                    lag.received(now, m.samples.iter().map(|s| s.time_ms), false);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// [`CanvasSession::take_input`], where the touches' input is kept while the canvas is held.
@@ -262,11 +287,15 @@ impl CanvasSession {
     fn run_input(&self, input: Input) -> Vec<TouchCommand> {
         // strokes that come out oddly, and the gestures recognised, for the log
         crate::odd_strokes::see(&input);
+        // the press or lift for the log's ring of touches, read as the touches are before taking
+        // it (see `touch_ring.rs`)
+        let seen = crate::touch_ring::Seen::of(&input, |id| self.doing(id));
         // (a stroke's end left to the frames and taken by one since is told first)
         let tick = if let Input::Tick(ms) = &input { Some(*ms) } else { None };
         let mut out = self.lift_told(tick, matches!(input, Input::Move(..) | Input::Moves(_)));
         out.extend(self.run_input_now(input));
         crate::trail::note_gestures(&out);
+        crate::touch_ring::took(seen, &out);
         out
     }
 
