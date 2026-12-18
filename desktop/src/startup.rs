@@ -35,6 +35,11 @@
 //! "trying" while the app starts it, "made" once it has, "crashed" after a crash in its file, then
 //! the build (see [`build_name`]). A start after "trying" or "crashed" leaves WinTab off, the pen
 //! coming through Windows Ink alone, until another build tries it again (see [`wintab_trying`]).
+//! The record is on disk so that it holds where nothing can be said at the crash (the exception
+//! filter replaced by the driver's own); where the crash is caught, the app also starts itself
+//! again at once, told to leave WinTab off, so the person doesn't have to (see [`stop_with`]). A
+//! stop in the driver never counts against the graphics backend: the backend record says it ended as
+//! it should while WinTab starts, and when the crash is caught (see [`Run::tablet`]).
 //!
 //! A crash in native code is written into the log as it happens, with the frames that led to it:
 //! on Windows by the app's exception filter (`native`), on Linux and a Mac by its signal handler
@@ -70,6 +75,11 @@ const GPU_CHOSEN: &str = "gpu-chosen.txt";
 /// How far the app last got with a tablet driver's WinTab, and the version that got there.
 #[cfg_attr(not(windows), allow(dead_code))]
 const WINTAB: &str = "wintab.txt";
+/// "off" leaves a tablet driver's WinTab out of this start. The app sets it when it starts itself
+/// again after the driver's crash, so that run leaves it off even where the record couldn't be
+/// kept (a folder it can't write), and the restart can't repeat.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WINTAB_ENV: &str = "PROCRAFT_WINTAB";
 
 /// This run's part in the record.
 static RUN: Mutex<Run> = Mutex::new(Run::NEW);
@@ -245,6 +255,11 @@ pub fn start_again(tried: Option<usize>) -> bool {
 /// started. The log is let go only if no other thread holds it (a crash may have stopped one that
 /// did).
 fn spawn_again(tried: Option<usize>, with_files: bool) -> bool {
+    spawn_with(tried, with_files, &[])
+}
+
+/// [`spawn_again`], with `env` set in the new process.
+fn spawn_with(tried: Option<usize>, with_files: bool, env: &[(&str, &str)]) -> bool {
     log::info!("{}", procraft_core::RUN_STARTING_AGAIN);
     if let Ok(mut file) = LOG_FILE.try_lock() {
         file.take();
@@ -258,6 +273,9 @@ fn spawn_again(tried: Option<usize>, with_files: bool) -> bool {
             Some(n) => again.env(TRIED, n.to_string()),
             None => again.env_remove(TRIED),
         };
+        for (key, value) in env {
+            again.env(key, value);
+        }
         again.spawn()
     });
     started.inspect_err(|e| log::error!("starting again: {e}")).is_ok()
@@ -663,7 +681,7 @@ fn unstick(stuck: Stuck, silent: Duration) {
             );
             #[cfg(windows)]
             keep_wintab("crashed");
-            kept() && spawn_again(None, false)
+            kept() && spawn_with(None, false, &[(WINTAB_ENV, "off")])
         }
         Stuck::Backend(tried) => {
             log::error!(
@@ -744,13 +762,23 @@ static WINTAB_ON: OnceLock<bool> = OnceLock::new();
 /// a start stuck in it is ended (see [`stuck_start`]).
 static WINTAB_STARTING: AtomicBool = AtomicBool::new(false);
 
-/// A tablet driver's WinTab is about to be started: whether it is to be. Not if the run before
-/// died in it with this build (the record saying "trying" or "crashed"): it stays off then, with
-/// a line in the log, and the record is left for the runs after. Else the record says "trying"
-/// until [`wintab_made`].
+/// Whether a start told `told` (as [`WINTAB_ENV`] has it) leaves WinTab out: only "off" does.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wintab_left_out(told: Option<&str>) -> bool {
+    told.is_some_and(|told| told.eq_ignore_ascii_case("off"))
+}
+
+/// A tablet driver's WinTab is about to be started: whether it is to be. Not if this start was
+/// told to leave it out (see [`WINTAB_ENV`]), nor if the run before died in it with this build
+/// (the record saying "trying" or "crashed"): it stays off then, with a line in the log, and the
+/// record is left for the runs after. Else the record says "trying" until [`wintab_made`].
 #[cfg(windows)]
 pub fn wintab_trying() -> bool {
     let on = *WINTAB_ON.get_or_init(|| {
+        if wintab_left_out(std::env::var(WINTAB_ENV).ok().as_deref()) {
+            log::warn!("WinTab off: the app started again after the tablet's driver crashed it, so the pen comes through Windows Ink alone");
+            return false;
+        }
         let path = files::app_dir().join(WINTAB);
         // (the unit tests leave the app's own record alone)
         let saved = if cfg!(test) { String::new() } else { std::fs::read_to_string(&path).unwrap_or_default() };
@@ -767,6 +795,7 @@ pub fn wintab_trying() -> bool {
     if on {
         WINTAB_STARTING.store(true, Ordering::SeqCst);
         keep_wintab("trying");
+        tablet_starting(true);
     } else {
         TABLET_AHEAD.store(false, Ordering::SeqCst);
     }
@@ -779,6 +808,15 @@ pub fn wintab_made() {
     WINTAB_STARTING.store(false, Ordering::SeqCst);
     TABLET_AHEAD.store(false, Ordering::SeqCst);
     keep_wintab("made");
+    tablet_starting(false);
+}
+
+/// The backend record, as WinTab starts or has started (see [`Run::tablet`]).
+#[cfg(windows)]
+fn tablet_starting(on: bool) {
+    let mut run = run_now();
+    run.tablet_starting(on);
+    keep(&mut run);
 }
 
 /// True once, after the window's first frame has shown, on Windows: the time to start a tablet
@@ -1063,6 +1101,10 @@ struct Run {
     opening: bool,
     /// The app is ending as it should.
     ended: bool,
+    /// A tablet driver's WinTab is starting: a stop meanwhile is the driver's, which can end the
+    /// app with nothing said (its own exception filter, a hang ended from outside), so the record
+    /// says the backend ended as it should, and the next start keeps it.
+    tablet: bool,
     /// What the record was last written to say.
     written: Option<Record>,
     /// How many backends have been tried, with those tried before the app started itself again:
@@ -1080,6 +1122,7 @@ impl Run {
         failed: false,
         opening: false,
         ended: false,
+        tablet: false,
         written: None,
         tried: 0,
     };
@@ -1121,6 +1164,12 @@ impl Run {
         self.ended = true;
     }
 
+    /// A tablet driver's WinTab starts (`on`) or has started.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn tablet_starting(&mut self, on: bool) {
+        self.tablet = on;
+    }
+
     /// A canvas opens: at risk if no canvas has drawn on the backend. True if it is now.
     fn open_canvas(&mut self) -> bool {
         let at_risk = self.backend.is_some() && self.drew_on != self.backend && !self.opening;
@@ -1147,7 +1196,7 @@ impl Run {
     fn record(&self) -> Option<Record> {
         let (backend, stage) = match (self.backend, self.trying) {
             (Some(backend), _) => {
-                let stage = if self.ended && !self.failed {
+                let stage = if (self.ended || self.tablet) && !self.failed {
                     Stage::Ended
                 } else if !(self.shown && self.prepared) {
                     Stage::Trying
@@ -1240,7 +1289,8 @@ enum Stop {
     SayAllTried,
     /// Says why it stopped.
     Say,
-    /// Says why it stopped: the tablet's driver crashed, and the next start leaves its WinTab off.
+    /// The tablet's driver crashed: starts itself again without its WinTab, else says why it
+    /// stopped (the next start leaves its WinTab off).
     Tablet,
 }
 
@@ -1251,10 +1301,16 @@ pub fn stopped(what: &str) {
     stop_with(what, false);
 }
 
-/// [`stopped`], on a crash in the tablet's driver (`tablet`): said, the next start leaving its
-/// WinTab off, rather than the app started again on another graphics backend.
+/// [`stopped`], on a crash in the tablet's driver (`tablet`): started again once without its
+/// WinTab (said, if it can't be), rather than on another graphics backend.
 fn stop_with(what: &str, tablet: bool) {
     log::error!("{}{what}", procraft_core::RUN_STOPPED);
+    // the tablet's driver isn't the graphics backend's fault: the record says the backend ended as
+    // it should, so the start made again keeps it rather than moving on as if it had failed
+    if tablet && let Some(mut run) = run_if_free() {
+        run.end();
+        keep(&mut run);
+    }
     STOPPED.store(true, Ordering::SeqCst);
     if !kept() {
         return;
@@ -1270,6 +1326,12 @@ fn stop_with(what: &str, tablet: bool) {
             return;
         }
         Stop::Again(_) => Stop::SayAnother,
+        // the new run is told to leave WinTab off: it can't crash in it, so this can't repeat
+        Stop::Tablet
+            if apart("procraft-again-sans-wintab", || spawn_with(None, true, &[(WINTAB_ENV, "off")])) == Some(true) =>
+        {
+            return;
+        }
         stop => stop,
     };
     let text = stopped_text(what, stop);
@@ -1731,8 +1793,8 @@ mod crash_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        Record, Run, Stage, build_name, next_start, record_build, record_key, start_after, stopped_text, wintab_off,
-        wintab_record,
+        Record, Run, Stage, build_name, next_start, record_build, record_key, start_after, stopped_text,
+        wintab_left_out, wintab_off, wintab_record,
     };
 
     /// The record a run leaves if it stops now with nothing more written (a crash, a log-out, the
@@ -2306,6 +2368,34 @@ mod tests {
         assert_eq!(run.stop(2, true), Stop::Say);
     }
 
+    /// A process that ends as the tablet's WinTab starts (the driver's own exception filter, a
+    /// hang ended from outside) says nothing as it goes: the record already says the backend
+    /// ended as it should, wherever the run had got with it, and says what it did once WinTab has
+    /// started. A GPU error on the pipelines still counts.
+    #[test]
+    fn a_stop_as_wintab_starts_leaves_the_backend_where_it_is() {
+        for ends_told in [false, true] {
+            let mut run = trying(2, 0);
+            run.made(0);
+            run.show();
+            run.tablet_starting(true);
+            assert_eq!(next_start(&left(&run), &[0, 1], ends_told), 0);
+            run.tablet_starting(false);
+            assert_eq!(next_start(&left(&run), &[0, 1], ends_told), 1);
+            run.prepare(true);
+            run.tablet_starting(true);
+            assert_eq!(next_start(&left(&run), &[0, 1], ends_told), 0);
+            run.tablet_starting(false);
+            assert_eq!(next_start(&left(&run), &[0, 1], ends_told), if ends_told { 1 } else { 0 });
+        }
+        let mut run = trying(2, 0);
+        run.made(0);
+        run.show();
+        run.prepare(false);
+        run.tablet_starting(true);
+        assert_eq!(next_start(&left(&run), &[0, 1], true), 1);
+    }
+
     #[test]
     fn a_process_that_ends_with_no_word_moves_the_next_start_on_as_a_crash_does() {
         // nothing runs as the process goes (a driver's own abort, a stack overflow): what counts
@@ -2437,6 +2527,18 @@ mod tests {
         for saved in ["", "crashed", "trying 0.0.7-beta drew", "off 0.0.7-beta", "0 trying"] {
             assert!(!wintab_off(saved, version), "{saved:?}");
         }
+    }
+
+    /// The start the app makes after the driver's crash is told "off"; any other word, or none,
+    /// leaves WinTab to the record, so a value from another version never turns it off by chance.
+    #[test]
+    fn only_off_leaves_wintab_out_of_a_start() {
+        assert!(wintab_left_out(Some("off")));
+        assert!(wintab_left_out(Some("OFF")));
+        assert!(!wintab_left_out(None));
+        assert!(!wintab_left_out(Some("")));
+        assert!(!wintab_left_out(Some("on")));
+        assert!(!wintab_left_out(Some("0")));
     }
 
     #[test]
