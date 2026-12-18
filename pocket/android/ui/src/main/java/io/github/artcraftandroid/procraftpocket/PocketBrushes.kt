@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -112,6 +113,7 @@ fun BrushLibrarySheet(vm: PocketViewModel, session: CanvasSession) {
     val rev = vm.revision
     // Import from Files: one file at a time, taken as brushes
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importBrushFile(it) } }
+    val importFile = { runCatching { files.launch(arrayOf("*/*")) }; Unit }
     val addAt = remember { AnchorBox() }
     val density = LocalDensity.current
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
@@ -125,7 +127,7 @@ fun BrushLibrarySheet(vm: PocketViewModel, session: CanvasSession) {
                         vm.menu = glassMenu(
                             librariesAddMenu(
                                 create = { session.newBrushLibrary(); vm.changed() },
-                                import = { runCatching { files.launch(arrayOf("*/*")) } },
+                                import = importFile,
                             ),
                             at, screenHeight,
                         )
@@ -146,7 +148,7 @@ fun BrushLibrarySheet(vm: PocketViewModel, session: CanvasSession) {
                 }
             }
         } else {
-            LibraryPage(vm, session, rev) { detent = Detent.Half }
+            LibraryPage(vm, session, rev, importFile) { detent = Detent.Half }
         }
     }
 }
@@ -342,18 +344,21 @@ private fun Magnifier(side: Dp, tint: Color) {
 
 /**
  * One library, full height: its name and buttons, the search field, its sets and the set's brushes.
- * "…" opens its menu (every library: [showAll]); a brush row swiped left shows Share, Duplicate
- * and Delete.
+ * "…" opens its menu (every library: [showAll]); "+" makes a brush in the set shown (opened in the
+ * studio) or a set, or brings one in from a file ([importFile]); a brush row swiped left shows
+ * Share, Duplicate and Delete. A library with no sets yet says how to fill it.
  */
 @Composable
-private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, showAll: () -> Unit) {
+private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, importFile: () -> Unit, showAll: () -> Unit) {
     val c = LocalPocketColors.current
     val libraries = remember(rev) { session.brushLibraries() }
     val sets = remember(rev) { session.brushLibrary() }
     val current = remember(rev) { session.currentBrush() }
     // the strokes in the colour a plugin gives them by the colour now, if one does
     val tints = remember(rev, vm.plugins.list) { previewTints(session) }
-    var shown by remember(rev) { mutableIntStateOf(current.set.toInt()) }
+    // the brush in use's set, or a set just made
+    val madeSet = remember(rev) { vm.libraryAdding.takeShown() }
+    var shown by remember(rev) { mutableIntStateOf(libraryShownSet(madeSet, current.set.toInt(), sets.size)) }
     var query by remember { mutableStateOf("") }
     var swiped by remember { mutableStateOf<Pair<UInt, UInt>?>(null) }
     var renaming by remember { mutableStateOf(false) }
@@ -364,6 +369,7 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
     val density = LocalDensity.current
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val moreAt = remember { AnchorBox() }
+    val addAt = remember { AnchorBox() }
     val inUse = libraries.indexOfFirst { it.current }
     val libraryName = libraries.getOrNull(inUse)?.name ?: tr("Brushes")
     if (renaming) {
@@ -389,7 +395,21 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
                     )
                 }
             }
-            RoundButton(PcIcons.Add, tr("Add"), size = 44.dp) { session.newBrush(shown.toUInt()); vm.changed() }
+            Box(Modifier.anchored(addAt, density)) {
+                RoundButton(PcIcons.Add, tr("Add"), size = 44.dp) {
+                    val at = addAt.at ?: return@RoundButton
+                    swiped = null
+                    vm.menu = glassMenu(
+                        libraryAddMenu(
+                            hasSets = sets.isNotEmpty(),
+                            newBrush = { vm.newBrush(shown, sets.size) },
+                            newSet = { vm.newBrushSet() },
+                            import = importFile,
+                        ),
+                        at, screenHeight,
+                    )
+                }
+            }
         }
     }
     Row(
@@ -409,8 +429,21 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, s
         }
     }
     Spacer(Modifier.height(8.dp))
+    if (sets.isEmpty()) {
+        // a library with no sets yet: what "+" is for, as the full interface says it
+        Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(tr("This library has no brushes yet"), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
+            Text(
+                tr("Make a set with +, then brushes in it, or bring brushes in from your files."),
+                Modifier.padding(top = 8.dp), color = c.secondaryText, fontSize = 14.sp, textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
     // opened at the brush in use: its set and it in view, one row under the top
     val setsScroll = rememberScrollState(with(density) { libraryScroll(current.set.toInt(), PocketSize.SetPitch).roundToPx() })
+    // a set just made, at the top: the column goes up to it
+    LaunchedEffect(madeSet, rev) { if (madeSet != null) setsScroll.animateScrollTo(with(density) { libraryScroll(madeSet, PocketSize.SetPitch).roundToPx() }) }
     Row(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = PocketSize.LibraryInset).width(PocketSize.SetPillWidth).verticalScroll(setsScroll)) {
             sets.forEachIndexed { i, s ->
@@ -857,7 +890,15 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
     var second by remember { mutableStateOf(session.studioShowsSecond()) }
     // a plugin's: Randomise beside Cancel, the brush's settings set at random
     val randomises = remember { studioRandomises(vm.plugins.plugins) }
-    DisposableEffect(Unit) { onDispose { if (!closed) session.studioEnd(true) } }
+    // closed by Back or another panel: kept, as Done keeps it (a brush just made too)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!closed) {
+                session.studioEnd(true)
+                vm.libraryAdding.studioClosed(session, true)
+            }
+        }
+    }
     // the pages with the rows plugins add, as the studio opens
     val pages = remember { studioPages(pocketBrushControls(vm.plugins.list)) }
     val keys = remember { studioKeys(pages) }
@@ -870,6 +911,8 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
             val b = session.currentBrush()
             session.renameBrush(b.set, b.index, renamed)
         }
+        // a brush just made and cancelled goes again
+        vm.libraryAdding.studioClosed(session, keep)
         vm.open(null)
         vm.changed()
     }

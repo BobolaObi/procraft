@@ -347,10 +347,12 @@ class PocketPluginsTest {
         assertEquals(0 to 1, made to imported)
         menu[0][0].act()
         assertEquals(1 to 1, made to imported)
-        // the half sheet's + opens it; the picked file is taken as brushes, joined at once to the open canvas's library
+        // the half sheet's + opens it (and a library page's, PocketLibraryAddTest); the picked file is taken as brushes,
+        // joined at once to the open canvas's library
         val dir = "src/main/java/io/github/artcraftandroid/procraftpocket"
         val sheet = File("$dir/PocketBrushes.kt").readText().substringAfter("fun BrushLibrarySheet(").substringBefore("\n}\n")
-        assertTrue(sheet.contains("uri -> uri?.let { vm.importBrushFile(it) }") && sheet.contains("import = { runCatching { files.launch(arrayOf(\"*/*\")) } },"))
+        assertTrue(sheet.contains("uri -> uri?.let { vm.importBrushFile(it) }") && sheet.contains("val importFile = { runCatching { files.launch(arrayOf(\"*/*\")) }; Unit }"))
+        assertTrue(sheet.contains("import = importFile,") && sheet.contains("LibraryPage(vm, session, rev, importFile)"))
         val import = File("$dir/PocketViewModel.kt").readText().substringAfter("fun importBrushFile(").substringBefore("\n    }\n")
         assertTrue(import.contains("keepBrushFile(f, providedName(context, uri))") && import.contains("else if (session != null) addPendingBrushes()"))
     }

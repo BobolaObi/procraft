@@ -71,6 +71,10 @@ differs on purpose, in plain words.
 - **Share library shows the Exporting card.** While the library's file is written (the whole
   library: about a minute on a phone), with Cancel, as the tablet app does. Rename library types
   the new name in the title's place. Deleting a brush asks in Pocket's own words.
+- **A library's "+" is the tablet app's.** On a library's page it offers Create new brush (at the
+  top of the set shown, opened in the brush studio, where Cancel throws it away again), Create new
+  set and Import from Files. A library with no sets yet offers a set first and says, in the full
+  interface's words, how to fill it. What the phone's own page "+" offers was not seen.
 - **Recolor does nothing yet.** A QuickMenu button can be set to any of the phone's 56 actions and
   each does its work, but Recolor: the phone's Recolor bar hasn't been measured. On a dark
   interface a menu's name typed in place is white (the phone's dark typing wasn't read).

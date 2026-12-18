@@ -747,6 +747,27 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** A brush chosen in the library: the one before kept for Previous brush. */
     fun selectBrush(set: UInt, index: UInt): Boolean = session?.let { chooseBrush(it, quickKept, set, index) } == true
 
+    /** The library page's "+": a brush or set made, the studio open on a new brush. */
+    val libraryAdding = LibraryAdding()
+
+    /** "+" › Create new brush: a new brush at the top of set [set] (of the library's [sets]), opened in the studio; told why not if it can't be. */
+    fun newBrush(set: Int, sets: Int) {
+        val s = session ?: return
+        libraryAdding.newBrush(s, set, sets, ::tell) {
+            changed()
+            openStudio()
+            // (a brush a plugin draws opens its plugin's studio instead: nothing for Cancel to throw away here)
+            if (panel != Panel.Studio) libraryAdding.studioClosed(s, true)
+        }
+    }
+
+    /** "+" › Create new set: a new set at the top of the library, shown. */
+    fun newBrushSet() {
+        val s = session ?: return
+        libraryAdding.newSet(s)
+        changed()
+    }
+
     /** Layer opacity's button: the Layers sheet opens on this layer's opacity. */
     var opacityAsked by mutableStateOf<ULong?>(null)
 
