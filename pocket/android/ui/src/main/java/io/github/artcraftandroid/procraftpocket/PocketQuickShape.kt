@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.artcraftandroid.procraft.core.QuickShapeInfo
 import io.github.artcraftandroid.procraft.core.QuickShapeKind
 import io.github.artcraftandroid.procraft.ui.PcIcons
 
@@ -76,6 +77,21 @@ fun quickShapeFrame(width: Dp, height: Dp): CardFrame =
  * right edge, and the kinds stretch to keep their margins.
  */
 fun quickShapeExtra(frame: CardFrame): Dp = frame.width - (PocketSize.ReferenceWidth - QuickShapeSize.Sides)
+
+/**
+ * Whether a touch holds the snapped shape [now] (none: no shape), [was] the shape before and
+ * [wasHeld] whether it was held, a touch on the canvas or not ([touching]): a shape that snaps under
+ * a touch is held until that touch lifts; one already open when a touch came (a node dragged) isn't.
+ */
+fun shapeHeldByTouch(now: QuickShapeInfo?, was: QuickShapeInfo?, wasHeld: Boolean, touching: Boolean): Boolean =
+    now != null && touching && (was == null || wasHeld)
+
+/**
+ * The shape the bar shows: the snapped [shape] once no touch holds it ([held]). The bar comes up as
+ * the stroke lifts: till then the screen's foot is the canvas's, where a second finger landing
+ * makes the held shape perfect (and would otherwise tap the bar's kinds or Done).
+ */
+fun quickShapeBarShape(shape: QuickShapeInfo?, held: Boolean): QuickShapeInfo? = shape?.takeUnless { held }
 
 /** What the bar calls a shape's kind, under its title. */
 fun quickShapeName(kind: QuickShapeKind): String = when (kind) {
@@ -129,13 +145,13 @@ private fun shapeBarColors(): ShapeBarColors {
 }
 
 /**
- * The QuickShape bar while a stroke has snapped: the title and the shape's kind, Edit (its nodes
+ * The QuickShape bar once a stroke has snapped and lifted: the title and the shape's kind, Edit (its nodes
  * shown on the shape, the label blue) and Done (kept as drawn), then the kinds it can be as icons,
  * the one shown chosen; a tap on another re-forms it at once.
  */
 @Composable
 fun BoxWithConstraintsScope.QuickShapeBar(vm: PocketViewModel) {
-    val info = vm.quickShape ?: return
+    val info = quickShapeBarShape(vm.quickShape, vm.quickShapeHeld) ?: return
     val c = LocalPocketColors.current
     val k = shapeBarColors()
     val s = QuickShapeSize

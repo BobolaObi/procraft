@@ -9944,6 +9944,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         selectionChanged()
     }
 
+    /**
+     * The canvas's touch ended: its last pointer lifted, or the system took it back (a rectangle or
+     * ellipse being dragged out then makes nothing, and the touches say nothing of it). No shape is
+     * dragged out any more, so none shows.
+     */
+    fun selectTouchEnded() {
+        shapeDrag = null
+    }
+
     /** The threshold slid last and not yet shown: shown once a frame, however many moves come in one. */
     private var colourDue: Pair<Offset, Float>? = null
 

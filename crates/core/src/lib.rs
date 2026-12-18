@@ -191,6 +191,8 @@ mod quickshape_perfect_tests;
 #[cfg(test)]
 mod quickshape_tests;
 #[cfg(test)]
+mod quickshape_two_touch_tests;
+#[cfg(test)]
 mod quickshape_undo_tests;
 mod recolor;
 mod reference_view;

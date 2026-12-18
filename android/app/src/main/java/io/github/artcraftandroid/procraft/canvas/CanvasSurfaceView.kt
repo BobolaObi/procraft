@@ -300,6 +300,8 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         }
         if (e.actionMasked == MotionEvent.ACTION_MOVE && !edgeSwipes.takes(strokePointer)) predict(s)
         obey(out)
+        // the touch ended, lifted or taken back by the system: a shape dragged out shows no more
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) vm.selectTouchEnded()
         scheduleTouchTick(s)
         scheduleEdgeTick()
     }
@@ -681,6 +683,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     private fun letGoTouches() {
         removeCallbacks(touchTick)
         palms.clear()
+        vm.selectTouchEnded()
         val s = session ?: return
         try {
             obey(s.touchCancel())

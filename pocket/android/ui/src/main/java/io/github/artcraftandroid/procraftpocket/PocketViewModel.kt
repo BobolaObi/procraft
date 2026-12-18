@@ -1298,8 +1298,14 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var shapeEditing by mutableStateOf(false)
 
+    /** The touch the shape snapped under still holds it: its bar waits for the lift (see [shapeHeldByTouch]). */
+    var quickShapeHeld by mutableStateOf(false)
+        private set
+
     private fun readShape(s: CanvasSession?) {
+        val was = quickShape
         quickShape = s?.quickshapeInfo()
+        quickShapeHeld = shapeHeldByTouch(quickShape, was, quickShapeHeld, canvasTouching())
         if (quickShape == null) shapeEditing = false
     }
 
