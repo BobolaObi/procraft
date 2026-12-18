@@ -4627,6 +4627,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var canvasJoined: ((android.view.MotionEvent) -> Unit)? = null
 
     /**
+     * The canvas view's own hover handling, for a pen's hover (the window's) kept away from the interface while a
+     * finger holds one of its controls (see [PenHoversAside]).
+     */
+    var canvasHover: ((android.view.MotionEvent) -> Boolean)? = null
+
+    /** Whether the canvas view holds a touch: it was passed its first landing, and not yet its lift. */
+    var canvasHoldsTouch = false
+
+    /**
      * Hides the system's bars again (set by the activity). A drag down from the top bar can show
      * them for a moment, and a second drag while they show would pull the notification shade
      * instead of the colour.

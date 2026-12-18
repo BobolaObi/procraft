@@ -4,10 +4,7 @@ import io.github.artcraftandroid.procraft.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.foundation.layout.wrapContentHeight
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -66,13 +63,8 @@ import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.canvas.CanvasViewModel
 import io.github.artcraftandroid.procraft.canvas.Panel
 import io.github.artcraftandroid.procraft.core.ShadowStep
-import io.github.artcraftandroid.procraft.core.SideSliderTap
 import io.github.artcraftandroid.procraft.core.ToolKind
-import io.github.artcraftandroid.procraft.core.sideSliderDragShare
 import io.github.artcraftandroid.procraft.core.sideSliderShownPercent
-import io.github.artcraftandroid.procraft.core.sideSliderDrags
-import io.github.artcraftandroid.procraft.core.sideSliderLand
-import io.github.artcraftandroid.procraft.core.sideSliderLift
 import io.github.artcraftandroid.procraft.core.sideThumbShadow
 
 private val SliderLeft = 5.dp
@@ -654,14 +646,11 @@ private fun SliderPanel(vm: CanvasViewModel, which: CanvasViewModel.SliderPanel,
 }
 
 /**
- * An upright slider, 1 at the top, as the core's side slider rules say: a touch landing well off
- * the thumb takes it there at once (and its [panel] away), the pen's from closer by than a
- * finger's; one gone a few points along drags it from there, finer the farther out to the side the
- * finger goes, and so does one that lands on or near the thumb, from where the thumb is. Dragged
- * or held still, its panel comes up; held, it stays up when the finger lifts, and let go after a
- * drag, it fades away; its thumb tapped quickly brings the panel up, or takes it away. Its [notches] (saved values) show as marks on the track;
- * a value dragged near one is pulled onto it, and a touch landing on one goes there. On a notch,
- * the thumb shows a blue bar.
+ * An upright slider, 1 at the top, as the core's side slider rules say ([sideSliderTouch]): a touch landing well
+ * off the thumb takes it there at once (and its [panel] away); one gone a few points along drags it, finer the
+ * farther out to the side the finger goes; dragged or held still, its panel comes up. Its [notches] (saved values)
+ * show as marks on the track; a value dragged near one is pulled onto it, and a touch landing on one goes there. On
+ * a notch, the thumb shows a blue bar.
  */
 @Composable
 fun BrushSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, panel: SliderPanelHooks? = null, notches: List<Float> = emptyList(), height: Dp = Pc.SliderHeight) {
@@ -669,103 +658,11 @@ fun BrushSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Mo
     val change by rememberUpdatedState(onChange)
     val hooks by rememberUpdatedState(panel)
     val marks by rememberUpdatedState(notches)
-    fun near(v: Float, reach: Float = CanvasViewModel.NOTCH_NEAR) =
-        marks.filter { kotlin.math.abs(it - v) < reach }.minByOrNull { kotlin.math.abs(it - v) }
+    // its last touch, if the system took it back, for the same finger to carry on
+    val carry = remember { SideSliderCarry() }
     Box(
         modifier.size(Pc.SliderWidth, height)
-            .pointerInput(height) {
-                val travel = (height - Pc.ThumbHeight - Pc.ThumbInset * 2).toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    val inset = Pc.ThumbInset.toPx()
-                    val half = Pc.ThumbHeight.toPx() / 2f
-                    // the thumb's reach either side of its middle, in the slider's values
-                    val reach = half / travel
-                    // where a point on the track stands for (the thumb's middle there)
-                    fun valueAt(y: Float) = 1f - (y - inset - half) / travel
-                    // as it was when the touch landed
-                    val from = current
-                    val panelWasUp = hooks?.up?.invoke() == true
-                    // where the finger has taken it, before a notch pulls it in
-                    var raw = current
-                    // landing well off the thumb (points from its middle; the pen's reach is
-                    // shorter, landing where it points), the thumb goes there at once, onto a
-                    // notch it lands on, and a panel up goes
-                    val thumbY = inset + half + travel * (1f - from)
-                    val off = kotlin.math.hypot(down.position.x - size.width / 2f, down.position.y - thumbY).toDp().value
-                    val pen = down.type == PointerType.Stylus || down.type == PointerType.Eraser
-                    val landed = sideSliderLand(valueAt(down.position.y), off, pen, reach, marks)
-                    if (landed != null) {
-                        raw = landed
-                        change(landed)
-                        hooks?.hide()
-                    }
-                    val jumped = landed != null
-                    var last = down.position.y
-                    var lastAt = down.position
-                    var liftedAt = down.uptimeMillis
-                    var dragged = false
-                    var held = false
-                    var lifted = false
-                    // the system took the touch back (the pen coming near takes the screen from a
-                    // finger): it wasn't lifted, so the panel stays up for the pen to tap its +
-                    var taken = false
-                    // follows the finger; false once it is lifted. Another pointer's event (the
-                    // pen hovering in) isn't this touch's.
-                    suspend fun AwaitPointerEventScope.follow(): Boolean {
-                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return true
-                        lastAt = c.position
-                        if (!c.pressed) {
-                            liftedAt = c.uptimeMillis
-                            // a cancelled touch ends already consumed; a lift doesn't
-                            taken = c.isConsumed
-                            return false
-                        }
-                        // gone a few points along, it drags the thumb: the whole way from where
-                        // it landed (a finger's wobble as it taps moves nothing)
-                        if (!dragged && sideSliderDrags((c.position.y - down.position.y).toDp().value)) {
-                            dragged = true
-                            hooks?.show()
-                        }
-                        val dy = c.position.y - last
-                        if (dragged && dy != 0f) {
-                            last = c.position.y
-                            // the farther out to the side the finger is, the finer the thumb follows
-                            val across = (c.position.x - size.width / 2f).toDp().value
-                            raw = (raw - dy / travel * sideSliderDragShare(across)).coerceIn(0f, 1f)
-                            change(near(raw) ?: raw)
-                        }
-                        c.consume()
-                        return true
-                    }
-                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        while (!lifted && !dragged) lifted = !follow()
-                    }
-                    // held still: the panel comes up
-                    if (!lifted && !dragged) {
-                        held = true
-                        hooks?.show()
-                    }
-                    while (!lifted) lifted = !follow()
-                    // a touch the pen took wasn't let go: the panel stays up for the pen to tap its +;
-                    // held still, it stays up too
-                    if (taken) {
-                        hooks?.show()
-                    } else if (!held) {
-                        // a quick tap on the thumb brings the panel up or takes it away (a jump
-                        // was done as it landed)
-                        val seconds = (liftedAt - down.uptimeMillis) / 1000.0
-                        when (sideSliderLift(valueAt(lastAt.y), from, reach, jumped, dragged, seconds, panelWasUp)) {
-                            is SideSliderTap.Panel -> hooks?.show()
-                            is SideSliderTap.ClosePanel -> hooks?.hide()
-                            // let go after a drag, its panel fades away (#546)
-                            is SideSliderTap.FadePanel -> hooks?.fade?.invoke()
-                            else -> Unit
-                        }
-                    }
-                }
-            }
+            .sideSliderTouch(height, Pc.ThumbHeight, Pc.ThumbInset, { current }, { change(it) }, { hooks }, { marks }, carry)
             .drawBehind {
                 val inset = Pc.ThumbInset.toPx()
                 val thumb = Size(Pc.ThumbWidth.toPx(), Pc.ThumbHeight.toPx())

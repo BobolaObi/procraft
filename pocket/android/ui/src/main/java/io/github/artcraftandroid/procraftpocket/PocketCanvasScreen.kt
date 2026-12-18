@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.artcraftandroid.procraft.core.ToolKind
+import io.github.artcraftandroid.procraft.core.sideSliderCarriesOn
 import io.github.artcraftandroid.procraft.ui.PcIcons
 import io.github.artcraftandroid.procraft.ui.selectionThresholdText
 
@@ -107,6 +108,18 @@ fun PocketCanvas(vm: PocketViewModel) {
                         v.onSelect = { vm.selecting.touched(it) }
                         v.onTouchEnded = { vm.selecting.touchEnded() }
                         v.onHover = { vm.selecting.hovers(it) }
+                        vm.canvasTouching = { v.touching }
+                        // a pen's hover given the canvas alone (the window's, here where the view is on it)
+                        vm.canvasHover = { e ->
+                            val at = IntArray(2).also(v::getLocationInWindow)
+                            val local = android.view.MotionEvent.obtain(e)
+                            try {
+                                local.offsetLocation(-at[0].toFloat(), -at[1].toFloat())
+                                v.onHoverEvent(local)
+                            } finally {
+                                local.recycle()
+                            }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -411,6 +424,8 @@ private fun SideSlider(value: Float, dragged: Boolean, modifier: Modifier, name:
     val pad = (PocketSize.SliderWidth - PocketSize.SliderThumb) / 2
     val travel = PocketSize.SliderHeight - PocketSize.SliderThumb - pad * 2
     val now by rememberUpdatedState(value)
+    // its last touch, if the system took it back, for the same finger to carry on
+    val carry = remember { PocketSliderCarry() }
     val centre = pad + PocketSize.SliderThumb / 2 + travel * (1f - value.coerceIn(0f, 1f))
     val thumb = if (dragged) SliderCardSize.DragThumb else PocketSize.SliderThumb
     Box(modifier.size(PocketSize.SliderWidth, PocketSize.SliderHeight)) {
@@ -420,26 +435,7 @@ private fun SideSlider(value: Float, dragged: Boolean, modifier: Modifier, name:
                     if (c.light) Modifier.shadow(3.dp, CircleShape).clip(CircleShape).background(c.sliderTrack)
                     else Modifier.drawBehind { drawDarkSideSlider(centre.toPx(), thumb.toPx()) },
                 )
-                .pointerInput(name) {
-                    val span = (size.height - (pad * 2 + PocketSize.SliderThumb).toPx()).coerceAtLeast(1f)
-                    val slop = SideSliderSlop.toPx()
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val from = now
-                        var anchor: Float? = null
-                        try {
-                            while (true) {
-                                val ev = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                if (!ev.pressed) break
-                                val dy = ev.position.y - down.position.y
-                                if (anchor == null) anchor = sliderAnchor(dy, slop)?.also { onDrag(true) }
-                                anchor?.let { onChange(sliderDragged(from, dy, it, span)); ev.consume() }
-                            }
-                        } finally {
-                            if (anchor != null) onDrag(false)
-                        }
-                    }
-                },
+                .pocketSliderDrag(name, pad * 2 + PocketSize.SliderThumb, { now }, onDrag, onChange, carry),
         )
         if (c.light) {
             Box(
@@ -447,6 +443,85 @@ private fun SideSlider(value: Float, dragged: Boolean, modifier: Modifier, name:
                     .background(if (dragged) Color(0xFFEFF2F3) else c.sliderThumb)
                     .then(if (dragged) Modifier.border(1.dp, Color.White, CircleShape) else Modifier),
             )
+        }
+    }
+}
+
+/**
+ * What a Pocket side slider keeps of its last touch when the system took it back mid-drag (it never lifted): where
+ * it was last (the slider's own pixels), when (uptime, milliseconds) and the value the finger had taken it to (past
+ * the ends as well).
+ */
+class PocketSliderCarry {
+    internal var at: Offset? = null
+    internal var time = 0L
+    internal var type = androidx.compose.ui.input.pointer.PointerType.Touch
+    internal var value = 0f
+}
+
+/**
+ * A Pocket side slider's drag ([key] tells its sliders apart): the thumb follows the finger's way 1:1 along the
+ * slider's length less [ends] (the thumb and its padding), from the [value] it read as the touch landed, once the
+ * finger has gone [SideSliderSlop] ([sliderAnchor], [sliderDragged]); [onDrag] says a drag began (its card shows) and
+ * ended, [onChange] each value. A touch the system takes back mid-drag (a thumb's wide contact taken for a palm for a
+ * moment, Compose calling a finger off at another device's event) and the same finger reported again moments later
+ * near it ([carry], [carriesOn]) carries the drag on from where it was, the way it came meanwhile with it: it doesn't
+ * wait out the slop again (each piece of a drag cut by a pen's hovers fell short of it, and the thumb stuck). The pen landing never carries a finger's drag on.
+ */
+fun Modifier.pocketSliderDrag(
+    key: Any,
+    ends: Dp,
+    value: () -> Float,
+    onDrag: (Boolean) -> Unit,
+    onChange: (Float) -> Unit,
+    carry: PocketSliderCarry,
+    carriesOn: (Double, Float) -> Boolean = ::sideSliderCarriesOn,
+): Modifier = pointerInput(key, ends, carry) {
+    val span = (size.height - ends.toPx()).coerceAtLeast(1f)
+    val slop = SideSliderSlop.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        // (a touch of the same kind: the pen landing isn't the finger it took the screen from)
+        val taken = carry.at?.takeIf { carry.type == down.type }
+        carry.at = null
+        val carried = taken != null && carriesOn((down.uptimeMillis - carry.time) / 1000.0, (down.position - taken).getDistance().toDp().value)
+        // the finger's way is from where it landed; carried on, from where it was taken, at the value it had then
+        val origin = if (taken != null && carried) taken else down.position
+        val from = if (carried) carry.value else value()
+        var anchor: Float? = if (carried) 0f else null
+        var lastAt = down.position
+        var lastTime = down.uptimeMillis
+        var takenBack = false
+        if (carried) {
+            onDrag(true)
+            onChange(sliderDragged(from, down.position.y - origin.y, 0f, span))
+            down.consume()
+        }
+        try {
+            while (true) {
+                // (another pointer's event, the pen hovering in, isn't this touch's)
+                val ev = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: continue
+                lastAt = ev.position
+                lastTime = ev.uptimeMillis
+                if (!ev.pressed) {
+                    // a cancelled touch ends already consumed; a lift doesn't
+                    takenBack = ev.isConsumed
+                    break
+                }
+                val dy = ev.position.y - origin.y
+                if (anchor == null) anchor = sliderAnchor(dy, slop)?.also { onDrag(true) }
+                anchor?.let { onChange(sliderDragged(from, dy, it, span)); ev.consume() }
+            }
+        } finally {
+            val a = anchor
+            if (takenBack && a != null) {
+                carry.at = lastAt
+                carry.time = lastTime
+                carry.type = down.type
+                // (where the finger had taken it, past the slider's ends too: it comes back from there as ever)
+                carry.value = from - (lastAt.y - origin.y - a) / span
+            }
+            if (a != null) onDrag(false)
         }
     }
 }

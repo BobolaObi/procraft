@@ -288,13 +288,28 @@ class MainActivity : ComponentActivity() {
     private var heldAt: android.graphics.PointF? = null
     private var heldSince = 0L
 
+    /** A finger on the interface keeps the pen's hover from it, for the canvas alone (see [PenHoversAside]). */
+    private val penHovers = io.github.artcraftandroid.procraft.canvas.PenHoversAside()
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        val passed = assistedTouch(e)
+        // (after it is passed on: whether the canvas took it)
+        penHovers.touched(e, vm.canvasHoldsTouch)
+        return passed
+    }
+
+    override fun dispatchGenericMotionEvent(e: android.view.MotionEvent): Boolean {
+        if (penHovers.takes(e)) return vm.canvasHover?.invoke(e) ?: true
+        return super.dispatchGenericMotionEvent(e)
+    }
+
     /**
      * Tap assistance: for its first moments a finger's touch stays where it landed (its moves are
      * held back and its lift is put back there), so a tap that drifts still lands where it began.
      * More fingers, a touch held longer, or one gone farther than a drift (a list scrolled) go on
      * as they are.
      */
-    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+    private fun assistedTouch(e: android.view.MotionEvent): Boolean {
         // (a mouse or a touchpad moving the pointer is no finger, though a touchpad's says it is)
         if (!vm.tapAssistance || pointerKindOf(e, 0) != io.github.artcraftandroid.procraft.core.PointerKind.FINGER) return super.dispatchTouchEvent(e)
         when (e.actionMasked) {

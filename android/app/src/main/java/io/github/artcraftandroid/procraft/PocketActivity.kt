@@ -75,6 +75,21 @@ class PocketActivity : ComponentActivity() {
         if (vm.pluginFiles.opener === pluginFileOpener) vm.pluginFiles.opener = null
     }
 
+    /** A finger on the interface keeps the pen's hover from it, for the canvas alone (see [io.github.artcraftandroid.procraft.canvas.PenHoversAside]). */
+    private val penHovers = io.github.artcraftandroid.procraft.canvas.PenHoversAside()
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        val passed = super.dispatchTouchEvent(e)
+        // (after it is passed on: whether the canvas took it)
+        penHovers.touched(e, vm.canvasTouching())
+        return passed
+    }
+
+    override fun dispatchGenericMotionEvent(e: android.view.MotionEvent): Boolean {
+        if (penHovers.takes(e)) return vm.canvasHover?.invoke(e) ?: true
+        return super.dispatchGenericMotionEvent(e)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeIn(intent)

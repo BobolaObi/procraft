@@ -95,6 +95,30 @@ pub fn side_slider_drags(along: f32) -> bool {
     along.abs() >= DRAG_SLOP
 }
 
+/// How soon (seconds) after the system took a touch on a side slider back a touch landing there
+/// is the same finger reported again ...
+const CARRY_SECONDS: f64 = 0.25;
+
+/// ... and how far (points) from where the taken touch was last: a finger's wobble ...
+const CARRY_REACH: f32 = 30.0;
+
+/// ... and as far as a quick thumb goes meanwhile (points a second): a thumb scrubbing a side
+/// slider end to end crosses it in about a tenth of a second.
+const CARRY_SPEED: f64 = 2000.0;
+
+/// Whether a touch landing on a side slider `seconds` after the system took the last one on it back
+/// (a thumb's wide contact taken for a palm for a moment, or another device's events in between),
+/// `apart` points from where that one was last, is the same finger going on: it carries on that
+/// drag from where it was, the way it came meanwhile with it, as if it had never been taken; it
+/// doesn't land (no jump to it, no slop to go first). A touch that lifts never carries on.
+#[uniffi::export]
+pub fn side_slider_carries_on(seconds: f64, apart: f32) -> bool {
+    seconds.is_finite()
+        && (0.0..=CARRY_SECONDS).contains(&seconds)
+        && apart.is_finite()
+        && f64::from(apart.abs()) <= f64::from(CARRY_REACH) + CARRY_SPEED * seconds
+}
+
 /// What a touch on a side slider does as it lifts at `at` (the value under it, the thumb's middle
 /// there), the slider at `value`, its thumb reaching `thumb` either side of its middle, after
 /// `seconds` down: a tap (lifted quickly, never having dragged, nor jumped the thumb as it landed)
@@ -287,6 +311,46 @@ mod tests {
             assert!(!side_slider_drags(along), "{along}");
         }
         assert!(side_slider_drags(5.0) && side_slider_drags(-12.0));
+    }
+
+    #[test]
+    fn a_touch_taken_back_and_reported_again_moments_later_near_it_carries_on() {
+        // the same finger a frame or a few later (90 Hz to 30 Hz), where it went meanwhile: still, at a
+        // thumb's scrub (2000 points a second), or 70 points on 100 ms later
+        for (seconds, apart) in [
+            (0.0, 0.0),
+            (0.0, 30.0),
+            (0.011, 52.0),
+            (0.033, 96.0),
+            (0.1, 70.0),
+            (0.1, 230.0),
+            (0.25, 530.0),
+            (0.2, -60.0),
+        ] {
+            assert!(side_slider_carries_on(seconds, apart), "{seconds} {apart}");
+        }
+        // later, or farther than a finger goes meanwhile: a touch of its own, landing as touches land
+        for (seconds, apart) in [(0.26, 0.0), (1.0, 5.0), (0.0, 31.0), (0.011, 53.0), (0.1, 231.0), (-0.01, 0.0)] {
+            assert!(!side_slider_carries_on(seconds, apart), "{seconds} {apart}");
+        }
+        // a time or place that isn't a number carries nothing on
+        assert!(!side_slider_carries_on(f64::NAN, 0.0));
+        assert!(!side_slider_carries_on(0.01, f32::NAN));
+        assert!(!side_slider_carries_on(f64::INFINITY, 0.0));
+    }
+
+    /// The size slider's panel steps no more than its curve (the size the slider's place to the power 2.2) goes:
+    /// at most one percent a tenth of a point of the thumb's travel, never back (Discord: "0%, 80%, 100%, 2%" was the
+    /// thumb's way, not the curve's).
+    #[test]
+    fn the_size_panel_follows_the_thumb_without_a_step() {
+        let mut was = side_slider_shown_percent(true, 0.0);
+        for i in 1..=1440 {
+            let shown = side_slider_shown_percent(true, i as f32 / 1440.0);
+            assert!((0..=1).contains(&(shown - was)), "{i}: {was} then {shown}");
+            was = shown;
+        }
+        assert_eq!(was, 100);
     }
 
     #[test]

@@ -2488,8 +2488,20 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The canvas's view let the session's window go. */
     fun canvasReleased() {
+        canvasHover = null
+        canvasTouching = { false }
         released.complete(Unit)
     }
+
+    /**
+     * The canvas view's own hover handling, for a pen's hover (the window's) the activity keeps away from the
+     * interface while a finger holds one of its controls (a side slider dragged): Compose calls a finger's touch off
+     * at another device's event.
+     */
+    var canvasHover: ((android.view.MotionEvent) -> Boolean)? = null
+
+    /** Whether the canvas view holds a touch (it took its first landing, and not yet its lift). */
+    var canvasTouching: () -> Boolean = { false }
 
     override fun onCleared() {
         strokeSound.follow(null, false)

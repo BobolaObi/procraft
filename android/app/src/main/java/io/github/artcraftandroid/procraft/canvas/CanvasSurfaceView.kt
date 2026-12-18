@@ -639,8 +639,12 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         joined.handed(e.actionMasked)
+        vm.canvasHoldsTouch = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
         return super.dispatchTouchEvent(e)
     }
+
+    /** A pen's hover the window gave the canvas alone (see [PenHoversAside]). */
+    private val hoverAside: (MotionEvent) -> Boolean = { e -> PenHoversAside.hoverOn(this, e) }
 
     /** The events of the canvas's place on the screen, for a touch it joins late (see [JoinedTouch]). */
     private val joinedTouch: (MotionEvent) -> Unit = { e -> joined.heard(e) { onTouchEvent(it) } }
@@ -650,12 +654,15 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         vm.penKeyHeard = penKeyHeard
         vm.canvasTouch = passedTouch
         vm.canvasJoined = joinedTouch
+        vm.canvasHover = hoverAside
     }
 
     override fun onDetachedFromWindow() {
         if (vm.penKeyHeard === penKeyHeard) vm.penKeyHeard = null
         if (vm.canvasTouch === passedTouch) vm.canvasTouch = null
         if (vm.canvasJoined === joinedTouch) vm.canvasJoined = null
+        if (vm.canvasHover === hoverAside) vm.canvasHover = null
+        vm.canvasHoldsTouch = false
         joined.forget()
         letGoTouches()
         super.onDetachedFromWindow()
