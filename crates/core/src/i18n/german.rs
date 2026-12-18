@@ -2417,6 +2417,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "In Fotos gespeichert: {0}"),
     ("{0} seconds ago", "Vor {0} Sekunden"),
     ("{0} stopped. {1}", "{0} wurde beendet. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} wurde gestoppt. {1} Aktiviere es wieder unter Aktionen › Plugins.",
+    ),
     ("{0} took too long", "{0} dauerte zu lange"),
     ("{0} took too long with this file.", "{0} hat bei dieser Datei das Zeitlimit überschritten."),
     ("{0} took too long with this pack.", "{0} hat bei diesem Paket das Zeitlimit überschritten."),

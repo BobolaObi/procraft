@@ -2273,6 +2273,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0} காட்சியகத்தில் சேமிக்கப்பட்டன"),
     ("{0} seconds ago", "{0} வினாடிகளுக்கு முன்"),
     ("{0} stopped. {1}", "{0} நின்றுவிட்டது. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} நின்றுவிட்டது. {1} செயல்கள் › செருகுநிரல்களில் அதை மீண்டும் இயக்கவும்.",
+    ),
     ("{0} took too long", "{0} அதிக நேரம் எடுத்தது"),
     ("{0} took too long with this file.", "இந்தக் கோப்புக்கு {0} அதிக நேரம் எடுத்தது."),
     ("{0} took too long with this pack.", "இந்தப் பொதிக்கு {0} அதிக நேரம் எடுத்தது."),

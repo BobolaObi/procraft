@@ -314,21 +314,44 @@ const CURVE_STEPS: usize = 10;
 
 type Xy = (f32, f32);
 
-/// A curve's value at `x`: through its points by cubic pieces, each drawn as [`CURVE_STEPS`]
-/// straight steps, flat past its ends. At a middle point the pieces' handles lie along the circle
-/// through it and its neighbours (see [`middle_handles`]); at an end, a third of the way to the next.
+/// A curve's value at `x` (see [`curve_polyline`] and [`polyline_at`]): a stroke draws the lines
+/// once and reads them for each dab.
+#[cfg(test)]
 pub fn curve_at(points: &[Xy], x: f32) -> f32 {
+    if points.is_empty() {
+        return x;
+    }
+    polyline_at(&curve_polyline(points), x)
+}
+
+/// A curve's value at `x` along the straight steps it is drawn as (`line`, from
+/// [`curve_polyline`]): between the steps either side of it, flat past its ends.
+pub fn polyline_at(line: &[Xy], x: f32) -> f32 {
+    let (Some(&first), Some(&last)) = (line.first(), line.last()) else { return x };
+    if x <= first.0 {
+        return first.1;
+    }
+    if x >= last.0 {
+        return last.1;
+    }
+    let mut before = first;
+    for &here in line.iter().skip(1) {
+        if x >= before.0 && x <= here.0 && here.0 > before.0 {
+            return before.1 + (here.1 - before.1) * (x - before.0) / (here.0 - before.0);
+        }
+        before = here;
+    }
+    last.1
+}
+
+/// The straight steps a curve through `points` is drawn as, from its first point to its last: cubic
+/// pieces through its points, each drawn as [`CURVE_STEPS`] straight steps (read flat past its ends,
+/// [`polyline_at`]). At a middle point the pieces' handles lie along the circle through it and its
+/// neighbours (see [`middle_handles`]); at an end, a third of the way to the next.
+pub fn curve_polyline(points: &[Xy]) -> Vec<Xy> {
     let n = points.len();
-    match n {
-        0 => return x,
-        1 => return points[0].1,
-        _ => {}
-    }
-    if x <= points[0].0 {
-        return points[0].1;
-    }
-    if x >= points[n - 1].0 {
-        return points[n - 1].1;
+    if n < 2 {
+        return points.to_vec();
     }
     let third = |p: Xy, q: Xy| (p.0 + (q.0 - p.0) / 3.0, p.1 + (q.1 - p.1) / 3.0);
     let mut handles: Vec<(Xy, Xy)> = points.iter().map(|&p| (p, p)).collect();
@@ -337,21 +360,18 @@ pub fn curve_at(points: &[Xy], x: f32) -> f32 {
     }
     handles[0].1 = third(points[0], points[1]);
     handles[n - 1].0 = third(points[n - 1], points[n - 2]);
-    let mut last = points[0];
+    let mut line = Vec::with_capacity((n - 1) * CURVE_STEPS + 1);
+    line.push(points[0]);
     for i in 0..n - 1 {
         let (p0, c0, c1, p1) = (points[i], handles[i].1, handles[i + 1].0, points[i + 1]);
         for k in 1..=CURVE_STEPS {
             let t = k as f32 / CURVE_STEPS as f32;
             let s = 1.0 - t;
             let (w0, w1, w2, w3) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
-            let here = (w0 * p0.0 + w1 * c0.0 + w2 * c1.0 + w3 * p1.0, w0 * p0.1 + w1 * c0.1 + w2 * c1.1 + w3 * p1.1);
-            if x >= last.0 && x <= here.0 && here.0 > last.0 {
-                return last.1 + (here.1 - last.1) * (x - last.0) / (here.0 - last.0);
-            }
-            last = here;
+            line.push((w0 * p0.0 + w1 * c0.0 + w2 * c1.0 + w3 * p1.0, w0 * p0.1 + w1 * c0.1 + w2 * c1.1 + w3 * p1.1));
         }
     }
-    points[n - 1].1
+    line
 }
 
 /// The handles (towards `a`, towards `b`) at a curve's middle point `p` between `a` and `b`. They lie
@@ -422,9 +442,118 @@ pub fn jittered(c: [f32; 3], amount: [f32; 3], r: [f32; 3]) -> [f32; 3] {
     [f(5.0), f(3.0), f(1.0)]
 }
 
+/// The most dabs (particles, outlines and bodies each counting) one call lays: past it, the steps
+/// that call takes are widened to fit. A stroke at its least spacing flicked fast enough could
+/// otherwise lay so many in one call that the app takes the plugin for stuck and switches it off,
+/// and every brush of it then draws as the app reads it; normal drawing lays a few hundred at most.
+pub const MOST_DABS_A_CALL: f32 = 2048.0;
+
+/// The brush's settings a stroke reads, read once as it starts: found by their keys for every dab,
+/// they took most of each dab's time.
+#[derive(Clone, Copy, Debug, Default)]
+struct Values {
+    /// The switches, A and B.
+    a: u32,
+    b: u32,
+    angle: f32,
+    aspect: f32,
+    colour_mix: f32,
+    dot: f32,
+    dragging: f32,
+    end_blur: f32,
+    end_duration: f32,
+    end_opacity: f32,
+    end_thickness: f32,
+    jitter_angle: f32,
+    jitter_blur: f32,
+    jitter_brightness: f32,
+    jitter_hue: f32,
+    jitter_opacity: f32,
+    jitter_position: f32,
+    jitter_saturation: f32,
+    jitter_spacing: f32,
+    jitter_thickness: f32,
+    middle_blur: f32,
+    particle_density: f32,
+    particle_deviation: f32,
+    particle_size: f32,
+    pattern_opacity: f32,
+    pressure_blur: f32,
+    pressure_opacity: f32,
+    pressure_thickness: f32,
+    shadow_angle: f32,
+    shadow_distance: f32,
+    shadow_size: f32,
+    spacing: f32,
+    speed_blur: f32,
+    speed_opacity: f32,
+    speed_thickness: f32,
+    start_blur: f32,
+    start_duration: f32,
+    start_opacity: f32,
+    start_thickness: f32,
+    texture_moving: f32,
+    texture_opacity: f32,
+    wetness: f32,
+}
+
+impl Values {
+    fn of(i: &crate::format::Ibis) -> Values {
+        Values {
+            a: i.switches(),
+            b: i.switches_b(),
+            angle: i.get("angle"),
+            aspect: i.get("aspect"),
+            colour_mix: i.get("colour_mix"),
+            dot: i.get("dot"),
+            dragging: i.get("dragging"),
+            end_blur: i.get("end_blur"),
+            end_duration: i.get("end_duration"),
+            end_opacity: i.get("end_opacity"),
+            end_thickness: i.get("end_thickness"),
+            jitter_angle: i.get("jitter_angle"),
+            jitter_blur: i.get("jitter_blur"),
+            jitter_brightness: i.get("jitter_brightness"),
+            jitter_hue: i.get("jitter_hue"),
+            jitter_opacity: i.get("jitter_opacity"),
+            jitter_position: i.get("jitter_position"),
+            jitter_saturation: i.get("jitter_saturation"),
+            jitter_spacing: i.get("jitter_spacing"),
+            jitter_thickness: i.get("jitter_thickness"),
+            middle_blur: i.get("middle_blur"),
+            particle_density: i.get("particle_density"),
+            particle_deviation: i.get("particle_deviation"),
+            particle_size: i.get("particle_size"),
+            pattern_opacity: i.get("pattern_opacity"),
+            pressure_blur: i.get("pressure_blur"),
+            pressure_opacity: i.get("pressure_opacity"),
+            pressure_thickness: i.get("pressure_thickness"),
+            shadow_angle: i.get("shadow_angle"),
+            shadow_distance: i.get("shadow_distance"),
+            shadow_size: i.get("shadow_size"),
+            spacing: i.get("spacing"),
+            speed_blur: i.get("speed_blur"),
+            speed_opacity: i.get("speed_opacity"),
+            speed_thickness: i.get("speed_thickness"),
+            start_blur: i.get("start_blur"),
+            start_duration: i.get("start_duration"),
+            start_opacity: i.get("start_opacity"),
+            start_thickness: i.get("start_thickness"),
+            texture_moving: i.get("texture_moving"),
+            texture_opacity: i.get("texture_opacity"),
+            wetness: i.get("wetness"),
+        }
+    }
+}
+
 /// A stroke being drawn.
 pub struct Stroke {
     brush: Rc<Brush>,
+    /// Its brush's settings, and its pressure curves as the lines they are drawn as.
+    v: Values,
+    curves: [Option<Vec<Xy>>; 2],
+    /// The least step for the dabs of the call being made (see [`MOST_DABS_A_CALL`]).
+    floor: f32,
     begin: Begin,
     random: Random,
     points: Vec<Point>,
@@ -457,7 +586,11 @@ pub struct Stroke {
 
 impl Stroke {
     pub fn new(brush: Rc<Brush>, begin: Begin) -> Stroke {
+        let curves = [0, 1].map(|k| brush.ibis.curve(k).map(curve_polyline));
         Stroke {
+            v: Values::of(&brush.ibis),
+            curves,
+            floor: 0.0,
             brush,
             random: Random(begin.seed.max(1)),
             begin,
@@ -511,13 +644,13 @@ impl Stroke {
     }
 
     fn end_ramp(&self) -> f32 {
-        ramp_ms(END_RAMP_MS, self.brush.ibis.get("end_duration"))
+        ramp_ms(END_RAMP_MS, self.v.end_duration)
     }
 
     /// The brush's size, canvas pixels: as the slider asks, or whole pixels (at least one) with
     /// anti-aliasing off.
     fn size(&self) -> f32 {
-        if self.brush.ibis.switches() & switch::ANTI_ALIASING == 0 {
+        if self.v.a & switch::ANTI_ALIASING == 0 {
             self.begin.diameter.round().max(HARD_LEAST)
         } else {
             self.begin.diameter
@@ -541,7 +674,26 @@ impl Stroke {
             self.settle_speed();
         }
         let horizon = self.points.last().map_or(f32::MIN, |q| q.t) - self.end_ramp();
+        self.floor = self.least_step_now();
         self.walk(horizon);
+    }
+
+    /// The least step this call's dabs may take: none, unless walking the path still ahead at the
+    /// brush's steps would lay more than [`MOST_DABS_A_CALL`] dabs (counting each particle, and
+    /// a Double or Watercolor brush's two), when the path is shared out among that many.
+    fn least_step_now(&self) -> f32 {
+        let ahead: f32 =
+            self.points.windows(2).skip(self.seg).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum::<f32>()
+                - self.along;
+        let v = &self.v;
+        let each = match self.brush.ibis.kind() {
+            Kind::Water | Kind::Double => 2.0,
+            _ if v.a & switch::SCATTER != 0 => {
+                particle_count(v.particle_density, self.size(), v.a & switch::ABSOLUTE_PARTICLE != 0).max(1) as f32
+            }
+            _ => 1.0,
+        };
+        if ahead.is_finite() && ahead > 0.0 { ahead * each / MOST_DABS_A_CALL } else { 0.0 }
     }
 
     /// The pen lifted: the rest of the stroke, its end known.
@@ -556,6 +708,7 @@ impl Stroke {
             self.out.extend(held.into_iter().map(|(_, d)| d));
             return;
         }
+        self.floor = self.least_step_now();
         self.walk(f32::MAX);
         // where the pen lifted gets a dab of its own: a stroke ends there, at its end's thickness
         let n = self.points.len();
@@ -581,7 +734,7 @@ impl Stroke {
     /// The colours under the dabs it asked about (premultiplied, in order): each taken into what a
     /// Watercolor brush carries, as far as it doesn't drag what it had.
     pub fn told(&mut self, told: &[[f32; 4]]) {
-        let drag = self.brush.ibis.get("dragging").clamp(0.0, 1.0);
+        let drag = self.v.dragging.clamp(0.0, 1.0);
         for c in told {
             for (k, v) in self.carried.iter_mut().enumerate() {
                 *v = c[k] + (*v - c[k]) * drag;
@@ -596,8 +749,8 @@ impl Stroke {
             if first.t > horizon {
                 return;
             }
-            self.lay(first, (1.0, 0.0));
-            self.gap = Some(self.step(first));
+            let thick = self.lay(first, (1.0, 0.0));
+            self.gap = Some(self.step(thick));
         }
         while self.seg + 1 < self.points.len() {
             let (a, b) = (self.points[self.seg], self.points[self.seg + 1]);
@@ -618,8 +771,8 @@ impl Stroke {
                 self.along += gap;
                 self.length += gap;
                 self.laid_at = self.length;
-                self.lay(here, ((b.x - a.x) / span, (b.y - a.y) / span));
-                self.gap = Some(self.step(here));
+                let thick = self.lay(here, ((b.x - a.x) / span, (b.y - a.y) / span));
+                self.gap = Some(self.step(thick));
             } else {
                 self.gap = Some(gap - (span - self.along).max(0.0));
                 self.length += (span - self.along).max(0.0);
@@ -631,80 +784,76 @@ impl Stroke {
 
     /// The thickness and opacity (shares of the brush's) and blur (0..1) at `q`.
     fn dynamics(&self, q: Point) -> (f32, f32, f32) {
-        let i = &self.brush.ibis;
+        let v = &self.v;
         // how far through the start's ramp, and how far before the end's is over (a tap has neither)
         let (us, ue) = if self.tap {
             (1.0, 1.0)
         } else {
-            (
-                q.t / ramp_ms(START_RAMP_MS, i.get("start_duration")),
-                self.end_ms.map_or(1.0, |e| (e - q.t) / self.end_ramp()),
-            )
+            (q.t / ramp_ms(START_RAMP_MS, v.start_duration), self.end_ms.map_or(1.0, |e| (e - q.t) / self.end_ramp()))
         };
         let (es, ee) = (ease(us), ease(ue));
         let ramp = |start: f32, end: f32, es: f32, ee: f32| (start + (1.0 - start) * es) * (end + (1.0 - end) * ee);
-        let mut thick = ramp(i.get("start_thickness"), i.get("end_thickness"), es, ee);
+        let mut thick = ramp(v.start_thickness, v.end_thickness, es, ee);
         // opacity eases in and out evenly over the same times
         let (ls, le) = (linear(us), linear(ue));
-        let mut opacity = ramp(i.get("start_opacity"), i.get("end_opacity"), ls, le);
-        if i.switches() & switch::CONSTANT_OPACITY != 0 {
+        let mut opacity = ramp(v.start_opacity, v.end_opacity, ls, le);
+        if v.a & switch::CONSTANT_OPACITY != 0 {
             opacity = opacity.min(1.0);
         }
         // pressure, through its curves when they are on
         let by = |k: f32, c: f32| (1.0 + k * (c - 1.0)).max(0.0);
-        let ct = i.curve(0).map_or(q.p, |c| curve_at(c, q.p));
-        let co = i.curve(1).map_or(q.p, |c| curve_at(c, q.p));
-        thick *= by(i.get("pressure_thickness"), ct);
-        opacity *= by(i.get("pressure_opacity"), co);
+        let [ct, co] = [0, 1].map(|k| self.curves[k].as_deref().map_or(q.p, |c| polyline_at(c, q.p)));
+        thick *= by(v.pressure_thickness, ct);
+        opacity *= by(v.pressure_opacity, co);
         // speed
-        thick *= speed_factor(i.get("speed_thickness"), q.v, true);
-        opacity *= speed_factor(i.get("speed_opacity"), q.v, false);
+        thick *= speed_factor(v.speed_thickness, q.v, true);
+        opacity *= speed_factor(v.speed_opacity, q.v, false);
         // blur goes evenly from its start to its middle and on to its end over the same times as
         // opacity; pressure (as it comes, through no curve) and speed take shares of it as of opacity
-        let mut blur = i.get("start_blur") + (i.get("middle_blur") - i.get("start_blur")) * ls;
-        blur = i.get("end_blur") + (blur - i.get("end_blur")) * le;
-        blur *= by(i.get("pressure_blur"), q.p);
-        blur *= speed_factor(i.get("speed_blur"), q.v, false);
+        let mut blur = v.start_blur + (v.middle_blur - v.start_blur) * ls;
+        blur = v.end_blur + (blur - v.end_blur) * le;
+        blur *= by(v.pressure_blur, q.p);
+        blur *= speed_factor(v.speed_blur, q.v, false);
         (thick, opacity.min(1.0), blur.clamp(0.0, 1.0))
     }
 
-    /// How far to the next dab from `q`. Spacing jitter keeps the step but moves the next dab along
-    /// the path by up to its share of it, on or back.
-    fn step(&mut self, q: Point) -> f32 {
-        let i = &self.brush.ibis;
-        let (thick, _, _) = self.dynamics(q);
+    /// How far to the next dab from one of thickness `thick` (a share of the brush's, as
+    /// [`Stroke::lay`] found it), at least this call's least step. Spacing jitter keeps the step but
+    /// moves the next dab along the path by up to its share of it, on or back.
+    fn step(&mut self, thick: f32) -> f32 {
+        let (a, spacing, jitter) = (self.v.a, self.v.spacing, self.v.jitter_spacing);
         let across = self.size() * thick;
-        let step = (spaced_as(across, i.switches()) * i.get("spacing")).max(least_step(i.switches(), across));
-        self.shift = i.get("jitter_spacing") * (2.0 * self.random.next() - 1.0) * step;
+        let step = (spaced_as(across, a) * spacing).max(least_step(a, across)).max(self.floor);
+        self.shift = jitter * (2.0 * self.random.next() - 1.0) * step;
         step
     }
 
-    /// The dabs at `q`, heading `dir`.
-    fn lay(&mut self, q: Point, dir: (f32, f32)) {
+    /// The dabs at `q`, heading `dir`; the thickness there (a share of the brush's).
+    fn lay(&mut self, q: Point, dir: (f32, f32)) -> f32 {
         let brush = Rc::clone(&self.brush);
-        let i = &brush.ibis;
+        let v = self.v;
         let (thick, opacity, blur) = self.dynamics(q);
-        self.whole |= q.t >= ramp_ms(START_RAMP_MS, i.get("start_duration"));
+        self.whole |= q.t >= ramp_ms(START_RAMP_MS, v.start_duration);
         let r = [0; 6].map(|_| self.random.next());
         // blur jitter takes a share off each dab's (drawn only when it jitters, so others keep theirs)
-        let jitter_blur = i.get("jitter_blur");
+        let jitter_blur = v.jitter_blur;
         let blur = if jitter_blur > 0.0 { blur * (1.0 - jitter_blur * self.random.next()) } else { blur };
         let blur = blur.clamp(0.0, 1.0);
         let across = self.size() * thick;
-        let diameter = across * (1.0 - i.get("jitter_thickness") * r[0]);
-        let opacity = opacity * (1.0 - i.get("jitter_opacity") * r[1]);
+        let diameter = across * (1.0 - v.jitter_thickness * r[0]);
+        let opacity = opacity * (1.0 - v.jitter_opacity * r[1]);
         if diameter < 0.05 || opacity <= 0.0 {
-            return;
+            return thick;
         }
         // anti-aliasing off: hard pixels, never thinner than one
-        let hard = i.switches() & switch::ANTI_ALIASING == 0;
+        let hard = v.a & switch::ANTI_ALIASING == 0;
         let diameter = if hard { diameter.max(HARD_LEAST) } else { diameter };
         // where: moved along the path by spacing jitter, jittered within its round, or across the
         // stroke only
         let (mut x, mut y) = (q.x + dir.0 * self.shift, q.y + dir.1 * self.shift);
-        let spread = i.get("jitter_position") * diameter;
+        let spread = v.jitter_position * diameter;
         if spread > 0.0 {
-            if i.switches_b() & switch::POSITION_VERTICAL != 0 {
+            if v.b & switch::POSITION_VERTICAL != 0 {
                 let across = spread * (2.0 * r[2] - 1.0);
                 (x, y) = (x - dir.1 * across, y + dir.0 * across);
             } else {
@@ -714,24 +863,24 @@ impl Stroke {
         }
         // with dots, on their grid (its cells the thickness times the dot setting); else, hard, on the
         // pixel grid, as the brush's size falls
-        let dot = i.get("dot");
+        let dot = v.dot;
         if dot > 0.0 {
             (x, y) = on_dots(x, y, across * dot, hard);
         } else if hard {
             (x, y) = on_grid(x, y, self.size());
         }
-        let mut angle = i.get("angle").to_radians()
-            + if i.switches() & switch::FOLLOWING_ROTATION != 0 { dir.1.atan2(dir.0) } else { 0.0 };
-        let aspect = i.get("aspect");
+        let mut angle =
+            v.angle.to_radians() + if v.a & switch::FOLLOWING_ROTATION != 0 { dir.1.atan2(dir.0) } else { 0.0 };
+        let aspect = v.aspect;
         if aspect < 0.0 {
             angle += std::f32::consts::FRAC_PI_2;
         }
         // the turn before its jitter, for particles, which jitter on their own
         let unjittered = angle;
-        angle += i.get("jitter_angle") * std::f32::consts::PI * (2.0 * r[4] - 1.0);
+        angle += v.jitter_angle * std::f32::consts::PI * (2.0 * r[4] - 1.0);
         // texture moving: the texture moved with the dab, away from where it lies fixed to the canvas
         // (its middle on the canvas's), as far as the setting says (all the way: pinned to each dab)
-        let moving = i.get("texture_moving");
+        let moving = v.texture_moving;
         let [cw, ch] = self.begin.canvas;
         let texture_shift = if brush.pictures[1].is_some() && moving != 0.0 && cw > 0.0 && ch > 0.0 {
             [-(x - cw / 2.0) * moving, -(y - ch / 2.0) * moving]
@@ -747,36 +896,37 @@ impl Stroke {
             angle,
             ratio: 1.0 - aspect.abs() * 0.95,
             opacity,
-            flow: i.get("pattern_opacity"),
+            flow: v.pattern_opacity,
             tip,
-            texture: if brush.pictures[1].is_some() { i.get("texture_opacity").clamp(0.0, 1.0) } else { 0.0 },
+            texture: if brush.pictures[1].is_some() { v.texture_opacity.clamp(0.0, 1.0) } else { 0.0 },
             texture_shift,
             // only the hard plain tip (or the pattern's) is made hard: a blurred dab stays soft
             threshold: if hard && (tip == 0 || tip == PATTERN_TIP) { HARD_THRESHOLD } else { 0.0 },
             ..Dab::default()
         };
-        match i.kind() {
+        match brush.ibis.kind() {
             Kind::Water => self.water(dab),
             Kind::Double => self.double(dab),
-            _ if i.switches() & switch::SCATTER != 0 => self.particles(dab, unjittered),
+            _ if v.a & switch::SCATTER != 0 => self.particles(dab, unjittered),
             _ => {
                 let dab = self.coloured(dab);
                 self.out.push(dab);
             }
         }
+        thick
     }
 
     /// `dab` in the colour jittered as the brush says (per stroke, or per dab), its own colour; without
     /// jitter, in the colour the stroke began with (so a dab that lays its colour itself, as a
     /// Watercolor dab does, lays that, never black), left for the app to paint with.
     fn coloured(&mut self, mut dab: Dab) -> Dab {
-        let i = &self.brush.ibis;
-        let amount = [i.get("jitter_hue"), i.get("jitter_saturation"), i.get("jitter_brightness")];
+        let v = self.v;
+        let amount = [v.jitter_hue, v.jitter_saturation, v.jitter_brightness];
         if amount == [0.0; 3] {
             dab.colour = self.begin.colour;
             return dab;
         }
-        let per_stroke = i.switches() & (switch::JITTER_COLOUR_PER_STROKE | switch::JITTER_COLOUR_PER_ENDPOINT) != 0;
+        let per_stroke = v.a & (switch::JITTER_COLOUR_PER_STROKE | switch::JITTER_COLOUR_PER_ENDPOINT) != 0;
         let r = [0; 3].map(|_| self.random.next());
         let colour = match self.stroke_colour {
             Some(c) if per_stroke => c,
@@ -794,17 +944,16 @@ impl Stroke {
     /// and further by their angle about its middle with angle based on centre; angle jitter turns each
     /// on its own.
     fn particles(&mut self, dab: Dab, unjittered: f32) {
-        let brush = Rc::clone(&self.brush);
-        let i = &brush.ibis;
-        let absolute = i.switches() & switch::ABSOLUTE_PARTICLE != 0;
-        let n = particle_count(i.get("particle_density"), dab.diameter, absolute);
-        let from_centre = i.switches() & switch::ANGLE_FROM_CENTRE != 0;
-        let jitter_angle = i.get("jitter_angle");
-        let size = i.get("particle_size") * if absolute { 1.0 } else { dab.diameter };
-        let lean = i.get("particle_deviation").clamp(-1.0, 1.0);
-        let per_particle = i.switches_b() & switch::THICKNESS_PER_PARTICLE != 0;
-        let jitter_thickness = i.get("jitter_thickness");
-        let colour_each = i.switches() & switch::COLOUR_PER_PARTICLE != 0;
+        let v = self.v;
+        let absolute = v.a & switch::ABSOLUTE_PARTICLE != 0;
+        let n = particle_count(v.particle_density, dab.diameter, absolute);
+        let from_centre = v.a & switch::ANGLE_FROM_CENTRE != 0;
+        let jitter_angle = v.jitter_angle;
+        let size = v.particle_size * if absolute { 1.0 } else { dab.diameter };
+        let lean = v.particle_deviation.clamp(-1.0, 1.0);
+        let per_particle = v.b & switch::THICKNESS_PER_PARTICLE != 0;
+        let jitter_thickness = v.jitter_thickness;
+        let colour_each = v.a & switch::COLOUR_PER_PARTICLE != 0;
         let base = self.coloured(dab);
         for _ in 0..n {
             let a = self.random.next() * std::f32::consts::TAU;
@@ -833,21 +982,21 @@ impl Stroke {
     /// cross, a later one's outline doesn't cover an earlier one's body), its body once no outline
     /// after it can reach it.
     fn double(&mut self, dab: Dab) {
-        let i = &self.brush.ibis;
-        let absolute = i.switches() & switch::ABSOLUTE_SHADOW != 0;
-        let shadow = i.get("shadow_size");
+        let v = self.v;
+        let absolute = v.a & switch::ABSOLUTE_SHADOW != 0;
+        let shadow = v.shadow_size;
         let outline = if absolute { dab.diameter + 2.0 * shadow } else { dab.diameter * (1.0 + 2.0 * shadow) };
-        let distance = i.get("shadow_distance") * if absolute { 1.0 } else { dab.diameter };
-        let turn = i.get("shadow_angle").to_radians();
+        let distance = v.shadow_distance * if absolute { 1.0 } else { dab.diameter };
+        let turn = v.shadow_angle.to_radians();
         let (mut dx, mut dy) = (turn.cos() * distance, turn.sin() * distance);
         // anti-aliasing off: the shadow moved by whole pixels
-        if i.switches() & switch::ANTI_ALIASING == 0 {
+        if v.a & switch::ANTI_ALIASING == 0 {
             (dx, dy) = ((dx + 0.5).floor(), (dy + 0.5).floor());
         }
-        let [r, g, b, a] = i.colour().map(|c| f32::from(c) / 255.0);
+        let [r, g, b, a] = self.brush.ibis.colour().map(|c| f32::from(c) / 255.0);
         let current = self.begin.colour;
-        let fill = i.switches_b() & switch::FILL_WITH_CURRENT != 0;
-        let chosen = fill || i.switches() & switch::SELECT_SHADOW_COLOUR != 0;
+        let fill = v.b & switch::FILL_WITH_CURRENT != 0;
+        let chosen = fill || v.a & switch::SELECT_SHADOW_COLOUR != 0;
         // by default the body is the brush's own colour and the outline the current one; with the
         // shadow's colour chosen (or the body filled with the current colour), the other way round
         let (body_colour, outline_colour) = if chosen { (current, [r, g, b]) } else { ([r, g, b], current) };
@@ -873,8 +1022,8 @@ impl Stroke {
     /// A Watercolor dab: it asks what lies under it, and lays in place a mix of its colour and what
     /// it carries, as opaque as its wetness leaves it (or what it carries is, mixed in).
     fn water(&mut self, dab: Dab) {
-        let i = &self.brush.ibis;
-        let (mix, wet) = (i.get("colour_mix").clamp(0.0, 1.0), i.get("wetness").clamp(0.0, 1.0));
+        let v = self.v;
+        let (mix, wet) = (v.colour_mix.clamp(0.0, 1.0), v.wetness.clamp(0.0, 1.0));
         let c = self.carried;
         let (own, picked) = (1.0 - mix, mix * c[3]);
         let paint = self.coloured(dab).colour;

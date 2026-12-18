@@ -2078,6 +2078,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0}已保存到图库"),
     ("{0} seconds ago", "{0} 秒前"),
     ("{0} stopped. {1}", "{0}已停止运行。{1}"),
+    ("{0} stopped. {1} Turn it on again in Actions › Plugins.", "{0} 已停止运行。{1} 请在操作 › 插件中重新启用。"),
     ("{0} took too long", "{0}运行超时"),
     ("{0} took too long with this file.", "{0}读取此文件时超时。"),
     ("{0} took too long with this pack.", "{0}读取此笔刷包时超时。"),

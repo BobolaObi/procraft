@@ -2282,6 +2282,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0}点をギャラリーに保存しました"),
     ("{0} seconds ago", "{0}秒前"),
     ("{0} stopped. {1}", "{0}が停止しました。{1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} が停止しました。{1} アクション › プラグインで再び有効にしてください。",
+    ),
     ("{0} took too long", "{0}の処理に時間がかかりすぎました"),
     ("{0} took too long with this file.", "{0}でこのファイルの処理に時間がかかりすぎました。"),
     ("{0} took too long with this pack.", "{0}でこのパックの処理に時間がかかりすぎました。"),

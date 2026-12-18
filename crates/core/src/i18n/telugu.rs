@@ -2135,6 +2135,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0} గ్యాలరీలో సేవ్ అయ్యాయి"),
     ("{0} seconds ago", "{0} సెకన్ల క్రితం"),
     ("{0} stopped. {1}", "{0} ఆగింది. {1}"),
+    ("{0} stopped. {1} Turn it on again in Actions › Plugins.", "{0} ఆగిపోయింది. {1} చర్యలు › ప్లగిన్‌లలో దాన్ని మళ్లీ ఆన్ చేయండి."),
     ("{0} took too long", "{0} చాలా సమయం తీసుకుంది"),
     ("{0} took too long with this file.", "ఈ ఫైల్‌కు {0} చాలా సమయం తీసుకుంది."),
     ("{0} took too long with this pack.", "ఈ ప్యాక్‌కు {0} చాలా సమయం తీసుకుంది."),

@@ -1509,6 +1509,8 @@ impl Plugins {
         if !plugin.holds(PluginPart::Hooks) || !plugin.on {
             return;
         }
+        // a stop says whose
+        self.hooks.name(&plugin.id, &plugin.name);
         // held until the app asks whether to start with it off (safe mode)
         if self.held_by_safe_mode(&plugin.id) {
             return;

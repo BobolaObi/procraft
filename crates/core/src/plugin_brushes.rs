@@ -1613,8 +1613,13 @@ pub(crate) fn engine_stroke(
         let rect = procraft_engine::geom::IRect::new(x0, y0, x0 + side, y0 + side);
         let (width, height) = canvas.size();
         let got = rect.intersect(procraft_engine::geom::IRect::from_size(width, height));
-        let pixels = canvas.read_layer_part(gpu, layer, got).ok()?;
         let mut square = vec![0_u8; (side * side * 4) as usize];
+        // a stroke starting off the canvas has nothing under it there: clear (none read, and no row
+        // of no pixels to go through)
+        if got.is_empty() {
+            return Some((x0, y0, side as u32, square));
+        }
+        let pixels = canvas.read_layer_part(gpu, layer, got).ok()?;
         for (row, line) in pixels.chunks_exact((got.width() * 4) as usize).enumerate() {
             for (column, p) in line.as_chunks::<4>().0.iter().enumerate() {
                 let (sx, sy) = (got.x0 - x0 + column as i32, got.y0 - y0 + row as i32);
@@ -2422,6 +2427,159 @@ pub(crate) mod tests {
         assert!(wide >= 8 && wide == tall, "{wide} x {tall}");
         assert_eq!(on.len(), wide * tall, "inked to its corners");
         assert_eq!(soft, 0, "without anti-aliasing every pixel whole or clear");
+    }
+
+    /// A session on a canvas `w` × `h` with the QR code brushes plugin as the app comes with it, on,
+    /// and the brush of `code` (a QR code's bytes) chosen; none without a GPU. With the plugins and
+    /// the folder they are kept in.
+    fn qr_session(
+        name: &str,
+        w: u32,
+        h: u32,
+        code: &[u8],
+    ) -> Option<(Arc<crate::CanvasSession>, Arc<crate::Plugins>, std::path::PathBuf)> {
+        let gpu = procraft_gpu::Gpu::headless().ok()?;
+        let s = crate::CanvasSession::new(w, h);
+        {
+            let mut st = s.shared.lock();
+            st.window_size = (w, h);
+            st.view = Some(procraft_engine::view::View::fit((w, h), (w, h)));
+            st.gpu = Some(gpu);
+            st.ensure_canvas();
+        }
+        let dir = std::env::temp_dir().join(format!("procraft-qr-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+        let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
+        assert_eq!(plugins.install(packed.to_vec()), None);
+        let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+        assert!(plugins.set_on(id, true));
+        crate::plugin_migrate_tests::settled(&plugins);
+        s.use_plugins(Arc::clone(&plugins));
+        let q = qrcode::QrCode::with_error_correction_level(code, qrcode::EcLevel::M).unwrap();
+        let (scale, margin) = (4, 16);
+        let side = q.width() * scale + 2 * margin;
+        let mut grey = vec![255_u8; side * side];
+        for y in 0..q.width() * scale {
+            for x in 0..q.width() * scale {
+                if q[(x / scale, y / scale)] == qrcode::Color::Dark {
+                    grey[(margin + y) * side + margin + x] = 0;
+                }
+            }
+        }
+        let png = crate::brush_files::sized_gray_png(side as u32, side as u32, &grey);
+        let read = crate::read_brushes(png, Some(format!("{name}.png"))).unwrap();
+        let set = s.add_brushes_read(read, 0).unwrap();
+        assert!(s.select_brush(set, 0));
+        s.wait_for_look();
+        Some((s, plugins, dir))
+    }
+
+    /// The QR code brushes' engine, as the plugin's card names it.
+    const IBIS_ENGINE: &str = "io.github.artcraftandroid.ibis-brushes.ibis";
+
+    /// A QR code pen at the least spacing there is (1 % of its width, counted as at least 3 px, its
+    /// width falling with speed and pressure: our own code, like one a person shared whose plugin was
+    /// switched off as too slow on their phone), flicked with a light pen faster and faster: no call
+    /// of its strokes spends a quarter of what one may (each dab took about 11,000 steps, and a call
+    /// laying some 3,700 of them took all a call may: the app switched the plugin off, and its
+    /// brushes drew as the app reads them), and the plugin stays on.
+    #[test]
+    fn a_qr_code_pen_at_its_least_spacing_flicked_fast_stays_well_within_what_a_call_may_spend() {
+        let code = procraft_engine::base64::decode("SVBCWgACI0RjZGBiYmBgrGQAkgwM6gJAgtEJSDp+YGCwO3PmrL3PmbMOQEEQBgEb5etc9g0MDCsUmGRANAiAaHsGBICJ4wP7jY2N7SVnzsKlx24mWE5gwwtLs8yjt6+0fAlxmPipyg0kttSfwXHlw2hWftUjyR9vl3gysDvnF+WlFhWDNP4HApBjbEEOX4DVbkwD8AImnIJgjzfgFcPggz0HDFgQhrj3Xz0A").unwrap();
+        let Some((s, plugins, dir)) = qr_session("least-spacing", 1200, 800, &code) else { return };
+        let _ = s.add_layer();
+        s.set_color(0.0, 0.0, 0.0);
+        for speed in [3000.0_f32, 8000.0, 20_000.0, 40_000.0] {
+            // a light pen across and back, 120 samples a second
+            let at = |k: usize| {
+                let t = k as f32 / 120.0;
+                let d = (speed * t) % 2000.0;
+                crate::PenSample {
+                    x: 100.0 + if d < 1000.0 { d } else { 2000.0 - d },
+                    y: 400.0,
+                    pressure: 0.35,
+                    tilt: 0.0,
+                    orientation: 0.0,
+                    time_ms: f64::from(t) * 1000.0,
+                    roll: 0.0,
+                }
+            };
+            s.stroke_begin(crate::PointerKind::Stylus, vec![at(0)]);
+            for k in 1..60 {
+                s.stroke_add(vec![at(k)]);
+            }
+            s.stroke_end(vec![]);
+        }
+        let hooks = plugins.hooks();
+        let (_, running, _) = hooks.engine(IBIS_ENGINE).expect("the plugin still on");
+        let most = crate::hooks::at_work(&running).most_stroke_spent();
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("the most a call of these strokes spent: {most} steps of the {} a call may", 40_000_000);
+        assert!(most > 0, "it drew");
+        assert!(most < 10_000_000, "a quarter of a call's at most: {most}");
+    }
+
+    /// A Watercolor QR code brush (one users shared, made a Watercolor brush) started off the canvas,
+    /// where there is nothing under it to pick up, draws on in; it took the app down (Discord).
+    #[test]
+    fn a_watercolor_qr_code_brush_started_off_the_canvas_draws_on_in() {
+        let code = procraft_engine::base64::decode("SVBCWgABrnhjZGBiYmBgVGBgYgDRliDs8ICBwfEDA4P9di5bEHZgYGAAYRCwC6l6aN/AwLBCQUAWRIMAjIYBdD42sN/qoYe9OJctLj12M2fOAlICSx8qSe5Vr7c7kP5L09R+30+wmD+D48qH0az8qkeSP94u8WTgurDwwu6LEy9sv9gN0vv///9su1a5HbY+Z846LMBqPaYZaMBuStVDZP7///9uAAA=").unwrap();
+        let mut body = miniz_oxide::inflate::decompress_to_vec(&code[8..]).unwrap();
+        body[0x0a..0x0c].copy_from_slice(&1_u16.to_be_bytes());
+        let code = [&code[..8], &miniz_oxide::deflate::compress_to_vec(&body, 6)[..]].concat();
+        let Some((s, _plugins, dir)) = qr_session("off-canvas", 200, 120, &code) else { return };
+        let layer = s.add_layer();
+        s.set_color(0.0, 0.0, 0.0);
+        let at = |x: f32| crate::PenSample {
+            x,
+            y: 60.0,
+            pressure: 1.0,
+            tilt: 0.0,
+            orientation: 0.0,
+            time_ms: f64::from(x + 60.0) * 2.0,
+            roll: 0.0,
+        };
+        s.stroke_begin(crate::PointerKind::Stylus, vec![at(-60.0)]);
+        s.stroke_add((-59..=150).map(|x| at(x as f32)).collect());
+        s.stroke_end(vec![]);
+        let px = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(layer)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let inked = (0..200).filter(|&x| px[(60 * 200 + x) * 4 + 3] > 0).count();
+        assert!(inked > 100, "it drew on into the canvas: {inked} pixels of its row");
+    }
+
+    /// A plugin the app switches off says so once, by its name, why, and where it is turned on again;
+    /// turned on there, it runs again and its brushes are its engine's again.
+    #[test]
+    fn a_plugin_switched_off_as_too_slow_says_whose_it_is_and_where_it_is_turned_on_again() {
+        let dir = std::env::temp_dir().join(format!("procraft-qr-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+        let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
+        assert_eq!(plugins.install(packed.to_vec()), None);
+        let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+        assert!(plugins.set_on(id.clone(), true));
+        crate::plugin_migrate_tests::settled(&plugins);
+        let hooks = plugins.hooks();
+        assert!(hooks.engine(IBIS_ENGINE).is_some());
+        hooks.stopped(&id, Stop::TooSlow);
+        assert_eq!(
+            hooks.take_said().as_deref(),
+            Some("ibisPaint brushes stopped. Switched off: it took too long. Turn it on again in Actions › Plugins."),
+        );
+        assert_eq!(hooks.take_said(), None, "said once");
+        let card = |plugins: &crate::Plugins| plugins.plugins().into_iter().find(|p| p.id == id).unwrap();
+        let off = card(&plugins);
+        assert_eq!((off.on, off.problem.as_deref()), (false, Some(Stop::TooSlow.text())));
+        assert!(hooks.engine(IBIS_ENGINE).is_none(), "its brushes draw as the app reads them meanwhile");
+        // turned on again where it says
+        assert!(plugins.set_on(id.clone(), true));
+        crate::plugin_migrate_tests::settled(&plugins);
+        let on = card(&plugins);
+        assert_eq!((on.on, on.problem), (true, None));
+        assert!(plugins.hooks().engine(IBIS_ENGINE).is_some(), "its engine draws its brushes again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// QR code brushes with a blend mode (#591), drawn through the bundled plugin in orange across a

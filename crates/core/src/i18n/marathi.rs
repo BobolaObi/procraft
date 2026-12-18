@@ -2183,6 +2183,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0} गॅलरीत जतन केले"),
     ("{0} seconds ago", "{0} सेकंदांपूर्वी"),
     ("{0} stopped. {1}", "{0} थांबले. {1}"),
+    ("{0} stopped. {1} Turn it on again in Actions › Plugins.", "{0} थांबले. {1} कृती › प्लगइनमध्ये ते पुन्हा चालू करा."),
     ("{0} took too long", "{0} ला खूप वेळ लागला"),
     ("{0} took too long with this file.", "{0} ला या फाइलसाठी खूप वेळ लागला."),
     ("{0} took too long with this pack.", "{0} ला या पॅकसाठी खूप वेळ लागला."),

@@ -2303,6 +2303,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "Збережено в галерею: {0}"),
     ("{0} seconds ago", "{0} с тому"),
     ("{0} stopped. {1}", "Роботу {0} зупинено. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} зупинився. {1} Увімкніть його знову в розділі Дії › Плагіни.",
+    ),
     ("{0} took too long", "Час очікування для {0} вичерпано"),
     ("{0} took too long with this file.", "Час очікування для {0} з цим файлом вичерпано."),
     ("{0} took too long with this pack.", "Час очікування для {0} з цим пакунком вичерпано."),

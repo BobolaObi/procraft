@@ -144,6 +144,8 @@ pub(crate) struct Hooks {
     /// Whether any of them holds a value of the app's (`app.hold`, [`crate::app_values`]): all a
     /// feature asking pays for while none does.
     v2_holds: std::sync::atomic::AtomicBool,
+    /// The names the plugins started go by, by id: a stop says whose.
+    names: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl std::fmt::Debug for Hooks {
@@ -161,15 +163,34 @@ impl Hooks {
         self.working.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Writes down that `id` stopped, for the list and for the next start.
+    /// Writes down that `id` stopped, for the list and for the next start; and says so once, naming
+    /// it and where it is turned on again (its brushes, say, draw as the app reads them meanwhile).
     fn note_stop(&self, working: &mut Working, id: String, stop: Stop) {
         log::warn!("a plugin stopped: {id}: {stop:?}");
         if let Some(store) = &self.store {
             plugin_file::note_stopped(store, &id, stop.text());
         }
+        let why = crate::plugin_run::stop_message(stop);
+        working.untold = Some(match self.name_of(&id) {
+            Some(name) => {
+                crate::trf("{0} stopped. {1} Turn it on again in Actions › Plugins.", &[("0", &name), ("1", &why)])
+            }
+            None => crate::trf("A plugin stopped. {0}", &[("0", &why)]),
+        });
         working.stopped.push((id, stop));
-        working.untold = Some(crate::trf("A plugin stopped. {0}", &[("0", &crate::plugin_run::stop_message(stop))]));
         self.changed();
+    }
+
+    /// Plugin `id` goes by `name` (as its card shows it).
+    pub(crate) fn name(&self, id: &str, name: &str) {
+        let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        if names.get(id).is_none_or(|was| was != name) {
+            names.insert(id.to_owned(), name.to_owned());
+        }
+    }
+
+    fn name_of(&self, id: &str) -> Option<String> {
+        self.names.lock().unwrap_or_else(|e| e.into_inner()).get(id).filter(|n| !n.trim().is_empty()).cloned()
     }
 
     /// The plugin whose copy of its code is at `at` comes off, every copy, having stopped: where
@@ -4079,7 +4100,10 @@ pub(crate) mod tests {
         let pasted = s.paste(picture).unwrap();
         assert_ne!(pasted, mask, "a new layer, as anything pasted");
         assert_eq!(s.layers().len(), layers + 1);
-        assert_eq!(s.take_failure().as_deref(), Some("A plugin stopped. Switched off: it crashed."));
+        assert_eq!(
+            s.take_failure().as_deref(),
+            Some("A plugin stopped. Switched off: it crashed. Turn it on again in Actions › Plugins.")
+        );
         assert_eq!(card(&plugins).problem.as_deref(), Some("Switched off: it crashed."));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4200,7 +4224,10 @@ pub(crate) mod tests {
         let plugins = filling(&s, &dir, module);
         pour_at(&s, 30.0, 30.0);
         assert!(red_at(&s, 30, 30) && red_at(&s, 199, 199), "the fill stays unclosed");
-        assert_eq!(s.take_failure().as_deref(), Some(format!("A plugin stopped. {reason}").as_str()));
+        assert_eq!(
+            s.take_failure().as_deref(),
+            Some(format!("A plugin stopped. {reason} Turn it on again in Actions › Plugins.").as_str())
+        );
         let stopped = card(&plugins);
         assert!(!stopped.on);
         assert_eq!(stopped.problem.as_deref(), Some(reason));
@@ -4493,7 +4520,10 @@ pub(crate) mod tests {
                 .apply(procraft_engine::geom::Vec2::new(10.0, 20.0));
             assert_eq!(at[0].pos, plain, "the sample goes through unchanged");
         }
-        assert_eq!(s.take_failure().as_deref(), Some("A plugin stopped. Switched off: it crashed."));
+        assert_eq!(
+            s.take_failure().as_deref(),
+            Some("A plugin stopped. Switched off: it crashed. Turn it on again in Actions › Plugins.")
+        );
         assert_eq!(s.take_failure(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -2309,6 +2309,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "Сохранено в галерее: {0}"),
     ("{0} seconds ago", "Секунд назад: {0}"),
     ("{0} stopped. {1}", "Работа {0} остановлена. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} остановлен. {1} Включите его снова в разделе Действия › Плагины.",
+    ),
     ("{0} took too long", "{0}: превышено время выполнения"),
     ("{0} took too long with this file.", "{0}: превышено время обработки файла."),
     ("{0} took too long with this pack.", "{0}: превышено время обработки пакета."),

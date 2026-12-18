@@ -1357,3 +1357,67 @@ fn a_dot_brush_steps_on_its_grid_and_with_a_square_attached_lays_hard_blocks() {
     assert_eq!((soft(&blocks), differ), (0, 0), "hard square blocks on the grid");
     assert!(soft(&round) > 50, "without its picture: the soft round stand-in");
 }
+
+/// However fast a pen at the least spacing is flicked (1 % of its width counted as at least 3 px,
+/// its width falling with speed and a light pen), one call lays at most [`MOST_DABS_A_CALL`] dabs, its
+/// steps widened to fit; a person once had the plugin switched off as stuck mid-stroke on a phone,
+/// each call laying thousands. Up to 40,000 canvas px a second the dabs still overlap; flicked faster
+/// (1,700 px between samples) a 1 px pen dots. Drawn as a hand draws, the steps are the brush's own.
+#[test]
+fn one_call_lays_at_most_its_share_of_dabs_however_fast_and_a_hands_stroke_keeps_its_steps() {
+    use crate::engine::MOST_DABS_A_CALL;
+    let set = [("spacing", 0.01), ("speed_thickness", -0.7), ("start_thickness", 1.0), ("end_thickness", 1.0)];
+    let thin = FRESH_A & !crate::format::switch::ANTI_ALIASING;
+    let b = brush(0, &set, thin, FRESH_B);
+    // 4 samples a call, a sample every 1/120 s, a light pen
+    let calls = |speed: f32| {
+        let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, canvas: [0.0; 2] });
+        let mut laid = Vec::new();
+        for call in 0..12 {
+            let samples: Vec<Sample> = (0..4)
+                .map(|k| {
+                    let t = (call * 4 + k) as f32 / 120.0;
+                    Sample { x: 100.0 + speed * t, y: 50.0, pressure: 0.35, ms: f64::from(t) * 1000.0 }
+                })
+                .collect();
+            s.add(&samples);
+            laid.push(std::mem::take(&mut s.out));
+        }
+        s.finish();
+        laid.push(std::mem::take(&mut s.out));
+        laid
+    };
+    for speed in [8000.0_f32, 40_000.0, 200_000.0] {
+        let laid = calls(speed);
+        let most = laid.iter().map(Vec::len).max().unwrap();
+        let all: Vec<Dab> = laid.concat();
+        let apart = all.windows(2).map(|w| (w[1].x - w[0].x).abs() / w[0].diameter.max(1.0)).fold(0.0, f32::max);
+        println!("{speed} px/s: {} dabs, at most {most} in a call, at most {apart:.3} of a dab apart", all.len());
+        assert!(most as f32 <= MOST_DABS_A_CALL + 2.0, "{speed}: {most} in a call");
+        assert!(apart < 1.0 || speed > 40_000.0, "{speed}: still overlapping, {apart:.3} of a dab apart");
+    }
+    // as a hand draws: every step the brush's own (1 % of the dab, counted as 3 px at least; with
+    // anti-aliasing and MSAA on and under 48 px, at least 0.45 px)
+    let b = brush(0, &set, FRESH_A, FRESH_B);
+    let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, canvas: [0.0; 2] });
+    for call in 0..10 {
+        let samples: Vec<Sample> = (0..4)
+            .map(|k| {
+                let t = (call * 4 + k) as f32 / 120.0;
+                Sample { x: 100.0 + 1000.0 * t, y: 50.0, pressure: 1.0, ms: f64::from(t) * 1000.0 }
+            })
+            .collect();
+        s.add(&samples);
+    }
+    let dabs = std::mem::take(&mut s.out);
+    assert!(dabs.len() > 100);
+    for w in dabs.windows(2) {
+        let d = w[0].diameter;
+        let want = (0.01 * d.clamp(3.0, 30.0)).max(if d < 48.0 { 0.45 } else { 0.05 });
+        assert!(
+            ((w[1].x - w[0].x) - want).abs() < 1e-3,
+            "a step of {} for {d} px, the brush's {want}",
+            w[1].x - w[0].x
+        );
+    }
+}

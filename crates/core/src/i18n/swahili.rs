@@ -2363,6 +2363,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "{0} zimehifadhiwa kwenye Matunzio"),
     ("{0} seconds ago", "sekunde {0} zilizopita"),
     ("{0} stopped. {1}", "{0} imesimama. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} imesimama. {1} Iwashe tena kwenye Vitendo › Programu jalizi.",
+    ),
     ("{0} took too long", "{0} imechukua muda mrefu mno"),
     ("{0} took too long with this file.", "{0} imechukua muda mrefu mno kusoma faili hii."),
     ("{0} took too long with this pack.", "{0} imechukua muda mrefu mno kusoma kifurushi hiki."),

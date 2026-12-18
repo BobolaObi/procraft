@@ -45,7 +45,9 @@ the photo's own size.
   1.41 times, and ends and corners are cut square.
 - **Spacing** as a share of each dab's width, counting a dab as at most 30 px across (Max spacing
   for 30 px) and at least 3 px (Spacing for less than 3 px) when those are on; a dab under 48 px
-  steps at least 0.45 px with anti-aliasing and MSAA both on.
+  steps at least 0.45 px with anti-aliasing and MSAA both on. However fast a stroke is flicked, one
+  call to the plugin lays at most 2048 dabs (its steps widened to fit, still overlapping), so the app
+  never takes it for stuck.
 - **Thickness** as the stroke's width: the size slider's px across, as the app that made it measures it.
 - **Anti-aliasing off**: whole-pixel sizes, each dab on the pixel grid, hard edges stepped by whole pixels (a blurred brush stays soft) and no line under a pixel thin.
 - **Pressure** on thickness, opacity and blur (each taking a share), thickness and opacity through

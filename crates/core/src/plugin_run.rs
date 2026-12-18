@@ -1303,6 +1303,8 @@ pub(crate) struct Running {
     keep: Option<TypedFunc<(), i64>>,
     /// The steps its last call making or reading brushes took (a file's, a load's).
     spent: u64,
+    /// The most steps any call of a stroke has taken, of the [`DAB_FUEL`] each may.
+    most_stroke: u64,
     /// Where in its memory the last brush call's input went.
     brush_at: Option<usize>,
 }
@@ -1634,6 +1636,7 @@ impl Running {
                 kept,
                 keep,
                 spent: 0,
+                most_stroke: 0,
                 brush_at: None,
             })
         })?;
@@ -2016,6 +2019,17 @@ impl Running {
         self.spent
     }
 
+    /// The most steps one call of a stroke has taken so far, of the [`DAB_FUEL`] each may.
+    #[cfg(test)]
+    pub(crate) fn most_stroke_spent(&self) -> u64 {
+        self.most_stroke
+    }
+
+    /// A stroke's call took `left` of [`DAB_FUEL`]: kept if it is the most yet.
+    fn stroke_spent(&mut self, left: u64) {
+        self.most_stroke = self.most_stroke.max(DAB_FUEL.saturating_sub(left));
+    }
+
     /// How a brush its engine `engine` made (`data`) looks, as the record it answers: none if it
     /// refuses the data.
     pub(crate) fn brush_load(&mut self, engine: usize, data: &[u8]) -> Result<Option<Vec<u8>>, Stop> {
@@ -2052,7 +2066,9 @@ impl Running {
         let len = self.brush_in(stroke, &mut left, until)?;
         let Running { store, brushes, .. } = self;
         let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
-        match guarded(|| long_call(store, &calls.begin, len, &mut left, until))? {
+        let began = guarded(|| long_call(store, &calls.begin, len, &mut left, until));
+        self.stroke_spent(left);
+        match began? {
             -1 => Ok(None),
             number if number >= 0 => Ok(Some(number)),
             _ => Err(Stop::Nonsense),
@@ -2068,7 +2084,9 @@ impl Running {
             let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
             guarded(|| long_call(store, &calls.add, (stroke, len), &mut left, until))?
         };
-        self.dabs(count, &mut left, until)
+        let dabs = self.dabs(count, &mut left, until);
+        self.stroke_spent(left);
+        dabs
     }
 
     /// Stroke `stroke` is handed the colours under the dabs it asked about (`colours`, four f32
@@ -2092,7 +2110,9 @@ impl Running {
             let Some(calls) = brushes.as_ref() else { return Err(Stop::Damaged) };
             guarded(|| long_call(store, &calls.end, stroke, &mut left, until))?
         };
-        self.dabs(count, &mut left, until)
+        let dabs = self.dabs(count, &mut left, until);
+        self.stroke_spent(left);
+        dabs
     }
 
     /// `count` dabs at `procraft_brush_out()`.

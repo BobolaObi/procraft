@@ -2210,6 +2210,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "फ़ोटो में सेव हुआ: {0}"),
     ("{0} seconds ago", "{0} सेकंड पहले"),
     ("{0} stopped. {1}", "{0} बंद हो गया। {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "{0} बंद हो गया। {1} इसे कार्रवाइयाँ › प्लगइन में फिर से चालू करें।",
+    ),
     ("{0} took too long", "समय सीमा पार हुई: {0}"),
     ("{0} took too long with this file.", "{0} ने इस फ़ाइल के लिए समय सीमा पार की।"),
     ("{0} took too long with this pack.", "{0} ने इस पैक के लिए समय सीमा पार की।"),

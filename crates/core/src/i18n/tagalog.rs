@@ -2366,6 +2366,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "Na-save sa galerya: {0}"),
     ("{0} seconds ago", "{0} segundo ang nakalipas"),
     ("{0} stopped. {1}", "Tumigil ang {0}. {1}"),
+    (
+        "{0} stopped. {1} Turn it on again in Actions › Plugins.",
+        "Tumigil ang {0}. {1} I-on itong muli sa Mga aksiyon › Mga plugin.",
+    ),
     ("{0} took too long", "Masyadong natagalan ang {0}"),
     ("{0} took too long with this file.", "Masyadong natagalan ang {0} sa file na ito."),
     ("{0} took too long with this pack.", "Masyadong natagalan ang {0} sa pack na ito."),

@@ -2225,6 +2225,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} saved to Gallery", "العدد المحفوظ في المعرض: {0}"),
     ("{0} seconds ago", "قبل {0} ث"),
     ("{0} stopped. {1}", "توقف {0}. {1}"),
+    ("{0} stopped. {1} Turn it on again in Actions › Plugins.", "توقفت {0}. {1} أعد تشغيلها من الإجراءات › الإضافات."),
     ("{0} took too long", "تجاوز {0} مهلة التنفيذ"),
     ("{0} took too long with this file.", "تجاوز {0} مهلة معالجة هذا الملف."),
     ("{0} took too long with this pack.", "تجاوز {0} مهلة معالجة هذه الحزمة."),
