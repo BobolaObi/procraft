@@ -552,6 +552,237 @@ fn a_read_whose_wait_runs_out_as_the_frames_have_laid_all_waits_for_the_gpu() {
     assert_eq!(gpu.errors(), 0, "GPU validation errors");
 }
 
+/// A phone's PowerVR B-Series BXM-8-256 on OpenGL ES, roughly, as its log had it: paint laid in
+/// place seen at 1.7 to 7.2M work a millisecond (2M here), a frame's own while beside it, and a
+/// driver holding a call that sends work while what was sent before is more than two refreshes
+/// ahead.
+fn powervr_gl() -> SlowModel {
+    SlowModel { in_place_rate: 2_000_000.0, dry_rate: 20_000.0, render_ms: 30.0, queue_ms: Some(33.0) }
+}
+
+/// What leaving the app just after a wet stroke held up (see [`left_after_a_wet_stroke`]), ms.
+#[derive(Debug, Default)]
+struct Leaving {
+    /// The longest the canvas was held at once while the app saved as it went away (seen from a
+    /// thread looking each millisecond), and the save's whole while (the GPU's backlog laid).
+    hold: f64,
+    save: f64,
+    /// The longest the app's thread and the brush library waited for the canvas meanwhile.
+    app_wait: f64,
+    library_wait: f64,
+    /// Whether the time-lapse frame asked for as the pen lifted was kept by the save.
+    kept: bool,
+    /// The strokes' work the frames laid before the app went away: paint laid in place, the rest.
+    laid: (u64, u64),
+}
+
+/// "Water Pen" 249 px wide (wet paint, laid in place) drawn quickly up and down a 2048 px square
+/// canvas shown at half its size, by the render loop on a GPU modelled as `model`; the app asks for
+/// a time-lapse frame as the pen lifts and goes away at once, the frames stopped with much of the
+/// stroke still to lay; then it saves as the app does as it goes away, the app's thread and the
+/// brush library asking for the canvas every 4 ms meanwhile.
+fn left_after_a_wet_stroke(model: SlowModel) -> Option<Leaving> {
+    let gpu = Gpu::headless().ok()?;
+    let canvas = (2048u32, 2048u32);
+    let screen = (1080u32, 2400u32);
+    let s = CanvasSession::new(canvas.0, canvas.1);
+    {
+        let mut st = s.shared.lock();
+        st.window_size = screen;
+        st.view = Some(View::fit(canvas, screen));
+        st.gpu = Some(gpu.clone());
+        st.ensure_canvas();
+    }
+    s.shared.set_touch_mail_on(true);
+    let found = {
+        let st = s.shared.lock();
+        st.library.iter().enumerate().find_map(|(i, entry)| {
+            let j = entry.brushes.iter().position(|b| b.name == "Water Pen")?;
+            Some((i as u32, j as u32))
+        })
+    };
+    let (set, index) = found.expect("no Water Pen");
+    assert!(s.select_brush(set, index));
+    crate::big_pictures::wait_for_big_pictures(Duration::from_secs(60));
+    s.shared.lock().load_brush_pictures();
+    let b = s.shared.lock().brush(crate::ToolKind::Paint).clone();
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if b.diameter(mid) < 249.0 { lo = mid } else { hi = mid }
+    }
+    s.set_brush_size(hi);
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: screen.0, height: screen.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let mut window = SlowScreen::new(texture, gpu.clone(), true);
+    {
+        let mut st = s.shared.lock();
+        st.reconfigure = true;
+        st.needs_frame = true;
+        st.frame_spacing = crate::frame::frame_spacing(90.0);
+    }
+    let shared = Arc::clone(&s.shared);
+    let render = std::thread::Builder::new()
+        .name("render".into())
+        .spawn(move || crate::frame_loop::draw_loop(&shared, &mut window, || {}))
+        .unwrap();
+    crate::tests::settled(&s);
+    // an artwork saved before, with its time-lapse
+    let dir = std::env::temp_dir().join(format!("procraft-left-after-a-wet-stroke-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.to_string_lossy().into_owned();
+    s.save(path.clone()).unwrap();
+    let lapse = crate::TimeLapse::new(path.clone());
+    procraft_gpu::model_slow(&gpu.device, Some(model));
+    let _ = crate::frame_loop::holds::take();
+    // the pen up and down the canvas four times a second, a sample each 1/240 s, handed over as it
+    // comes
+    let to_screen = s.shared.lock().view.unwrap().to_screen();
+    let (w, h) = (canvas.0 as f32, canvas.1 as f32);
+    const SAMPLES: usize = 360;
+    let sample = |k: usize| {
+        let t = k as f32 / 240.0;
+        let across = (t * 4.0).fract();
+        let up = if across < 0.5 { 2.0 * across } else { 2.0 - 2.0 * across };
+        let p = to_screen
+            .apply(procraft_engine::geom::Vec2::new(w * (0.1 + 0.8 * k as f32 / SAMPLES as f32), h * (0.1 + 0.8 * up)));
+        PenSample {
+            x: p.x,
+            y: p.y,
+            pressure: 0.7,
+            tilt: 0.0,
+            orientation: 0.0,
+            time_ms: 50_000.0 + k as f64 * 1000.0 / 240.0,
+            roll: 0.0,
+        }
+    };
+    let began = Instant::now();
+    drop(s.touch_down(1, PointerKind::Stylus, vec![sample(0)]));
+    for k in 1..SAMPLES {
+        let due = began + Duration::from_secs_f64(k as f64 / 240.0);
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            std::thread::sleep(wait);
+        }
+        drop(s.touch_move(1, vec![sample(k)]));
+        if s.kept_input_due().is_some() {
+            drop(s.touch_tick(sample(k).time_ms + 1.0));
+        }
+    }
+    drop(s.touch_up(1, vec![sample(SAMPLES)]));
+    for k in 0..2000 {
+        if s.kept_input_due().is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+        drop(s.touch_tick(sample(SAMPLES).time_ms + 4.0 * f64::from(k + 1)));
+    }
+    // the app asks for a time-lapse frame as the pen lifts, and goes away at once (the frames stop)
+    let before = lapse.count();
+    assert!(s.record_time_lapse(Arc::clone(&lapse)), "no time-lapse frame asked for");
+    s.set_shown(false);
+    let ((_, _, _, _, laid), _) = crate::frame_loop::holds::take();
+    let done = Arc::new(AtomicBool::new(false));
+    // a thread looking at the canvas each millisecond: the longest it found it held at once
+    let watch = {
+        let (s, done) = (Arc::clone(&s), Arc::clone(&done));
+        std::thread::Builder::new()
+            .name("watch".into())
+            .spawn(move || {
+                let (mut most, mut since) = (Duration::ZERO, None::<Instant>);
+                while !done.load(Ordering::Relaxed) {
+                    let free = s.shared.state.try_lock().is_some();
+                    let now = Instant::now();
+                    match (free, since) {
+                        (true, Some(at)) => {
+                            most = most.max(now - at);
+                            since = None;
+                        }
+                        (false, None) => since = Some(now),
+                        _ => {}
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                most.as_secs_f64() * 1e3
+            })
+            .unwrap()
+    };
+    // the app's thread, and the brush library keeping its choices as the app goes away
+    let asking = |name: &str, ask: fn(&CanvasSession)| {
+        let (s, done) = (Arc::clone(&s), Arc::clone(&done));
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let _ = longest_wait();
+                while !done.load(Ordering::Relaxed) {
+                    ask(&s);
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                longest_wait()
+            })
+            .unwrap()
+    };
+    let app = asking("app", |s| s.set_orientation_memory(true));
+    let library = asking("library", |s| drop(s.saved_brush_choices()));
+    let saving = Instant::now();
+    let saved = s.save(path.clone());
+    let save = saving.elapsed().as_secs_f64() * 1e3;
+    done.store(true, Ordering::Relaxed);
+    let hold = watch.join().unwrap();
+    let (app_wait, library_wait) = (app.join().unwrap(), library.join().unwrap());
+    procraft_gpu::model_slow(&gpu.device, None);
+    {
+        let mut st = s.shared.lock();
+        st.stop = true;
+        s.shared.wake.notify_all();
+    }
+    render.join().unwrap();
+    let kept = lapse.count() > before;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(saved.is_ok(), "the save failed: {saved:?}");
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    Some(Leaving { hold, save, app_wait, library_wait, kept, laid })
+}
+
+/// Leaving the app just after a wet brush's heavy stroke never holds the canvas for the stroke's
+/// backlog (Discord: on a moto g56's PowerVR on OpenGL ES, the save as the app went away took the
+/// time-lapse frame asked for as the pen lifted with the canvas held, laying at once all that the
+/// stopped frames had left, and held it 6.6 and 10.4 s, the app's thread, the autosave and the brush
+/// library waiting on it). On the modelled GPU, "Water Pen" 249 px drawn up and down a 2048 px
+/// canvas leaves a second and more of the GPU's work as the app goes away; the save lays it a share
+/// at a time, the canvas let go between, so it is never held more than 400 ms at once, nor do the
+/// app's thread and the brush library wait longer for it; and the time-lapse frame is kept.
+#[test]
+fn leaving_the_app_after_a_wet_stroke_never_holds_the_canvas_for_its_backlog() {
+    let Some(left) = left_after_a_wet_stroke(powervr_gl()) else { return eprintln!("skipped: no GPU") };
+    println!(
+        "leaving after a wet stroke: the frames laid {:.0}M work in place and {:.0}M the rest; the save took {:.0} ms, \
+         the canvas held {:.0} ms at most at once, the app's thread waiting {:.0} ms and the brush library {:.0} ms \
+         at most; the time-lapse frame kept: {}",
+        left.laid.0 as f64 / 1e6,
+        left.laid.1 as f64 / 1e6,
+        left.save,
+        left.hold,
+        left.app_wait,
+        left.library_wait,
+        left.kept
+    );
+    assert!(left.kept, "the time-lapse frame asked for wasn't kept: {left:?}");
+    // (the model as slow as the phone: the frames left a backlog that the save lays)
+    assert!(left.save >= 1000.0, "the save laid only {:.0} ms of the GPU's backlog: {left:?}", left.save);
+    assert!(left.hold <= 400.0, "the canvas was held {:.0} ms at once as the app went away", left.hold);
+    assert!(left.app_wait <= 400.0, "the app's thread waited {:.0} ms for the canvas", left.app_wait);
+    assert!(left.library_wait <= 400.0, "the brush library waited {:.0} ms for the canvas", left.library_wait);
+}
+
 /// A stroke's look doesn't depend on how its input falls into frames: frames that wait for the GPU
 /// take all the input that came meanwhile at once (see `frame_loop::COALESCE_MOST`), so the same
 /// samples are laid by fewer, fuller renders on a slow GPU than on a fast one. Wet, dual wet, dry

@@ -4694,6 +4694,11 @@ pub struct Canvas {
     /// its quad fits in turned any way (see [`smudge_box`]).
     smudged_pixels: u64,
     smudges_loose: bool,
+    /// The pixels wet paint's stamps have been laid over (each run's box, or each stamp's), and
+    /// whether runs go over the whole squares their stamps fit in turned any way wherever they did
+    /// on OpenGL (see [`Canvas::lay_wet`]).
+    wet_pixels: u64,
+    wet_runs_loose: bool,
     rewound: u64,
     /// Whether the open stroke's end may lay again what it has laid (see [`Canvas::may_lay_again`]).
     may_lay_again: bool,
@@ -5323,6 +5328,8 @@ impl Canvas {
             windows_laid: 0,
             smudged_pixels: 0,
             smudges_loose: false,
+            wet_pixels: 0,
+            wet_runs_loose: false,
             rewound: 0,
             may_lay_again: true,
             second_marks: None,
@@ -7824,6 +7831,21 @@ impl Canvas {
     #[doc(hidden)]
     pub fn smudged_pixels(&self) -> u64 {
         self.smudged_pixels
+    }
+
+    /// Lays wet paint's runs over the whole squares their stamps fit in turned any way, as fragment
+    /// passes on OpenGL did before, or (`false`) as this GPU lays them: for tests, which compare
+    /// the two.
+    #[doc(hidden)]
+    pub fn lay_wet_runs_loosely(&mut self, on: bool) {
+        self.wet_runs_loose = on;
+    }
+
+    /// The pixels wet paint's stamps have been laid over, each run's box or each stamp's (see
+    /// [`Canvas::lay_wet_runs_loosely`]): for tests.
+    #[doc(hidden)]
+    pub fn wet_pixels(&self) -> u64 {
+        self.wet_pixels
     }
 
     /// How many windows smudges and paint laid in place have been laid in (see `smudge.rs`): for
@@ -12614,6 +12636,7 @@ impl Canvas {
                     }
                     if self.stamp_by_stamp || !self.runs_in_place {
                         for &(u, bbox) in own.iter().filter(|(_, bbox)| !bbox.is_empty()) {
+                            self.wet_pixels += u64::from(bbox.width()) * u64::from(bbox.height());
                             piece.dispatches.push((smudge::Pipe::Deposit, piece.uniforms.len(), groups(bbox)));
                             piece.uniforms.push(u);
                         }
@@ -12624,13 +12647,19 @@ impl Canvas {
                             let Some(stamps) = own.get(start..end) else { continue };
                             let Some(&(head, _)) = stamps.first() else { continue };
                             let run = [u32::try_from(start).unwrap_or(0), u32::try_from(end).unwrap_or(0), 0, 0];
-                            // (over the stamps' turned quads; on OpenGL over the run's whole box, as it
-                            // was there before: the tighter box changed what an Adreno's OpenGL ES laid,
-                            // which now lays a stamp a dispatch, see `Gpu::lays_runs_in_place`)
+                            // (over the stamps' turned quads; on OpenGL's compute passes over the run's
+                            // whole box, as it was there before: the tighter box changed what an Adreno's
+                            // OpenGL ES laid, which now lays a stamp a dispatch, see
+                            // `Gpu::lays_runs_in_place`. In fragment passes, where each fragment of the
+                            // box goes through the run's stamps and the box is drawn again to copy it
+                            // back, a 249 px stamp's whole square came to twice its own turned box: a
+                            // moto g56's PowerVR on OpenGL ES laid wet paint so, a pass a stamp too)
                             let dispatch = stamps
                                 .iter()
                                 .fold(IRect::EMPTY, |r, (stamp, bounds)| r.union(wet_deposit_bounds(stamp, *bounds)));
-                            let dispatch = if dispatch.is_empty() || gl { union } else { dispatch };
+                            let loose = self.wet_runs_loose || (gl && self.pipelines.compute.is_some());
+                            let dispatch = if dispatch.is_empty() || loose { union } else { dispatch };
+                            self.wet_pixels += u64::from(dispatch.width()) * u64::from(dispatch.height());
                             let bbox = [dispatch.x0, dispatch.y0, dispatch.x1, dispatch.y1];
                             piece.dispatches.push((smudge::Pipe::DepositRun, piece.uniforms.len(), groups(dispatch)));
                             piece.uniforms.push(SmudgeUniform { run, bbox, ..head });
@@ -22168,6 +22197,74 @@ mod tests {
             }
         }
         assert_eq!(full.errors(), 0);
+        assert_eq!(old.errors(), 0);
+    }
+
+    /// Wet paint's runs in an old GPU's fragment passes go over their stamps' own turned boxes, not
+    /// over the whole squares each fits in turned any way (a moto g56's PowerVR on OpenGL ES, its
+    /// smudge windows unsound, laid "Water Pen" so, each fragment of a run's box going through the
+    /// run's stamps and the box drawn again to copy it back): wet stamps 249 px wide come out pixel
+    /// for pixel as over the whole squares, upright (as a finger lays a brush that doesn't turn with
+    /// the stroke) over less than 65% of their pixels, and turning, some squashed, over less than 92%.
+    #[test]
+    fn wet_runs_in_fragment_passes_go_over_their_stamps_own_boxes() {
+        use procraft_engine::geom::Vec2;
+        let Ok(old) = Gpu::headless_old() else { return };
+        let (w, h) = (700u32, 400u32);
+        let stroke = |turning: bool| -> Vec<Stamp> {
+            (0..80)
+                .map(|i| Stamp {
+                    time_ms: 2.0 * f64::from(i),
+                    distance: 6.0 * i as f32,
+                    angle: if turning { 0.04 * i as f32 } else { 0.0 },
+                    roundness: if turning && i % 5 == 0 { 0.7 } else { 1.0 },
+                    transfer: 0.5,
+                    ..Stamp::round(Vec2::new(40.0 + 6.0 * i as f32, 70.0 + 40.0 * (i as f32 * 0.05).sin()), 124.5, 0.4)
+                })
+                .collect()
+        };
+        let wet = StrokeStyle {
+            wet_pull: Some(0.6),
+            load: 0.4,
+            dilution: 0.3,
+            hardness: 0.4,
+            ..StrokeStyle::new(StrokeTool::Paint, [0.2, 0.3, 0.8], 1.0)
+        };
+        let laid = |stamps: &[Stamp], loose: bool| {
+            let mut doc = procraft_engine::document::Document::new(w, h);
+            let mut canvas = Canvas::new(&old, &doc).unwrap();
+            let id = doc.current();
+            canvas.upload_layer(&old, id, &patches(w, h)).unwrap();
+            canvas.lay_wet_runs_loosely(loose);
+            canvas.begin_stroke(id, wet);
+            for lot in stamps.chunks(16) {
+                canvas.add_stamps(lot);
+                canvas.render(&old, &mut doc, None);
+            }
+            canvas.end_stroke();
+            canvas.render(&old, &mut doc, None);
+            assert!(!canvas.take_smudge_refused());
+            (canvas.read_layer(&old, id).unwrap(), canvas.wet_pixels())
+        };
+        for (name, turning, most) in [("upright", false, 65), ("turning", true, 92)] {
+            let stamps = stroke(turning);
+            let (whole, before) = laid(stamps.as_slice(), true);
+            let (own, now) = laid(stamps.as_slice(), false);
+            let (worst, n) = differ(&whole, &own);
+            println!(
+                "wet runs of 249 px stamps in fragment passes, {name}: laid over {:.2}M pixels over the whole squares, \
+                 {:.2}M over their own boxes ({:.0}%); {n} channels apart",
+                before as f64 / 1e6,
+                now as f64 / 1e6,
+                100.0 * now as f64 / before.max(1) as f64
+            );
+            assert!(n == 0, "{name}: {n} channels differ, by {worst} at most");
+            assert_ne!(own, patches(w, h), "{name}: painted");
+            assert!(
+                now * 100 < before * most,
+                "{name}: laid over {now} pixels against {before} over the whole squares"
+            );
+        }
         assert_eq!(old.errors(), 0);
     }
 
