@@ -604,8 +604,9 @@ internal fun FloatingClose(modifier: Modifier, onClose: () -> Unit) {
 /** Palettes floating: Compact or Cards, then each palette as a card of swatches six to a row, or as named tiles two to a row. */
 @Composable
 private fun FloatingPalettes(vm: CanvasViewModel, c: ColorPick) {
+    var renaming by remember { mutableStateOf<Int?>(null) }
     Row(Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp).fillMaxWidth().height(36.dp).clip(RoundedCornerShape(9.dp)).background(FloatingGroup)) {
-        for ((i, label) in listOf(tr("Compact"), "Cards").withIndex()) {
+        for ((i, label) in listOf(tr("Compact"), tr("Cards")).withIndex()) {
             val on = vm.paletteCards == (i == 1)
             Box(
                 Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(9.dp)).background(if (on) Pc.Accent else Color.Transparent).clickable { vm.changePaletteCards(i == 1) },
@@ -624,22 +625,7 @@ private fun FloatingPalettes(vm: CanvasViewModel, c: ColorPick) {
     ) {
         itemsIndexed(vm.palettes) { i, p ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(FloatingGroup)) {
-                Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (i == vm.defaultPalette) {
-                        Box(Modifier.padding(start = 8.5.dp).size(21.dp).clip(CircleShape).background(Pc.Accent), contentAlignment = Alignment.Center) {
-                            Icon(PcIcons.Tick, contentDescription = tr("Default"), tint = Color.White, modifier = Modifier.size(13.dp))
-                        }
-                    }
-                    Text(
-                        p.name,
-                        color = Pc.PanelTitle,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f).padding(start = if (i == vm.defaultPalette) 6.dp else 12.dp),
-                    )
-                    PaletteMenu(vm, i)
-                }
+                PaletteHeader(p.name, i == vm.defaultPalette, floating = true, renaming == i, { renaming = i }, { vm.renamePalette(i, it); renaming = null }) { PaletteMenu(vm, i) }
                 if (vm.paletteCards) {
                     // as measured: the tiles' block with its top corners rounded
                     PaletteTiles(vm, c, i, p, across = 2, modifier = Modifier.clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)))
@@ -1548,10 +1534,11 @@ private fun Palettes(vm: CanvasViewModel, c: ColorPick, listHeight: Dp) {
     var renaming by remember { mutableStateOf<Int?>(null) }
     val cards = vm.paletteCards
     Row(Modifier.padding(horizontal = 8.5.dp).fillMaxWidth().height(36.dp).clip(RoundedCornerShape(9.dp)).background(Pc.SetCell).padding(2.dp)) {
-        for ((on, icon, label) in listOf(Triple(!cards, PcIcons.CardCompact, "Compact"), Triple(cards, PcIcons.CardStack, "Cards"))) {
+        for ((on, icon, key) in listOf(Triple(!cards, PcIcons.CardCompact, "Compact"), Triple(cards, PcIcons.CardStack, "Cards"))) {
+            val label = tr(key)
             Row(
                 Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(7.dp)).background(if (on) Pc.Accent else Color.Transparent)
-                    .clickable { vm.changePaletteCards(label == "Cards") },
+                    .clickable { vm.changePaletteCards(key == "Cards") },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1571,25 +1558,7 @@ private fun Palettes(vm: CanvasViewModel, c: ColorPick, listHeight: Dp) {
     ) {
         itemsIndexed(vm.palettes) { i, p ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pc.SetCell)) {
-                Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (i == vm.defaultPalette) {
-                        Box(Modifier.padding(start = 11.5.dp).size(20.dp).clip(CircleShape).background(Pc.Accent), contentAlignment = Alignment.Center) {
-                            Icon(PcIcons.Tick, contentDescription = tr("Default"), tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                    }
-                    // a tap on the name renames it in place
-                    Box(Modifier.weight(1f).padding(start = if (i == vm.defaultPalette) 4.dp else 12.dp)) {
-                        if (renaming == i) {
-                            InlineName(p.name, Pc.PanelTitle, 14.sp, Modifier.fillMaxWidth()) {
-                                vm.renamePalette(i, it)
-                                renaming = null
-                            }
-                        } else {
-                            Text(p.name, color = Pc.PanelTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.clickable { renaming = i })
-                        }
-                    }
-                    PaletteMenu(vm, i)
-                }
+                PaletteHeader(p.name, i == vm.defaultPalette, floating = false, renaming == i, { renaming = i }, { vm.renamePalette(i, it); renaming = null }) { PaletteMenu(vm, i) }
                 if (cards) PaletteTiles(vm, c, i, p) else SwatchGrid(vm, c, i, p, Modifier, droppable = false)
             }
         }
