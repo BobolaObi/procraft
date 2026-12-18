@@ -28,6 +28,9 @@ pub(super) const MARKS_REACH_MS: f64 = 240.0;
 /// oldest go, and a stroke whose end reaches back past those left is laid again from its start.
 pub(super) const MARKS_MOST: u64 = 160 << 20;
 const MARKS_MOST_LOW: u64 = 48 << 20;
+/// The most the marks' pictures may take to be kept from one stroke to the next on a canvas that
+/// keeps them (see `Canvas::keep_stroke_textures`): past it they go with their stroke.
+pub(super) const MARKS_KEPT_MOST: u64 = MARKS_MOST_LOW;
 /// The bytes of the plots wet paint carries from one pass to the next (two, taking turns, at the
 /// start of the stroke's carry buffer; see `CARRIED` in the shader).
 const CARRIED_BYTES: u64 = 2 * (super::WET_PLOT_MOST as u64 * super::WET_PLOT_MOST as u64) * 16;
@@ -145,6 +148,16 @@ impl Rewind {
             relays,
             tip: None,
         }
+    }
+
+    /// The same, with the tile pictures and carry copies `kept` from a stroke before to take from,
+    /// where they are of its size (none is read before it is written, as within a stroke).
+    pub(super) fn taking(mut self, kept: Option<Rewind>) -> Rewind {
+        if let Some(mut kept) = kept.filter(|k| k.on && k.side == self.side) {
+            kept.restart();
+            (self.free, self.free_carries, self.bytes) = (kept.free, kept.free_carries, kept.bytes);
+        }
+        self
     }
 
     /// Stamps given to the stroke, to be laid.

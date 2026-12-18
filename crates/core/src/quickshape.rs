@@ -14,7 +14,7 @@ use procraft_gpu::{Canvas, SecondStroke, StrokeStyle};
 
 use crate::{CanvasSession, PointerKind, State};
 
-mod provisional;
+pub(crate) mod provisional;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum QuickShapeKind {

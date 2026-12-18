@@ -43,6 +43,7 @@ pub use display_check::DisplayCheck;
 pub use outside::OutsideTransform;
 #[cfg(all(test, not(target_vendor = "apple")))]
 pub(crate) use outside::outside_transform_source;
+pub use provisional::ProvisionalRoom;
 pub(crate) use rule_check::RuleCheck;
 pub use rule_check::RuleFault;
 pub use store::{LayerStore, STORE_LIT};
@@ -4633,6 +4634,11 @@ pub(crate) struct Pipelines {
     selection_module: wgpu::ShaderModule,
     display_module: wgpu::ShaderModule,
     display_pipeline_layout: wgpu::PipelineLayout,
+    /// The display's pipelines made so far on this device, by target format, colour table and
+    /// average (see [`display_pipeline`]): every canvas on it takes them from here, and how many
+    /// were made (for tests and their numbers).
+    display_made: Mutex<HashMap<(wgpu::TextureFormat, bool, Average), wgpu::RenderPipeline>>,
+    displays_made: AtomicU64,
     surround_module: wgpu::ShaderModule,
     surround_pipeline_layout: wgpu::PipelineLayout,
     /// A picture round the canvas in place of the grid (drawn with the display's layout).
@@ -5142,6 +5148,12 @@ pub struct Canvas {
     sharp: Option<Sharp>,
     /// A stroke shown from a smaller canvas while it moves (see `provisional.rs`).
     provisional: Option<Box<provisional::Provisional>>,
+    /// The textures the last such stroke was shown by, kept for the next (see `provisional.rs`).
+    provisional_room: Option<Box<provisional::ProvisionalRoom>>,
+    /// Whether what a stroke painting in place worked in is kept for the next as it is let go of,
+    /// and that (see [`Canvas::keep_stroke_textures`]).
+    keeps_stroke: bool,
+    kept_stroke: Option<Box<smudge::KeptStroke>>,
     /// The picture round the canvas, by the id it was given, bound to be drawn.
     surround_picture: Option<(u64, wgpu::BindGroup)>,
     smudge_params: wgpu::Buffer,
@@ -5702,6 +5714,9 @@ impl Canvas {
             scaled: None,
             sharp: None,
             provisional: None,
+            provisional_room: None,
+            keeps_stroke: false,
+            kept_stroke: None,
             surround_picture: None,
             smudge_params: smudge_params(device, SMUDGE_SLOTS_MADE),
             smudge_spare: [spare_buffer(device), spare_buffer(device)],
@@ -5872,6 +5887,8 @@ impl Canvas {
     pub fn let_go_of_spares(&mut self) {
         self.spare_caches = None;
         self.spare_before = None;
+        self.provisional_room = None;
+        self.kept_stroke = None;
         self.spares.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.blur_textures.lock().unwrap_or_else(PoisonError::into_inner).clear();
         // a dual brush's second stroke's, unless one is open (or queued)
@@ -12321,8 +12338,11 @@ impl Canvas {
                 .is_some_and(|l| l.texture.usage().contains(wgpu::TextureUsages::STORAGE_BINDING));
         // (and to take off its tip laid in place, see `Canvas::set_in_place_tip`)
         let relays = self.may_lay_again;
+        // (with what the stroke before worked in, where the canvas keeps it)
+        let (kept_wet, kept_marks) =
+            self.kept_stroke.take().map_or((None, None), |kept| kept.take(encoder, tile, keeps.amount));
         let rewind = (wet_paint && self.rewinds && (relays || self.tips_ahead) && !in_fragments && store.is_none())
-            .then(|| rewind::Rewind::new(self.low_memory(), self.rewind_most, tile, relays));
+            .then(|| rewind::Rewind::new(self.low_memory(), self.rewind_most, tile, relays).taking(kept_marks));
         self.smudge = Some(Smudge {
             layer: target,
             into: store.as_ref().map_or(target, |s| s.planes[0]),
@@ -12342,7 +12362,7 @@ impl Canvas {
             tile,
             window: None,
             may_reside_wet,
-            wet_textures: None,
+            wet_textures: kept_wet.filter(|_| may_reside_wet),
             frag_window: None,
             laid: false,
             stalled: false,
@@ -13114,8 +13134,12 @@ impl Canvas {
                 self.smudge_put_back(gpu, encoder);
                 self.dirty = self.full();
             }
+            let mut ended = self.smudge.take();
+            if self.keeps_stroke {
+                self.kept_stroke = ended.as_mut().map(|smudge| Box::new(smudge::KeptStroke::of(smudge)));
+            }
             // a store it made for nothing goes again
-            if let Some(smudge) = self.smudge.take()
+            if let Some(smudge) = ended
                 && let Some(made) = smudge.store.and_then(|s| s.made)
             {
                 self.swap_stores(vec![(smudge.layer, made)]);
@@ -17892,6 +17916,7 @@ impl Canvas {
         all.extend(self.selection.as_ref().map(|s| s.view.texture()));
         all.extend(self.held.as_ref().and_then(Snapshot::texture));
         all.extend(self.smudge.iter().flat_map(Smudge::textures));
+        all.extend(self.kept_stroke.iter().flat_map(|kept| kept.textures()));
         for caches in self.caches.iter().chain(self.remake.as_ref().map(|r| &r.caches)) {
             all.extend(caches.below.textures().chain(caches.above.textures()));
         }
@@ -17907,6 +17932,13 @@ impl Canvas {
             }
         }
         out
+    }
+
+    /// How many display pipelines the canvases on this device have made (see [`display_pipeline`]):
+    /// for tests.
+    #[doc(hidden)]
+    pub fn display_pipelines_made(&self) -> u64 {
+        self.pipelines.displays_made.load(Ordering::Relaxed)
     }
 
     /// What the canvas's textures take, bytes (see [`Canvas::textures`]).
@@ -18698,6 +18730,8 @@ impl Pipelines {
             row_ends,
             row_ends_masked,
             provisional: Some(provisional::ProvisionalPipelines::new(device, kept)),
+            display_made: Mutex::new(HashMap::new()),
+            displays_made: AtomicU64::new(0),
             flip_across,
             flip_down,
             invert,
@@ -18973,6 +19007,13 @@ fn display_pipeline<'a>(
     average: Average,
 ) -> &'a wgpu::RenderPipeline {
     made.entry((format, table, average)).or_insert_with(|| {
+        // (made already on this device, by a canvas before this one: taken as it is)
+        let kept_made = pipelines.display_made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pipeline) = kept_made.get(&(format, table, average)) {
+            return pipeline.clone();
+        }
+        drop(kept_made);
+        pipelines.displays_made.fetch_add(1, Ordering::Relaxed);
         let (kept, module) = (pipelines.cache.as_ref(), &pipelines.display_module);
         // (from copies of the composite: their own group, two textures)
         let (layout, fs) = match (matches!(average, Average::Copies { .. }), table) {
@@ -18981,11 +19022,11 @@ fn display_pipeline<'a>(
             (true, false) => (&pipelines.copies_pipeline_layout, "fs_copies"),
             (true, true) => (&pipelines.copies_lut_layout, "fs_copies_table"),
         };
-        // (once an artwork, format and average: which build a report's log comes from shows by it)
+        // (once a run, format and average: which build a report's log comes from shows by it)
         let through = if table { "through a colour table" } else { "no colour table bound" };
         log::info!("the canvas's display made for {format:?}, {through}, its edge from the view, {average:?}");
         // over the surround, which shows through see-through parts (a hidden background)
-        crate::render_pipeline(
+        let pipeline = crate::render_pipeline(
             device,
             &wgpu::RenderPipelineDescriptor {
                 label: Some("display"),
@@ -19015,7 +19056,13 @@ fn display_pipeline<'a>(
                 multiview_mask: None,
                 cache: kept,
             },
-        )
+        );
+        pipelines
+            .display_made
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((format, table, average), pipeline.clone());
+        pipeline
     })
 }
 

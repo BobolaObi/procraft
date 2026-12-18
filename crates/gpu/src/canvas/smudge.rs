@@ -464,6 +464,44 @@ impl WetTextures {
     }
 }
 
+/// What a stroke painting in place worked in, kept as it is let go of for the next on the canvas to
+/// take (see [`Canvas::keep_stroke_textures`]): wet paint's textures and the marks' pictures, with
+/// the side of the tiles they are for.
+pub(super) struct KeptStroke {
+    tile: u32,
+    wet: Option<WetTextures>,
+    rewind: Option<super::rewind::Rewind>,
+}
+
+impl KeptStroke {
+    /// What `smudge`, let go of, worked in.
+    pub(super) fn of(smudge: &mut super::Smudge) -> KeptStroke {
+        let rewind = smudge.rewind.take().filter(|r| r.bytes() <= super::rewind::MARKS_KEPT_MOST);
+        KeptStroke { tile: smudge.tile, wet: smudge.wet_textures.take(), rewind }
+    }
+
+    /// Wet paint's textures for a stroke whose tiles are `tile` pixels across, keeping how much each
+    /// pixel has taken or not (`amount`), and the marks' pictures: the textures cleared as they are
+    /// for a stroke laid again from scratch, which takes up its own so.
+    pub(super) fn take(
+        self,
+        encoder: &mut wgpu::CommandEncoder,
+        tile: u32,
+        amount: bool,
+    ) -> (Option<WetTextures>, Option<super::rewind::Rewind>) {
+        let wet = self.wet.filter(|wet| self.tile == tile && wet.has_amount == amount);
+        if let Some(wet) = &wet {
+            wet.clear(encoder);
+        }
+        (wet, self.rewind)
+    }
+
+    pub(super) fn textures(&self) -> impl Iterator<Item = &wgpu::Texture> {
+        let wet = self.wet.iter().flat_map(WetTextures::textures);
+        wet.chain(self.rewind.iter().flat_map(super::rewind::Rewind::textures))
+    }
+}
+
 /// What a dispatch of a smudge stroke runs.
 #[derive(Clone, Copy)]
 pub(super) enum Pipe {

@@ -66,6 +66,8 @@ mod crop_edit;
 mod cursor_edge;
 mod cursor_turn;
 mod device;
+#[cfg(test)]
+mod display_share_tests;
 mod documents;
 mod drawn_previews;
 #[cfg(test)]
@@ -210,6 +212,8 @@ mod scene3d;
 #[cfg(test)]
 mod select_finger_tests;
 mod selection;
+#[cfg(test)]
+mod shape_drag_start_tests;
 mod sharp;
 mod side_bar;
 mod side_slider;
@@ -1281,6 +1285,9 @@ pub(crate) struct State {
     /// Its input as the stroke took it, for a shape to go back to.
     drawn_samples: Vec<Sample>,
     shape: Option<Box<quickshape::ShapeEdit>>,
+    /// A smaller canvas a heavy shape's stroke is laid on while it is dragged, made ahead or kept
+    /// from the last drag (see `quickshape/provisional.rs`).
+    shape_aside: Option<Box<quickshape::provisional::ShapeAside>>,
     /// The open stroke as it began, and the last stroke kept, for QuickShape afterwards.
     began: Option<Box<quickshape::LastStroke>>,
     last_stroke: Option<Box<quickshape::LastStroke>>,
@@ -1325,6 +1332,7 @@ impl State {
         if let Some(canvas) = self.canvas.as_mut() {
             canvas.let_go_of_spares();
         }
+        self.shape_aside = None;
         self.preview = None;
         if let Some(gpu) = self.gpu.as_ref() {
             gpu.let_go_of_kept_buffers();
@@ -3676,6 +3684,7 @@ impl CanvasSession {
             drawn_samples: Vec::new(),
             drawn_at: 0.0,
             shape: None,
+            shape_aside: None,
             began: None,
             last_stroke: None,
             kept_shape: None,
@@ -4921,6 +4930,7 @@ impl CanvasSession {
             let mut st = self.shared.lock();
             st.closed = true;
             st.canvas = None;
+            st.shape_aside = None;
             st.pending_pixels.clear();
             st.scene = None;
             // and the canvas the brushes' sample strokes are drawn on, and the pictures they drew

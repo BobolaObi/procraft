@@ -1304,6 +1304,7 @@ impl CanvasSession {
         st.doc = st.doc.resized(w, h);
         // the old canvas let go before the new one is made (two at once may not fit a small GPU)
         st.canvas = None;
+        st.shape_aside = None;
         st.ensure_canvas();
         st.view = Some(st.fitted_view());
         st.reconfigure = true;

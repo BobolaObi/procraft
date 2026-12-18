@@ -169,8 +169,13 @@ pub(crate) struct Stale {
     drawn: AtomicBool,
     copies_drawn: AtomicU64,
     copies_not_drawn: AtomicU64,
-    /// How many textures have been made through [`Gpu::texture`] (for tests and their numbers).
+    /// How many textures have been made through [`Gpu::texture`] (for tests and their numbers), and
+    /// the bytes they hold.
     made: AtomicU64,
+    made_bytes: AtomicU64,
+    /// Whether each texture made is noted, and those noted, by label and bytes (for tests).
+    noting: AtomicBool,
+    noted: Mutex<Vec<(String, u64)>>,
     /// How many command buffers clearing textures as they are made have been sent, and how many
     /// levels and layers they cleared (see [`Gpu::clear_by_drawing`]; for tests).
     clear_submits: AtomicU64,
@@ -190,11 +195,29 @@ impl Stale {
             copies_drawn: AtomicU64::new(0),
             copies_not_drawn: AtomicU64::new(0),
             made: AtomicU64::new(0),
+            made_bytes: AtomicU64::new(0),
+            noting: AtomicBool::new(false),
+            noted: Mutex::new(Vec::new()),
             clear_submits: AtomicU64::new(0),
             parts_cleared: AtomicU64::new(0),
             drawers: Mutex::new(Vec::new()),
         }
     }
+}
+
+/// The bytes a texture as `desc` asks holds: every mip level and layer of it.
+fn texture_bytes(desc: &wgpu::TextureDescriptor<'_>) -> u64 {
+    let format = desc.format;
+    let (block_w, block_h) = format.block_dimensions();
+    let block = u64::from(format.block_copy_size(None).unwrap_or(4));
+    (0..desc.mip_level_count)
+        .filter_map(|mip| desc.mip_level_size(mip))
+        .map(|size| {
+            let size = size.physical_size(format);
+            let blocks = u64::from(size.width / block_w.max(1)) * u64::from(size.height / block_h.max(1));
+            blocks * block * u64::from(size.depth_or_array_layers)
+        })
+        .sum()
 }
 
 /// Whether texture copies are drawn on a GPU (see the module's note): PowerVR's on OpenGL ES,
@@ -352,6 +375,23 @@ impl Gpu {
         self.stale.made.load(Ordering::Relaxed)
     }
 
+    /// The bytes the textures made through [`Gpu::texture`] on this device and its clones hold, all
+    /// told (every mip level and layer). On a phone, memory for big new textures comes from the
+    /// system, which clears every page of it first: a canvas's worth made in a frame held it a
+    /// tenth of a second (for tests and their numbers).
+    #[doc(hidden)]
+    pub fn texture_bytes_made(&self) -> u64 {
+        self.stale.made_bytes.load(Ordering::Relaxed)
+    }
+
+    /// Notes each texture made from now on (`on`), by its label and bytes, until told otherwise;
+    /// and takes those noted so far (for tests: what a frame made).
+    #[doc(hidden)]
+    pub fn note_textures(&self, on: bool) -> Vec<(String, u64)> {
+        self.stale.noting.store(on, Ordering::Relaxed);
+        std::mem::take(&mut *self.stale.noted.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
     /// How many texture copies couldn't be drawn where copies are (copied as before).
     #[doc(hidden)]
     pub fn copies_not_drawn_count(&self) -> u64 {
@@ -378,6 +418,12 @@ impl Gpu {
     /// and drawn into when it is copied (see [`Gpu::copies_drawn`]).
     pub fn texture(&self, desc: &wgpu::TextureDescriptor<'_>) -> wgpu::Texture {
         self.stale.made.fetch_add(1, Ordering::Relaxed);
+        let bytes = texture_bytes(desc);
+        self.stale.made_bytes.fetch_add(bytes, Ordering::Relaxed);
+        if self.stale.noting.load(Ordering::Relaxed) {
+            let label = desc.label.unwrap_or_default().to_owned();
+            self.stale.noted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((label, bytes));
+        }
         let desc = &wgpu::TextureDescriptor { usage: self.usage_for_copies(desc), ..desc.clone() };
         let how = self.stale_textures();
         if how == StaleTextures::Fresh {

@@ -567,6 +567,9 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         crate::worst::offer(took, "a canvas frame", || {
             format!("; {}{}", slow_frame_line(took, gpu_waited), shared.frame_notes.about())
         });
+        // what a heavy shape's drag will be shown by, made ahead with the canvas let go, before the
+        // finger that drew it sets off (see `quickshape/provisional.rs`)
+        shared.ready_aside();
         if left {
             return Ended::Unshown;
         }

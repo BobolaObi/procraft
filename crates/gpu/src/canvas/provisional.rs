@@ -4,7 +4,8 @@
 //! the layer as it was plus what the stroke changed on the small canvas, drawn k times as big. Laid
 //! whole at a k-th of the pixels, it keeps up with the drag where laying it again here at each move
 //! fell behind; the stroke's own wet mixing and second are laid there as here. Nothing of it is
-//! kept: the layer as it was is put back as it ends, and the stroke is then laid here once.
+//! kept: the layer as it was is put back as it ends, and the stroke is then laid here once. The
+//! textures it was shown by are kept for the next (see [`ProvisionalRoom`]).
 
 use procraft_engine::document::LayerId;
 use procraft_engine::geom::IRect;
@@ -15,15 +16,55 @@ use crate::Gpu;
 /// What a stroke shown on a smaller canvas keeps (see the module).
 pub(super) struct Provisional {
     pub(super) layer: LayerId,
-    /// The layer as it was before the stroke, this canvas's size.
-    before: wgpu::Texture,
-    before_view: wgpu::TextureView,
-    /// The small canvas's layer as it was before the stroke.
-    small_before_view: wgpu::TextureView,
-    /// How many of this canvas's pixels each of the small canvas's covers each way.
-    k: wgpu::Buffer,
+    /// The textures it is shown by.
+    room: ProvisionalRoom,
     /// Where the layer was last drawn otherwise than it was.
     pub(super) shown: IRect,
+}
+
+/// The textures a canvas shows a stroke on a smaller canvas by (see the module): the layer as it
+/// was before the stroke (the canvas's size), the small canvas's layer as it was, and how many of
+/// the canvas's pixels each of the small canvas's covers. Kept once the stroke ends, for the next
+/// to take, and one can be made ahead, away from the frames (see [`Canvas::give_provisional_room`]):
+/// made anew as each shape's drag began, they and the small canvas held a phone's frame a tenth of a
+/// second, the system clearing every page of their memory first.
+pub struct ProvisionalRoom {
+    /// The canvas's size, and the small canvas's, they are for.
+    size: (u32, u32),
+    small: (u32, u32),
+    before: wgpu::Texture,
+    before_view: wgpu::TextureView,
+    small_before: wgpu::Texture,
+    small_before_view: wgpu::TextureView,
+    k: wgpu::Buffer,
+}
+
+impl ProvisionalRoom {
+    /// The textures for a canvas `size` pixels showing a stroke on one `small` (nothing is sent to
+    /// the GPU).
+    pub fn new(gpu: &Gpu, size: (u32, u32), small: (u32, u32)) -> ProvisionalRoom {
+        let before = texture(gpu, "provisional before", size.0, size.1, LAYER_FORMAT);
+        let small_before = texture(gpu, "provisional small before", small.0, small.1, LAYER_FORMAT);
+        let k = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("provisional k"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let before_view = before.create_view(&wgpu::TextureViewDescriptor::default());
+        let small_before_view = small_before.create_view(&wgpu::TextureViewDescriptor::default());
+        ProvisionalRoom { size, small, before, before_view, small_before, small_before_view, k }
+    }
+
+    /// What its textures take, bytes, for a canvas `size` pixels and a small one `small`.
+    pub fn bytes(size: (u32, u32), small: (u32, u32)) -> u64 {
+        4 * (u64::from(size.0) * u64::from(size.1) + u64::from(small.0) * u64::from(small.1))
+    }
+
+    /// Whether it is for a canvas `size` pixels and a small one `small`.
+    pub fn fits(&self, size: (u32, u32), small: (u32, u32)) -> bool {
+        self.size == size && self.small == small
+    }
 }
 
 impl Canvas {
@@ -38,45 +79,47 @@ impl Canvas {
         (small, small_layer): (&mut Canvas, LayerId),
         k: u32,
     ) -> bool {
-        self.provisional = None;
+        // (the textures the last was shown by taken for this one, where they fit)
+        let kept = self.provisional.take().map(|p| p.room).or_else(|| self.provisional_room.take().map(|r| *r));
         let Some(pipelines) = self.pipelines.provisional.as_ref() else { return false };
         let Some(target) = self.layers.get(&layer) else { return false };
         let Some(small_target) = small.layers.get(&small_layer) else { return false };
         let device = &gpu.device;
-        let before = texture(gpu, "provisional before", self.width, self.height, LAYER_FORMAT);
         let (sw, sh) = (small.width, small.height);
-        let small_before = texture(gpu, "provisional small before", sw, sh, LAYER_FORMAT);
-        let k_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("provisional k"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        gpu.queue.write_buffer(&k_buffer, 0, bytemuck::cast_slice(&[k.max(1), 0u32, 0, 0]));
+        let room = match kept {
+            Some(room) if room.fits((self.width, self.height), (sw, sh)) => room,
+            _ => ProvisionalRoom::new(gpu, (self.width, self.height), (sw, sh)),
+        };
+        gpu.queue.write_buffer(&room.k, 0, bytemuck::cast_slice(&[k.max(1), 0u32, 0, 0]));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("provisional") });
         // the layer as it was: the open stroke painting in place keeps it where it wrote
         let full = self.full();
         if self.smudge.as_ref().is_some_and(|s| s.layer == layer && s.into == layer) {
-            self.smudge_before(gpu, &mut encoder, full, &before);
+            self.smudge_before(gpu, &mut encoder, full, &room.before);
         } else {
             gpu.copy_texture_to_texture(
                 &mut encoder,
                 copy_at(&target.texture, 0, 0),
-                copy_at(&before, 0, 0),
+                copy_at(&room.before, 0, 0),
                 extent(self.width, self.height),
             );
         }
-        let before_view = before.create_view(&wgpu::TextureViewDescriptor::default());
-        let small_before_view = small_before.create_view(&wgpu::TextureViewDescriptor::default());
-        // the small canvas's layer as this one's was, a k by k mean a pixel; and kept so
+        // the small canvas's layer as this one's was, a k by k mean a pixel (all of it drawn: what it
+        // held before, a stroke shown from it last time, goes); and kept so
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("provisional down"),
             layout: &pipelines.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&before_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&small_before_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&small_before_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: k_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&room.before_view) },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&room.small_before_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&room.small_before_view),
+                },
+                wgpu::BindGroupEntry { binding: 3, resource: room.k.as_entire_binding() },
             ],
         });
         {
@@ -88,19 +131,50 @@ impl Canvas {
         gpu.copy_texture_to_texture(
             &mut encoder,
             copy_at(&small_target.texture, 0, 0),
-            copy_at(&small_before, 0, 0),
+            copy_at(&room.small_before, 0, 0),
             extent(sw, sh),
         );
         gpu.queue.submit([encoder.finish()]);
-        self.provisional = Some(Box::new(Provisional {
-            layer,
-            before,
-            before_view,
-            small_before_view,
-            k: k_buffer,
-            shown: IRect::EMPTY,
-        }));
+        self.provisional = Some(Box::new(Provisional { layer, room, shown: IRect::EMPTY }));
         true
+    }
+
+    /// Takes `room`, made elsewhere ahead of a stroke to be shown from a smaller canvas, as the
+    /// textures the next is shown by, if it is for this canvas's size and none kept fits as well.
+    pub fn give_provisional_room(&mut self, room: ProvisionalRoom) {
+        if room.size == (self.width, self.height)
+            && !self.provisional_room.as_ref().is_some_and(|r| r.fits(room.size, room.small))
+        {
+            self.provisional_room = Some(Box::new(room));
+        }
+    }
+
+    /// Whether the textures to show a stroke from a canvas `small` pixels are here, kept or in use
+    /// (see [`ProvisionalRoom`]).
+    pub fn has_provisional_room(&self, small: (u32, u32)) -> bool {
+        let size = (self.width, self.height);
+        self.provisional_room.as_ref().is_some_and(|r| r.fits(size, small))
+            || self.provisional.as_ref().is_some_and(|p| p.room.fits(size, small))
+    }
+
+    /// Makes the texture a dual brush's second is laid in here, if it isn't made yet: for a canvas
+    /// made ahead of the strokes to be laid on it, so that the frame laying the first doesn't.
+    pub fn ready_second(&self, gpu: &Gpu) {
+        self.second_stroke.get(gpu);
+    }
+
+    /// Keeps what a stroke painting in place works in (wet paint's textures and the marks' pictures)
+    /// as the stroke is let go of, for the next on this canvas to take: for a canvas strokes are laid
+    /// on aside, one after another. Made again by each, they were new memory for the frame that laid
+    /// its first stamps (64 MB for a shape on a phone's canvas).
+    pub fn keep_stroke_textures(&mut self) {
+        self.keeps_stroke = true;
+    }
+
+    /// Says nothing in the log of how this canvas's composite is made: for a canvas a stroke is laid
+    /// on aside (see the module), whose line read as the canvas composited again from every layer.
+    pub fn quiet_composite_note(&mut self) {
+        self.composite_told = 3;
     }
 
     /// Shows the stroke as the small canvas given to [`Canvas::begin_provisional`] has it now (its
@@ -141,14 +215,18 @@ impl Canvas {
         if rect.is_empty() {
             return;
         }
+        let room = &p.room;
         let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("provisional show"),
             layout: &pipelines.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&p.before_view) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&room.before_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(small) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&p.small_before_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: p.k.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&room.small_before_view),
+                },
+                wgpu::BindGroupEntry { binding: 3, resource: room.k.as_entire_binding() },
             ],
         });
         let mut pass = render_pass(encoder, "provisional show", &layer.view, wgpu::LoadOp::Load);
@@ -161,21 +239,24 @@ impl Canvas {
         self.dirty = self.dirty.union(rect);
     }
 
-    /// Puts the layer back as it was where the stroke on a smaller canvas was shown, and forgets it.
+    /// Puts the layer back as it was where the stroke on a smaller canvas was shown, and forgets it
+    /// (the textures it was shown by kept for the next).
     pub(super) fn drop_provisional(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
         let Some(p) = self.provisional.take() else { return };
-        let Some(layer) = self.layers.get(&p.layer) else { return };
-        let r = p.shown.intersect(self.full());
-        if r.is_empty() {
-            return;
+        let Provisional { layer, room, shown } = *p;
+        let r = shown.intersect(self.full());
+        if let Some(layer) = self.layers.get(&layer)
+            && !r.is_empty()
+        {
+            gpu.copy_texture_to_texture(
+                encoder,
+                copy_at(&room.before, r.x0, r.y0),
+                copy_at(&layer.texture, r.x0, r.y0),
+                extent(r.width(), r.height()),
+            );
+            self.dirty = self.dirty.union(r);
         }
-        gpu.copy_texture_to_texture(
-            encoder,
-            copy_at(&p.before, r.x0, r.y0),
-            copy_at(&layer.texture, r.x0, r.y0),
-            extent(r.width(), r.height()),
-        );
-        self.dirty = self.dirty.union(r);
+        self.provisional_room = Some(Box::new(room));
     }
 }
 
