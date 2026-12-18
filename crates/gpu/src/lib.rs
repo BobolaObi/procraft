@@ -16,6 +16,7 @@ mod fresh_check;
 mod gles_shaders;
 mod kept;
 mod lighting;
+mod pass_times;
 mod placed;
 mod scene;
 mod sent;
@@ -31,6 +32,7 @@ pub use filter_times::take_filter_times;
 #[doc(hidden)]
 pub use fresh_check::FreshFound;
 #[doc(hidden)]
+pub use pass_times::{PASSES, Pass, PassTimesSaid};
 pub use slow_model::{SlowModel, model_slow, model_slow_by_piece};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -668,6 +670,9 @@ pub struct Gpu {
     /// Where its rule passes write as a test asks, if it does (see [`Gpu::emulate_rule_out`]):
     /// [`RuleOut`] as a number, 0 for none asked.
     rule_out: Arc<AtomicU8>,
+    /// Whether its rule passes work each pixel out for itself, as a test asks (see
+    /// [`Gpu::lay_rule_pixel_by_pixel`]).
+    rule_each_pixel: Arc<AtomicBool>,
 }
 
 /// Where the compute passes laying stamps by their stroke's rule write a part of the canvas, to be
@@ -681,6 +686,25 @@ pub enum RuleOut {
     /// through the passes writing it (as smudge windows' did: see `WindowBack`); a Mali-G68's
     /// frames of a glaze held the canvas 0.2 to 0.8 s.
     Images = 2,
+    /// The stroke itself, read and written in place as a storage texture of half floats (and a
+    /// carried part's full floats as one of their bits), where the GPU reads and writes those
+    /// formats so (Vulkan, Direct3D 12 and Metal mostly): no copy, and only the pixels that change
+    /// written (see `cs_stamp_rule_in_place` in stamp_rule_compute.wgsl).
+    InPlace = 3,
+}
+
+/// Whether someone looking into a device asks for the rule's passes as they were before #554's
+/// fifth round, each stamp worked out for every pixel and each part written into a buffer copied
+/// into the stroke: `PROCRAFT_RULE_AS_BEFORE` set, or a file `rule-as-before` where the pipelines
+/// are kept (the app's own folder), which the log says once. For comparing the two on a device.
+fn rule_as_before() -> bool {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let asked = std::env::var_os("PROCRAFT_RULE_AS_BEFORE").is_some()
+        || kept::folder().is_some_and(|(dir, _)| dir.join("rule-as-before").exists());
+    if asked && !SAID.swap(true, Ordering::Relaxed) {
+        log::info!("the rule's passes work each stamp out for every pixel and copy each part in, as asked");
+    }
+    asked
 }
 
 /// Work sent to the GPU, looked at for whether it is done without waiting on it (see
@@ -1000,7 +1024,10 @@ impl Gpu {
                 .get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm)
                 .flags
                 .contains(wgpu::TextureFormatFeatureFlags::STORAGE_READ_WRITE);
+        // (timestamps between a render's passes, where the GPU writes them: see `pass_times.rs`)
         let optional = wgpu::Features::PIPELINE_CACHE
+            | wgpu::Features::TIMESTAMP_QUERY
+            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
             | if wet_storage {
                 wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
             } else {
@@ -1079,6 +1106,7 @@ impl Gpu {
             windows: Arc::default(),
             refuses: Arc::default(),
             rule_out: Arc::default(),
+            rule_each_pixel: Arc::default(),
         };
         // what an old GPU can't do, and what the canvas does without it (in the shared log)
         for lack in gpu.lacks() {
@@ -1259,10 +1287,21 @@ impl Gpu {
             {
                 pipelines.without_compute(&self.device);
             }
+            let mut pipelines = Arc::new(pipelines);
+            // the ways the rule's passes lay a stroke faster, checked; else made as they were
+            if pipelines.lays_rule_faster() && !canvas::rule_ways_right(self, &pipelines) {
+                self.rule_each_pixel.store(true, Ordering::Relaxed);
+                if abilities.rule_out == RuleOut::InPlace {
+                    self.rule_out.store(RuleOut::Buffer as u8, Ordering::Relaxed);
+                }
+                let cache = kept.as_ref().map(|k| k.cache.clone());
+                let abilities = canvas::Abilities::of(self);
+                pipelines = Arc::new(canvas::Pipelines::new(&self.device, abilities, cache, self.window_back_made()));
+            }
             if let Some(kept) = kept {
                 kept.made();
             }
-            Arc::new(pipelines)
+            pipelines
         }))
     }
 
@@ -1350,9 +1389,29 @@ impl Gpu {
         match self.rule_out.load(Ordering::Relaxed) {
             1 => RuleOut::Buffer,
             2 => RuleOut::Images,
+            3 => RuleOut::InPlace,
             _ if self.is_gl() && self.device.limits().max_storage_textures_per_shader_stage >= 2 => RuleOut::Images,
+            _ if self.rule_in_place_here() && !rule_as_before() => RuleOut::InPlace,
             _ => RuleOut::Buffer,
         }
+    }
+
+    /// Whether the rule passes can lay a part in place here (see [`RuleOut::InPlace`]): not on
+    /// OpenGL (ES), whose storage textures read and write only single channels; elsewhere where the
+    /// device takes formats' own abilities (asked for where wet paint is laid in place) and reads
+    /// and writes half floats and full floats' bits in storage textures, two in a pass.
+    fn rule_in_place_here(&self) -> bool {
+        let rw = |format| {
+            let features = self.adapter.get_texture_format_features(format);
+            features.flags.contains(wgpu::TextureFormatFeatureFlags::STORAGE_READ_WRITE)
+                && features.allowed_usages.contains(wgpu::TextureUsages::STORAGE_BINDING)
+        };
+        !self.is_gl()
+            && !self.old
+            && self.device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            && self.device.limits().max_storage_textures_per_shader_stage >= 2
+            && rw(wgpu::TextureFormat::Rgba16Float)
+            && rw(wgpu::TextureFormat::Rgba32Uint)
     }
 
     /// Makes the rule passes write a part where `out` says (None: as the device does), on this
@@ -1361,6 +1420,26 @@ impl Gpu {
     #[doc(hidden)]
     pub fn emulate_rule_out(&self, out: Option<RuleOut>) {
         self.rule_out.store(out.map_or(0, |o| o as u8), Ordering::Relaxed);
+    }
+
+    /// Makes the compute passes laying stamps by their stroke's rule work out each stamp again for
+    /// every pixel (`on`), as they did, rather than once for a tile's pixels (see
+    /// `rule_laid_batched` in stamp_rule_compute.wgsl): its canvases' pipelines made from now on
+    /// (the first canvas makes them) lay so. For tests and benches comparing the two.
+    #[doc(hidden)]
+    pub fn lay_rule_pixel_by_pixel(&self, on: bool) {
+        self.rule_each_pixel.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the rule passes work out each stamp once for a tile's pixels (see
+    /// [`Gpu::lay_rule_pixel_by_pixel`]): not on a GPU run by the processor (Windows' own, which
+    /// took a hundred times as long over a tile's batches, waiting at each for all its pixels),
+    /// nor where a test asks otherwise, or someone looking into a device asks for the rule's passes
+    /// as they were (see [`rule_as_before`]).
+    pub(crate) fn lays_rule_batched(&self) -> bool {
+        !(self.rule_each_pixel.load(Ordering::Relaxed)
+            || self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+            || rule_as_before())
     }
 
     /// Whether paint laid in place, wet or dry, can go down a run of stamps at a time, a dispatch

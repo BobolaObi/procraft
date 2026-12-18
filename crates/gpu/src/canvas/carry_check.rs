@@ -38,6 +38,9 @@ pub enum CarryFault {
     Miscompiled,
     /// The check can't be made (as a GPU that fails a readback, or loses its device, can't).
     CheckFails,
+    /// The passes laying a part in place (see [`crate::RuleOut::InPlace`]) lay nothing, as a GPU
+    /// whose storage textures keep nothing written to them would leave it.
+    InPlaceBlank,
 }
 
 impl CarryFault {
@@ -45,6 +48,7 @@ impl CarryFault {
         match v {
             1 => CarryFault::Miscompiled,
             2 => CarryFault::CheckFails,
+            3 => CarryFault::InPlaceBlank,
             _ => CarryFault::None,
         }
     }
@@ -54,6 +58,7 @@ impl CarryFault {
             CarryFault::None => 0,
             CarryFault::Miscompiled => 1,
             CarryFault::CheckFails => 2,
+            CarryFault::InPlaceBlank => 3,
         }
     }
 }
@@ -112,6 +117,13 @@ impl Gpu {
 /// pass's half floats a quarter of the paint it laid and keeps.
 pub(super) fn miscompiled(source: &str) -> String {
     source.replacen("    let halved = halves(paint);\n", "    let halved = halves(paint * 0.25);\n", 1)
+}
+
+/// The rule shader's source with nothing written in place (see [`CarryFault::InPlaceBlank`]).
+pub(super) fn blank_in_place(source: &str) -> String {
+    source
+        .replace("            textureStore(rule_stroke, px, laid.halved);\n", "")
+        .replace("        textureStore(rule_stroke, px, paint);\n", "")
 }
 
 /// The check's canvas, a side.
@@ -187,6 +199,11 @@ fn apart(gpu: &Gpu) -> Result<(usize, f32), GpuError> {
 /// The check's stroke laid in one frame on a canvas of its own, carried or by the plain pass: its
 /// two parts' half floats, the stroke's and then its second's.
 fn laid(gpu: &Gpu, carried: bool) -> Result<Vec<u8>, GpuError> {
+    laid_in(gpu, carried, 1)
+}
+
+/// [`laid`], its stamps shared among `renders` of them, one after another.
+pub(super) fn laid_in(gpu: &Gpu, carried: bool, renders: usize) -> Result<Vec<u8>, GpuError> {
     let mut doc = Document::new(SIDE, SIDE);
     // (without the brushes' images: a shape and grain read the stand-ins, all full)
     let mut canvas = Canvas::make(gpu, &doc, None, false)?;
@@ -215,9 +232,12 @@ fn laid(gpu: &Gpu, carried: bool) -> Result<Vec<u8>, GpuError> {
     if canvas.carries(false) != carried || canvas.carries(true) != carried {
         return Err(GpuError::Failed("the check's stroke isn't laid as asked".to_owned()));
     }
-    canvas.add_second_stamps(&stamps(true));
-    canvas.add_stamps(&stamps(false));
-    canvas.render(gpu, &mut doc, None);
+    let each = STAMPS.div_ceil(renders.max(1));
+    for (seconds, own) in stamps(true).chunks(each).zip(stamps(false).chunks(each)) {
+        canvas.add_second_stamps(seconds);
+        canvas.add_stamps(own);
+        canvas.render(gpu, &mut doc, None);
+    }
     let mut out = read_halves(gpu, &canvas.stroke)?;
     let Some(second) = canvas.second_stroke.made() else {
         return Err(GpuError::Failed("the check's stroke drew no second".to_owned()));
@@ -302,7 +322,7 @@ pub(super) fn read_floats(gpu: &Gpu, texture: &wgpu::Texture) -> Result<Vec<f32>
 }
 
 /// The half float in `bytes` (little-endian), as a float.
-fn half(bytes: [u8; 2]) -> f32 {
+pub(super) fn half(bytes: [u8; 2]) -> f32 {
     let bits = u16::from_le_bytes(bytes);
     let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
     let exponent = i32::from((bits >> 10) & 0x1f);

@@ -1,0 +1,156 @@
+//! Whether a GPU lays strokes by their rule right the ways its rule passes lay them faster (#554):
+//! a part laid into the stroke in place, read and written as a storage texture (see
+//! [`crate::RuleOut::InPlace`]), and a shape's stamps worked out once for a tile's pixels, shared
+//! among them (see `rule_laid_batched` in stamp_rule_compute.wgsl). Checked once on each device as
+//! its canvases' pipelines are made; where a small stroke comes out otherwise than it must, the
+//! passes are made again as they were, each part written into a buffer (OpenGL's into textures)
+//! and copied in, each pixel working every stamp out for itself.
+//!
+//! The carried pass is checked against the plain one (see `carry_check.rs`), but both go these
+//! ways: on a GPU whose driver wrote nothing in place, say, both would lay nothing, alike, and
+//! every such stroke be lost. So the stroke is checked against what it is known to come to: the
+//! paint each of its parts adds up to, and the colour of it. Two GPUs had laid strokes that way
+//! when this was written, an RTX 5060 and a Legion's Adreno 750; drivers have got simpler passes
+//! wrong (an Adreno's compiler the rule itself, a PowerVR's smudge windows).
+
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+use super::Pipelines;
+use super::carry_check::{half, laid_in};
+use crate::{Gpu, GpuError};
+
+/// What the check's stroke's two parts come to (see `carry_check::laid_in`): all their texels'
+/// alphas added up, and their colours (the stroke's built up gradually, its second's towards its
+/// transfer). An RTX 5060 lays them so the old ways and these, on Vulkan and OpenGL (698.1 there).
+const KNOWN: [(f32, [f32; 3]); 2] = [(699.1, [0.7, 0.25, 0.1]), (1447.0, [0.1, 0.3, 0.8])];
+
+/// How far from it a part may come, as a share: an Adreno that laid a part by the wrong rule came
+/// to 2.5% less.
+const WITHIN: f32 = 0.01;
+
+/// Whether `pipelines`, just made for `gpu`, lay the check's stroke as it must come out; said in
+/// the log with what it took.
+pub(crate) fn rule_ways_right(gpu: &Gpu, pipelines: &Arc<Pipelines>) -> bool {
+    let started = Instant::now();
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parts(gpu, pipelines)));
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    let said = |parts: &[(f32, [f32; 3])]| {
+        let each: Vec<String> =
+            parts.iter().map(|(paint, [r, g, b])| format!("{paint:.1} of ({r:.3}, {g:.3}, {b:.3})")).collect();
+        each.join(" and ")
+    };
+    match found {
+        Ok(Ok(parts)) if as_known(&parts) => {
+            log::info!("strokes laid by their rule come out right in place here (checked in {ms:.1} ms)");
+            true
+        }
+        Ok(Ok(parts)) => {
+            log::warn!(
+                "strokes laid by their rule come out wrong in place on this GPU: laid as before ({} of paint, {} \
+                 known; checked in {ms:.1} ms)",
+                said(&parts),
+                said(&KNOWN)
+            );
+            false
+        }
+        Ok(Err(e)) => {
+            log::warn!("strokes laid in place couldn't be checked on this GPU ({e}): laid as before (in {ms:.1} ms)");
+            false
+        }
+        Err(panic) => {
+            log::warn!(
+                "strokes laid in place couldn't be checked on this GPU (it panicked: {}): laid as before (in \
+                 {ms:.1} ms)",
+                crate::panic_message(panic.as_ref())
+            );
+            false
+        }
+    }
+}
+
+/// Whether each of `parts` is what it is known to come to (a part that isn't numbers isn't).
+fn as_known(parts: &[(f32, [f32; 3])]) -> bool {
+    let near = |v: f32, known: f32, within: f32| (v - known).abs() <= within;
+    parts.len() == KNOWN.len()
+        && parts.iter().zip(&KNOWN).all(|((paint, colour), (known, known_colour))| {
+            near(*paint, *known, known * WITHIN) && colour.iter().zip(known_colour).all(|(c, k)| near(*c, *k, WITHIN))
+        })
+}
+
+/// What the parts of the check's stroke come to through `pipelines`: laid by the plain pass over
+/// two renders, so that the second goes on from what the first wrote in place.
+fn parts(gpu: &Gpu, pipelines: &Arc<Pipelines>) -> Result<Vec<(f32, [f32; 3])>, GpuError> {
+    // (the same device, its pipelines these: its own are still being made)
+    let probe = Gpu { canvas_pipelines: Arc::new(OnceLock::from(Arc::clone(pipelines))), ..gpu.clone() };
+    let halves = laid_in(&probe, false, 2)?;
+    let parts = halves.chunks((halves.len() / 2).max(1));
+    Ok(parts
+        .map(|part| {
+            let sums = part.as_chunks::<8>().0.iter().fold([0.0f32; 4], |mut sums, texel| {
+                for (sum, channel) in sums.iter_mut().zip(texel.as_chunks::<2>().0) {
+                    *sum += half(*channel);
+                }
+                sums
+            });
+            let [r, g, b, a] = sums;
+            (a, [r, g, b].map(|c| c / a))
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CarryFault, RuleOut};
+
+    /// The check's stroke comes to what it is known to, laid as before and the new ways, on this
+    /// GPU (its OpenGL with `WGPU_BACKEND=gl`) and on the system's software GPU: printed. One that
+    /// writes nothing in place is found out, and lays through a buffer, each stamp pixel by pixel.
+    #[test]
+    fn the_ways_a_rule_is_laid_faster_are_checked_against_what_a_stroke_must_come_to() {
+        let mut all = Vec::new();
+        for (name, make) in
+            [("this GPU", Gpu::headless as fn() -> Result<Gpu, GpuError>), ("the software GPU", Gpu::headless_software)]
+        {
+            for before in [true, false] {
+                let Ok(gpu) = make() else { continue };
+                if before {
+                    gpu.lay_rule_pixel_by_pixel(true);
+                    if !gpu.is_gl() {
+                        gpu.emulate_rule_out(Some(RuleOut::Buffer));
+                    }
+                }
+                let (out, batched) = (gpu.rule_out(), gpu.lays_rule_batched());
+                let found = parts(&gpu, &gpu.canvas_pipelines()).unwrap();
+                println!("{name}, {out:?}, batched {batched}: {found:.4?}");
+                all.push((format!("{name}, {out:?}, batched {batched}"), found));
+                assert_eq!((gpu.rule_out(), gpu.lays_rule_batched()), (out, batched), "{name}: it stays so");
+            }
+        }
+        for (what, found) in all {
+            assert!(as_known(&found), "{what}: {found:?} against {KNOWN:?}");
+        }
+        let Ok(gpu) = Gpu::headless() else { return };
+        if gpu.rule_out() != RuleOut::InPlace {
+            return;
+        }
+        gpu.emulate_carry_fault(CarryFault::InPlaceBlank);
+        let _ = gpu.canvas_pipelines();
+        assert_eq!((gpu.rule_out(), gpu.lays_rule_batched()), (RuleOut::Buffer, false), "laid as before");
+        assert!(as_known(&parts(&gpu, &gpu.canvas_pipelines()).unwrap()), "and right");
+    }
+
+    #[test]
+    fn a_part_blank_or_a_little_off_or_of_another_colour_is_not_as_known() {
+        let off = |paint: f32, red: f32| {
+            let mut parts = KNOWN.to_vec();
+            parts[1].0 *= paint;
+            parts[1].1[0] += red;
+            as_known(&parts)
+        };
+        assert!(off(1.0, 0.0) && off(1.005, 0.005));
+        // (blank: no paint, its colour not a number)
+        assert!(!off(0.0, f32::NAN) && !off(0.975, 0.0) && !off(1.0, 0.02) && !as_known(&KNOWN[..1]));
+    }
+}

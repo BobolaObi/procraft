@@ -108,10 +108,13 @@ fn rule_laid(paint_in: vec4<f32>, px: vec2<i32>, at: vec2<u32>, rule: u32) -> ve
     let count = rule_word(entry + 1u);
     var paint = paint_in;
     let p = vec2<f32>(px) + 0.5;
-    // the layer here as it was before the stroke, which stamps laid behind lay over their colour
-    let before = rule_layer_at(px);
-    // how much of the pixel is selected, the same for each stamp
-    let within = stamp_selected(p);
+    // the layer here as it was before the stroke, which stamps laid behind lay over their colour, and
+    // how much of the pixel is selected, the same for each stamp: read as the first stamp reaches
+    // the pixel (one every stamp passes over, as most of a big dual brush's second's are, reads
+    // neither)
+    var before = vec4<f32>(0.0);
+    var within = 0.0;
+    var read = false;
     var stamp: StampOut;
     for (var j = 0u; j < count; j++) {
         let listed = rule_word(first + j);
@@ -132,6 +135,11 @@ fn rule_laid(paint_in: vec4<f32>, px: vec2<i32>, at: vec2<u32>, rule: u32) -> ve
         }
         if (!rule_stamp(k, p, &stamp)) {
             continue;
+        }
+        if (!read) {
+            before = rule_layer_at(px);
+            within = stamp_selected(p);
+            read = true;
         }
         let behind = stamp.behind == 1u;
         let painted = stamp_paint_within(stamp, within);

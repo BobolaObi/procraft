@@ -3877,6 +3877,10 @@ impl CanvasSession {
         self.brush_pictures_ahead(pointer);
         let mut guard = self.shared.lock();
         let times: Vec<f64> = samples.iter().map(|s| s.time_ms).collect();
+        // (the GPU's passes timed from here on are the stroke's, see `stroke_lag::tell_passes`)
+        if let Some(canvas) = guard.canvas.as_mut() {
+            let _ = canvas.take_pass_times();
+        }
         self.stroke_begin_held(&mut guard, pointer, samples);
         self.shared.watch_lag(&guard, &times, arrived);
         // version 2 plugins subscribed are told, once the canvas is let go
@@ -4259,6 +4263,9 @@ impl Shared {
         let ended = self.stroke_lag.lock().ended(std::time::Instant::now());
         if let Some(ended) = ended {
             stroke_lag::tell(ended.line);
+            if let Some(passes) = st.canvas.as_mut().and_then(|c| c.take_pass_times()) {
+                stroke_lag::tell_passes(&passes);
+            }
             // the touches' last presses and lifts after a stroke that lagged, once the canvas is
             // let go (see `touch_ring.rs`)
             if ended.lagged {

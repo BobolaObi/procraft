@@ -376,6 +376,13 @@ impl StrokeLag {
     }
 }
 
+/// Logs where the GPU's time at the stroke just told went, pass by pass, where the device times its
+/// passes (see `procraft_gpu::Canvas::take_pass_times`): the stroke's frames came as far apart as the
+/// GPU's work a frame took, and the line of the stroke says only how long the frames waited.
+pub(crate) fn tell_passes(passes: &procraft_gpu::PassTimesSaid) {
+    log::info!(target: "strokes", "that stroke's work on the GPU: {}", passes.said());
+}
+
 /// Logs a stroke's line (the tests read the last told on their thread).
 pub(crate) fn tell(line: String) {
     log::info!(target: "strokes", "{line}");

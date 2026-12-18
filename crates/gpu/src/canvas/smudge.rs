@@ -930,7 +930,8 @@ impl Canvas {
             gpu.queue.write_buffer(&self.smudge_params, 0, &params.data);
         }
         let fresh = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("canvas") });
-        let done = std::mem::replace(encoder, fresh);
+        let mut done = std::mem::replace(encoder, fresh);
+        self.passes_sent(gpu, &mut done, Some(encoder));
         gpu.queue.submit([done.finish()]);
         self.window_unsent.store(false, Ordering::Relaxed);
         self.windows_sent_apart = self.windows_sent_apart.wrapping_add(1);
