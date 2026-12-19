@@ -325,70 +325,71 @@ fn rule_laid_batched(paint_in: vec4<f32>, px: vec2<i32>, tile: vec2<u32>, lane: 
             atomicStore(&rule_need, 1u);
         }
         workgroupBarrier();
-        // (the same for every pixel of the tile, all of them having had their say)
-        if (atomicLoad(&rule_need) != 0u) {
-            if (lane < n) {
-                rule_preps[lane] = rule_prep(listed & (RULE_OWN_STAMP - 1u), listed);
-            }
-            workgroupBarrier();
-            if (!passed) {
-                for (var i = 0u; i < n; i++) {
-                    let stamp = rule_preps[i].paint;
-                    let bits = bitcast<u32>(stamp.w);
-                    if (rule == 2u) {
-                        let room = stamp.z - clamp(paint.a, 0.0, 1.0);
-                        var least = min(su.rule_near, 0.0);
-                        if (room <= su.rule_near && (bits & 1u) != 0u) {
-                            if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
-                                least = su.rule_near;
-                            }
-                        }
-                        if (!(room > least)) {
-                            continue;
+        // (the same for every pixel of the tile, all of them having had their say; the wait after is
+        // every pixel's whatever it says: in a branch on it, Direct3D's older compiler, FXC, takes
+        // the tile's pixels to part ways there and makes no pass at all)
+        let need = atomicLoad(&rule_need) != 0u;
+        if (need && lane < n) {
+            rule_preps[lane] = rule_prep(listed & (RULE_OWN_STAMP - 1u), listed);
+        }
+        workgroupBarrier();
+        if (need && !passed) {
+            for (var i = 0u; i < n; i++) {
+                let stamp = rule_preps[i].paint;
+                let bits = bitcast<u32>(stamp.w);
+                if (rule == 2u) {
+                    let room = stamp.z - clamp(paint.a, 0.0, 1.0);
+                    var least = min(su.rule_near, 0.0);
+                    if (room <= su.rule_near && (bits & 1u) != 0u) {
+                        if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
+                            least = su.rule_near;
                         }
                     }
-                    // (as `rule_stamp`: whether its quad reaches the pixel)
-                    let at = rule_preps[i].at;
-                    let size = rule_preps[i].size;
-                    let d = p - at.xy;
-                    let q = vec2<f32>(d.x * at.z + d.y * at.w, -d.x * at.w + d.y * at.z) / size.xy;
-                    if (abs(q.x) > size.z || abs(q.y) > size.w) {
+                    if (!(room > least)) {
                         continue;
                     }
-                    if (!read) {
-                        before = rule_layer_at(px);
-                        within = stamp_selected(p);
-                        read = true;
-                    }
-                    let behind = (bits & 2u) != 0u;
-                    let painted = rule_paint_batched(i, d, q, within, grain_turn);
-                    let laid = select(painted, laid_behind(painted, before), behind);
-                    if (rule == 3u) {
-                        paint = max(paint, laid);
-                        continue;
-                    }
-                    let cover = laid.a;
-                    if (cover <= 0.0) {
-                        continue;
-                    }
-                    if (rule == 0u) {
-                        let src = halves(laid);
-                        paint = halves(src + paint * (1.0 - src.a));
-                        continue;
-                    }
-                    let a = clamp(paint.a, 0.0, 1.0);
-                    var w = 0.0;
-                    if (rule == 1u) {
-                        w = cover * (1.0 - a);
-                    } else {
-                        let t = stamp.z;
-                        w = select(0.0, cover * (t - a) / max(1.0 - a, 1e-6), t > a);
-                    }
-                    w = clamp(w, 0.0, 1.0);
-                    let stamp_colour = rule_preps[i].colour.rgb;
-                    let colour = select(stamp_colour, before.rgb + stamp_colour * (1.0 - before.a), behind);
-                    paint = vec4<f32>(colour * w, w) + paint * (1.0 - w);
                 }
+                // (as `rule_stamp`: whether its quad reaches the pixel)
+                let at = rule_preps[i].at;
+                let size = rule_preps[i].size;
+                let d = p - at.xy;
+                let q = vec2<f32>(d.x * at.z + d.y * at.w, -d.x * at.w + d.y * at.z) / size.xy;
+                if (abs(q.x) > size.z || abs(q.y) > size.w) {
+                    continue;
+                }
+                if (!read) {
+                    before = rule_layer_at(px);
+                    within = stamp_selected(p);
+                    read = true;
+                }
+                let behind = (bits & 2u) != 0u;
+                let painted = rule_paint_batched(i, d, q, within, grain_turn);
+                let laid = select(painted, laid_behind(painted, before), behind);
+                if (rule == 3u) {
+                    paint = max(paint, laid);
+                    continue;
+                }
+                let cover = laid.a;
+                if (cover <= 0.0) {
+                    continue;
+                }
+                if (rule == 0u) {
+                    let src = halves(laid);
+                    paint = halves(src + paint * (1.0 - src.a));
+                    continue;
+                }
+                let a = clamp(paint.a, 0.0, 1.0);
+                var w = 0.0;
+                if (rule == 1u) {
+                    w = cover * (1.0 - a);
+                } else {
+                    let t = stamp.z;
+                    w = select(0.0, cover * (t - a) / max(1.0 - a, 1e-6), t > a);
+                }
+                w = clamp(w, 0.0, 1.0);
+                let stamp_colour = rule_preps[i].colour.rgb;
+                let colour = select(stamp_colour, before.rgb + stamp_colour * (1.0 - before.a), behind);
+                paint = vec4<f32>(colour * w, w) + paint * (1.0 - w);
             }
         }
         workgroupBarrier();

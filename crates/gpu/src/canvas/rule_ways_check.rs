@@ -141,6 +141,72 @@ mod tests {
         assert!(as_known(&parts(&gpu, &gpu.canvas_pipelines()).unwrap()), "and right");
     }
 
+    /// Whether `pipelines` have the passes working a shape's stamps out once for a tile's pixels.
+    fn batched(pipelines: &Pipelines) -> bool {
+        let of = |c: &super::super::ComputePipelines| {
+            c.stamp_rule_batched.is_some() && c.stamp_rule_carried_batched.is_some()
+        };
+        pipelines.compute.as_ref().is_some_and(of)
+    }
+
+    /// Every pass laying stamps by their stroke's rule is made on Direct3D 12 with no error, as the
+    /// device offers them and written through a buffer, and lays the check's stroke right (#554).
+    /// Windows' own compiler, FXC (the one a copy of the app without DXC beside it has), refused
+    /// those working a shape's stamps out once for a tile, waiting in a branch on what the tile's
+    /// pixels share: eight GPU errors as the canvases' pipelines were made, at which the app left
+    /// Direct3D 12 for the next backend (see [`Gpu::for_canvases`]). Printed: what was made, or that
+    /// the PC has no Direct3D 12.
+    #[test]
+    fn every_pass_laying_a_rule_is_made_on_direct3d_12() {
+        for out in [None, Some(RuleOut::Buffer)] {
+            let gpu = match Gpu::headless_on(wgpu::Backends::DX12) {
+                Ok(gpu) => gpu,
+                Err(e) => return println!("skipped: no Direct3D 12 here ({e})"),
+            };
+            gpu.emulate_rule_out(out);
+            let wanted = gpu.rule_out();
+            gpu.prepare_canvases();
+            let pipelines = gpu.canvas_pipelines();
+            let (made, errors) = (pipelines.compute.as_ref().map(|c| c.rule_out), gpu.errors());
+            let info = gpu.adapter.get_info();
+            println!(
+                "{} on {:?}: {wanted:?} wanted, {made:?} made, batched {}, {errors} GPU errors",
+                info.name,
+                info.backend,
+                batched(&pipelines)
+            );
+            assert_eq!(info.backend, wgpu::Backend::Dx12);
+            assert_eq!((errors, gpu.is_lost()), (0, false), "its pipelines made without an error");
+            assert_eq!((made, gpu.rule_out()), (Some(wanted), wanted), "where the passes write a part");
+            assert!(batched(&pipelines) && gpu.lays_rule_batched(), "its passes by the batch made and kept");
+            assert!(as_known(&parts(&gpu, &pipelines).unwrap()), "and right");
+            assert_eq!(gpu.errors(), 0, "its stroke laid without an error");
+        }
+    }
+
+    /// A GPU whose compiler refuses the passes working a shape's stamps out once for a tile goes
+    /// without them and nothing else, with no error told of the device (one would have the app leave
+    /// its backend: see [`Gpu::for_canvases`]): a part is laid where it was, and right.
+    #[test]
+    fn passes_by_the_batch_that_cant_be_made_are_gone_without() {
+        let Ok(gpu) = Gpu::headless() else { return };
+        for out in [gpu.rule_out(), RuleOut::Buffer] {
+            let Ok(gpu) = Gpu::headless() else { return };
+            if !gpu.is_gl() {
+                gpu.emulate_rule_out(Some(out));
+            }
+            gpu.emulate_carry_fault(CarryFault::BatchesRefused);
+            let wanted = gpu.rule_out();
+            gpu.prepare_canvases();
+            let pipelines = gpu.canvas_pipelines();
+            assert_eq!(gpu.errors(), 0, "{wanted:?}: no error told of the device");
+            assert!(!batched(&pipelines), "{wanted:?}: none by the batch");
+            assert_eq!(pipelines.compute.as_ref().map(|c| c.rule_out), Some(wanted), "a part laid where it was");
+            assert!(as_known(&parts(&gpu, &pipelines).unwrap()), "{wanted:?}: and right");
+            assert_eq!(gpu.errors(), 0, "{wanted:?}: its stroke laid without an error");
+        }
+    }
+
     #[test]
     fn a_part_blank_or_a_little_off_or_of_another_colour_is_not_as_known() {
         let off = |paint: f32, red: f32| {

@@ -41,6 +41,9 @@ pub enum CarryFault {
     /// The passes laying a part in place (see [`crate::RuleOut::InPlace`]) lay nothing, as a GPU
     /// whose storage textures keep nothing written to them would leave it.
     InPlaceBlank,
+    /// The passes working a shape's stamps out once for a tile's pixels can't be made, as a compiler
+    /// that refuses them leaves it.
+    BatchesRefused,
 }
 
 impl CarryFault {
@@ -49,6 +52,7 @@ impl CarryFault {
             1 => CarryFault::Miscompiled,
             2 => CarryFault::CheckFails,
             3 => CarryFault::InPlaceBlank,
+            4 => CarryFault::BatchesRefused,
             _ => CarryFault::None,
         }
     }
@@ -59,6 +63,7 @@ impl CarryFault {
             CarryFault::Miscompiled => 1,
             CarryFault::CheckFails => 2,
             CarryFault::InPlaceBlank => 3,
+            CarryFault::BatchesRefused => 4,
         }
     }
 }

@@ -4508,6 +4508,9 @@ pub(crate) struct Abilities {
     pub(crate) miscompiled_carry: bool,
     /// The passes laying a part in place laying nothing, so too (see [`CarryFault::InPlaceBlank`]).
     pub(crate) blank_in_place: bool,
+    /// The passes working stamps out a batch at a time refused, so too (see
+    /// [`CarryFault::BatchesRefused`]).
+    pub(crate) refused_batches: bool,
     /// Where the rule passes write a part (see [`crate::RuleOut`]).
     pub(crate) rule_out: crate::RuleOut,
     /// Whether the rule passes work out each stamp once for a tile's pixels (see
@@ -4524,6 +4527,7 @@ impl Abilities {
             computes: gpu.computes() && gpu.windows_found() != Some(Windows::Unsound),
             miscompiled_carry: gpu.carry_fault() == CarryFault::Miscompiled,
             blank_in_place: gpu.carry_fault() == CarryFault::InPlaceBlank,
+            refused_batches: gpu.carry_fault() == CarryFault::BatchesRefused,
             rule_out: gpu.rule_out(),
             rule_batched: gpu.lays_rule_batched(),
         }
@@ -18726,13 +18730,28 @@ impl Pipelines {
                 let stamp_rule = rule_passes("stamp rule", &plain_groups, plain_entry, false);
                 let carry_groups = layout("stamp rule carried", &[Some(&rule_carry_layout), Some(&brush_layout)]);
                 let stamp_rule_carried = rule_passes("stamp rule carried", &carry_groups, carry_entry, false);
-                // (and for strokes of shapes, batched)
+                // (and for strokes of shapes, batched; where the GPU can't make those, its strokes of
+                // shapes go through the others, as they did)
                 let batched = abilities.rule_batched.then(|| {
-                    (
-                        rule_passes("stamp rule batched", &plain_groups, plain_entry, true),
-                        rule_passes("stamp rule carried batched", &carry_groups, carry_entry, true),
-                    )
+                    let refused = |entry| if abilities.refused_batches { "refused" } else { entry };
+                    let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+                    let made = (
+                        rule_passes("stamp rule batched", &plain_groups, refused(plain_entry), true),
+                        rule_passes("stamp rule carried batched", &carry_groups, refused(carry_entry), true),
+                    );
+                    match pollster::block_on(internal.pop()).or(pollster::block_on(invalid.pop())) {
+                        None => Some(made),
+                        Some(e) => {
+                            log::warn!(
+                                "the rule passes working a shape's stamps out once for a tile couldn't be made on \
+                                 this GPU ({e}): each pixel works them out"
+                            );
+                            None
+                        }
+                    }
                 });
+                let batched = batched.flatten();
                 (out, rule_layout, stamp_rule, rule_carry_layout, stamp_rule_carried, batched)
             };
             // storage textures where they are wanted (OpenGL), unless their passes can't be made

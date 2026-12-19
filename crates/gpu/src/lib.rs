@@ -823,6 +823,14 @@ impl Gpu {
         Gpu::first_that(0, |_| {}, |_| true).map(|(gpu, _)| gpu)
     }
 
+    /// [`Gpu::headless`] on one of `backends`, whatever `WGPU_BACKEND` says.
+    #[cfg(test)]
+    pub(crate) fn headless_on(backends: wgpu::Backends) -> Result<Gpu, GpuError> {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = backends;
+        Gpu::create(wgpu::Instance::new(with_compiler(desc)), None, false, false)
+    }
+
     /// [`Gpu::headless`] as an old GPU's: held to what a 2014 Mali offers on OpenGL ES 3.1
     /// ([`old_gpu_limits`]), and taken to draw into no half floats, as on one whose OpenGL ES
     /// can't. For testing what the canvas does without.
