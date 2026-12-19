@@ -92,6 +92,11 @@ fn make_canvases(gpu: &Gpu, wake: winit::event_loop::EventLoopProxy<()>) -> Opti
             gpu.errors().saturating_sub(errors),
             gpu.is_lost()
         );
+        // (with the pipelines: nothing draws meanwhile on OpenGL, see `Screen::gl_busy`, and no stroke
+        // waits for it)
+        if fine {
+            gpu.check_carry_ahead();
+        }
         let _ = wake.send_event(());
         fine
     });

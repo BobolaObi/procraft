@@ -9199,9 +9199,8 @@ fn a_gpu_laying_the_carried_rule_pass_wrong_lays_dual_brushes_by_the_plain_pass(
     // the miscompiled GPU, and one that can't be checked, lay it by the plain pass
     assert_eq!((found_wrong, apart(&wrong_checked, &plain)), (Some(false), 0));
     assert_eq!((found_failing, apart(&unchecked, &plain)), (Some(false), 0));
-    // made once on each device, before its first such stroke: 45 to 115 ms on an RTX 5060 left to
-    // itself (up to 580 ms beside other builds and tests), 83 to 112 ms on the Adreno 750
-    assert!(ms_here.unwrap() < 1500.0 && ms_wrong.unwrap() < 1500.0, "the check took {ms_here:?} and {ms_wrong:?} ms");
+    // (how long the check takes goes by what else the PC is at, and isn't held to a bound: no stroke
+    // waits for it, see carry_check.rs's tests)
 }
 
 /// On a device of little memory (a canvas given the layers' budget a 4 GB phone gets) a dual brush

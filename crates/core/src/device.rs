@@ -160,7 +160,10 @@ pub fn warm_gpu() {
     match made {
         Ok(Ok((gpu, backend))) => {
             made_on(backend);
-            *kept = Some(gpu);
+            *kept = Some(gpu.clone());
+            drop(kept);
+            // (the device is there for the first artwork meanwhile)
+            gpu.check_carry_ahead();
         }
         Ok(Err(e)) => log::error!("making the GPU device: {e}"),
         Err(panic) => log::error!("making the GPU device panicked: {}", procraft_gpu::panic_message(panic.as_ref())),

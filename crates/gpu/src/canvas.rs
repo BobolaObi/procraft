@@ -4814,6 +4814,9 @@ pub struct Canvas {
     gpu: Gpu,
     /// It is the check's own canvas, and lays a part carried or not as told.
     checking_carry: bool,
+    /// Whether the open stroke's parts are carried where they can be, as the device's check had it as
+    /// the stroke began (see [`Gpu::carries_rule`]): an answer that comes meanwhile is the next's.
+    stroke_carries: bool,
     /// It is the fragment passes' rule check's own canvas (see `rule_check.rs`), and lays its
     /// stroke in them (`Some(true)`) or by the plain pass as told.
     checking_rule: Option<bool>,
@@ -5579,6 +5582,7 @@ impl Canvas {
             carry_refused: false,
             gpu: gpu.clone(),
             checking_carry: false,
+            stroke_carries: false,
             checking_rule: None,
             rule_lists: RuleLists::default(),
             rule_list_most: RULE_LIST_MOST,
@@ -5903,6 +5907,8 @@ impl Canvas {
         if self.brush_images {
             return;
         }
+        #[cfg(test)]
+        BRUSH_IMAGES_MADE.with(|n| n.set(n.get() + 1));
         let (shape_images, grain_images) = (textures::shapes(), textures::grains());
         self.shapes = brush_images(gpu, "shapes", &shape_images);
         self.grains = brush_images(gpu, "grains", &grain_images);
@@ -6471,6 +6477,7 @@ impl Canvas {
         (self.laid_count, self.laid_second_count) = (0, 0);
         let within = self.lay_within;
         self.laid_second = None;
+        self.stroke_carries = false;
         self.active = Some(ActiveStroke::new(layer, style, false, within));
     }
 
@@ -6492,6 +6499,8 @@ impl Canvas {
         if let Some(active) = self.active.as_mut() {
             active.second = Some(second);
         }
+        self.stroke_carries =
+            (self.could_carry(false) || self.could_carry(true)) && (self.checking_carry || self.gpu.carries_rule());
         // (paint laid in place apart only adds to what the stroke keeps, never reading its second,
         // which only putting it together takes: that is done over the whole stroke as it ends, so
         // laying only the rest of either at the end leaves what laying both whole would)
@@ -6601,11 +6610,16 @@ impl Canvas {
     /// Whether the open stroke's part (`second`: its second) is carried from lot to lot (see
     /// [`Carried`]): a dual brush's laid by its rule in the stroke's textures (neither part laid in
     /// place, nor its stroke onto an adjustment's mask), where the GPU's compute passes lay it as
-    /// the plain pass does (checked the first time, see `carry_check.rs`), and not on a device of
+    /// the plain pass does (checked once, see `carry_check.rs`), and not on a device of
     /// little memory: what a part is carried in is four layers' worth, made at the stroke's start,
     /// and a 4 GB phone's Mali lost its device a few seconds into every stroke that made them for
     /// both parts. There the stroke's end lays it whole again, as before there was a carry.
     fn carries(&self, second: bool) -> bool {
+        self.stroke_carries && self.could_carry(second)
+    }
+
+    /// [`Canvas::carries`], but for what the device's check found.
+    fn could_carry(&self, second: bool) -> bool {
         let Some(active) = self.active else { return false };
         let Some(dual) = active.second else { return false };
         let style = if second { dual.style } else { active.style };
@@ -6617,7 +6631,6 @@ impl Canvas {
             && self.pipelines.fragments.is_none()
             && !self.carry_refused
             && !self.low_memory()
-            && (self.checking_carry || self.gpu.carries_rule())
     }
 
     /// Whether the open stroke's part (`second`: its second) is best laid holding back what its end
@@ -20758,6 +20771,18 @@ impl SourceSlots {
         };
         (self.first + i as u32, true)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times canvases have made the brushes' images on this thread.
+    static BRUSH_IMAGES_MADE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// See [`BRUSH_IMAGES_MADE`].
+#[cfg(test)]
+fn brush_images_made_here() -> u32 {
+    BRUSH_IMAGES_MADE.with(std::cell::Cell::get)
 }
 
 /// One white texel standing in for an array of brush images, until a canvas wants them.

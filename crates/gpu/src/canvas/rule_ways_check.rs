@@ -22,8 +22,9 @@ use crate::{Gpu, GpuError};
 
 /// What the check's stroke's two parts come to (see `carry_check::laid_in`): all their texels'
 /// alphas added up, and their colours (the stroke's built up gradually, its second's towards its
-/// transfer). An RTX 5060 lays them so the old ways and these, on Vulkan and OpenGL (698.1 there).
-const KNOWN: [(f32, [f32; 3]); 2] = [(699.1, [0.7, 0.25, 0.1]), (1447.0, [0.1, 0.3, 0.8])];
+/// transfer). An RTX 5060 lays them so the old ways and these, on Vulkan, OpenGL and Direct3D 12
+/// alike. They go by the check's own images too (see `carry_check::check_image`).
+const KNOWN: [(f32, [f32; 3]); 2] = [(714.8, [0.7, 0.25, 0.1]), (1447.0, [0.1, 0.3, 0.8])];
 
 /// How far from it a part may come, as a share: an Adreno that laid a part by the wrong rule came
 /// to 2.5% less.
@@ -122,8 +123,15 @@ mod tests {
                     }
                 }
                 let (out, batched) = (gpu.rule_out(), gpu.lays_rule_batched());
-                let found = parts(&gpu, &gpu.canvas_pipelines()).unwrap();
-                println!("{name}, {out:?}, batched {batched}: {found:.4?}");
+                let pipelines = gpu.canvas_pipelines();
+                let mut took = [0.0; 3];
+                let mut found = Vec::new();
+                for ms in &mut took {
+                    let started = Instant::now();
+                    found = parts(&gpu, &pipelines).unwrap();
+                    *ms = started.elapsed().as_secs_f64() * 1e3;
+                }
+                println!("{name}, {out:?}, batched {batched}: {found:.4?} (in {took:.1?} ms)");
                 all.push((format!("{name}, {out:?}, batched {batched}"), found));
                 assert_eq!((gpu.rule_out(), gpu.lays_rule_batched()), (out, batched), "{name}: it stays so");
             }
