@@ -8695,12 +8695,12 @@ impl Canvas {
     /// Undoes the last step; a structural step puts the document back during the next render.
     pub fn undo(&mut self) {
         self.end_stroke();
-        self.ops.push(Op::Undo);
+        self.step_queued(Op::Undo);
     }
 
     pub fn redo(&mut self) {
         self.end_stroke();
-        self.ops.push(Op::Redo);
+        self.step_queued(Op::Redo);
     }
 
     pub fn clear_layer(&mut self, layer: LayerId) {
@@ -12182,8 +12182,8 @@ impl Canvas {
         if history_changed {
             self.collect_layers(doc);
         }
-        // a stroke's own grain goes with it once it has ended
-        if self.active.is_none() && self.stroke_grain.take().is_some() {
+        // a stroke's own grain goes with it once it has ended and is all laid
+        if self.stroke_shown().is_none() && self.stroke_grain.take().is_some() {
             self.bind_brush_images(device);
         }
 
@@ -16197,7 +16197,7 @@ impl Canvas {
         let mask = doc.mask_of(layer.id).filter(|m| doc.layer(*m).is_some_and(|l| l.visible));
         let mask_view = mask.and_then(|m| self.layers.get(&m)).map(|m| &m.view);
         // the stroke being drawn shows on its layer, or through the mask it is painting
-        let stroke = self.active.filter(|s| (s.layer == layer.id || Some(s.layer) == mask) && !s.pencil);
+        let stroke = self.stroke_shown().filter(|s| (s.layer == layer.id || Some(s.layer) == mask) && !s.pencil);
         // else a fill shown over what is selected, on the layer or its mask
         let fill = self
             .fill_preview
@@ -18033,15 +18033,58 @@ impl Canvas {
             device,
             &self.pipelines.quad_layout,
             [a, b, c, d, mask, self.second_view(gpu), clip_mask],
-            self.grain_view(),
+            self.stroke_shown().map_or_else(|| self.grain_view(), |s| self.grain_view_of(&s.style)),
             &self.grain_sampler,
             &self.paper_view,
         )
     }
 
-    /// The open stroke's second's texture while it has one (else any, unread).
+    /// The stroke the picture shows over its layer, its paint in the stroke's textures: one that has
+    /// ended but waits to be put into its layer, its last stamps left to the renders after (see
+    /// [`Canvas::catching_up`]), before one begun since, which lays nothing until that is done; else
+    /// the open one. Shown only while open, a heavy brush's stroke vanished as the pen lifted and
+    /// came back whole once it was all laid (0.65 s later on a tablet, #554). None where the one
+    /// waiting is undone already, in the queue after it: its paint goes at once.
+    fn stroke_shown(&self) -> Option<ActiveStroke> {
+        let Some((at, ended)) =
+            self.ops.iter().enumerate().find_map(|(i, op)| if let Op::Commit(s) = op { Some((i, **s)) } else { None })
+        else {
+            return self.active;
+        };
+        // how many of the steps from it on stand, as the queue leaves them
+        let (mut stand, mut gone) = (1i64, false);
+        for op in self.ops.iter().skip(at + 1) {
+            match op {
+                Op::Undo => stand -= 1,
+                Op::Redo => stand += 1,
+                op if makes_step(op) => {
+                    gone |= stand <= 0;
+                    stand += 1;
+                }
+                _ => {}
+            }
+        }
+        (stand > 0 && !gone).then_some(ended)
+    }
+
+    /// An undo or a redo queued: where the strokes still waiting to be put into their layers reach
+    /// is made again, for [`Canvas::stroke_shown`].
+    fn step_queued(&mut self, op: Op) {
+        for waiting in &self.ops {
+            if let Op::Commit(stroke) = waiting {
+                self.dirty = self.dirty.union(stroke.bounds);
+            }
+        }
+        self.ops.push(op);
+    }
+
+    /// The second's texture of the stroke shown while it has one (else any, unread).
     fn second_view(&self, gpu: &Gpu) -> &wgpu::TextureView {
-        if self.active.is_some_and(|a| a.second.is_some()) { self.second_stroke.get(gpu).1 } else { &self.stroke_view }
+        if self.stroke_shown().is_some_and(|s| s.second.is_some()) {
+            self.second_stroke.get(gpu).1
+        } else {
+            &self.stroke_view
+        }
     }
 
     /// Layer textures held (the document's and those the history still needs).

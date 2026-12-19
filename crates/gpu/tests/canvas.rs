@@ -2434,6 +2434,193 @@ fn paced_stamps_appear_as_soon_as_they_are_rendered() {
     assert_eq!(at(&canvas, 570, 160), white, "the temporary tip was removed");
 }
 
+/// A stroke of [`frames_after_the_lift`]: its style, its second, how far down it goes, how many stamps
+/// it (and its second) has.
+type Lifted = (StrokeStyle, Option<procraft_gpu::SecondStroke>, f32, usize);
+
+/// What each frame after a stroke's lift shows, its canvas paced as on a slow GPU (a share of its
+/// stamps a frame): over a painted layer, `strokes` drawn one after another (a style, its second, how
+/// far down, how many stamps), each lifted long before it is all laid, the next begun in the gap;
+/// then `after` (an undo, say), then frames until all is laid. The picture before, as each frame leaves it, and as laid at once by a canvas
+/// that isn't paced.
+fn frames_after_the_lift(
+    gpu: &Gpu,
+    strokes: &[Lifted],
+    after: &dyn Fn(&mut Canvas),
+) -> (Vec<u8>, Vec<Vec<u8>>, Vec<u8>) {
+    let size = (640, 480);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(gpu, size, format);
+    let target = || shown_on(&view, format, size, procraft_engine::geom::Affine::IDENTITY, None);
+    let drawn = |paced: bool| {
+        let mut doc = Document::new(size.0, size.1);
+        let mut canvas = Canvas::new(gpu, &doc).unwrap();
+        canvas.begin_stroke(doc.current(), StrokeStyle::new(StrokeTool::Paint, [0.4, 0.7, 0.5], 1.0));
+        let row = |y: f32| (0..16).map(move |i| Stamp::round(Vec2::new(i as f32 * 42.0, y), 60.0, 1.0));
+        canvas.add_stamps(&row(120.0).chain(row(360.0)).collect::<Vec<_>>());
+        canvas.end_stroke();
+        canvas.render(gpu, &mut doc, Some(target()));
+        let before = canvas.read_composite(gpu).unwrap();
+        canvas.set_dry_paced(true, paced.then_some(1.0));
+        canvas.set_in_place_rate(paced.then_some(1.0));
+        let mut frames = Vec::new();
+        let frame = |canvas: &mut Canvas, doc: &mut Document, frames: &mut Vec<Vec<u8>>| {
+            canvas.render(gpu, doc, Some(target()));
+            frames.push(canvas.read_composite(gpu).unwrap());
+        };
+        for &(style, second, y, n) in strokes {
+            match second {
+                Some(second) => canvas.begin_dual_stroke(doc.current(), style, second),
+                None => canvas.begin_stroke(doc.current(), style),
+            }
+            let along = |radius: f32, y: f32| -> Vec<Stamp> {
+                let at = |i: usize| 420.0 * i as f32 / n as f32;
+                (0..n)
+                    .map(|i| Stamp {
+                        time_ms: i as f64 * 400.0 / n as f64,
+                        distance: at(i),
+                        ..Stamp::round(Vec2::new(110.0 + at(i), y), radius, 0.6)
+                    })
+                    .collect()
+            };
+            // (a dual brush's parts by turns, as its input comes)
+            let (own, seconds) = (along(100.0, y), along(140.0, y + 10.0));
+            for (own, seconds) in own.chunks(100).zip(seconds.chunks(100)) {
+                if second.is_some() {
+                    canvas.add_second_stamps(seconds);
+                }
+                canvas.add_stamps(own);
+            }
+            frame(&mut canvas, &mut doc, &mut frames);
+            if !paced {
+                canvas.end_stroke();
+                continue;
+            }
+            canvas.end_stroke();
+            frame(&mut canvas, &mut doc, &mut frames);
+        }
+        after(&mut canvas);
+        for _ in 0..400 {
+            let waits = canvas.lays_over_frames();
+            frame(&mut canvas, &mut doc, &mut frames);
+            if !waits {
+                break;
+            }
+        }
+        assert!(!canvas.lays_over_frames(), "all laid");
+        canvas.render_finished(gpu, &mut doc);
+        frames.push(canvas.read_composite(gpu).unwrap());
+        (before, frames)
+    };
+    let (_, at_once) = drawn(false);
+    let (before, frames) = drawn(true);
+    (before, frames, at_once.last().cloned().unwrap())
+}
+
+/// How far apart two pictures' pixels come, a channel at most.
+fn apart_by(a: &[u8], b: &[u8]) -> Vec<u8> {
+    a.chunks(4).zip(b.chunks(4)).map(|(a, b)| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0)).collect()
+}
+
+/// A stroke goes on showing after the pen lifts while its last stamps are still being laid, on a
+/// GPU that can't keep up (#554): no frame shows less of it than the one before it. The picture drew a
+/// stroke over its layer only while it was open, so as the pen lifted it vanished, whole, and came
+/// back once all of it was laid: 0.65 s of a blank canvas on a tablet, a watercolour brush 587 px
+/// across; a plain heavy brush's, a glaze and an eraser's too, on any GPU that far behind. Each of
+/// those and a smudge; and two strokes, the second begun while the first is still being laid. Each comes out as laid at once. Printed: the frames
+/// after the lift of each.
+#[test]
+fn a_lifted_stroke_still_being_laid_goes_on_showing() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let paint = |colour: [f32; 3], opacity: f32, rendering| StrokeStyle {
+        rendering,
+        hardness: 0.7,
+        ..StrokeStyle::new(StrokeTool::Paint, colour, opacity)
+    };
+    let heavy = paint([0.8, 0.1, 0.1], 1.0, Rendering::Strongest);
+    let glaze = paint([0.8, 0.2, 0.1], 0.9, Rendering::Gradual);
+    let dual = paint([0.7, 0.1, 0.2], 1.0, Rendering::Capped);
+    let second = procraft_gpu::SecondStroke {
+        style: StrokeStyle { hardness: 0.3, ..dual },
+        mode: 1,
+        threshold: -1.0,
+        classic: false,
+    };
+    let blue = paint([0.1, 0.2, 0.9], 0.8, Rendering::Strongest);
+    let erase = StrokeStyle { hardness: 0.7, ..StrokeStyle::new(StrokeTool::Erase, [0.0; 3], 1.0) };
+    let smudge = StrokeStyle::new(StrokeTool::Smudge, [0.0; 3], 1.0);
+    let kinds: [(&str, Vec<Lifted>); 7] = [
+        ("a heavy brush", vec![(heavy, None, 240.0, 3000)]),
+        ("a glaze", vec![(glaze, None, 240.0, 3000)]),
+        ("a dual brush", vec![(dual, Some(second), 240.0, 1200)]),
+        ("an eraser", vec![(erase, None, 240.0, 3000)]),
+        ("a smudge", vec![(smudge, None, 240.0, 1500)]),
+        ("a heavy brush, then another", vec![(heavy, None, 130.0, 3000), (blue, None, 350.0, 3000)]),
+        ("a dual brush, then a heavy one", vec![(dual, Some(second), 130.0, 1200), (blue, None, 350.0, 3000)]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, styles) in kinds {
+        let (before, frames, at_once) = frames_after_the_lift(&gpu, &styles, &|_| {});
+        // what each frame shows of the strokes: where it is plainly apart from the picture before
+        let shows: Vec<Vec<u8>> = frames.iter().map(|f| apart_by(f, &before)).collect();
+        let pixels = |s: &[u8]| s.iter().filter(|d| **d > 24).count();
+        let lost = shows.windows(2).map(|w| w[0].iter().zip(&w[1]).filter(|(a, b)| **a > 24 && **b < 6).count());
+        let lost: Vec<usize> = lost.collect();
+        let last = apart_by(frames.last().unwrap(), &at_once).into_iter().max().unwrap_or(0);
+        println!(
+            "{name}: {} frames from the lift, showing {:?} pixels; lost from one to the next {:?} at most; {last} \
+             levels from laid at once",
+            frames.len(),
+            shows.iter().map(|s| pixels(s)).collect::<Vec<_>>(),
+            lost.iter().max()
+        );
+        if frames.len() < 7 {
+            wrong.push(format!("{name}: {} frames: it was laid too soon to tell", frames.len()));
+        }
+        // (a smudge of a layer mostly one colour changes it along its edges)
+        let least = if name == "a smudge" { 200 } else { 20_000 };
+        assert!(pixels(shows.last().unwrap()) > least, "{name}: laid");
+        // (a smudge drags paint about: a pixel in a hundred may come back to near what it was)
+        let may = if name == "a smudge" { pixels(shows.last().unwrap()) / 100 } else { 0 };
+        if lost.iter().any(|&n| n > may) {
+            wrong.push(format!("{name}: {lost:?} pixels of it gone from one frame to the next"));
+        }
+        if last > 2 {
+            wrong.push(format!("{name}: {last} levels from it laid at once"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
+/// A stroke undone while its last stamps are still being laid is off the picture in the next frame,
+/// and stays off as the rest of it is laid (#554); redone in that gap as well, it shows again and
+/// comes out as laid at once.
+#[test]
+fn a_lifted_stroke_undone_while_still_being_laid_is_gone_at_once() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let heavy = StrokeStyle {
+        rendering: Rendering::Strongest,
+        hardness: 0.7,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.8, 0.1, 0.1], 1.0)
+    };
+    let (before, frames, _) = frames_after_the_lift(&gpu, &[(heavy, None, 240.0, 3000)], &|c| c.undo());
+    let shown: Vec<usize> =
+        frames.iter().map(|f| apart_by(f, &before).into_iter().filter(|d| *d > 0).count()).collect();
+    println!("undone after its 2nd frame: {shown:?} pixels of it shown");
+    assert!(frames.len() >= 7, "{} frames: it was laid too soon to tell", frames.len());
+    assert!(shown[0] > 1000 && shown[1] >= shown[0], "shown before: {shown:?}");
+    assert!(shown.iter().skip(2).all(|n| *n == 0), "gone from the next frame on: {shown:?}");
+    let redone = |c: &mut Canvas| {
+        c.undo();
+        c.redo();
+    };
+    let (_, frames, at_once) = frames_after_the_lift(&gpu, &[(heavy, None, 240.0, 3000)], &redone);
+    let apart = apart_by(frames.last().unwrap(), &at_once).into_iter().max().unwrap_or(0);
+    assert!(apart <= 1, "redone, {apart} levels from it laid at once");
+}
+
 /// A read beside the frames (a time-lapse frame, the autosave) waits for what they lay a share at
 /// a time only as far as the stroke still open: an ended stroke's queued end counts, the open
 /// stroke's own stamps don't (a read that counted them waited until that stroke ended).
