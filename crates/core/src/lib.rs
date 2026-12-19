@@ -4173,6 +4173,10 @@ impl CanvasSession {
             Some(shown) => st.begin_fill(shown, &builder, &canvas_samples, style.opacity),
             None => st.filling = None,
         }
+        // how far across its second is on the canvas, as its stamps are made (a brush engine's isn't
+        // known)
+        let scale = st.brush_scale();
+        let second_across = second.as_ref().filter(|_| laid.is_none()).map(|(_, _, across)| across * scale);
         let Some(canvas) = st.canvas.as_mut() else { return };
         let (style, second) = match laid {
             Some(laid) => laid,
@@ -4183,6 +4187,9 @@ impl CanvasSession {
             None => canvas.begin_stroke(current, style),
         }
         canvas.brush_across(diameter);
+        if let Some(across) = second_across {
+            canvas.second_across(across);
+        }
         // paint laid in place lays its stamps for good as they come: those its start taper changes
         // are laid once they no longer change, so that its end lays again only what that changes
         if style.paints_in_place() && !canvas.shows_tip() && !canvas.is_pencil() {

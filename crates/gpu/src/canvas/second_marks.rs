@@ -221,7 +221,7 @@ impl Canvas {
             return ops;
         };
         // a stroke begun or ended before it, or a second cleared, isn't this one's
-        let other = |op: &Op| matches!(op, Op::Commit(_) | Op::Cancel | Op::ClearSecond(_) | Op::DropSecond);
+        let other = |op: &Op| matches!(op, Op::Commit(_) | Op::Cancel | Op::ClearSecond(..) | Op::DropSecond);
         if ops.iter().take(from).any(other) {
             return ops;
         }
@@ -263,6 +263,7 @@ impl Canvas {
                         pencil,
                         carry,
                         tip: false,
+                        work: None,
                     });
                 }
                 op => out.push(op),

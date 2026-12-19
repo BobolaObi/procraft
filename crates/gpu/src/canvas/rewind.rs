@@ -586,6 +586,7 @@ impl Canvas {
                         pencil,
                         carry,
                         tip: false,
+                        work: None,
                     });
                 }
                 op => out.push(op),

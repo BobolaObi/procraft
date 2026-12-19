@@ -156,14 +156,16 @@ pub(super) fn miscompiled(source: &str) -> String {
 /// The rule shader's source with nothing written in place (see [`CarryFault::InPlaceBlank`]).
 pub(super) fn blank_in_place(source: &str) -> String {
     source
-        .replace("            textureStore(rule_stroke, px, laid.halved);\n", "")
-        .replace("        textureStore(rule_stroke, px, paint);\n", "")
+        .replace("                textureStore(rule_stroke, px, laid.halved);\n", "")
+        .replace("            textureStore(rule_stroke, px, paint);\n", "")
 }
 
 /// The check's canvas, a side.
 const SIDE: u32 = 64;
 /// The check's stroke's stamps, each part.
 const STAMPS: usize = 48;
+/// The work a lot of the carried parts holds (a dozen of the stamps: see [`super::stamp_work`]).
+const LOT_WORK: u64 = 20 << 10;
 /// How far apart a channel of the two may come (as a level of 8 bits) and still be the same: the
 /// two passes are compiled apart, and a compiler may fuse a sum otherwise in each.
 const SAME_WITHIN: f32 = 1.0 / 255.0;
@@ -247,6 +249,11 @@ pub(super) fn laid_in(gpu: &Gpu, carried: bool, renders: usize) -> Result<Vec<u8
     canvas.read_check_images(gpu);
     canvas.checking_carry = true;
     canvas.carry_refused = !carried;
+    // (carried, in several lots a pass, as a big brush's frame is: each rounds its paint as it ends,
+    // well within what the two may be apart)
+    canvas.lot_work = Some(LOT_WORK);
+    // (its second read wherever it reaches, not only where its stroke shows)
+    canvas.set_second_waits(false);
     let first = StrokeStyle {
         rendering: Rendering::Gradual,
         shape: Some(0),

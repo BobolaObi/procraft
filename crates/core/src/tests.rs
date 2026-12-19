@@ -12904,6 +12904,75 @@ fn a_stroke_relative_to_the_screen_is_as_wide_on_the_canvas_as_the_zoom_makes_it
     }
 }
 
+/// A dual brush's second waits for its stroke or not by how far across it is on the canvas (#554, see
+/// the canvas's `second_across`): relative to the screen, the same brush at the same size is twice as
+/// far across at half the zoom, so one a little too small to wait where a canvas pixel is a point
+/// waits there; relative to the canvas, it is as far across at both, and doesn't.
+#[test]
+fn a_dual_brush_s_second_waits_by_its_size_on_the_canvas_at_any_zoom() {
+    let from = procraft_gpu::Canvas::second_waits_from();
+    // whether its second waited, and how far across it was, at `zoom` points a canvas pixel
+    let drawn = |on_screen: bool, zoom: f32| {
+        let s = session(900, 900)?;
+        let (set, index) = {
+            let mut st = s.shared.lock();
+            if !st.gpu.as_ref()?.check_carry() {
+                eprintln!("skipped: no parts carried here");
+                return None;
+            }
+            let (i, j) = st
+                .library
+                .iter()
+                .enumerate()
+                .find_map(|(i, set)| Some((i, set.brushes.iter().position(|b| b.name == "Ironwood")?)))?;
+            let b = &mut st.library[i].brushes[j];
+            b.set_setting("rendering_mode", 1.0);
+            b.set_setting("dual_blend", 1.0);
+            let second = b.secondary.as_deref_mut().expect("Ironwood's second");
+            second.set_setting("rendering_mode", 1.0);
+            (second.min_size, second.max_size) = (1.0, 4.0 * from);
+            (i as u32, j as u32)
+        };
+        assert!(s.select_brush(set, index));
+        // its second three quarters of the least that waits across, relative to the canvas
+        let across = || {
+            let mut st = s.shared.lock();
+            let current = st.doc.current();
+            let (brush, style, _) = st.stroke_brush(ToolKind::Paint, current);
+            st.second_brush(ToolKind::Paint, current, &brush, &style).expect("a dual brush").2
+        };
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..30 {
+            s.set_brush_size(0.5 * (lo + hi));
+            if across() < 0.75 * from { lo = 0.5 * (lo + hi) } else { hi = 0.5 * (lo + hi) }
+        }
+        s.set_brush_scaling(on_screen);
+        let per_point = s.shared.lock().display_scale;
+        s.view_gesture(450.0, 450.0, 0.0, 0.0, zoom * per_point / s.info().zoom, 0.0);
+        let scale = s.shared.lock().brush_scale();
+        let at = |i: usize| {
+            let x = 450.0 + (i as f32 * 6.0 - 60.0) * zoom;
+            PenSample { pressure: 0.8, ..sample(x, 450.0, i as f64 * 8.0) }
+        };
+        s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
+        for i in 1..20 {
+            s.stroke_add(vec![at(i)]);
+        }
+        s.stroke_end(vec![at(20)]);
+        let _ = pixel(&s, 0, 0);
+        let waited = s.shared.lock().canvas.as_ref()?.second_waited().tiles > 0;
+        Some((across() * scale, waited))
+    };
+    for (on_screen, zoom, wide, waits) in
+        [(true, 1.0, 0.75, false), (true, 0.5, 1.5, true), (false, 1.0, 0.75, false), (false, 0.5, 0.75, false)]
+    {
+        let Some((across, waited)) = drawn(on_screen, zoom) else { return };
+        println!("relative to the screen {on_screen}, zoom {zoom}: {across:.0} px across, waited {waited}");
+        assert!((across / from - wide).abs() < 0.02, "{across} px across, the least that waits {from}");
+        assert_eq!(waited, waits, "relative to the screen {on_screen}, zoom {zoom}: {across} px across");
+    }
+}
+
 #[test]
 fn a_custom_canvas_keeps_its_size_dpi_background_and_name() {
     let s = CanvasSession::new_custom(1200, 800, 300.0, vec![0.25, 0.5, 0.75], false, "  Sketch  ".into());

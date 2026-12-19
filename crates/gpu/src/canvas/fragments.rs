@@ -20,10 +20,10 @@
 use procraft_engine::geom::IRect;
 
 use super::{
-    Aside, Canvas, Carry, Kept, LAYER_FORMAT, LIQUIFY_LEAST_RADIUS, LiquifyStamp, LiquifyUniform, RULE_LISTS_KEPT,
-    SMUDGE_GRID, SMUDGE_REACH, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UNIFORM_SIZE, UniformData,
-    WET_PASS_SIZE, WET_PLOT_MOST, WET_PLOTS_TEXELS, by_rule, carry_hand_overs, copy_at, extent, quad_reach, rule_lists,
-    smudge, texture,
+    Aside, Canvas, Carry, Kept, LAYER_FORMAT, LIQUIFY_LEAST_RADIUS, LiquifyStamp, LiquifyUniform, Listed, Listing,
+    RULE_LISTS_KEPT, SMUDGE_GRID, SMUDGE_REACH, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UNIFORM_SIZE,
+    UniformData, WET_PASS_SIZE, WET_PLOT_MOST, WET_PLOTS_TEXELS, by_rule, carry_hand_overs, copy_at, extent,
+    quad_reach, rule_lists, smudge, texture,
 };
 use crate::Gpu;
 
@@ -699,7 +699,9 @@ impl Canvas {
                 while x0 < bounds.x1 {
                     let whole = IRect { x0, y0, x1: (x0 + step).min(bounds.x1), y1: (y0 + step).min(bounds.y1) };
                     x0 += step;
-                    for (rect, words) in rule_lists(chunk, 0, whole, (rule, None, false), most) {
+                    for Listed { rect, words, .. } in
+                        rule_lists(chunk, 0, whole, Listing { rule, ..Default::default() }, most)
+                    {
                         let Some(bind) =
                             self.fragment_rule_list(gpu, (&words, &stamps), &binds, &fragments.rule_layout)
                         else {

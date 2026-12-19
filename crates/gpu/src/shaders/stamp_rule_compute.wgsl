@@ -2,8 +2,8 @@
 // once into a buffer copied into the stroke after.
 
 // The part of the canvas worked on: its corner, its tiles across, and the rule (1: gradual,
-// 2: towards the transfer, which the pass takes as its constant instead); then each tile's
-// (first, count) into the stamp list after them.
+// 2: towards the transfer, which the pass takes as its constant instead); then for each tile where
+// its stamps begin after them and how many lots of them there are (see the canvas's `rule_tiles`).
 @group(0) @binding(1) var<storage, read> rule_stamps: array<f32>;
 @group(0) @binding(2) var<storage, read> rule_tiles: array<u32>;
 // the stroke as it stands before these stamps, and where the part goes, a row of RULE_ROW
@@ -281,8 +281,8 @@ fn rule_paint_batched(i: u32, d: vec2<f32>, q: vec2<f32>, within: f32, grain_tur
 fn rule_laid_batched(paint_in: vec4<f32>, px: vec2<i32>, tile: vec2<u32>, lane: u32, on: bool, rule: u32) -> vec4<f32> {
     let across = rule_word(2u);
     let entry = 4u + 2u * (tile.y * across + tile.x);
-    let first = rule_word(entry);
-    let count = rule_word(entry + 1u);
+    var next = rule_word(entry);
+    let lots = rule_word(entry + 1u) & (RULE_FRESH - 1u);
     var paint = paint_in;
     let p = vec2<f32>(px) + 0.5;
     // (read as the first stamp reaches the pixel, as `rule_laid` reads them)
@@ -290,109 +290,118 @@ fn rule_laid_batched(paint_in: vec4<f32>, px: vec2<i32>, tile: vec2<u32>, lane: 
     var within = 0.0;
     var read = false;
     let grain_turn = vec2<f32>(cos(su.grain_rotation), sin(su.grain_rotation));
-    for (var base = 0u; base < count; base += RULE_BATCH) {
-        let n = min(RULE_BATCH, count - base);
-        if (lane == 0u) {
-            atomicStore(&rule_top, 0u);
-            atomicStore(&rule_all_own, 1u);
-            atomicStore(&rule_need, 0u);
+    for (var l = 0u; l < lots; l++) {
+        // (the tile's lots one after another, as `rule_laid` takes them)
+        let count = rule_word(next);
+        let first = next + 2u;
+        next = first + count;
+        if (l > 0u) {
+            paint = halves(paint);
         }
-        workgroupBarrier();
-        // the batch's stamps' transfers and colours first: what a pixel needs to pass it over
-        var listed = 0u;
-        if (lane < n) {
-            listed = rule_word(first + base + lane);
-            let k = listed & (RULE_OWN_STAMP - 1u);
-            atomicMax(&rule_top, rule_top_bits(clamp(rule_float(k * RULE_STAMP_FLOATS + 20u), 0.0, 1.0)));
-            if (listed < RULE_OWN_STAMP) {
-                atomicStore(&rule_all_own, 0u);
+        for (var base = 0u; base < count; base += RULE_BATCH) {
+            let n = min(RULE_BATCH, count - base);
+            if (lane == 0u) {
+                atomicStore(&rule_top, 0u);
+                atomicStore(&rule_all_own, 1u);
+                atomicStore(&rule_need, 0u);
             }
-        }
-        workgroupBarrier();
-        // (towards the transfer, a pixel past every stamp of the batch passes it over: see above)
-        var passed = !on;
-        if (rule == 2u && on) {
-            let room = bitcast<f32>(atomicLoad(&rule_top)) - clamp(paint.a, 0.0, 1.0);
-            var least = min(su.rule_near, 0.0);
-            if (room <= su.rule_near && atomicLoad(&rule_all_own) != 0u) {
-                if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
-                    least = su.rule_near;
+            workgroupBarrier();
+            // the batch's stamps' transfers and colours first: what a pixel needs to pass it over
+            var listed = 0u;
+            if (lane < n) {
+                listed = rule_word(first + base + lane);
+                let k = listed & (RULE_OWN_STAMP - 1u);
+                atomicMax(&rule_top, rule_top_bits(clamp(rule_float(k * RULE_STAMP_FLOATS + 20u), 0.0, 1.0)));
+                if (listed < RULE_OWN_STAMP) {
+                    atomicStore(&rule_all_own, 0u);
                 }
             }
-            passed = !(room > least);
-        }
-        if (!passed) {
-            atomicStore(&rule_need, 1u);
-        }
-        workgroupBarrier();
-        // (the same for every pixel of the tile, all of them having had their say; the wait after is
-        // every pixel's whatever it says: in a branch on it, Direct3D's older compiler, FXC, takes
-        // the tile's pixels to part ways there and makes no pass at all)
-        let need = atomicLoad(&rule_need) != 0u;
-        if (need && lane < n) {
-            rule_preps[lane] = rule_prep(listed & (RULE_OWN_STAMP - 1u), listed);
-        }
-        workgroupBarrier();
-        if (need && !passed) {
-            for (var i = 0u; i < n; i++) {
-                let stamp = rule_preps[i].paint;
-                let bits = bitcast<u32>(stamp.w);
-                if (rule == 2u) {
-                    let room = stamp.z - clamp(paint.a, 0.0, 1.0);
-                    var least = min(su.rule_near, 0.0);
-                    if (room <= su.rule_near && (bits & 1u) != 0u) {
-                        if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
-                            least = su.rule_near;
+            workgroupBarrier();
+            // (towards the transfer, a pixel past every stamp of the batch passes it over: see above)
+            var passed = !on;
+            if (rule == 2u && on) {
+                let room = bitcast<f32>(atomicLoad(&rule_top)) - clamp(paint.a, 0.0, 1.0);
+                var least = min(su.rule_near, 0.0);
+                if (room <= su.rule_near && atomicLoad(&rule_all_own) != 0u) {
+                    if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
+                        least = su.rule_near;
+                    }
+                }
+                passed = !(room > least);
+            }
+            if (!passed) {
+                atomicStore(&rule_need, 1u);
+            }
+            workgroupBarrier();
+            // (the same for every pixel of the tile, all of them having had their say; the wait after is
+            // every pixel's whatever it says: in a branch on it, Direct3D's older compiler, FXC, takes
+            // the tile's pixels to part ways there and makes no pass at all)
+            let need = atomicLoad(&rule_need) != 0u;
+            if (need && lane < n) {
+                rule_preps[lane] = rule_prep(listed & (RULE_OWN_STAMP - 1u), listed);
+            }
+            workgroupBarrier();
+            if (need && !passed) {
+                for (var i = 0u; i < n; i++) {
+                    let stamp = rule_preps[i].paint;
+                    let bits = bitcast<u32>(stamp.w);
+                    if (rule == 2u) {
+                        let room = stamp.z - clamp(paint.a, 0.0, 1.0);
+                        var least = min(su.rule_near, 0.0);
+                        if (room <= su.rule_near && (bits & 1u) != 0u) {
+                            if (all(abs(paint.rgb - su.color.rgb * paint.a) <= vec3<f32>(RULE_OWN))) {
+                                least = su.rule_near;
+                            }
+                        }
+                        if (!(room > least)) {
+                            continue;
                         }
                     }
-                    if (!(room > least)) {
+                    // (as `rule_stamp`: whether its quad reaches the pixel)
+                    let at = rule_preps[i].at;
+                    let size = rule_preps[i].size;
+                    let d = p - at.xy;
+                    let q = vec2<f32>(d.x * at.z + d.y * at.w, -d.x * at.w + d.y * at.z) / size.xy;
+                    if (abs(q.x) > size.z || abs(q.y) > size.w) {
                         continue;
                     }
+                    if (!read) {
+                        before = rule_layer_at(px);
+                        within = stamp_selected(p);
+                        read = true;
+                    }
+                    let behind = (bits & 2u) != 0u;
+                    let painted = rule_paint_batched(i, d, q, within, grain_turn);
+                    let laid = select(painted, laid_behind(painted, before), behind);
+                    if (rule == 3u) {
+                        paint = max(paint, laid);
+                        continue;
+                    }
+                    let cover = laid.a;
+                    if (cover <= 0.0) {
+                        continue;
+                    }
+                    if (rule == 0u) {
+                        let src = halves(laid);
+                        paint = halves(src + paint * (1.0 - src.a));
+                        continue;
+                    }
+                    let a = clamp(paint.a, 0.0, 1.0);
+                    var w = 0.0;
+                    if (rule == 1u) {
+                        w = cover * (1.0 - a);
+                    } else {
+                        let t = stamp.z;
+                        w = select(0.0, cover * (t - a) / max(1.0 - a, 1e-6), t > a);
+                    }
+                    w = clamp(w, 0.0, 1.0);
+                    let stamp_colour = rule_preps[i].colour.rgb;
+                    let colour = select(stamp_colour, before.rgb + stamp_colour * (1.0 - before.a), behind);
+                    paint = vec4<f32>(colour * w, w) + paint * (1.0 - w);
                 }
-                // (as `rule_stamp`: whether its quad reaches the pixel)
-                let at = rule_preps[i].at;
-                let size = rule_preps[i].size;
-                let d = p - at.xy;
-                let q = vec2<f32>(d.x * at.z + d.y * at.w, -d.x * at.w + d.y * at.z) / size.xy;
-                if (abs(q.x) > size.z || abs(q.y) > size.w) {
-                    continue;
-                }
-                if (!read) {
-                    before = rule_layer_at(px);
-                    within = stamp_selected(p);
-                    read = true;
-                }
-                let behind = (bits & 2u) != 0u;
-                let painted = rule_paint_batched(i, d, q, within, grain_turn);
-                let laid = select(painted, laid_behind(painted, before), behind);
-                if (rule == 3u) {
-                    paint = max(paint, laid);
-                    continue;
-                }
-                let cover = laid.a;
-                if (cover <= 0.0) {
-                    continue;
-                }
-                if (rule == 0u) {
-                    let src = halves(laid);
-                    paint = halves(src + paint * (1.0 - src.a));
-                    continue;
-                }
-                let a = clamp(paint.a, 0.0, 1.0);
-                var w = 0.0;
-                if (rule == 1u) {
-                    w = cover * (1.0 - a);
-                } else {
-                    let t = stamp.z;
-                    w = select(0.0, cover * (t - a) / max(1.0 - a, 1e-6), t > a);
-                }
-                w = clamp(w, 0.0, 1.0);
-                let stamp_colour = rule_preps[i].colour.rgb;
-                let colour = select(stamp_colour, before.rgb + stamp_colour * (1.0 - before.a), behind);
-                paint = vec4<f32>(colour * w, w) + paint * (1.0 - w);
             }
+            workgroupBarrier();
         }
-        workgroupBarrier();
     }
     return paint;
 }
@@ -479,9 +488,9 @@ fn cs_stamp_rule_image(
 // RULE_ROW pixels a row
 const RULE_CARRY_AT: u32 = RULE_ROW * RULE_ROW;
 
-// The list ends (after its last tile's stamps) with a bit for each tile, 32 a word: set where the
-// part's full floats aren't its own in this lot (none laid there since it was cleared, or since the
-// lot began): its paint is taken from its half floats there.
+// A tile's lots' count is marked (RULE_FRESH) where the part's full floats aren't its own in the
+// first of them (none laid there since it was cleared, or since the lot began): its paint is taken
+// from its half floats there.
 // What a carried part's pixel `px` (part pixel `at`, of tile `tile`) comes to: its half floats,
 // then its full floats.
 struct RuleCarried {
@@ -510,12 +519,7 @@ fn rule_carried_from(
     lane: u32,
     on: bool,
 ) -> RuleCarried {
-    // (the first tile's stamps begin right after the table: its length tells the tiles)
-    let tiles = (rule_tiles[4] - 4u) / 2u;
-    let last = 4u + 2u * (tiles - 1u);
-    let end = rule_tiles[last] + rule_tiles[last + 1u];
-    let t = tile.y * rule_tiles[2] + tile.x;
-    let fresh = ((rule_tiles[end + t / 32u] >> (t % 32u)) & 1u) != 0u;
+    let fresh = (rule_word(5u + 2u * (tile.y * rule_word(2u) + tile.x)) & RULE_FRESH) != 0u;
     // (and as the half floats show it wherever something else drew there since; a GPU that keeps
     // no half floats below their normal range, as an Adreno, shows those as 0)
     let halved_kept = halves(kept);
@@ -583,6 +587,11 @@ fn cs_stamp_rule_carried_image(
 @group(0) @binding(9) var rule_stroke: texture_storage_2d<rgba16float, read_write>;
 @group(0) @binding(10) var rule_carried_rw: texture_storage_2d<rgba32uint, read_write>;
 
+// Whether tile `tile` of the part is under any stamp: one under none is left as it is, unread.
+fn rule_tile_stamped(tile: vec2<u32>) -> bool {
+    return (rule_word(5u + 2u * (tile.y * rule_word(2u) + tile.x)) & (RULE_FRESH - 1u)) != 0u;
+}
+
 // The stroke's size, where it is read and written in place.
 fn rule_stroke_size() -> vec2<i32> {
     return vec2<i32>(textureDimensions(rule_stroke));
@@ -594,14 +603,16 @@ fn cs_stamp_rule_in_place(
     @builtin(local_invocation_id) local: vec3<u32>,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let at = tile.xy * RULE_TILE + local.xy;
-    let px = rule_pixel(at);
-    let size = rule_stroke_size();
-    let on = px.x < size.x && px.y < size.y;
-    let shown = textureLoad(rule_stroke, clamp(px, vec2<i32>(0), size - 1));
-    let paint = rule_plain_from(shown, px, at, tile.xy, lane, on);
-    if (on && any(paint != shown)) {
-        textureStore(rule_stroke, px, paint);
+    if (rule_tile_stamped(tile.xy)) {
+        let at = tile.xy * RULE_TILE + local.xy;
+        let px = rule_pixel(at);
+        let size = rule_stroke_size();
+        let on = px.x < size.x && px.y < size.y;
+        let shown = textureLoad(rule_stroke, clamp(px, vec2<i32>(0), size - 1));
+        let paint = rule_plain_from(shown, px, at, tile.xy, lane, on);
+        if (on && any(paint != shown)) {
+            textureStore(rule_stroke, px, paint);
+        }
     }
     // (one way out, at the end: see blend.wgsl)
     return;
@@ -613,21 +624,23 @@ fn cs_stamp_rule_carried_in_place(
     @builtin(local_invocation_id) local: vec3<u32>,
     @builtin(local_invocation_index) lane: u32,
 ) {
-    let at = tile.xy * RULE_TILE + local.xy;
-    let px = rule_pixel(at);
-    let size = rule_stroke_size();
-    let on = px.x < size.x && px.y < size.y;
-    let read_at = clamp(px, vec2<i32>(0), size - 1);
-    let shown = textureLoad(rule_stroke, read_at);
-    let kept_bits = textureLoad(rule_carried_rw, read_at);
-    let laid = rule_carried_from(shown, bitcast<vec4<f32>>(kept_bits), px, at, tile.xy, lane, on);
-    if (on) {
-        if (any(laid.halved != shown)) {
-            textureStore(rule_stroke, px, laid.halved);
-        }
-        let bits = bitcast<vec4<u32>>(laid.paint);
-        if (any(bits != kept_bits)) {
-            textureStore(rule_carried_rw, px, bits);
+    if (rule_tile_stamped(tile.xy)) {
+        let at = tile.xy * RULE_TILE + local.xy;
+        let px = rule_pixel(at);
+        let size = rule_stroke_size();
+        let on = px.x < size.x && px.y < size.y;
+        let read_at = clamp(px, vec2<i32>(0), size - 1);
+        let shown = textureLoad(rule_stroke, read_at);
+        let kept_bits = textureLoad(rule_carried_rw, read_at);
+        let laid = rule_carried_from(shown, bitcast<vec4<f32>>(kept_bits), px, at, tile.xy, lane, on);
+        if (on) {
+            if (any(laid.halved != shown)) {
+                textureStore(rule_stroke, px, laid.halved);
+            }
+            let bits = bitcast<vec4<u32>>(laid.paint);
+            if (any(bits != kept_bits)) {
+                textureStore(rule_carried_rw, px, bits);
+            }
         }
     }
     // (one way out, at the end: see blend.wgsl)

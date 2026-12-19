@@ -1299,7 +1299,10 @@ impl CanvasSession {
             })
         });
         match &second {
-            Some((_, dual, _)) => canvas.begin_dual_stroke(layer, style, *dual),
+            Some((_, dual, across)) => {
+                canvas.begin_dual_stroke(layer, style, *dual);
+                canvas.second_across(*across);
+            }
             None => canvas.begin_stroke(layer, style),
         }
         if stamp_only {

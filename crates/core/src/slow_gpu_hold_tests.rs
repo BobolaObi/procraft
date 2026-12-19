@@ -1530,13 +1530,16 @@ struct Natural {
 /// The canvas laying a dual brush's parts by their rule as before #554's rounds 3 and 4: every
 /// stamp read on every pixel of the square about it, a frame's work cut in pieces by the last
 /// sighting's rate alone, each pass over the squares about its stamps, the second shown again
-/// wherever it reaches.
+/// wherever it reaches; and before its round 6, the second laid wherever it reaches, its stroke
+/// there or not.
 fn as_it_was(c: &mut procraft_gpu::Canvas) {
     c.set_passes_near(false);
     c.set_lists_tight(false);
     c.set_pieces_proven(false);
     c.set_lists_about(false);
     c.set_second_within_first(false);
+    c.set_second_waits(false);
+    c.set_passes_tiles(false);
 }
 
 /// A reporter's watercolour dual brush (#554) set `diameter` px across on their canvas, 2000 ×
