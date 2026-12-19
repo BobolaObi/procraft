@@ -4,9 +4,11 @@
 #
 #   procraft-<version>-android-arm64.apk          64-bit ARM tablets, signed with the release key
 #   procraft-<version>-android-legacy-armeabi-v7a.apk   older 32-bit ARM tablets, signed likewise (named to list after arm64)
+#   procraft-<version>-android-x86_64.apk         Chromebooks and PCs with an Intel or AMD chip, signed likewise
 #   procraft-pocket-<pocket version>-android-arm64.apk                ProCraft Pocket, the phone download
 #   procraft-pocket-<pocket version>-android-legacy-armeabi-v7a.apk   (the app's pocket flavor), the same
-#                                                 two, signed likewise; at Pocket's own version
+#   procraft-pocket-<pocket version>-android-x86_64.apk
+#                                                 three, signed likewise; at Pocket's own version
 #                                                 (pocket/android/version.properties), a nightly's
 #                                                 date and number added (0.0.1-alpha-nightly.20261211.1)
 #   procraft-<version>-windows-x64.msi            the desktop app's installer (packaging/windows)
@@ -127,7 +129,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
-          targets: aarch64-linux-android, armv7-linux-androideabi
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -165,7 +167,7 @@ jobs:
           PROCRAFT_KEY_PASSWORD: ${{ secrets.PROCRAFT_KEY_PASSWORD }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          for build in arm64-v8a:arm64 armeabi-v7a:legacy-armeabi-v7a; do
+          for build in arm64-v8a:arm64 armeabi-v7a:legacy-armeabi-v7a x86_64:x86_64; do
             ./gradlew --no-daemon :app:assembleFullRelease "-Pprocraft.abis=${build%:*}" "-Pprocraft.version=$VERSION"
             cp app/build/outputs/apk/full/release/app-full-release.apk "$GITHUB_WORKSPACE/dist/procraft-$VERSION-android-${build#*:}.apk"
           done
@@ -174,7 +176,7 @@ jobs:
           # and the same key
           pocket="$(sed -n 's/^pocket\.version=//p' ../pocket/android/version.properties | tr -d '\r' | head -n 1)"
           case "$VERSION" in *-nightly.*) pocket="$pocket-nightly.${VERSION##*-nightly.}" ;; esac
-          for build in arm64-v8a:arm64 armeabi-v7a:legacy-armeabi-v7a; do
+          for build in arm64-v8a:arm64 armeabi-v7a:legacy-armeabi-v7a x86_64:x86_64; do
             ./gradlew --no-daemon :app:assemblePocketRelease "-Pprocraft.abis=${build%:*}" "-Pprocraft.version=$VERSION" "-Ppocket.version=$pocket"
             cp app/build/outputs/apk/pocket/release/app-pocket-release.apk "$GITHUB_WORKSPACE/dist/procraft-pocket-$pocket-android-${build#*:}.apk"
           done
