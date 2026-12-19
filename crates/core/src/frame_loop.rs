@@ -509,6 +509,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             holds::shown(st.stroke.is_some().then_some(st.drawn_at));
             let waited = procraft_gpu::gpu_waited_here().saturating_sub(waited);
             gpu_waited = waited;
+            shared.stroke_lag.lock().drawn(st.canvas.as_deref());
             shared.lands_on.note(st);
             shared.frame_notes.note(st);
             let now = Instant::now();
@@ -539,7 +540,10 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let shows_after = screen.shows_after();
         let told = planned.map(|(t, _)| t).or_else(|| screen.refreshes(false).filter(|t| t.fresh(handed)));
         let shows = on_screen(told, planned.map(|(_, p)| p.taken), handed, shows_after);
-        shared.stroke_lag.lock().shown(handed, gpu_waited, shows);
+        let ended = shared.stroke_lag.lock().shown(handed, gpu_waited, shows);
+        if !ended.is_empty() {
+            shared.tell_strokes(ended, &mut shared.lock());
+        }
         // timed from when it was to begin (a wait for the canvas or a late wake counts in it); its
         // GPU work, which the compositor waits for before it takes the frame, is looked at while
         // the next frame is waited for

@@ -3674,6 +3674,17 @@ struct ActiveStroke {
     within: Option<IRect>,
 }
 
+/// What renders have left of a stroke to lay (see [`Canvas::stroke_left`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StrokeLeft {
+    /// The stamps given and not laid yet: its own, and a dual brush's second's.
+    pub queued: [usize; 2],
+    /// A part of it is to be laid again from scratch, as a tapering end lays it.
+    pub again: bool,
+    /// The picture is held as it was while a stroke is laid again: none of it shows.
+    pub held: bool,
+}
+
 impl ActiveStroke {
     /// A stroke on `layer` in `style` with nothing drawn yet.
     fn new(layer: LayerId, style: StrokeStyle, pencil: bool, within: Option<IRect>) -> ActiveStroke {
@@ -6949,8 +6960,13 @@ impl Canvas {
     /// queued at the queue's end, back to the last work that isn't the stroke's own (its tips and
     /// its other part's stamps among its own), or to where the part was laid from scratch.
     fn part_queued(&self, layer: LayerId, second: bool) -> usize {
+        self.part_queued_in(self.ops.len(), layer, second)
+    }
+
+    /// [`Canvas::part_queued`] of the queue's first `n`: of a stroke whose end is queued after them.
+    fn part_queued_in(&self, n: usize, layer: LayerId, second: bool) -> usize {
         let mut queued = 0;
-        for op in self.ops.iter().rev() {
+        for op in self.ops.iter().take(n).rev() {
             match op {
                 Op::Stamps { layer: on, pencil: false, tip, second: part, clear, instances, .. } if *on == layer => {
                     if !tip && *part == second {
@@ -6984,6 +7000,32 @@ impl Canvas {
         let Some(active) = self.active else { return (0, 0) };
         let given = if second { self.laid_second_count } else { self.laid_count };
         (self.part_queued(active.layer, second), given)
+    }
+
+    /// How far a stroke is laid as the last render left it: the open one, or (`ended`) the one
+    /// numbered so as it ended (see [`Canvas::strokes_ended`]), for the stroke's line of the log.
+    /// None where there is none open, or the one ended is all laid and in its layer.
+    pub fn stroke_left(&self, ended: Option<u64>) -> Option<StrokeLeft> {
+        let (layer, until) = match ended {
+            None => (self.active?.layer, self.ops.len()),
+            Some(number) => self.ops.iter().enumerate().find_map(|(i, op)| match op {
+                Op::Commit(stroke) if stroke.number == number => Some((stroke.layer, i)),
+                _ => None,
+            })?,
+        };
+        let own = |op: &&Op| !matches!(op, Op::Commit(_) | Op::Cancel);
+        let scratch = |op: &Op| matches!(op, Op::Stamps { clear: true, tip: false, pencil: false, .. });
+        Some(StrokeLeft {
+            queued: [false, true].map(|second| self.part_queued_in(until, layer, second)),
+            again: self.ops.iter().take(until).rev().take_while(own).any(scratch),
+            held: self.relaying,
+        })
+    }
+
+    /// How many stamps the open stroke, or the last that ended, was given by now, or since it was
+    /// last laid from scratch: its own, and its second's.
+    pub fn stroke_given(&self) -> [usize; 2] {
+        [self.laid_count, self.laid_second_count]
     }
 
     /// Whether the open stroke can show a tip (see [`Canvas::set_tip`]): one built up in the

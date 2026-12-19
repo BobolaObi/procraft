@@ -4250,29 +4250,51 @@ impl CanvasSession {
         }
         log_notes::ink_arrived();
         self.shared.lag_arrived(&samples);
+        self.shared.stroke_lag.lock().lifting(std::time::Instant::now());
         self.shared.queue_end(samples);
         false
     }
 }
 
 impl Shared {
-    /// [`CanvasSession::stroke_end_held`]; the stroke's line of the log, with its lag (see
-    /// `stroke_lag.rs`).
+    /// [`CanvasSession::stroke_end_held`]; how far the stroke is laid as it lifts noted, for its line
+    /// of the log, with its lag, once it is all laid (see `stroke_lag.rs`).
     fn end_stroke_held(&self, st: &mut State, samples: Vec<PenSample>) -> bool {
+        // (what waits as the lift comes: its end adds the last stamps, or lays it again)
+        let before = st.canvas.as_ref().map(|c| {
+            let queued = c.stroke_left(None).unwrap_or_default().queued;
+            (c.strokes_ended(), queued.iter().sum(), c.stroke_given().iter().sum())
+        });
         let told = self.end_stroke_now(st, samples);
-        let ended = self.stroke_lag.lock().ended(std::time::Instant::now());
-        if let Some(ended) = ended {
+        let lifted = st.canvas.as_ref().zip(before).map(|(c, (ended, queued, given_then))| {
+            let number = Some(c.strokes_ended()).filter(|n| *n > ended);
+            let again = number.and_then(|n| c.stroke_left(Some(n))).is_some_and(|left| left.again);
+            stroke_lag::Lifted { number, given: c.stroke_given(), queued: (queued, given_then), again }
+        });
+        let oldest = self.stroke_lag.lock().lifted(std::time::Instant::now(), lifted.unwrap_or_default());
+        if let Some(oldest) = oldest {
+            self.tell_strokes(vec![oldest], st);
+        }
+        told
+    }
+
+    /// Logs the lines of strokes `ended` (see `stroke_lag.rs`), and where the GPU's time at them
+    /// went.
+    fn tell_strokes(&self, ended: Vec<stroke_lag::Ended>, st: &mut State) {
+        if ended.is_empty() {
+            return;
+        }
+        for ended in ended {
             stroke_lag::tell(ended.line);
-            if let Some(passes) = st.canvas.as_mut().and_then(|c| c.take_pass_times()) {
-                stroke_lag::tell_passes(&passes);
-            }
             // the touches' last presses and lifts after a stroke that lagged, once the canvas is
             // let go (see `touch_ring.rs`)
             if ended.lagged {
                 touch_ring::want("after a stroke that lagged");
             }
         }
-        told
+        if let Some(passes) = st.canvas.as_mut().and_then(|c| c.take_pass_times()) {
+            stroke_lag::tell_passes(&passes);
+        }
     }
 
     /// Watches the lag of the stroke `st` began with its first samples (timed `times` on the event
