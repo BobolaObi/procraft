@@ -148,15 +148,18 @@ fn commit() -> String {
         let out = std::process::Command::new("git").args(args).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
-    // (a commit made, or the branch moved, runs this again: git's own record of where HEAD is)
-    for path in ["HEAD", "index"] {
+    // (a commit made, or the branch moved, runs this again: git's own record of where HEAD is and was.
+    // Not its index, which every look at the files writes, this one's own too: the core was built
+    // again each time. A file changed runs this anyway, its folder looked at above)
+    for path in ["HEAD", "logs/HEAD"] {
         if let Some(at) = git(&["rev-parse", "--git-path", path]) {
             println!("cargo:rerun-if-changed={at}");
         }
     }
     match git(&["rev-parse", "--short=9", "HEAD"]) {
         Some(sha) if !sha.is_empty() => {
-            let changed = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+            let changed = git(&["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
+                .is_some_and(|s| !s.is_empty());
             if changed { format!("{sha}+") } else { sha }
         }
         _ => "unknown".to_owned(),
