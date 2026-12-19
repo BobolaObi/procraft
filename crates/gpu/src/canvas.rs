@@ -1328,6 +1328,35 @@ mod stamp_parts_tests {
             .collect()
     }
 
+    /// The parts a pass lays of stamps by their rule, out to the canvas's tiles, hold what they were
+    /// given and never meet, wherever a line begins: a pass writes the whole of its tiles, so two
+    /// parts over one would lay its stamps twice.
+    #[test]
+    fn parts_out_to_the_rule_s_tiles_never_meet() {
+        let mut found = 0;
+        for (full, radius) in [(IRect::from_size(4096, 4096), 20.0), (IRect::from_size(3001, 2905), 47.0)] {
+            for at in 0..48 {
+                let from = (240.0 + at as f32 * 1.7, 230.0 + at as f32);
+                for to in [(2790.0, 2700.0), (2500.0, 980.0), (900.0, 2850.0)] {
+                    let line = dabs(from, to, 900, radius);
+                    let Some(parts) = stamp_parts(line.iter().copied(), full) else { continue };
+                    found += 1;
+                    let tiles: Vec<IRect> = parts.iter().map(|p| on_rule_tiles(*p, full)).collect();
+                    let whole = |v: i32, edge: i32| v == edge || v % RULE_TILE as i32 == 0;
+                    for (i, (part, tiled)) in parts.iter().zip(&tiles).enumerate() {
+                        assert_eq!(part.intersect(*tiled), *part, "{tiled:?} of {part:?}");
+                        assert!(whole(tiled.x0, full.x0) && whole(tiled.y0, full.y0), "{tiled:?}");
+                        assert!(whole(tiled.x1, full.x1) && whole(tiled.y1, full.y1), "{tiled:?}");
+                        let meets = tiles.iter().skip(i + 1).find(|other| !other.intersect(*tiled).is_empty());
+                        assert_eq!(meets, None, "{tiled:?}, a line from {from:?} to {to:?}");
+                    }
+                }
+            }
+        }
+        assert!(found > 150, "{found} lines in parts");
+        assert_eq!(on_rule_tiles(IRect::EMPTY, IRect::from_size(100, 100)), IRect::EMPTY);
+    }
+
     #[test]
     fn a_long_slanting_line_is_shown_again_in_a_strip_along_it_holding_every_dab() {
         // (on a canvas a whole number of squares a side, and one not, the line running off it)
@@ -1492,6 +1521,30 @@ fn capped_alpha(style: &StrokeStyle, capped: bool, s: &Stamp, per_pixel: bool) -
 /// time (see [`Canvas::lay_by_rule`]), and of each of its tiles (as the shader takes them).
 const RULE_PART: u32 = 1024;
 const RULE_TILE: u32 = 16;
+
+/// `rect` out to the canvas's tiles ([`RULE_TILE`]), on a canvas `full`: what a pass laying stamps by
+/// their rule is given to lay. It goes over whole tiles, from the corner of what it is given, and laid
+/// in place (see [`crate::RuleOut::InPlace`]) writes all of them. Given the rows of a long line's
+/// stamps up to where the next part of it began (see [`stamp_parts`]), not a whole number of tiles,
+/// its last tiles reached up to 15 rows into that part, and the stamps there were laid twice: a held
+/// line darker by up to 42 levels along its edges there, a soft glaze all across. (Written into a
+/// buffer or a texture, only what it was given was copied into the stroke.) So each tile is also
+/// written whole or not at all, as a carried part's full floats must be. Parts of [`stamp_parts`]
+/// stay apart: their squares are whole numbers of tiles, with a square none reaches between two in
+/// a row.
+fn on_rule_tiles(rect: IRect, full: IRect) -> IRect {
+    if rect.is_empty() {
+        return rect;
+    }
+    let tile = RULE_TILE as i32;
+    let out = IRect {
+        x0: rect.x0.div_euclid(tile) * tile,
+        y0: rect.y0.div_euclid(tile) * tile,
+        x1: (rect.x1 + tile - 1).div_euclid(tile) * tile,
+        y1: (rect.y1 + tile - 1).div_euclid(tile) * tile,
+    };
+    out.intersect(full)
+}
 
 /// The rule a stroke's stamps take pixel by pixel, as the rule shader numbers it, where drawing
 /// them "over" or keeping the strongest can't follow it: building up gradually (1), or towards
@@ -15576,17 +15629,6 @@ impl Canvas {
             let on = if only.early < instances.len() { only.all } else { only.new };
             bounds = bounds.intersect(on.about(full));
         }
-        if (carry.is_some() || only.is_some()) && !bounds.is_empty() {
-            // on the canvas's tiles, so that each tile's full floats are written whole or not at all
-            let tile = RULE_TILE as i32;
-            let snapped = IRect {
-                x0: bounds.x0.div_euclid(tile) * tile,
-                y0: bounds.y0.div_euclid(tile) * tile,
-                x1: (bounds.x1 + tile - 1).div_euclid(tile) * tile,
-                y1: (bounds.y1 + tile - 1).div_euclid(tile) * tile,
-            };
-            bounds = snapped.intersect(full);
-        }
         let part = RULE_PART as i32;
         // only where the stamps reach, in parts along them, where the rectangle about them is mostly
         // left alone (a long slanting line's), each part laid at most [`RULE_PART`] a side at a time
@@ -15595,6 +15637,8 @@ impl Canvas {
             .flatten();
         let mut wholes = Vec::new();
         for strip in strips.unwrap_or_else(|| vec![bounds]) {
+            // (on the canvas's tiles: a pass goes over whole ones, see `on_rule_tiles`)
+            let strip = on_rule_tiles(strip, full);
             let mut y0 = strip.y0;
             while y0 < strip.y1 {
                 let mut x0 = strip.x0;

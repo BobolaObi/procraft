@@ -11561,6 +11561,132 @@ fn the_rule_passes_lay_a_part_in_place_as_through_a_buffer() {
     }
 }
 
+/// A stroke laid by its rule in parts along it (a long slanting line, or copies of a stroke far apart
+/// as a symmetry makes them) comes out as laid in the rectangle about it all: nothing is laid twice
+/// where its parts meet. A part is worked through a tile of 16 pixels at a time from its own corner,
+/// and its last tiles may reach past its edge; laid in place, what they came to there was written
+/// into the part beside it, which then laid the same stamps on it again: a held line 29 to 36
+/// pixels apart by up to 42 levels, a soft glaze a row of up to 15 pixels right across it, at every
+/// 256th row of the canvas. Both rules, round tips and shapes, painting and erasing, laid at once, a
+/// frame at a time and again from its start, against a part written into a buffer too. Printed: the
+/// pixels of each painted and apart.
+#[test]
+fn a_stroke_laid_by_its_rule_in_parts_is_laid_once_where_they_meet() {
+    const SIDE: u32 = 1024;
+    let Some(now) = gpu() else { return };
+    let Some(buffered) = gpu() else { return };
+    if !now.is_gl() {
+        buffered.emulate_rule_out(Some(procraft_gpu::RuleOut::Buffer));
+    }
+    let _check = (NoErrors(&now), NoErrors(&buffered));
+    // (its stamps reach from some way into a tile of the canvas, so that the first part along it, up to
+    // the 256th row, isn't a whole number of tiles)
+    let line = |radius: f32| -> Vec<Stamp> {
+        (0..420)
+            .map(|i| {
+                let t = i as f32 / 419.0;
+                let at = Vec2::new(61.3 + 900.0 * t, 14.0 + radius * 1.5 + 920.0 * t + 25.0 * (t * 9.0).sin());
+                Stamp { transfer: 0.7, angle: t * 5.0, time_ms: f64::from(i), ..Stamp::round(at, radius, 0.12) }
+            })
+            .collect()
+    };
+    // (a short stroke down past a 256th row, and its copies as a symmetry guide lays them, each stamp's
+    // beside it: one mirrored across the canvas, or one in each quarter of it)
+    let mirrored = |radius: f32, quarters: bool| -> Vec<Stamp> {
+        let far = |v: f32| SIDE as f32 - v;
+        (0..120)
+            .flat_map(|i| {
+                let (x, y) = (130.0 + i as f32 * 0.3, 197.0 + i as f32 * 1.1);
+                let at = [(x, y), (far(x), y), (x, far(y)), (far(x), far(y))];
+                at.into_iter().take(if quarters { 4 } else { 2 }).map(move |(x, y)| Stamp {
+                    transfer: 0.7,
+                    time_ms: f64::from(i),
+                    ..Stamp::round(Vec2::new(x, y), radius, 0.12)
+                })
+            })
+            .collect()
+    };
+    let round = |rendering| StrokeStyle {
+        rendering,
+        hardness: 0.4,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.1, 0.3, 0.7], 1.0)
+    };
+    let shape = StrokeStyle { shape: Some(0), ..round(Rendering::Capped) };
+    let erase = StrokeStyle {
+        rendering: Rendering::Gradual,
+        hardness: 0.4,
+        ..StrokeStyle::new(StrokeTool::Erase, [0.0; 3], 1.0)
+    };
+    // (how many of its stamps a frame lays, and whether it is laid again from scratch at its end)
+    let strokes: [(&str, StrokeStyle, Vec<Stamp>, usize, bool); 10] = [
+        ("a slanting line, gradual", round(Rendering::Gradual), line(24.0), usize::MAX, false),
+        ("a slanting line, towards its transfer", round(Rendering::Capped), line(24.0), usize::MAX, false),
+        ("a slanting line of shapes", shape, line(24.0), usize::MAX, false),
+        ("a slanting line erased", erase, line(24.0), usize::MAX, false),
+        // (a fast one: two thirds of it in its first frame, the rest, too short to be cut, in its next)
+        ("a slanting line, two frames", round(Rendering::Gradual), line(9.0), 280, false),
+        ("a slanting line laid again", round(Rendering::Gradual), line(24.0), usize::MAX, true),
+        ("mirrored", round(Rendering::Gradual), mirrored(30.0, false), 40, false),
+        ("mirrored, towards its transfer", round(Rendering::Capped), mirrored(30.0, false), 40, false),
+        ("in quarters", round(Rendering::Gradual), mirrored(30.0, true), 80, false),
+        ("in quarters, of shapes", shape, mirrored(30.0, true), 80, false),
+    ];
+    let laid = |gpu: &Gpu, style: StrokeStyle, stamps: &[Stamp], each: usize, again: bool, parted: bool| {
+        let mut doc = Document::new(SIDE, SIDE);
+        let mut canvas = Canvas::new(gpu, &doc).unwrap();
+        if style.tool == StrokeTool::Erase {
+            canvas.begin_stroke(doc.current(), StrokeStyle::new(StrokeTool::Paint, [0.9, 0.8, 0.5], 1.0));
+            canvas.add_stamps(&[Stamp::round(Vec2::new(512.0, 512.0), 900.0, 1.0)]);
+            canvas.end_stroke();
+        }
+        canvas.render(gpu, &mut doc, None);
+        canvas.set_parted_composite(parted);
+        let before = canvas.rule_passed().0;
+        canvas.begin_stroke(doc.current(), style);
+        for lot in stamps.chunks(each.min(stamps.len())) {
+            canvas.add_stamps(lot);
+            canvas.render(gpu, &mut doc, None);
+        }
+        if again {
+            let moved: Vec<Stamp> =
+                stamps.iter().map(|s| Stamp { center: s.center + Vec2::new(7.0, 3.0), ..*s }).collect();
+            canvas.replace_stamps(&moved);
+            canvas.render(gpu, &mut doc, None);
+        }
+        let shown = canvas.read_composite(gpu).unwrap();
+        let passed = canvas.rule_passed().0 - before;
+        canvas.end_stroke();
+        canvas.render(gpu, &mut doc, None);
+        (canvas.read_layer(gpu, doc.current()).unwrap(), shown, passed)
+    };
+    let mut wrong = Vec::new();
+    for (name, style, stamps, each, again) in &strokes {
+        let (whole, whole_shown, all) = laid(&now, *style, stamps, *each, *again, false);
+        let (parts, parts_shown, few) = laid(&now, *style, stamps, *each, *again, true);
+        let (through, _, _) = laid(&buffered, *style, stamps, *each, *again, true);
+        let (painted, apart, _, most) = layers_apart(&whole, &parts);
+        let (_, shown, _, _) = layers_apart(&whole_shown, &parts_shown);
+        let (_, other, beyond, _) = layers_apart(&through, &parts);
+        // the rows they differ in, as a canvas's 256 each go
+        let rows: std::collections::BTreeSet<u32> = (0..SIDE * SIDE)
+            .filter(|&i| pixel(&whole, SIDE, i % SIDE, i / SIDE) != pixel(&parts, SIDE, i % SIDE, i / SIDE))
+            .map(|i| (i / SIDE) % 256)
+            .collect();
+        println!(
+            "{name}: {painted} pixels painted, {apart} apart from laid whole, by {most} at most ({shown} shown apart; \
+             in rows {:?} to {:?} of each 256), {other} from through a buffer ({beyond} by more than a level); the \
+             passes went through {few} pixels, {all} whole",
+            rows.first(),
+            rows.last()
+        );
+        assert!(few * 4 < all * 3, "{name}: laid whole either way");
+        if apart > 0 || shown > 0 || beyond > 0 {
+            wrong.push(format!("{name}: {apart} pixels apart by up to {most}, {beyond} from through a buffer"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
 /// The rule's passes working each stamp out once for all of a tile's pixels, a batch of stamps at a
 /// time (see `rule_laid_batched` in stamp_rule_compute.wgsl), lay a stroke as working it out again
 /// for every pixel did (#554): the reporter's watercolour dual brush (see [`glaze_dual_frames`]),
