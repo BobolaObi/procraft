@@ -172,18 +172,18 @@ class PocketLayoutTest {
     @Test
     fun aTurnedPhonesPanelsAreCardsAtTheRight() {
         // 844 × 390 with 47-pt safe areas at the sides: Layers x 362-790, Colours x 545-790, from y 25
-        val layers = landscapeCard(844.dp, 390.dp, 47.dp)
+        val layers = landscapeCard(844.dp, 390.dp, 47.dp, 0.dp)
         near("layers left", 362f, layers.x, 1.5f)
         near("layers right", 790f, layers.x + layers.width, 1.5f)
         near("layers top", 25f, layers.y)
         near("layers bottom", 382f, layers.y + layers.height, 2f)
-        val colours = landscapeCard(844.dp, 390.dp, 47.dp, PocketSize.ColourCardWidth)
+        val colours = landscapeCard(844.dp, 390.dp, 47.dp, 0.dp, PocketSize.ColourCardWidth)
         near("colours left", 545f, colours.x, 1.5f)
         near("colours right", 790f, colours.x + colours.width, 1.5f)
         // a tool sheet keeps its own height; a card never runs past the screen
-        near("tool card", 93f, landscapeCard(844.dp, 390.dp, 47.dp, cardHeight = 93.dp).height)
-        near("short screen", 200f - 33f, landscapeCard(400.dp, 200.dp, 0.dp, cardHeight = 500.dp).height)
-        assertTrue("narrow screen", landscapeCard(300.dp, 200.dp, 0.dp).width <= 300.dp)
+        near("tool card", 93f, landscapeCard(844.dp, 390.dp, 47.dp, 0.dp, cardHeight = 93.dp).height)
+        near("short screen", 200f - 33f, landscapeCard(400.dp, 200.dp, 0.dp, 0.dp, cardHeight = 500.dp).height)
+        assertTrue("narrow screen", landscapeCard(300.dp, 200.dp, 0.dp, 0.dp).width <= 300.dp)
     }
 
     @Test

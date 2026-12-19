@@ -75,7 +75,7 @@ fun PocketSheet(
         if (dim) Box(Modifier.fillMaxSize().background(c.dim).pointerInput(Unit) { detectTapGestures { onClose() } })
         if (maxWidth > maxHeight) {
             val safeEnd = WindowInsets.safeDrawing.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
-            val f = landscapeCard(maxWidth, maxHeight, safeEnd, cardWidth, cardHeight)
+            val f = landscapeCard(maxWidth, maxHeight, safeEnd, footButtons(), cardWidth, cardHeight)
             val shape = SmoothCornerShape(PocketSize.SheetCorner)
             Column(
                 Modifier.offset(f.x, f.y).size(f.width, f.height).shadow(12.dp, shape).clip(shape).background(fill)

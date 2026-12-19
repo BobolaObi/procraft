@@ -283,12 +283,15 @@ data class CardFrame(val x: Dp, val y: Dp, val width: Dp, val height: Dp)
 /**
  * A panel's card on a turned [width] × [height] screen: [cardWidth] wide, its right edge 7 pt
  * inside the safe area's end ([safeEnd]), 25 pt from the top, 8 pt above the bottom, or
- * [cardHeight] tall from that top.
+ * [cardHeight] tall from that top. The bottom is the top of the buttons or taskbar a screen keeps at
+ * its foot ([foot], see [footButtons]): a tablet's taskbar lay over the card's last row, the list
+ * in it at its end, so Prefs' Interface couldn't be reached.
  */
-fun landscapeCard(width: Dp, height: Dp, safeEnd: Dp, cardWidth: Dp = PocketSize.CardWidth, cardHeight: Dp? = null): CardFrame {
+fun landscapeCard(width: Dp, height: Dp, safeEnd: Dp, foot: Dp, cardWidth: Dp = PocketSize.CardWidth, cardHeight: Dp? = null): CardFrame {
     val s = PocketSize
     val w = cardWidth.coerceAtMost(width - s.CardEnd * 2)
-    val h = (cardHeight ?: (height - s.CardTop - s.CardBottom)).coerceAtMost(height - s.CardTop - s.CardBottom).coerceAtLeast(0.dp)
+    val room = height - foot - s.CardTop - s.CardBottom
+    val h = (cardHeight ?: room).coerceAtMost(room).coerceAtLeast(0.dp)
     return CardFrame(width - safeEnd - s.CardEnd - w, s.CardTop, w, h)
 }
 

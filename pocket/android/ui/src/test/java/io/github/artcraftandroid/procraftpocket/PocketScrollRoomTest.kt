@@ -30,6 +30,26 @@ class PocketScrollRoomTest {
     }
 
     @Test
+    fun aTurnedScreensCardEndsAboveItsTaskbar() {
+        // a Legion tablet on its side: 1024 x 640, its taskbar the last 50
+        val (wide, tall, taskbar) = Triple(1024.dp, 640.dp, 50.dp)
+        for (card in listOf(
+            landscapeCard(wide, tall, 0.dp, taskbar),
+            // one as tall as it asks, where that fits; and one that asks for more than there is
+            landscapeCard(wide, tall, 0.dp, taskbar, cardHeight = 93.dp),
+            landscapeCard(wide, tall, 0.dp, taskbar, cardHeight = 900.dp),
+        )) {
+            assertTrue("the card ends at ${card.y + card.height}", card.y + card.height <= tall - taskbar - PocketSize.CardBottom)
+        }
+        assertEquals((tall - taskbar - PocketSize.CardTop - PocketSize.CardBottom).value, landscapeCard(wide, tall, 0.dp, taskbar).height.value, 0.01f)
+        assertEquals(93f, landscapeCard(wide, tall, 0.dp, taskbar, cardHeight = 93.dp).height.value, 0.01f)
+        // without one (a phone on its side keeps its buttons at its end): as measured
+        assertEquals((tall - PocketSize.CardTop - PocketSize.CardBottom).value, landscapeCard(wide, tall, 0.dp, 0.dp).height.value, 0.01f)
+        // a taskbar taller than the screen leaves no card, rather than one of less than nothing
+        assertEquals(0f, landscapeCard(wide, 60.dp, 0.dp, taskbar).height.value, 0f)
+    }
+
+    @Test
     fun aMenuStandsToTheScreensFoot() {
         assertEquals(390f - MenuSize.BottomMargin.value, menuRoom(390.dp, 0.dp).value, 0.01f)
         assertEquals(MenuSize.PlainRow.value, menuRoom(390.dp, 400.dp).value, 0.01f)

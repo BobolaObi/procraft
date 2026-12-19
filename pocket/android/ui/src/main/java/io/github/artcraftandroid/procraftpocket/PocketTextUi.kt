@@ -378,7 +378,7 @@ fun BoxWithConstraintsScope.TextStyleSheet(vm: PocketViewModel) {
     val landscape = maxWidth > maxHeight
     val frame = if (landscape) {
         val safeEnd = WindowInsets.safeDrawing.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
-        val f = landscapeCard(maxWidth, maxHeight, safeEnd, PocketSize.ReferenceWidth - s.Inset * 2, if (t.styleTall) null else s.HalfTall)
+        val f = landscapeCard(maxWidth, maxHeight, safeEnd, footButtons(), PocketSize.ReferenceWidth - s.Inset * 2, if (t.styleTall) null else s.HalfTall)
         TextSheetFrame(f.x, f.y, f.width, f.height)
     } else {
         textSheetFrame(maxWidth, maxHeight, footButtons(), t.styleTall, WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
