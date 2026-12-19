@@ -32,6 +32,10 @@ const PREVIEW_FOLDERS: [&str; 3] = ["../engine/src", "../gpu/src", "src"];
 const LOCK: &str = "../../Cargo.lock";
 /// Where the app's version is written.
 const PROPERTIES: &str = "../../android/gradle.properties";
+/// The plugins the app comes with, packed, and their sources, whose manifests say the oldest app
+/// they run on.
+const BUNDLED_PLUGINS: &str = "bundled-plugins";
+const PLUGINS: &str = "../../plugins";
 const QUICK_LOOKS: &str = "../../assets/brushes/quick-look.zip";
 const STOCK_ART: [&str; 2] = ["../../assets/stock", "../../assets/stock-sources"];
 
@@ -81,12 +85,47 @@ fn main() {
                 .filter(|v| !v.is_empty())
         })
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
+    runs_bundled_plugins(&version);
     println!("cargo:rustc-env=PROCRAFT_VERSION={version}");
     println!("cargo:rustc-env=PROCRAFT_COMMIT={}", commit());
     // (src is looked at above already: a change there runs this again)
     if let Some(out) = std::env::var_os("OUT_DIR") {
         app_api::write(Path::new("src"), &PathBuf::from(out).join("app_api.rs"));
     }
+}
+
+/// Stops a build given a `version` that the plugins it comes with would refuse to run on (as ProCraft
+/// Pocket's, built with its own lower number, left out every version 2 plugin of them).
+fn runs_bundled_plugins(version: &str) {
+    println!("cargo:rerun-if-changed={BUNDLED_PLUGINS}");
+    let Ok(bundled) = std::fs::read_dir(BUNDLED_PLUGINS) else { return };
+    let names = bundled.flatten().filter_map(|e| e.path().file_stem().map(|n| n.to_string_lossy().into_owned()));
+    for name in names {
+        let manifest = format!("{PLUGINS}/{name}/manifest.json");
+        let Ok(text) = std::fs::read_to_string(&manifest) else { continue };
+        println!("cargo:rerun-if-changed={manifest}");
+        for needs in versions_needed(&text) {
+            assert!(
+                version_numbers(version) >= version_numbers(needs),
+                "this build's version is {version}, and {name}, which comes with the app, needs {needs}: \
+                 give PROCRAFT_APP_VERSION ProCraft's version, not another app's"
+            );
+        }
+    }
+}
+
+/// The ProCraft versions a plugin's manifest asks for: its `minAppVersion`, and `apps`' for ProCraft.
+fn versions_needed(manifest: &str) -> impl Iterator<Item = &str> {
+    ["\"minAppVersion\"", "\"procraft\""].into_iter().filter_map(|key| {
+        let after = manifest.split_once(key)?.1.trim_start().strip_prefix(':')?.trim_start();
+        after.strip_prefix('"')?.split_once('"').map(|(version, _)| version)
+    })
+}
+
+/// A version's three numbers, without what follows them (-beta, a nightly's date).
+fn version_numbers(version: &str) -> [u64; 3] {
+    let mut numbers = version.split('-').next().unwrap_or_default().split('.').map(|n| n.parse().unwrap_or(0));
+    std::array::from_fn(|_| numbers.next().unwrap_or(0))
 }
 
 /// The commit the build is made from (see PROCRAFT_COMMIT above).

@@ -1,4 +1,3 @@
-import java.util.Properties
 import procraft.build.AppVersion
 import procraft.build.CargoNdkBuild
 import procraft.build.SharedSources
@@ -13,15 +12,13 @@ plugins {
 // libprocraft_core.so, its Kotlin bindings (io.github.artcraftandroid.procraft.core) and the class
 // its JNI functions belong to, taken by name from the tablet app (android/app), whose class it stays.
 // ProCraft Pocket builds on it; the tablet app still builds its own copy, and can move onto this one.
-// Pocket's version: ../version.properties, or -Ppocket.version / -Ppocket.versionCode
-val pocketVersions = Properties().apply { file("../version.properties").reader().use { load(it) } }
-fun pocketProperty(name: String): String? = providers.gradleProperty(name).orNull ?: pocketVersions.getProperty(name)
 val cargoWorkspaceDir: File = rootDir.parentFile
 val rustAbis: List<String> =
     providers.gradleProperty("procraft.abis").getOrElse("arm64-v8a,x86_64").split(',').map { it.trim() }.filter { it.isNotEmpty() }
 val minApi = 26
-// the version the library names in the log and About: the hosting app's (Pocket's for now)
-val hostVersion: String = requireNotNull(pocketProperty("pocket.version"))
+// the version the library holds plugins to: ProCraft's, whichever app it is in (plugins say the oldest
+// ProCraft they run on, and Pocket's own number is behind it)
+val hostVersion: String = providers.gradleProperty("procraft.version").get()
 val cargoExecutable: String = AppVersion.cargoExecutable(providers.environmentVariable("CARGO").orNull)
 
 /** The tablet app's sources this module compiles too (under android/app/src/main/java). */
