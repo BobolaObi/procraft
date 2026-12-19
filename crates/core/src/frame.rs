@@ -251,10 +251,15 @@ impl State {
             // caches still being remade: another frame soon, and the artwork isn't shown yet
             let busy = canvas.busy();
             let packing = canvas.packing();
+            let tip_rests = canvas.tip_rests_at();
             if canvas.wants_frame() {
                 self.needs_frame = true;
             } else if animating {
                 self.frame_due = Some(self.stripes_due());
+            }
+            // (a stroke's end laid with fewer of its stamps, the GPU behind: all of them once the pen rests)
+            if let Some(rests) = tip_rests {
+                self.frame_due = Some(self.frame_due.map_or(rests, |due| due.min(rests)));
             }
             // the history's older steps being packed off the GPU by a thread of their own: looked
             // at again in a while (see `State::look_at_packing`), not by a frame each refresh,

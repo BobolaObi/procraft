@@ -8274,6 +8274,386 @@ fn a_tip_taken_off_before_it_shows_is_not_drawn() {
     assert!(sent_behind < sent_each / 2 + 8, "{sent_behind} pieces of {sent_each}");
 }
 
+/// What [`chalk_on_a_slow_gpu`]'s stroke came to: the frames shown while the pen was down, how long
+/// a frame took (median) and how far behind the pen the line showed, ms (median, and the 95th
+/// percentile), how long after the lift it was all laid, the work of its stamps laid to the work of
+/// the stroke laid once, one in how many of its stamps the tip was laid with at the thinnest, and the
+/// layer it left.
+struct Chalked {
+    frames: usize,
+    apart_ms: f64,
+    behind_ms: [f64; 2],
+    after_ms: f64,
+    work: f64,
+    every: usize,
+    layer: Vec<u8>,
+}
+
+/// The canvas [`chalk_on_a_slow_gpu`] draws on.
+const CHALKED: (u32, u32) = (1600, 2000);
+
+/// A brush `across` px wide, its stamps 1% of its size apart, drawn back and forth down the canvas for
+/// 1.6 s at 4 px a millisecond, the last `held` ms of it (what its smoothing holds back and its end
+/// taper reaches) its tip, on a GPU that takes `load` ms over the stamps of a millisecond of such a
+/// stroke of a 229 px brush: in that
+/// GPU's time, a frame beginning as it is done with the one before (and 60 a second at most), its
+/// stamps' work at that rate and 4 ms more. How far the line shows is read from each frame's
+/// picture. `paced`: the tip laid as it is now, else whole each frame and left queued as it was.
+fn chalk_on_a_slow_gpu(gpu: &Gpu, style: StrokeStyle, (across, load, held): (f32, f64, f64), paced: bool) -> Chalked {
+    const FRAME_MS: f64 = 1000.0 / 60.0;
+    const SPEED: f32 = 4.0;
+    let step = across * 0.01;
+    const LASTS: f64 = 1600.0;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(gpu, CHALKED, format);
+    let target = || shown_on(&view, format, CHALKED, procraft_engine::geom::Affine::IDENTITY, None);
+    let mut doc = Document::new(CHALKED.0, CHALKED.1);
+    let mut canvas = Canvas::new(gpu, &doc).unwrap();
+    let erase = style.tool == StrokeTool::Erase;
+    if erase {
+        canvas.begin_stroke(doc.current(), StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0));
+        canvas.add_stamps(&[Stamp::round(Vec2::new(800.0, 1000.0), 1500.0, 1.0)]);
+        canvas.end_stroke();
+    }
+    canvas.render(gpu, &mut doc, Some(target()));
+    canvas.set_own_tips_paced(paced);
+    // back and forth, each way well clear of the last: the line shows up to one place along it
+    let place = |along: f32| {
+        let (wide, down) = (1300.0f32, 260.0f32);
+        let way = (along / (wide + down)).floor();
+        let on = along - way * (wide + down);
+        let x = on.min(wide);
+        Vec2::new(150.0 + if way as i32 % 2 == 0 { x } else { wide - x }, 150.0 + way * down + (on - wide).max(0.0))
+    };
+    let count = |ms: f64| ((ms.max(0.0) as f32 * SPEED) / step) as usize;
+    let total = count(LASTS);
+    let stamp = |i: usize, end: usize| {
+        let along = i as f32 * step;
+        let thin = if end == usize::MAX { 1.0 } else { ((end - i) as f32 * step / 300.0).clamp(0.1, 1.0).sqrt() };
+        Stamp {
+            distance: along,
+            time_ms: f64::from(along / SPEED),
+            ..Stamp::round(place(along), across * 0.5 * thin, 0.35)
+        }
+    };
+    let work_of = |n: f64, across: f64| n * ((across * std::f64::consts::SQRT_2).powi(2) + 1024.0);
+    let rate = work_of(f64::from(SPEED / 2.29), 229.0) / load;
+    canvas.set_dry_paced(true, Some(rate));
+    canvas.begin_stroke(doc.current(), style);
+    // how far along it the line shows: the last of its stamps' places painted
+    let painted = |canvas: &Canvas, i: usize| {
+        let at = place(i as f32 * step);
+        (canvas.read_composite_pixel(gpu, at.x as u32, at.y as u32).unwrap()[0] < 235) != erase
+    };
+    let (mut now, mut gpu_ms, mut given, mut work, mut every) = (FRAME_MS, 0.0f64, 0usize, 0u64, 1usize);
+    let (mut shown, mut apart) = (Vec::<(f64, usize)>::new(), Vec::new());
+    while now < LASTS {
+        let (kept, end) = (count(now - held), count(now));
+        canvas.add_stamps(&(given..kept).map(|i| stamp(i, usize::MAX)).collect::<Vec<_>>());
+        given = kept.max(given);
+        canvas.set_tip(&(given..end).map(|i| stamp(i, end)).collect::<Vec<_>>());
+        canvas.frame_waited_for_gpu(gpu_ms > FRAME_MS);
+        canvas.render(gpu, &mut doc, Some(target()));
+        work += canvas.last_render().dry;
+        every = every.max(canvas.tip_thinned());
+        gpu_ms = 4.0 + canvas.last_render().dry as f64 / rate;
+        // (the line's end, thinned to nothing by its taper, a little short of the pen)
+        let (mut lo, mut hi) = (0, end);
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if painted(&canvas, mid) { lo = mid } else { hi = mid - 1 }
+        }
+        shown.push((now + gpu_ms, lo));
+        apart.push(gpu_ms.max(FRAME_MS));
+        now += gpu_ms.max(FRAME_MS);
+    }
+    // the pen lifts: the rest of it laid for good, its end tapered
+    canvas.end_with(&(given..total).map(|i| stamp(i, total)).collect::<Vec<_>>());
+    canvas.end_stroke();
+    let lifted = now;
+    loop {
+        canvas.render(gpu, &mut doc, Some(target()));
+        work += canvas.last_render().dry;
+        now += (4.0 + canvas.last_render().dry as f64 / rate).max(FRAME_MS);
+        if !canvas.catching_up() && !canvas.relaying() && !canvas.lays_over_frames() {
+            break;
+        }
+    }
+    let after_ms = now - lifted;
+    // each millisecond of the stroke: how long until a frame shows the line as far (within 20 px of
+    // the place, which its taper thins away)
+    let mut behind: Vec<f64> = (100..LASTS as usize)
+        .step_by(5)
+        .map(|t| {
+            let want = count(t as f64).saturating_sub((20.0 / step) as usize);
+            shown.iter().find(|s| s.1 >= want).map_or(now, |s| s.0) - t as f64
+        })
+        .collect();
+    behind.sort_by(f64::total_cmp);
+    apart.sort_by(f64::total_cmp);
+    canvas.set_dry_paced(true, None);
+    canvas.render_finished(gpu, &mut doc);
+    Chalked {
+        frames: shown.len(),
+        apart_ms: apart[apart.len() / 2],
+        behind_ms: [behind[behind.len() / 2], behind[behind.len() * 95 / 100]],
+        after_ms,
+        work: work as f64 / work_of(total as f64, f64::from(across)),
+        every,
+        layer: canvas.read_layer(gpu, doc.current()).unwrap(),
+    }
+}
+
+/// A phone's Adreno 710 and a big chalk brush, 229 px across and smoothed by 82% (Discord): 8 frames a
+/// second, and up to 2.8 s more to lay after the lift, the GPU at the stamps of the stroke's own tip
+/// nearly all that while. Each frame laid the last 150 ms of the stroke anew as its tip; and the tip
+/// left over by a frame that ran out of its share, cut in pieces, was laid whole before the next,
+/// which took its place. On a GPU that slow (0.42 ms of its time over a millisecond of the stroke, as
+/// that log's after-lift times have it, and half) the line now shows less than 60 ms behind the pen
+/// (median) at 30 frames a second and more, all laid within 150 ms of the lift; the stroke comes out
+/// the same. Painted over and kept strongest, erased, and at that log's smaller sizes, no further
+/// behind than it was. A GPU that keeps up lays the tip whole, as ever; and a stroke with nothing held
+/// back (no taper, no smoothing) has no tip, and costs what it did to the stamp. Printed: each, as it
+/// was and as it is.
+#[test]
+fn a_big_smoothed_brush_on_a_slow_gpu_shows_under_the_pen() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let paint =
+        |rendering| StrokeStyle { rendering, hardness: 0.6, ..StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0) };
+    let over = paint(Rendering::BuildUp);
+    let erase = StrokeStyle { tool: StrokeTool::Erase, ..over };
+    let mut wrong = Vec::new();
+    for (name, style, (across, load, held), slow) in [
+        ("229 px painted over, 0.42 ms a ms", over, (229.0, 0.42, 150.0), true),
+        ("229 px painted over, 0.5 ms a ms", over, (229.0, 0.5, 150.0), true),
+        ("229 px kept strongest, 0.5 ms a ms", paint(Rendering::Strongest), (229.0, 0.5, 150.0), true),
+        ("229 px erased, 0.5 ms a ms", erase, (229.0, 0.5, 150.0), true),
+        ("111 px painted over, the same GPU", over, (111.0, 0.5, 150.0), true),
+        ("22 px painted over, the same GPU", over, (22.0, 0.5, 150.0), true),
+        ("229 px, a GPU ten times as fast", over, (229.0, 0.05, 150.0), false),
+        ("229 px, nothing held back, 0.5 ms a ms", over, (229.0, 0.5, 0.0), false),
+    ] {
+        let was = chalk_on_a_slow_gpu(&gpu, style, (across, load, held), false);
+        let is = chalk_on_a_slow_gpu(&gpu, style, (across, load, held), true);
+        for (when, c) in [("was", &was), ("is", &is)] {
+            println!(
+                "{name}, as it {when}: {} frames, {:.0} ms apart; the line {:.0} ms behind the pen (95%: {:.0}), all \
+                 laid {:.0} ms after the lift; {:.2} times the stroke's work; its tip one stamp in {} at the thinnest",
+                c.frames, c.apart_ms, c.behind_ms[0], c.behind_ms[1], c.after_ms, c.work, c.every
+            );
+        }
+        let differ = was.layer.iter().zip(&is.layer).filter(|(a, b)| a != b).count();
+        let mut check = |ok: bool, what: &str| {
+            if !ok {
+                wrong.push(format!("{name}: {what}"));
+            }
+        };
+        check(differ == 0, &format!("{differ} bytes of the stroke apart"));
+        check(is.behind_ms[0] <= was.behind_ms[0] + 1.0, "further behind the pen than it was");
+        if slow {
+            check(is.behind_ms[0] < 60.0 && is.behind_ms[1] < 100.0, "the line shows far behind the pen");
+            check(is.apart_ms < 35.0, "few frames");
+            check(is.after_ms < 150.0, "long in laying after the lift");
+        } else {
+            check(is.every == 1, "its tip thinned for nothing");
+            check((is.frames, is.work) == (was.frames, was.work), "other work than it was");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
+/// A stroke's tip laid thinner is laid whole once the pen rests; and the stroke ended, undone or let go
+/// from there: ended it comes out as laid whole, undone or let go it leaves the picture as it was
+/// before it, and the next stroke's tip shows.
+#[test]
+fn a_stroke_goes_on_as_ever_from_a_tip_laid_thinner() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let size = (900u32, 400u32);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(&gpu, size, format);
+    let target = || shown_on(&view, format, size, procraft_engine::geom::Affine::IDENTITY, None);
+    let stamps = |from: usize, to: usize| -> Vec<Stamp> {
+        (from..to)
+            .map(|i| Stamp {
+                distance: i as f32 * 2.0,
+                ..Stamp::round(Vec2::new(120.0 + i as f32 * 2.0, 200.0), 90.0, 0.2)
+            })
+            .collect()
+    };
+    let run = |slow: bool, lets_go: bool, rests: bool| {
+        let mut doc = Document::new(size.0, size.1);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.begin_stroke(doc.current(), style(StrokeTool::Paint, 1.0));
+        canvas.add_stamps(&[dot(Vec2::new(300.0, 200.0), 60.0)]);
+        canvas.end_stroke();
+        canvas.render(&gpu, &mut doc, Some(target()));
+        let before = canvas.read_composite(&gpu).unwrap();
+        canvas.set_own_tips_paced(slow);
+        canvas.set_dry_paced(true, slow.then_some(2e4));
+        canvas.begin_stroke(doc.current(), StrokeStyle { hardness: 0.5, ..style(StrokeTool::Paint, 0.6) });
+        let mut every = 1;
+        for frame in 0..6usize {
+            canvas.add_stamps(&stamps(frame * 12, frame * 12 + 12));
+            canvas.set_tip(&stamps(frame * 12 + 12, frame * 12 + 160));
+            canvas.frame_waited_for_gpu(slow);
+            canvas.render(&gpu, &mut doc, Some(target()));
+            every = every.max(canvas.tip_thinned());
+        }
+        // the pen rests: the tip laid whole soon after, and no frame asked for after that
+        let rested = rests.then(|| {
+            while canvas.catching_up() {
+                canvas.render(&gpu, &mut doc, Some(target()));
+            }
+            assert_eq!(canvas.tip_rests_at().is_some(), canvas.tip_thinned() > 1, "a frame for a whole tip");
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            canvas.render(&gpu, &mut doc, Some(target()));
+            while canvas.catching_up() {
+                canvas.render(&gpu, &mut doc, Some(target()));
+            }
+            assert!(canvas.tip_thinned() == 1 && canvas.tip_rests_at().is_none(), "at rest, still laid thinner");
+            canvas.read_composite(&gpu).unwrap()
+        });
+        assert!(rests || !slow || canvas.tip_thinned() > 2, "its tip isn't laid thinner as it ends");
+        if lets_go {
+            canvas.cancel_stroke();
+        } else {
+            canvas.end_with(&stamps(72, 200));
+            canvas.end_stroke();
+        }
+        for _ in 0..200 {
+            canvas.render(&gpu, &mut doc, Some(target()));
+        }
+        let ended = canvas.read_composite(&gpu).unwrap();
+        if !lets_go {
+            canvas.undo();
+            canvas.render(&gpu, &mut doc, Some(target()));
+        }
+        let back = canvas.read_composite(&gpu).unwrap();
+        canvas.begin_stroke(doc.current(), style(StrokeTool::Paint, 1.0));
+        canvas.set_tip(&[dot(Vec2::new(700.0, 60.0), 20.0)]);
+        canvas.render(&gpu, &mut doc, Some(target()));
+        let next = pixel(&canvas.read_composite(&gpu).unwrap(), size.0, 700, 60);
+        (every, before, ended, back, next, rested)
+    };
+    let (_, _, whole, _, _, rested_whole) = run(false, false, true);
+    let (_, _, ended, _, _, rested) = run(true, false, true);
+    assert!(rested.is_some() && rested == rested_whole, "the pen at rest, its tip shows otherwise than whole");
+    assert!(ended == whole, "ended after a rest, it came out otherwise");
+    let (every, before, ended, back, next, _) = run(true, false, false);
+    assert!(every > 2, "its tip was laid one stamp in {every}: nothing to see here");
+    assert!(ended == whole, "ended, it came out otherwise");
+    assert!(ended != before, "it laid nothing");
+    assert!(back == before, "undone, it left something");
+    assert_eq!(next, [0, 0, 0, 255], "the next stroke's tip doesn't show");
+    let (every, before, _, back, next, _) = run(true, true, false);
+    assert!(every > 2 && back == before, "let go, it left something (one stamp in {every})");
+    assert_eq!(next, [0, 0, 0, 255], "the next stroke's tip doesn't show");
+}
+
+/// A tip laid thinner on a GPU that is behind looks much as the whole one: one stamp in so many, each
+/// as strong as those it stands for, over a shape and a soft round tip, painted over, kept strongest
+/// and built up by the stroke's rule; with a symmetry's copies each thinned alike. Printed: how far
+/// apart the two are, in levels of 255 (the mean over what the tip paints, and the 99th percentile).
+#[test]
+fn a_tip_laid_thinner_looks_much_as_the_whole_one() {
+    let Some(gpu) = gpu() else { return };
+    let _check = NoErrors(&gpu);
+    let size = (1200u32, 500u32);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (_screen, view) = window_target(&gpu, size, format);
+    let target = || shown_on(&view, format, size, procraft_engine::geom::Affine::IDENTITY, None);
+    let style = |rendering, shape| StrokeStyle {
+        rendering,
+        shape,
+        hardness: 0.4,
+        ..StrokeStyle::new(StrokeTool::Paint, [0.0; 3], 1.0)
+    };
+    let grained = |rendering| StrokeStyle {
+        grain: Some(0),
+        grain_mode: procraft_engine::brush::GrainMode::Moving,
+        grain_depth: 1.0,
+        opacity: 0.5,
+        ..style(rendering, Some(0))
+    };
+    let drawn = |style: StrokeStyle, (copies, alpha): (usize, f32), slow: bool| {
+        let mut doc = Document::new(size.0, size.1);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.render(&gpu, &mut doc, Some(target()));
+        // (a GPU that falls behind every frame, and none of whose tips is cheap; or the tip laid whole)
+        canvas.set_own_tips_paced(slow);
+        canvas.set_dry_paced(true, slow.then_some(1e5));
+        canvas.begin_stroke(doc.current(), style);
+        let stamps = |from: usize, to: usize, end: Option<usize>| -> Vec<Stamp> {
+            (from..to)
+                .flat_map(|i| {
+                    let along = i as f32 * 2.0;
+                    let left = end.map_or(1.0, |end| ((end - i) as f32 / 120.0).clamp(0.1, 1.0).sqrt());
+                    (0..copies).map(move |copy| Stamp {
+                        distance: along,
+                        copy: copy as _,
+                        angle: i as f32 * 0.7,
+                        transfer: 0.8,
+                        ..Stamp::round(
+                            Vec2::new(150.0 + along, if copy == 0 { 130.0 } else { 370.0 }),
+                            90.0 * left,
+                            alpha,
+                        )
+                    })
+                })
+                .collect()
+        };
+        for frame in 0..12usize {
+            let (from, to) = (frame * 16, frame * 16 + 16);
+            canvas.add_stamps(&stamps(from, to, None));
+            canvas.set_tip(&stamps(to, to + 200, Some(to + 200)));
+            canvas.frame_waited_for_gpu(slow);
+            canvas.render(&gpu, &mut doc, Some(target()));
+        }
+        while canvas.catching_up() {
+            canvas.render(&gpu, &mut doc, Some(target()));
+        }
+        (canvas.read_composite(&gpu).unwrap(), canvas.tip_thinned())
+    };
+    let mut wrong = Vec::new();
+    for (name, style, copies) in [
+        ("a soft round tip painted over", style(Rendering::BuildUp, None), (1usize, 0.2f32)),
+        ("a shape painted over", style(Rendering::BuildUp, Some(0)), (1, 0.2)),
+        ("a shape painted over, two copies", style(Rendering::BuildUp, Some(0)), (2, 0.2)),
+        ("a faint shape with a grain painted over", grained(Rendering::BuildUp), (1, 0.03)),
+        ("a shape with a grain painted over", grained(Rendering::BuildUp), (1, 0.4)),
+        ("a shape kept strongest", style(Rendering::Strongest, Some(0)), (1, 0.2)),
+        ("a shape with a grain kept strongest", grained(Rendering::Strongest), (1, 0.6)),
+        ("a shape built up by its rule", style(Rendering::Gradual, Some(0)), (1, 0.2)),
+        ("a shape towards its transfer", style(Rendering::Capped, Some(0)), (1, 0.2)),
+    ] {
+        let by_rule = matches!(style.rendering, Rendering::Gradual | Rendering::Capped);
+        let ((whole, one), (thinner, every)) = (drawn(style, copies, false), drawn(style, copies, true));
+        // where the tip is: past the stamps laid for good
+        let mut apart: Vec<u8> = (0..size.1)
+            .flat_map(|y| (560..size.0).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let (a, b) = (pixel(&whole, size.0, x, y)[0], pixel(&thinner, size.0, x, y)[0]);
+                (a < 250 || b < 250).then(|| a.abs_diff(b))
+            })
+            .collect();
+        apart.sort_unstable();
+        let mean = apart.iter().map(|&a| f64::from(a)).sum::<f64>() / apart.len().max(1) as f64;
+        let far = apart.get(apart.len() * 99 / 100).copied().unwrap_or(0);
+        println!(
+            "{name}: one stamp in {every}; {mean:.1} levels apart on average over {} pixels, 99% within {far}",
+            apart.len()
+        );
+        // (one laid by its rule takes its strength whole: not as close along a soft edge)
+        let close = if by_rule { 14.0 } else { 8.0 };
+        if one != 1 || every < 4 || mean > close || far > 64 || apart.len() < 10_000 {
+            wrong.push(format!("{name}: 1 in {every} (whole: {one}), {mean:.1} apart, 99% within {far}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
 /// A stroke redrawn at its end goes to the GPU as many pieces however it was drawn, and a stamp
 /// reaching past the canvas counts only for what it covers on it.
 #[test]

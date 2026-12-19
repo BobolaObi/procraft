@@ -1,7 +1,9 @@
 //! A stroke's lag, told in a line of the log once it is all laid, so that a log someone shares says
 //! how far the paint trailed the pen, stroke by stroke: the brush and its size; from each sample's
 //! arrival to the frame that painted it shown (median, 95th percentile and the most); how much of
-//! the stroke was still to be laid as the pen lifted, and how long laying it took from there; the
+//! the stroke was still to be laid as the pen lifted, and how long laying it took from there; where
+//! the GPU was behind and its end was shown with only some of its stamps until it settled (see the
+//! canvas's `tip_thinned`), one in how many at the fewest; the
 //! frames drawn until the lift (how many, the median and the slowest, each from taking its input to
 //! its being shown); the most samples waiting at once for a frame to take them, and the samples a
 //! frame painted; and the time the stroke's stamps took to make on the processor, against the time
@@ -219,6 +221,8 @@ struct Stroke {
     waiting_most: usize,
     stamps: Duration,
     gpu: Duration,
+    /// One in how many of its stamps its end was shown with at the fewest, the GPU behind (0, 1: all).
+    thinned: usize,
     /// From each input event to the app's taking it, while the stroke was laid (and since the touch
     /// beginning it landed).
     to_app: Times,
@@ -340,6 +344,9 @@ impl StrokeLag {
             // (a lifted one's given as it was then: see `Stroke::drawn`)
             Some(Laid { given: canvas.stroke_given(), queued: left.queued, held: left.held })
         });
+        if let (Some(stroke), Some(canvas)) = (self.stroke.as_mut(), canvas) {
+            stroke.thinned = stroke.thinned.max(canvas.tip_thinned());
+        }
     }
 
     /// [`StrokeLag::drawn`], as `laid` tells it of the open stroke (none) or of a lifted one by its
@@ -489,6 +496,12 @@ impl Stroke {
                 ms(self.painted as f32 / frames.saturating_add(self.frames_since) as f32),
                 each(self.stamps),
                 each(self.gpu)
+            ));
+        }
+        if self.thinned > 1 {
+            line.push_str(&format!(
+                "; its end shown with 1 in {} of its stamps at the fewest, the GPU behind",
+                self.thinned
             ));
         }
         line.push_str(&self.ends_said());

@@ -66,7 +66,8 @@ struct StampIn {
     // a moving grain's depth and tile size as multiples of the brush's (the size below 0: read
     // mirrored); the secondary colour's share
     @location(8) look: vec4<f32>,
-    // how far the paint fills a moving grain in, and room for more
+    // how far the paint fills a moving grain in; last, where past 1, how many stamps like it it stands
+    // for (see `tip_pace.rs`)
     @location(9) more: vec4<f32>,
     // the tint's brightness add
     @location(10) brightness_add: f32,
@@ -152,7 +153,9 @@ fn vs_stamp(@builtin(vertex_index) vi: u32, inst: StampIn) -> StampOut {
     o.grain_at = grain_read(inst.grain_offset, p - inst.center, inst.grain_turn, inst.look.y);
     o.fill = inst.flip * half / (half + QUAD_REACH);
     o.color = mix(tinted(su.color.rgb, inst.tint, inst.brightness_add), su.secondary.rgb, inst.look.z);
-    o.look = inst.look;
+    // (in the secondary's share's place, taken above: how many stamps it stands for, in a stroke's
+    // end laid with fewer of them; no other stamp's last lane of `more` comes past 1)
+    o.look = vec4<f32>(inst.look.xy, max(inst.more.w, 1.0), inst.look.w);
     o.grain_press = inst.more.x;
     o.grain_bleed = inst.more.y;
     o.transfer = inst.more.z;
@@ -380,5 +383,9 @@ fn stamp_paint_within(i: StampOut, inside_selection: f32) -> vec4<f32> {
     }
     // paint keeps inside the selection
     a = a * i.alpha * inside_selection;
+    // a stamp standing for several like it: as strong as they come to laid over one another
+    if (i.look.z > 1.5) {
+        a = 1.0 - pow(1.0 - min(a, 1.0), i.look.z);
+    }
     return vec4<f32>(colour * a, a);
 }

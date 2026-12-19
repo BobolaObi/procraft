@@ -36,6 +36,7 @@ mod second_marks;
 mod second_waits;
 mod smudge;
 mod store;
+mod tip_pace;
 pub(crate) mod window_check;
 
 pub(crate) use carry_check::CarryCheck;
@@ -5025,6 +5026,17 @@ pub struct Canvas {
     tip_work: u64,
     tip_ceiling: u64,
     tip_sent: Option<crate::Sent>,
+    /// A stroke's own tip while the GPU is behind (see `tip_pace.rs`): the room the next has, the
+    /// work the last render laid of it, one in how many of its stamps that was, and whether it is
+    /// laid so (as it is unless a test asks).
+    tip_room: tip_pace::TipRoom,
+    tip_laid: u64,
+    tip_every: usize,
+    own_tips_paced: bool,
+    /// When the tip was last given, and whether the next render lays it whole, the pen resting (see
+    /// [`Canvas::tip_rests_at`]).
+    tip_given: Option<std::time::Instant>,
+    tip_whole: bool,
     /// The frame this render draws had to wait for the GPU to get through the one before (see
     /// [`Canvas::frame_waited_for_gpu`]).
     waited_for_gpu: bool,
@@ -5825,6 +5837,12 @@ impl Canvas {
             tip_work: TIP_WORK_FIRST,
             tip_ceiling: TIP_WORK_MOST,
             tip_sent: None,
+            tip_room: tip_pace::TipRoom::default(),
+            tip_laid: 0,
+            tip_every: 1,
+            own_tips_paced: true,
+            tip_given: None,
+            tip_whole: false,
             waited_for_gpu: false,
             tip_stamps: (0, 0),
             rule_out: None,
@@ -6726,11 +6744,14 @@ impl Canvas {
         let brush = StrokeStyle { color: [0.0; 3], opacity: 0.0, ..style };
         if self.rated_style.replace(brush).is_some_and(|was| was != brush) {
             self.rates_unproven();
+            self.tip_room = tip_pace::TipRoom::default();
         }
         self.may_lay_again = true;
         self.second_may_lay_again = true;
         // (another brush may take more or less: its tips find how much the GPU keeps up with anew)
         self.tip_ceiling = TIP_WORK_MOST;
+        self.tip_room.begin();
+        self.tip_every = 1;
         self.brush_across = None;
         self.prediction.clear();
         self.laid = Some(Vec::new());
@@ -7312,7 +7333,8 @@ impl Canvas {
     /// The open stroke's tip, drawn over it until the next stamps or tip: its last stamps as
     /// they'd be drawn were it to end now. The tip drawn already, with no stamps since, stays:
     /// laid again (by rule, from what was under it) each frame the pen was held still, a glaze's
-    /// long tip kept a slow GPU as busy as a moving stroke did.
+    /// long tip kept a slow GPU as busy as a moving stroke did. Laid thinner while the GPU is
+    /// behind (see `tip_pace.rs`).
     pub fn set_tip(&mut self, stamps: &[Stamp]) {
         if self.tip_stays(stamps, &[]) {
             return;
@@ -7323,13 +7345,15 @@ impl Canvas {
         }
         self.note_tip(stamps, &[]);
         let at = self.ops.len();
-        // (measured, it counts where the stroke reaches, as drawn)
-        let bounds = self.push_stamps(stamps, false);
+        // (measured, it counts where the stroke reaches, as drawn; known for a tip: what a render
+        // leaves of it is laid for nothing once the next takes its place, see `without_passing_tips`)
+        let bounds = self.push_stamps_as(stamps, false, false, self.own_tips_paced);
         if bounds.is_empty() || self.measuring {
             return;
         }
         self.ops.insert(at, Op::SaveTip(bounds));
         self.tip = Some(bounds);
+        (self.tip_given, self.tip_whole) = (Some(std::time::Instant::now()), false);
     }
 
     /// Whether the tip drawn already (a dual brush's, or one laid in place, with its second's) is
@@ -10865,10 +10889,17 @@ impl Canvas {
         // no more stamps than one upload takes (room left for the predicted tail): the rest wait for
         // a render after this one's
         let most_stamps = self.stamps_at_once.min(Self::stamps_in_a_buffer(device) / 2).max(1);
+        if target.is_some() {
+            self.lay_rested_tip();
+        }
         // (a stroke painting in place laid again from scratch goes back to a mark instead, where it can)
         let ops = without_passing_tips(std::mem::take(&mut self.ops));
         let ops = self.rewound(ops);
         let ops = self.second_rewound(ops);
+        if target.is_some() {
+            self.keep_tips_to_the_gpu(gpu);
+        }
+        let ops = if target.is_some() || self.a_share { self.own_tip_within(ops) } else { ops };
         // a stroke laid again whole as it ends (or from a mark it went back to), in a render that
         // shows the canvas: laid for so long (see `RELAY_AT_ONCE`) and as much as the GPU gets
         // through soon after (see `RELAY_GPU_MS`), in pieces no bigger, the rest left to the
@@ -10897,9 +10928,6 @@ impl Canvas {
         let (in_place_piece, dry_piece) = self.pieces_within(target_shown);
         let cuts = (in_place_piece, most, most.min(dry_most).min(dry_piece));
         let ops = in_pieces(ops, self.full(), cuts, most_stamps);
-        if target.is_some() {
-            self.keep_tips_to_the_gpu(gpu);
-        }
         let ops = self.tips_within(ops, target_shown);
         // paint laid in place, in a render that shows the canvas: what came since the last and some
         // of what waits, within what the GPU gets through in a while (see `PACED_MOST_MS`), the rest
@@ -19900,7 +19928,9 @@ impl Canvas {
         // (a frame that waited for the GPU to get through the one before finds it done, however
         // long it took: it fell behind all the same)
         let waited = std::mem::take(&mut self.waited_for_gpu);
-        if gpu.finished(&sent) && !waited {
+        let kept_up = gpu.finished(&sent) && !waited;
+        self.own_tip_kept_to_the_gpu(kept_up);
+        if kept_up {
             self.tip_ceiling = self.tip_ceiling.saturating_add(self.tip_ceiling / 500).min(ever);
             let most = (self.tip_ceiling / 4 * 3).max(TIP_WORK_LEAST);
             self.tip_work = self.tip_work.saturating_add(self.tip_work / 16).min(most).max(TIP_WORK_LEAST);
@@ -19918,7 +19948,8 @@ impl Canvas {
     /// none of the tips of a stroke painting in place is laid where the work doesn't cover that.
     /// What a tip laid in place keeps is then kept only where what is left of it writes.
     fn tips_within(&mut self, ops: Vec<Op>, shown: bool) -> Vec<Op> {
-        if !shown {
+        // (a stroke's own tip is laid on to the pen, thinner where it must be: see `tip_pace.rs`)
+        if !shown || self.shows_own_tip() {
             return ops;
         }
         let (mut given, mut laid) = (0u64, 0u64);
@@ -20054,7 +20085,9 @@ impl Canvas {
 /// one that never reached the screen is work for nothing. Behind with a fast stroke, a frame has
 /// a tip for every input event since the last, and drawing them all left it further behind. A
 /// dual brush's tip puts its second's after its own and takes it off first, so each comes off
-/// where it was just put.
+/// where it was just put. One that a render cut into pieces and left for the next comes out too, as
+/// does what is left of one it laid in part: known only in one piece, each tip of a smoothed 229 px
+/// brush on a phone was laid whole once another had taken its place, the stroke seconds behind.
 fn without_passing_tips(ops: Vec<Op>) -> Vec<Op> {
     let mut kept: Vec<Op> = Vec::with_capacity(ops.len());
     for op in ops {
@@ -20079,6 +20112,29 @@ fn without_passing_tips(ops: Vec<Op>) -> Vec<Op> {
         {
             kept.truncate(kept.len() - 1);
             continue;
+        }
+        // one a render cut into pieces and left, all of it or (what it covers put aside by then) the
+        // rest of it
+        let of_second = match &op {
+            Op::Untip(_) => Some(false),
+            Op::UntipSecond(_) => Some(true),
+            _ => None,
+        };
+        if let Some(of_second) = of_second {
+            let piece = |op: &&Op| matches!(op, Op::Stamps { tip: true, second, .. } if *second == of_second);
+            let from = kept.len() - kept.iter().rev().take_while(piece).count();
+            let saved = match (&op, kept.get(..from)) {
+                (Op::Untip(rect), Some([.., Op::SaveTip(saved)])) => saved == rect,
+                (Op::UntipSecond(rect), Some([.., Op::SaveSecondTip(saved)])) => saved == rect,
+                _ => false,
+            };
+            if saved {
+                kept.truncate(from - 1);
+                continue;
+            }
+            if from == 0 {
+                kept.clear();
+            }
         }
         kept.push(op);
     }
