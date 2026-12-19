@@ -273,10 +273,14 @@ fn shape_texel(uv: vec2<f32>, layer: i32) -> vec4<f32> {
 
 @fragment
 fn fs_stamp(i: StampOut) -> @location(0) vec4<f32> {
-    let laid = stamp_paint(i);
-    let size = vec2<i32>(textureDimensions(stamp_before));
-    let before = textureLoad(stamp_before, clamp(vec2<i32>(i.pos.xy), vec2<i32>(0), size - 1), 0);
-    return select(laid, laid_behind(laid, before), i.behind == 1u);
+    var laid = stamp_paint(i);
+    // (read only for a stamp laid behind: read for every one, it was a texel a pixel for nothing)
+    if (i.behind == 1u) {
+        let size = vec2<i32>(textureDimensions(stamp_before));
+        let before = textureLoad(stamp_before, clamp(vec2<i32>(i.pos.xy), vec2<i32>(0), size - 1), 0);
+        laid = laid_behind(laid, before);
+    }
+    return laid;
 }
 
 // how much of the canvas pixel whose middle is `at` is selected
