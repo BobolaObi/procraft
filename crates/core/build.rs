@@ -10,6 +10,9 @@
 //! - PROCRAFT_COMMIT: the commit the build was made from (CI's `GITHUB_SHA`, else git's), its first
 //!   nine digits, and "+" after them where the files differ from it; "unknown" without either. A
 //!   shared log says which build it came from: every test build of a version names that version.
+//!   A build in the debug profile (tests, lints, the desktop app run from its folder) is "debug"
+//!   alone: git's record is written by every `git status`, and watching it made each the whole
+//!   core's compiling again.
 //! - PROCRAFT_VERSION: the app's version, the one number a release is tagged with
 //!   (procraft.version in android/gradle.properties, as the desktop app reads it too), or a
 //!   nightly's whole name (PROCRAFT_APP_VERSION, <version>-nightly.<date>.<n>): version 2 plugins
@@ -136,6 +139,10 @@ fn commit() -> String {
         && sha.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return sha[..9].to_owned();
+    }
+    // (an app to hand on, Android's debug one too, has its Rust built in the release profile)
+    if std::env::var("PROFILE").is_ok_and(|p| p == "debug") {
+        return "debug".to_owned();
     }
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git").args(args).output().ok()?;
