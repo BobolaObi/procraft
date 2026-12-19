@@ -12535,8 +12535,9 @@ fn a_stroke_coming_to_where_its_second_was_long_before_is_caught_up_within_a_fra
 /// `Canvas::second_across`), and takes the GPU no longer than laid everywhere; a big one waits, and
 /// takes it less. The reporter's brush (see [`glaze_second_counted`]) at sizes about the least that
 /// waits, the canvas told how far across its second is. One that doesn't wait is laid stamp for stamp
-/// as laid everywhere, its time a frame within a tenth (and a twentieth of a millisecond, for the
-/// clock); one of 560 px and up, three of the brush's frames at once, takes under nine tenths of it:
+/// as laid everywhere, the same work counted (its time, a fifth of a millisecond, says no more: the
+/// GPU's other work moves it as much); one of 560 px and up, three of the brush's frames at once,
+/// takes under nine tenths of it:
 /// the quickest of three strokes each, against the stroke's own stamps', the same work each way (a
 /// GPU given less to do slows its clock down). In between, where it begins to pay goes by the GPU.
 /// Printed: the second's time a frame each way, waiting whatever its size too.
@@ -12592,8 +12593,8 @@ fn a_small_second_doesnt_wait_and_takes_no_longer_and_a_big_one_takes_less() {
             }
             // (as it would take at the clock laying it everywhere ran at)
             let told_ms = told[0] / told[1] * everywhere[1];
-            let most = if waits { everywhere[0] * 0.9 } else { everywhere[0] * 1.1 + 0.05 };
-            if told_ms > most && (!waits || (across >= 225.0 && together == 3)) {
+            let most = everywhere[0] * 0.9;
+            if waits && across >= 225.0 && together == 3 && told_ms > most {
                 wrong.push(format!("{across} px, {together} at once: {told_ms:.3} ms a frame, {most:.3} at most"));
             }
         }
