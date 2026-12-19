@@ -1,0 +1,7 @@
+{
+  "version": "0.0.9-beta",
+  "sha256": {
+    "x86_64": "e304653b2ebdf47ada40568246250148bdc9a4045069955bc0f1e3b13c21b720",
+    "aarch64": "1ec46158da8773a276f40e8c1a5ede9e7d90dd5a028cf8f1f1db54a54b25e116"
+  }
+}
