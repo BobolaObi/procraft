@@ -4554,6 +4554,8 @@ mod tests {
         /// [`Window::draw_canvas`] asks it to be, as the app's window draws it.
         gpu: procraft_gpu::Gpu,
         drawn: Option<procraft_gpu::wgpu::Texture>,
+        /// What the interface drew in the last frame.
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl Window {
@@ -4592,6 +4594,7 @@ mod tests {
                 pointer_touch: None,
                 gpu,
                 drawn: None,
+                shapes: Vec::new(),
             };
             for _ in 0..3 {
                 window.frame();
@@ -4611,6 +4614,7 @@ mod tests {
             let Window { ctx, ui, input, session, .. } = &mut *self;
             let mut output = ctx.clone().run_ui(raw, |egui_ui| ui.show(egui_ui, session, input));
             output.textures_delta.clear();
+            self.shapes = output.shapes;
             // then the canvas, as the app's window draws it after the interface's pass
             if let Some(target) = &self.drawn {
                 let view = target.create_view(&Default::default());
@@ -4653,11 +4657,16 @@ mod tests {
 
         /// The pen touching at `at`, as the system's pointer messages bring it.
         fn pen(&mut self, phase: TouchPhase, at: Pos2) {
+            self.pen_pressed(phase, at, 0.5);
+        }
+
+        /// [`Window::pen`], pressed as hard as `force` (0..1).
+        fn pen_pressed(&mut self, phase: TouchPhase, at: Pos2, force: f64) {
             const PEN: u64 = 77;
             crate::pen::pointer_kind(PEN, true);
             let location = PhysicalPosition::new(f64::from(at.x), f64::from(at.y));
             let touch =
-                Touch { device_id: DeviceId::dummy(), phase, location, force: Some(Force::Normalized(0.5)), id: PEN };
+                Touch { device_id: DeviceId::dummy(), phase, location, force: Some(Force::Normalized(force)), id: PEN };
             let canvas = self.ui.canvas_rect;
             let ctx = &self.ctx;
             for heard in self.touches.route(WindowEvent::Touch(touch), |p| crate::screen::on_interface(ctx, p, canvas))
@@ -5089,6 +5098,48 @@ mod tests {
         w.hover(to + vec2(5.0, 0.0));
         w.frame();
         assert!(w.ui.overlays.outline_shown(), "hovering again, it shows again");
+    }
+
+    /// The reporter's strokes (#603): a brush of several small shapes, drawn with the pen pressed
+    /// lighter and harder, its outline shown where it paints. Every frame of them draws the outline,
+    /// and no frame a thin line shooting out of it over the canvas.
+    #[test]
+    fn no_frame_of_a_stroke_draws_a_thin_line_out_of_the_brushs_outline() {
+        let prefs = crate::prefs::Prefs { cursor_shows: crate::prefs::CursorShows::Both, ..Default::default() };
+        let Some(mut w) = Window::open_with(vec2(1200.0, 800.0), prefs) else { return };
+        let library = w.session.brush_library();
+        let coromandel = library
+            .iter()
+            .enumerate()
+            .find_map(|(set, s)| s.brushes.iter().position(|b| b.name == "Coromandel").map(|i| (set as u32, i as u32)));
+        let (set, index) = coromandel.expect("the brush reported");
+        assert!(w.session.select_brush(set, index));
+        let light = crate::brush_pointer::strokes(2, Color32::BLACK).0;
+        let (mut frames, mut sizes, mut furthest) = (0, std::collections::BTreeSet::new(), 0.0f32);
+        for size in [0.1, 0.2, 0.35] {
+            w.session.set_brush_size(size);
+            let at = |k: i32| pos2(480.0 + k as f32, 400.0 + 120.0 * (k as f32 * 0.12).sin());
+            w.hover(at(0));
+            w.pen_pressed(TouchPhase::Started, at(0), 0.05);
+            w.frame();
+            for k in 1..=240 {
+                w.pen_pressed(TouchPhase::Moved, at(k), 0.5 - 0.45 * (f64::from(k) * 0.05).cos());
+                w.frame();
+                let edges = w.shapes.iter().map(|s| &s.shape).filter(|s| {
+                    matches!(s, egui::Shape::Path(p) if p.closed && p.stroke == egui::epaint::PathStroke::from(light))
+                });
+                let strays: Vec<f32> = edges.map(crate::brush_pointer::strays).collect();
+                frames += usize::from(!strays.is_empty());
+                furthest = strays.into_iter().fold(furthest, f32::max);
+                sizes.extend(w.session.cursor_radius().map(|r| (r * 4.0).round() as i64));
+            }
+            w.pen_pressed(TouchPhase::Ended, at(240), 0.0);
+            w.frame();
+        }
+        println!("{frames} frames with the outline, {} sizes, {furthest:.2} points off at most", sizes.len());
+        assert!(frames > 360, "the outline shows while painting: {frames} of 720 frames");
+        assert!(sizes.len() > 20, "its size follows the pen's pressure: {} sizes", sizes.len());
+        assert!(furthest <= 2.0, "a line {furthest} points out of the outline");
     }
 
     /// The tester's video: a big brush's outline (and its hover fill) hovering by the top bar and

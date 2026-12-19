@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use egui::{Color32, Pos2, Rect, Stroke, Vec2, vec2};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{CustomCursor, Window};
 
@@ -79,6 +79,78 @@ pub fn strokes(lines: i32, colour: Color32) -> (Stroke, Stroke) {
         2 => (Stroke::new(EDGE, Color32::from_white_alpha(0x99)), Stroke::new(1.5, colour)),
         _ => (Stroke::new(EDGE, Color32::WHITE), Stroke::new(1.0, Color32::BLACK)),
     }
+}
+
+/// Sides of an outline shorter than this (points) are left out as the frame draws it: too short to
+/// see, and which way one goes is mostly rounding.
+const LEAST_SIDE: f32 = 0.1;
+/// How long the side put across a sharp corner is (points): too short to see.
+const CORNER_SIDE: f32 = 0.01;
+
+/// The brush's own outline as the frame draws it: its `shape` (loops of x, y in brush diameters)
+/// about `at`, `r` its radius (points), turned `turn` radians clockwise, its lines drawn `lines` way
+/// (see [`strokes`]): the light edge of every loop, then the lines over them.
+pub fn frame_lines(shape: &[Vec<f32>], at: Pos2, r: f32, turn: f32, lines: i32, colour: Color32) -> Vec<Shape> {
+    // the light edge just outside the line, so the two read as one line on any colour
+    let (under, over) = strokes(lines, colour);
+    let out = (over.width + under.width) / 2.0;
+    let edges = procraft_core::outline_edges(shape.to_vec());
+    let (sin, cos) = turn.sin_cos();
+    let mut drawn = Vec::with_capacity(shape.len() * 2);
+    for (stroke, by) in [(under, out), (over, 0.0)] {
+        for (ring, edge) in shape.iter().zip(&edges) {
+            let points: Vec<Pos2> = ring
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(edge.as_chunks::<2>().0)
+                .map(|(&[x, y], &[ex, ey])| {
+                    let (x, y) = (x * 2.0 * r + ex * by, y * 2.0 * r + ey * by);
+                    at + vec2(x * cos - y * sin, x * sin + y * cos)
+                })
+                .collect();
+            drawn.push(Shape::closed_line(eased(&points), stroke));
+        }
+    }
+    drawn
+}
+
+/// The closed `ring` with no corner sharper than a right angle, a tiny side put across each that
+/// is. The interface joins a line's sides in a mitre with no limit, so where the ring turned nearly
+/// right back on itself the mitre shot out of it as a long thin line, for as long as the corner
+/// stayed so: a light edge moved outside its line has such corners where the line's own sides are
+/// shorter than it is moved, at some sizes and not at others, so the lines came and went as the
+/// pen's pressure sized the stamps.
+fn eased(ring: &[Pos2]) -> Vec<Pos2> {
+    let mut points: Vec<Pos2> = Vec::with_capacity(ring.len());
+    for &p in ring {
+        if points.last().is_none_or(|&last| last.distance(p) >= LEAST_SIDE) {
+            points.push(p);
+        }
+    }
+    while points.len() > 1
+        && let (Some(&first), Some(&last)) = (points.first(), points.last())
+        && first.distance(last) < LEAST_SIDE
+    {
+        points.pop();
+    }
+    let n = points.len();
+    let mut out = Vec::with_capacity(n * 2);
+    let befores = points.iter().cycle().skip(n.saturating_sub(1));
+    let afters = points.iter().cycle().skip(1);
+    for ((&before, &p), &after) in befores.zip(&points).zip(afters) {
+        let (come, go) = ((p - before).normalized(), (after - p).normalized());
+        if come.dot(go) >= 0.0 {
+            out.push(p);
+            continue;
+        }
+        // half way round from the way it comes to the way it goes (right back: square across)
+        let middle = come + go;
+        let across = if middle.length() > 0.01 { middle.normalized() } else { come.rot90() };
+        let half = across * (CORNER_SIDE / 2.0);
+        out.extend([p - half, p + half]);
+    }
+    out
 }
 
 impl Look {
@@ -433,9 +505,124 @@ impl BrushPointer {
     }
 }
 
+/// How far the interface draws `line` from the points it runs through (points), at a pixel a point:
+/// a little over half its width, unless a corner's mitre shoots out.
+#[cfg(test)]
+pub fn strays(line: &Shape) -> f32 {
+    let Shape::Path(path) = line else { return 0.0 };
+    // (a loop too small to see comes down to one point: nothing is drawn)
+    if path.points.len() < 2 {
+        return 0.0;
+    }
+    let mut mesh = egui::Mesh::default();
+    let options = egui::epaint::TessellationOptions::default();
+    egui::epaint::Tessellator::new(1.0, options, [1, 1], Vec::new()).tessellate_path(path, &mut mesh);
+    // (so many of the mesh's points for each of the line's, in its order)
+    let (drawn, points) = (mesh.vertices.len(), path.points.len());
+    let each = drawn / points;
+    assert!(each > 0 && drawn == each * points, "{drawn} of the mesh's points for {points} of the line's");
+    // (a mitre of no length is none to measure: as far as can be)
+    let far = |d: f32| if d.is_nan() { f32::INFINITY } else { d };
+    let drawn = mesh.vertices.chunks(each).zip(&path.points);
+    drawn.flat_map(|(v, p)| v.iter().map(move |v| far(v.pos.distance(*p)))).fold(0.0, f32::max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The furthest the frame's outline may be drawn from the points it runs through (points): half
+    /// its wider line and the pixel it fades over, half as far again round a corner.
+    const STRAY_MOST: f32 = 2.0;
+
+    /// Every stock brush's outline, at every size a stroke's stamps may be and turned as they may
+    /// be, is drawn with no line shooting out of a corner (#603): each line stays by the points it
+    /// runs through, and those by the outline's own. (The same lines with their corners as they are
+    /// are drawn up to thousands of points off: were they not, nothing would need easing.)
+    #[test]
+    fn no_line_shoots_out_of_a_brushs_outline_as_the_frame_draws_it() {
+        let session = procraft_core::CanvasSession::new(64, 64);
+        let at = egui::pos2(970.0, 560.0);
+        let mut seen: HashMap<Vec<Vec<u32>>, (f32, f32)> = HashMap::new();
+        let mut shot: Vec<(f32, String)> = Vec::new();
+        let (mut brushes, mut most) = (0, 0.0f32);
+        for (set, s) in session.brush_library().iter().enumerate() {
+            for (i, brush) in s.brushes.iter().enumerate() {
+                assert!(session.select_brush(set as u32, i as u32));
+                let shape = session.brush_outline();
+                if shape.is_empty() {
+                    continue;
+                }
+                brushes += 1;
+                let key = shape.iter().map(|ring| ring.iter().map(|v| v.to_bits()).collect()).collect();
+                let (as_is, drawn) = *seen.entry(key).or_insert_with(|| {
+                    let edges = procraft_core::outline_edges(shape.clone());
+                    let (mut as_is, mut drawn) = (0.0f32, 0.0f32);
+                    for step in 4..=240 {
+                        let r = step as f32 / 2.0;
+                        for turn in [0.0f32, 0.7, 2.1, 4.4] {
+                            for line in frame_lines(&shape, at, r, turn, 2, Color32::BLACK) {
+                                drawn = drawn.max(strays(&line));
+                            }
+                        }
+                        // the light edge with its corners as they are (moved 1.25: see `strokes`)
+                        for (ring, edge) in shape.iter().zip(&edges) {
+                            let points = ring.chunks(2).zip(edge.chunks(2));
+                            let points = points
+                                .map(|(p, e)| at + vec2(p[0] * 2.0 * r + e[0] * 1.25, p[1] * 2.0 * r + e[1] * 1.25));
+                            let line = Shape::closed_line(points.collect(), Stroke::new(EDGE, Color32::WHITE));
+                            as_is = as_is.max(strays(&line));
+                        }
+                    }
+                    (as_is, drawn)
+                });
+                most = most.max(drawn);
+                if as_is > 8.0 {
+                    shot.push((as_is, format!("{}/{}", s.name, brush.name)));
+                }
+            }
+        }
+        shot.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("{brushes} brushes with an outline, {} outlines; drawn {most:.2} points off at most", seen.len());
+        println!("{} whose light edge shot out, its corners as they are:", shot.len());
+        for (far, name) in &shot {
+            println!("  {name}: {far:.0}");
+        }
+        assert!(brushes > 100, "{brushes}");
+        assert!(most <= STRAY_MOST, "a line {most} points out of the outline");
+        assert!(!shot.is_empty(), "corners as they are no longer shoot out: is easing them still needed?");
+    }
+
+    /// Easing a ring's corners moves nothing to be seen, leaves square ones alone and leaves none
+    /// sharper, whichever way it turns back: nearly, right back, or with points on one another.
+    #[test]
+    fn an_outlines_sharp_corners_are_eased_where_they_are() {
+        let p = egui::pos2;
+        let square = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+        assert_eq!(eased(&square), square);
+        let rings: [&[Pos2]; 5] = [
+            &[p(0.0, 0.0), p(20.0, 0.2), p(0.0, 0.4)],
+            &[p(0.0, 0.0), p(20.0, 0.0), p(5.0, 0.0)],
+            &[p(0.0, 0.0), p(20.0, 0.0)],
+            &[p(0.0, 0.0), p(0.0, 0.0), p(0.0, 0.0), p(9.0, 0.0), p(9.0, 0.0), p(9.0, 9.0), p(0.0, 0.0)],
+            &[p(900.0, 500.0), p(900.00006, 500.0), p(912.0, 500.3), p(900.0, 500.5), p(890.0, 520.0)],
+        ];
+        for ring in rings {
+            let out = eased(ring);
+            for q in ring {
+                let near = out.iter().map(|o| o.distance(*q)).fold(f32::INFINITY, f32::min);
+                assert!(near <= LEAST_SIDE + CORNER_SIDE, "{q:?} moved {near}");
+            }
+            for o in &out {
+                let near = ring.iter().map(|q| o.distance(*q)).fold(f32::INFINITY, f32::min);
+                assert!(near <= CORNER_SIDE, "{o:?} is {near} from the ring");
+            }
+            let far = strays(&Shape::closed_line(out, Stroke::new(1.5, Color32::BLACK)));
+            assert!(far <= STRAY_MOST, "{ring:?}: {far}");
+        }
+        assert!(eased(&[]).is_empty());
+        assert_eq!(eased(&[p(1.0, 2.0); 3]).len(), 1);
+    }
 
     /// A square brush's shape, a brush diameter across, one way round.
     fn square() -> Vec<Vec<f32>> {

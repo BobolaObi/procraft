@@ -392,30 +392,15 @@ impl Overlays {
         if let Some((at, r, outline)) = self.outline() {
             // it stands in for the system's pointer (none drawn over it)
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-            // the light edge just outside the line, so the two read as one line on any colour
-            let (under, over) = crate::brush_pointer::strokes(outline, current);
-            let out = (over.width + under.width) / 2.0;
-            let edges = procraft_core::outline_edges(self.cursor_shape.clone());
-            for (stroke, by) in [(under, out), (over, 0.0)] {
-                if self.cursor_shape.is_empty() {
-                    ui.painter().circle_stroke(at, r + by, stroke);
-                }
-                // the brush's own shape, across its diameter, turned as the stamps are
-                let (sin, cos) = self.cursor_turn.sin_cos();
-                for (ring, edge) in self.cursor_shape.iter().zip(&edges) {
-                    let points: Vec<Pos2> = ring
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .zip(edge.as_chunks::<2>().0)
-                        .map(|(&[x, y], &[ex, ey])| {
-                            let (x, y) = (x * 2.0 * r + ex * by, y * 2.0 * r + ey * by);
-                            at + egui::vec2(x * cos - y * sin, x * sin + y * cos)
-                        })
-                        .collect();
-                    ui.painter().add(egui::Shape::closed_line(points, stroke));
-                }
+            if self.cursor_shape.is_empty() {
+                // the light edge just outside the line, so the two read as one line on any colour
+                let (under, over) = crate::brush_pointer::strokes(outline, current);
+                ui.painter().circle_stroke(at, r + (over.width + under.width) / 2.0, under);
+                ui.painter().circle_stroke(at, r, over);
             }
+            // the brush's own shape, across its diameter, turned as the stamps are
+            let shape = &self.cursor_shape;
+            ui.painter().extend(crate::brush_pointer::frame_lines(shape, at, r, self.cursor_turn, outline, current));
         }
     }
 
