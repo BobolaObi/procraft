@@ -32,6 +32,8 @@ pub use filter_times::take_filter_times;
 #[doc(hidden)]
 pub use fresh_check::FreshFound;
 #[doc(hidden)]
+#[doc(hidden)]
+pub use pass_times::PASS_TIMES_BYTES;
 pub use pass_times::{PASSES, Pass, PassTimesSaid};
 pub use slow_model::{SlowModel, model_slow, model_slow_by_piece};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};

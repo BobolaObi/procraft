@@ -6275,9 +6275,12 @@ f 1/1 2/2",
             more(turned_after, first_stroke),
             more(five_more, turned_after),
         );
-        assert!(turned <= settled, "turning held {:.1} MB more", more(turned, settled));
+        // (but the few KB the log's own timings are read back into, made as frames overlap)
+        let log = procraft_gpu::PASS_TIMES_BYTES;
+        assert!(log < 1 << 20, "the log's timings take {:.1} MB", mb(log));
+        assert!(turned <= settled + log, "turning held {:.1} MB more", more(turned, settled));
         assert!(
-            turned_after <= first_stroke,
+            turned_after <= first_stroke + log,
             "turning after a stroke held {:.1} MB more",
             more(turned_after, first_stroke)
         );

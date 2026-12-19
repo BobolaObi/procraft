@@ -83,6 +83,14 @@ const MOST_MARKS: u32 = 511;
 /// The buffers read back at once at most: an encoder closed while all are waiting goes untimed.
 const MOST_READS: usize = 64;
 
+/// The most GPU memory a canvas's buffers read back take (made as they are first needed): for tests
+/// that count what a canvas holds.
+#[doc(hidden)]
+pub const PASS_TIMES_BYTES: u64 = MOST_READS as u64 * READ_BYTES;
+
+/// The bytes of one: every timestamp an encoder holds.
+const READ_BYTES: u64 = (MOST_MARKS as u64 + 1) * wgpu::QUERY_SIZE as u64;
+
 /// What a read-back buffer is at.
 const FREE: u8 = 0;
 const WAITING: u8 = 1;
@@ -229,7 +237,7 @@ impl PassTimes {
             None if self.reads.len() < MOST_READS => {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("pass times read"),
-                    size: u64::from(MOST_MARKS + 1) * wgpu::QUERY_SIZE as u64,
+                    size: READ_BYTES,
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });

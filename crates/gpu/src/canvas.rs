@@ -6922,7 +6922,7 @@ impl Canvas {
     /// device writes timestamps (see `pass_times.rs`); none elsewhere. Times come back from the
     /// GPU a frame or so after their work is sent: the last frames' may count next time.
     pub fn take_pass_times(&mut self) -> Option<crate::PassTimesSaid> {
-        let mut said = self.pass_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut()?.take();
+        let mut said = self.pass_times().as_mut()?.take();
         let (passed, listed, composited) = self.pass_since;
         said.frames = std::mem::take(&mut self.pass_frames);
         said.rule_pixels = self.rule_passed.saturating_sub(passed);
@@ -6932,9 +6932,19 @@ impl Canvas {
         Some(said)
     }
 
+    /// The timestamps the renders' work is timed by, where the device writes them: let go once it is
+    /// lost (reading one back then is an error on it, where nothing more is to be tried).
+    fn pass_times(&self) -> std::sync::MutexGuard<'_, Option<crate::pass_times::PassTimes>> {
+        let mut times = self.pass_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if times.is_some() && self.gpu.is_lost() {
+            *times = None;
+        }
+        times
+    }
+
     /// The work recorded into `encoder` from here on is of kind `pass` (see `pass_times.rs`).
     fn pass_is(&self, encoder: &mut wgpu::CommandEncoder, pass: crate::pass_times::Pass) {
-        if let Some(times) = self.pass_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        if let Some(times) = self.pass_times().as_mut() {
             times.mark(encoder, pass);
         }
     }
@@ -6942,7 +6952,7 @@ impl Canvas {
     /// `done` is about to be finished and sent (and `next`, if any, recorded on after it): its
     /// times closed, the kind of work last marked going on in `next`.
     fn passes_sent(&self, gpu: &Gpu, done: &mut wgpu::CommandEncoder, next: Option<&mut wgpu::CommandEncoder>) {
-        if let Some(times) = self.pass_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        if let Some(times) = self.pass_times().as_mut() {
             let last = times.last();
             times.close(&gpu.device, done);
             if let (Some(next), Some(last)) = (next, last) {
@@ -13164,8 +13174,7 @@ impl Canvas {
         }
         self.note_synthesized(rect);
         let second = (dual != 0).then(|| self.second_stroke.get(gpu).1.clone());
-        let was =
-            self.pass_times.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|t| t.last());
+        let was = self.pass_times().as_ref().and_then(|t| t.last());
         self.pass_is(encoder, crate::pass_times::Pass::InPlace);
         self.lay_pieces(gpu, encoder, params, &pieces, (&brush, second.as_ref()));
         if let Some(was) = was {
