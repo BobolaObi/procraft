@@ -1637,10 +1637,10 @@ impl State {
         let scale = item.scale * t.scale_factor();
         let sliders = Sliders { size: item.size, opacity: item.opacity, ..crate::DEFAULT_SLIDERS };
         let paint = crate::StrokePaint { colour: item.colour, secondary: item.secondary, alpha_lock: item.alpha_lock };
-        let (brush, style, diameter) = self.stroke_brush_from(raw, sliders, item.tool, paint, false);
+        let (brush, style, diameter) = self.stroke_brush_from(raw, sliders, item.tool, paint, false, scale);
         // a shape: along its samples exactly, its first alone
         let exact = item.shape.is_some();
-        let second = self.second_brush_from(item.tool, &brush, &style, sliders, paint).filter(|_| !exact);
+        let second = self.second_brush_from(item.tool, &brush, &style, sliders, paint, scale).filter(|_| !exact);
         let make = |brush: Brush, diameter: f32, seed: u32| {
             let builder = StrokeBuilder::with_seed(brush, diameter, item.pointer.into(), seed)
                 .scaled(scale)

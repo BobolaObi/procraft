@@ -1576,11 +1576,21 @@ impl State {
     }
 
     /// The brush a stroke of `tool` on `layer` uses, its style, and its diameter at the size
-    /// slider (canvas pixels, before the brush scale).
+    /// slider (canvas pixels, before the brush scale, which its pictures are chosen with).
     pub(crate) fn stroke_brush(
         &mut self,
         tool: ToolKind,
         layer: procraft_engine::document::LayerId,
+    ) -> (Brush, StrokeStyle, f32) {
+        self.stroke_brush_scaled(tool, layer, self.brush_scale())
+    }
+
+    /// [`State::stroke_brush`] for a stroke whose stamps are scaled `scale` times.
+    pub(crate) fn stroke_brush_scaled(
+        &mut self,
+        tool: ToolKind,
+        layer: procraft_engine::document::LayerId,
+        scale: f32,
     ) -> (Brush, StrokeStyle, f32) {
         let paint = StrokePaint {
             colour: self.color,
@@ -1588,11 +1598,11 @@ impl State {
             alpha_lock: self.doc.layer(layer).is_some_and(|l| l.alpha_lock),
         };
         let preview = self.pad_strokes.is_some();
-        self.stroke_brush_from(self.brush(tool).clone(), self.sliders(tool), tool, paint, preview)
+        self.stroke_brush_from(self.brush(tool).clone(), self.sliders(tool), tool, paint, preview, scale)
     }
 
     /// [`State::stroke_brush`] for `brush` at `sliders`, painting as `paint` says (`preview`: on the
-    /// brush studio's pad).
+    /// brush studio's pad), its stamps scaled `scale` times.
     pub(crate) fn stroke_brush_from(
         &mut self,
         brush: Brush,
@@ -1600,6 +1610,7 @@ impl State {
         tool: ToolKind,
         paint: StrokePaint,
         preview: bool,
+        scale: f32,
     ) -> (Brush, StrokeStyle, f32) {
         let mut brush = brush;
         brush.touch_opacity = sliders.opacity.clamp(0.0, 1.0);
@@ -1624,7 +1635,7 @@ impl State {
         self.use_full_grain(&mut style, &brush);
         self.use_full_shape(&mut style, &brush);
         let wet_tip = (style.wet_pull.is_some() && !preview).then_some(0);
-        self.use_big_pictures(&mut style, &brush, diameter, wet_tip);
+        self.use_big_pictures(&mut style, &brush, diameter * scale, wet_tip);
         (brush, style, diameter)
     }
 
@@ -1672,7 +1683,7 @@ impl State {
         // core busy for a second or more (the library stuttered meanwhile, #558): those only a
         // greater size reaches wait for it
         let size = self.sliders(self.tool).size;
-        let (now, later) = crate::big_pictures::reached_now_and_later(brush, size);
+        let (now, later) = crate::big_pictures::reached_now_and_later(brush, size, self.brush_scale());
         crate::big_pictures::load(now, true);
         crate::big_pictures::load(later, false);
         let fulls: Vec<procraft_engine::brush::FullGrain> = std::iter::once(brush)
@@ -1695,8 +1706,9 @@ impl State {
             return;
         }
         let brush = self.brush(if self.pencil { ToolKind::Paint } else { self.tool });
-        let now = crate::big_pictures::reached_at(brush, size);
-        if now.len() > crate::big_pictures::reached_at(brush, was).len() {
+        let reached = |size| crate::big_pictures::reached_scaled(brush, size, self.brush_scale());
+        let now = reached(size);
+        if now.len() > reached(was).len() {
             crate::big_pictures::load(now, true);
         }
     }
@@ -1738,10 +1750,11 @@ impl State {
             secondary: self.secondary,
             alpha_lock: self.doc.layer(layer).is_some_and(|l| l.alpha_lock),
         };
-        self.second_brush_from(tool, first, first_style, self.sliders(tool), paint)
+        self.second_brush_from(tool, first, first_style, self.sliders(tool), paint, self.brush_scale())
     }
 
-    /// [`State::second_brush`] at `sliders`, painting as `paint` says.
+    /// [`State::second_brush`] at `sliders`, painting as `paint` says, its stamps scaled `scale`
+    /// times.
     pub(crate) fn second_brush_from(
         &mut self,
         tool: ToolKind,
@@ -1749,6 +1762,7 @@ impl State {
         first_style: &StrokeStyle,
         sliders: Sliders,
         paint: StrokePaint,
+        scale: f32,
     ) -> Option<(Brush, SecondStroke, f32)> {
         let mut second = first.secondary.as_deref()?.clone().as_second();
         if !first_style.takes_second() || !matches!(tool.stroke_tool(), StrokeTool::Paint | StrokeTool::Erase) {
@@ -1774,7 +1788,7 @@ impl State {
         self.use_full_grain(&mut style, &second);
         self.use_full_shape(&mut style, &second);
         let wet_tip = (first_style.wet_pull.is_some() && !first_style.preview).then_some(1);
-        self.use_big_pictures(&mut style, &second, diameter, wet_tip);
+        self.use_big_pictures(&mut style, &second, diameter * scale, wet_tip);
         let mode = first.setting("dual_blend").round().max(0.0) as u32;
         let classic = first.setting("classic_combine") >= 0.5;
         Some((second, SecondStroke { style, mode, threshold: style.alpha_threshold, classic }, diameter))
@@ -3964,7 +3978,8 @@ impl CanvasSession {
             let st = self.shared.lock();
             let tool = if pointer == PointerKind::StylusEraser { ToolKind::Erase } else { st.tool };
             let brush = st.brush(tool);
-            (crate::brushes::pictures_to_draw(brush), crate::big_pictures::reached_at(brush, st.sliders(tool).size))
+            let bigs = crate::big_pictures::reached_scaled(brush, st.sliders(tool).size, st.brush_scale());
+            (crate::brushes::pictures_to_draw(brush), bigs)
         };
         crate::big_pictures::read_ahead(&bigs);
         crate::brushes::draw_these(&pictures);

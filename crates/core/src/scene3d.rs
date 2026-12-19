@@ -3184,10 +3184,10 @@ impl State {
         if self.scene.as_ref().is_some_and(|s| s.why_blocked().is_some() || s.placing.is_some()) {
             return;
         }
-        let (brush, mut style, diameter) = self.stroke_brush(tool, current);
         // the brush shows as big as on the texture fitted to the window
         let size = self.window_size;
         let zoom = View::fit((self.doc.width(), self.doc.height()), size).zoom();
+        let (brush, mut style, diameter) = self.stroke_brush_scaled(tool, current, zoom);
         let diameter = diameter * zoom;
         self.strokes = self.strokes.wrapping_add(1);
         self.info.strokes = self.info.strokes.saturating_add(1);

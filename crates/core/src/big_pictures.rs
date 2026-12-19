@@ -150,21 +150,27 @@ pub(crate) fn reached_by(brush: &Brush) -> Vec<Big> {
     reached_at(brush, 1.0)
 }
 
-/// The big pictures `brush` (and its second) reaches at size `size` (the size slider's, 0..1),
-/// and those it reaches only at a greater size.
-pub(crate) fn reached_now_and_later(brush: &Brush, size: f32) -> (Vec<Big>, Vec<Big>) {
-    let now = reached_at(brush, size);
+/// The big pictures `brush` (and its second) reaches at size `size` (the size slider's, 0..1), its
+/// stamps scaled `scale` times, and those it reaches only at a greater size.
+pub(crate) fn reached_now_and_later(brush: &Brush, size: f32, scale: f32) -> (Vec<Big>, Vec<Big>) {
+    let now = reached_scaled(brush, size, scale);
     let later = reached_by(brush).into_iter().filter(|big| !now.iter().any(|n| n.id == big.id)).collect();
     (now, later)
 }
 
 /// The big pictures `brush` (and its second) reads at size `size` (the size slider's, 0..1).
 pub(crate) fn reached_at(brush: &Brush, size: f32) -> Vec<Big> {
+    reached_scaled(brush, size, 1.0)
+}
+
+/// [`reached_at`] with its stamps scaled `scale` times: brush sizes relative to the screen, the
+/// canvas zoomed (see `State::brush_scale`).
+pub(crate) fn reached_scaled(brush: &Brush, size: f32, scale: f32) -> Vec<Big> {
     let second = brush.secondary.as_deref().map(|b| b.clone().as_second());
     std::iter::once(brush)
         .chain(second.as_ref())
         .flat_map(|b| {
-            let most = b.diameter(size);
+            let most = b.diameter(size) * scale;
             let shape = shape_of(b).filter(|_| past_held(most));
             let grain = grain_of(b).filter(|_| past_held(grain_tile(b, most)));
             [shape, grain]
@@ -1369,7 +1375,19 @@ mod tests {
     }
 
     /// [`one_stamp`] with its middle `offset` canvas pixels from the canvas's.
-    fn one_stamp_at(mut brush: Brush, diameter: f32, big: bool, offset: (f32, f32)) -> Option<Vec<f32>> {
+    fn one_stamp_at(brush: Brush, diameter: f32, big: bool, offset: (f32, f32)) -> Option<Vec<f32>> {
+        one_stamp_seen(brush, diameter, big, offset, None)
+    }
+
+    /// [`one_stamp_at`], or (`zoom`) with brush sizes relative to the screen and the canvas zoomed so
+    /// about its middle: as big on the canvas, by a brush as much smaller as that scales it.
+    fn one_stamp_seen(
+        mut brush: Brush,
+        diameter: f32,
+        big: bool,
+        offset: (f32, f32),
+        zoom: Option<f32>,
+    ) -> Option<Vec<f32>> {
         let gpu = procraft_gpu::Gpu::headless().ok()?;
         let side = CANVAS as u32;
         let s = CanvasSession::new(side, side);
@@ -1383,11 +1401,20 @@ mod tests {
             brush.streamline = 0.0;
             // far apart, so that it can be big (one stamp is drawn)
             brush.spacing = 1.0;
-            (brush.min_size, brush.max_size) = (diameter, diameter);
+            let own = diameter * zoom.unwrap_or(1.0) / if zoom.is_some() { st.display_scale } else { 1.0 };
+            (brush.min_size, brush.max_size) = (own, own);
             let tool = st.tool;
             *st.brush_mut(tool)? = brush;
         }
         s.set_brush_size(1.0);
+        if let Some(zoom) = zoom {
+            let middle = side as f32 / 2.0;
+            s.view_gesture(middle, middle, 0.0, 0.0, zoom, 0.0);
+            s.set_brush_scaling(true);
+            let shown = s.info();
+            assert!((shown.zoom - zoom).abs() < 1e-3, "{} {zoom}", shown.zoom);
+            assert!((shown.brush_diameter - diameter).abs() < 0.5, "{} {diameter}", shown.brush_diameter);
+        }
         s.set_color(1.0, 1.0, 1.0);
         OFF.with(|off| off.set(!big));
         let middle = side as f32 / 2.0;
@@ -1409,9 +1436,19 @@ mod tests {
     /// nine tenths (canvas pixels, the median over the rows through its middle), drawn with our
     /// shape as brushes hold it or (`big`) its big picture; none without a GPU.
     fn block_edge(diameter: f32, big: bool) -> Option<f32> {
+        block_edge_seen(diameter, big, None)
+    }
+
+    /// The brush [`block_edge`] stamps with.
+    fn block() -> Brush {
         let mut block = Brush { name: "Block".to_owned(), ..Brush::round_pen() };
         block.shape.image = Some(shape::BLOCK);
-        let alpha = one_stamp(block, diameter, big)?;
+        block
+    }
+
+    /// [`block_edge`] of a stamp laid as [`one_stamp_seen`] lays it.
+    fn block_edge_seen(diameter: f32, big: bool, zoom: Option<f32>) -> Option<f32> {
+        let alpha = one_stamp_seen(block(), diameter, big, (0.0, 0.0), zoom)?;
         let a = |x: usize, y: usize| alpha.get(y * CANVAS + x).copied().unwrap_or(0.0);
         // where along a row its value first passes `level`, between pixels
         let crossing = |y: usize, level: f32| {
@@ -1437,6 +1474,53 @@ mod tests {
         let Some(big) = block_edge(1400.0, true) else { return };
         eprintln!("at 1400 px: {big:.2} px");
         assert!(big < 3.5, "{big}");
+    }
+
+    /// Brush sizes relative to the screen on a canvas zoomed out to a quarter: a brush 125 pixels
+    /// across lays stamps 500 across, their edge as crisp as a brush's 500 across on the canvas (it was
+    /// the soft one of the picture brushes hold: the big one was chosen by the brush's size before it
+    /// was scaled). So are its second's, and its pictures are got ready by that size; zoomed in, where
+    /// its stamps are small, neither reads a big one.
+    #[test]
+    fn a_stamp_sized_on_the_screen_is_as_crisp_as_one_as_big_on_the_canvas() {
+        let seen = |big| block_edge_seen(500.0, big, Some(0.25));
+        let (Some(canvas), Some(held), Some(screen)) = (block_edge(500.0, true), seen(false), seen(true)) else {
+            return;
+        };
+        eprintln!(
+            "the edge at 500 px: {canvas:.2} px on the canvas's scale, {screen:.2} on the screen's ({held:.2} held)"
+        );
+        assert!(held > 4.5, "{held}");
+        assert!((screen - canvas).abs() < 0.2, "{screen} against {canvas}");
+        // which pictures a dual brush's two strokes read, and which are got ready, at each scale
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+        let side = CANVAS as u32;
+        let s = CanvasSession::new(side, side);
+        let mut st = s.shared.lock();
+        st.window_size = (side, side);
+        st.gpu = Some(gpu);
+        st.ensure_canvas();
+        let mut dual = Brush { min_size: 125.0, max_size: 125.0, spacing: 1.0, ..block() };
+        dual.secondary = Some(Box::new(dual.clone()));
+        let tool = st.tool;
+        *st.brush_mut(tool).unwrap() = dual.clone();
+        st.brush_on_screen = true;
+        for (zoom, big) in [(0.25f32, true), (1.0, false), (4.0, false)] {
+            let fitted = procraft_engine::view::View::fit((side, side), (side, side));
+            st.view = Some(fitted);
+            // (a canvas pixel a point at 1)
+            let by = zoom * st.display_scale;
+            drop(st);
+            s.view_gesture(512.0, 512.0, 0.0, 0.0, by, 0.0);
+            st = s.shared.lock();
+            let (layer, scale) = (st.doc.current(), st.brush_scale());
+            assert!((scale * zoom - 1.0).abs() < 1e-3, "{scale} at {zoom}");
+            let (first, style, _) = st.stroke_brush(tool, layer);
+            let (_, second, _) = st.second_brush(tool, layer, &first, &style).unwrap();
+            let read = (style.full_shape.is_some(), second.style.full_shape.is_some());
+            assert_eq!(read, (big, big), "the first's and the second's big shape at zoom {zoom}");
+            assert_eq!(!reached_scaled(&dual, 1.0, scale).is_empty(), big, "got ready at zoom {zoom}");
+        }
     }
 
     /// How steep `alpha` (a canvas [`CANVAS`] square) is from pixel to pixel over the 256 square in
