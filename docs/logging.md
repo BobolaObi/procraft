@@ -138,6 +138,9 @@ written as "a step".
   - the rest, waiting for a quiet moment.
 - **The undo history let go of old steps to stay within its memory:** how many, the MB kept (at
   most once a minute).
+- **The undo history kept with an artwork:** the steps it opened with and their KB, steps left out
+  (their files missing or damaged), a save that kept none and why, and the history let go to make
+  room for a save on a full storage.
 
 ### Memory
 

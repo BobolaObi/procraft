@@ -136,10 +136,44 @@ pub fn storage_was_full(reason: String) -> bool {
     says_full(&reason)
 }
 
+/// The bytes free where the folder `dir` is, as the system tells; none where it isn't asked (Windows)
+/// or doesn't say.
+pub(crate) fn free_at(dir: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(disk) = simulated::disk_for(dir) {
+        return disk.told();
+    }
+    #[cfg(unix)]
+    {
+        // (a new artwork's folder isn't made yet: the one it goes in)
+        let at = dir.ancestors().find(|d| d.is_dir())?;
+        let stat = rustix::fs::statvfs(at).ok()?;
+        Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 /// Writes `bytes` to the file at `path` (made, or cut to nothing first), as `std::fs::write` does;
 /// a full storage noted.
 pub(crate) fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
     create(path.as_ref())?.write_all(bytes.as_ref())
+}
+
+/// Takes away the file at `path`, as `std::fs::remove_file` does: its room is free for what is
+/// written next.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    let freed = simulated::disk_for(path).map(|disk| (disk, std::fs::metadata(path).map_or(0, |m| m.len())));
+    std::fs::remove_file(path)?;
+    #[cfg(test)]
+    if let Some((disk, bytes)) = freed {
+        disk.give(bytes);
+    }
+    Ok(())
 }
 
 /// The file at `path` made to be written (cut to nothing if it is there), as `File::create`
@@ -195,8 +229,9 @@ pub(crate) mod simulated {
 
     pub(crate) struct Disk {
         root: PathBuf,
-        /// Bytes it still takes.
+        /// Bytes it still takes, and whether it says so when asked what is free.
         room: Mutex<u64>,
+        says: std::sync::atomic::AtomicBool,
         /// Bytes written to it, and writes it refused.
         pub(crate) taken: AtomicU64,
         pub(crate) refused: AtomicU64,
@@ -219,6 +254,18 @@ pub(crate) mod simulated {
             n as usize
         }
 
+        /// `bytes` of it free again.
+        pub(crate) fn give(&self, bytes: u64) {
+            let mut room = self.room.lock().unwrap_or_else(PoisonError::into_inner);
+            *room = room.saturating_add(bytes);
+        }
+
+        /// The bytes free, where it says.
+        pub(crate) fn told(&self) -> Option<u64> {
+            let room = *self.room.lock().unwrap_or_else(PoisonError::into_inner);
+            self.says.load(Ordering::Relaxed).then_some(room)
+        }
+
         /// A write refused: the error a full storage gives here.
         pub(crate) fn refuse(&self) -> std::io::Error {
             self.refused.fetch_add(1, Ordering::Relaxed);
@@ -235,6 +282,7 @@ pub(crate) mod simulated {
             let disk = Arc::new(Disk {
                 root: root.to_path_buf(),
                 room: Mutex::new(room),
+                says: std::sync::atomic::AtomicBool::new(false),
                 taken: AtomicU64::new(0),
                 refused: AtomicU64::new(0),
             });
@@ -242,9 +290,14 @@ pub(crate) mod simulated {
             FullDisk(disk)
         }
 
+        /// It says from now on what it has free, as a system does (or no longer).
+        pub(crate) fn say(&self, says: bool) {
+            self.0.says.store(says, Ordering::Relaxed);
+        }
+
         /// `bytes` more made room for (files deleted elsewhere).
         pub(crate) fn make_room(&self, bytes: u64) {
-            *self.0.room.lock().unwrap_or_else(PoisonError::into_inner) += bytes;
+            self.0.give(bytes);
         }
 
         /// Bytes written to it so far, and writes it refused.

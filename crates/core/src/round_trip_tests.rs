@@ -437,13 +437,17 @@ fn saved_history_that_cant_be_used_leaves_the_art_opening() {
     let Some(gpu) = gpu() else { return };
     let (w, h) = (32, 24);
     let initial = vec![[200, 30, 0, 255].repeat((w * h) as usize), [0, 10, 30, 128].repeat((w * h) as usize)];
+    let history_of = |dir: &Path| {
+        let files = std::fs::read_dir(dir.join(crate::project::history_file::FOLDER)).unwrap().flatten();
+        files.map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "index")).unwrap()
+    };
     for case in ["zeroed", "cut", "earlier", "missing"] {
         let dir = folder(&format!("history-{case}"));
         let (s, ids) = artwork(&gpu, w, h, &initial);
         assert!(s.delete_layer(ids[1]));
         s.save(text(&dir)).unwrap();
         drop(s);
-        let history = dir.join(crate::project::history_file::FILE);
+        let history = history_of(&dir);
         let doc = dir.join("artwork.json");
         let bytes = std::fs::read(&history).unwrap();
         match case {
@@ -453,7 +457,7 @@ fn saved_history_that_cant_be_used_leaves_the_art_opening() {
             // an earlier version's save keeps the file beside but drops what names it
             "earlier" => {
                 let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&doc).unwrap()).unwrap();
-                assert!(json.as_object_mut().unwrap().remove("history").is_some());
+                assert!(json.as_object_mut().unwrap().remove("undo_history").is_some());
                 std::fs::write(&doc, serde_json::to_vec(&json).unwrap()).unwrap();
             }
             _ => std::fs::remove_file(&history).unwrap(),
@@ -487,7 +491,8 @@ fn saved_history_keeps_the_undo_limit_and_stays_out_of_the_artwork_file() {
     s.save(text(&dir)).unwrap();
     drop(s);
     let doc = std::fs::metadata(dir.join("artwork.json")).unwrap().len();
-    let history = std::fs::metadata(dir.join(crate::project::history_file::FILE)).unwrap().len();
+    let files = std::fs::read_dir(dir.join(crate::project::history_file::FOLDER)).unwrap().flatten();
+    let history: u64 = files.map(|e| e.metadata().unwrap().len()).sum();
     println!("artwork file {doc} bytes, undo history {history} bytes");
     // the gallery reads the artwork file of every artwork it shows: the history adds nothing to it
     assert!(doc < 16 << 10, "{doc}");
@@ -522,8 +527,9 @@ fn an_exported_artwork_carries_no_undo_history_and_opens_as_before() {
     let cropped = layers_now(&s, &ids[..1]);
     let gallery = dir.join("gallery");
     s.save(text(&gallery)).unwrap();
-    let kept = std::fs::read(gallery.join(crate::project::history_file::FILE)).unwrap();
-    assert!(!kept.is_empty(), "the gallery keeps the undo history");
+    let files = std::fs::read_dir(gallery.join(crate::project::history_file::FOLDER)).unwrap().flatten();
+    let kept: Vec<Vec<u8>> = files.map(|e| std::fs::read(e.path()).unwrap()).collect();
+    assert!(kept.len() >= 3, "the gallery keeps the undo history");
     let package = dir.join("artwork.procraft");
     s.export_package(text(&package), 12, None).unwrap();
     drop(s);
@@ -537,8 +543,11 @@ fn an_exported_artwork_carries_no_undo_history_and_opens_as_before() {
         names.iter().all(|n| !n.starts_with("ProCraft/") && !n.to_ascii_lowercase().contains("history")),
         "{names:?}"
     );
-    assert!(!bytes.windows(kept.len()).any(|b| b == kept.as_slice()), "the history's bytes are in the package");
-    println!("package {} bytes, the undo history left on the device {} bytes", bytes.len(), kept.len());
+    for kept in &kept {
+        assert!(!bytes.windows(kept.len()).any(|b| b == kept.as_slice()), "the history's bytes are in the package");
+    }
+    let left: usize = kept.iter().map(Vec::len).sum();
+    println!("package {} bytes, the undo history left on the device {left} bytes", bytes.len());
     drop(zip);
     // the reader every version has opened packages with
     let read = procraft_engine::native::read(&bytes).unwrap();

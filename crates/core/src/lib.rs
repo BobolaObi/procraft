@@ -94,6 +94,10 @@ mod grain_store;
 mod guide;
 mod held;
 mod history;
+#[cfg(test)]
+mod history_kept_tests;
+#[cfg(test)]
+mod history_size_tests;
 mod hooks;
 mod host;
 mod hues;

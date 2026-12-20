@@ -173,7 +173,8 @@ fn opening_an_artwork_costs() {
         let dir = saved_artwork(name, w, h, n, strokes, &gpu);
         let made = ms(t);
         let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len()) >> 10;
-        let history = size(&dir.join("history.json"));
+        let history = std::fs::read_dir(dir.join(crate::project::history_file::FOLDER));
+        let history: u64 = history.into_iter().flatten().flatten().map(|e| size(&e.path())).sum();
         let layers: u64 = std::fs::read_dir(dir.join("layers")).unwrap().flatten().map(|e| size(&e.path())).sum();
         for round in 0..2 {
             let [read, brushed, canvas, first, frames] = open_once(&dir, &brushes, &gpu);

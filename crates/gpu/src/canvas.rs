@@ -4527,18 +4527,19 @@ struct Snapshot {
     layer: LayerId,
     rect: IRect,
     pixels: Held,
-    saved: Arc<std::sync::OnceLock<procraft_engine::canvas_history::Pixels>>,
 }
 
 enum Held {
     Texture(wgpu::Texture),
-    /// See [`procraft_engine::applz4`].
+    /// Packed here (see [`procraft_engine::applz4`]), or as an artwork opened kept it (see
+    /// [`procraft_engine::canvas_history::Small`]): then perhaps only where it differs from what
+    /// the layer has as the step is undone.
     Packed(procraft_engine::canvas_history::Pixels),
 }
 
 impl Snapshot {
     fn on_gpu(layer: LayerId, rect: IRect, texture: wgpu::Texture) -> Snapshot {
-        Snapshot { layer, rect, pixels: Held::Texture(texture), saved: Arc::default() }
+        Snapshot { layer, rect, pixels: Held::Texture(texture) }
     }
 
     /// Its texture, if it is on the GPU.
@@ -4560,7 +4561,7 @@ impl Snapshot {
     /// What it takes compressed off the GPU.
     fn packed_bytes(&self) -> u64 {
         match &self.pixels {
-            Held::Texture(_) => self.saved.get().map_or(0, |bytes| bytes.0.len() as u64),
+            Held::Texture(_) => 0,
             Held::Packed(bytes) => bytes.0.len() as u64,
         }
     }
@@ -4699,6 +4700,12 @@ impl Step {
     fn bytes(&self) -> u64 {
         let selection = self.selection.as_ref().and_then(Option::as_ref).map_or(0, |s| s.len() as u64);
         self.pixels.iter().map(Snapshot::bytes).sum::<u64>() + selection
+    }
+
+    /// Whether any of its pixels are kept only where they differ from what the layer has as it is
+    /// undone (see [`Held::Packed`]).
+    fn leans(&self) -> bool {
+        self.pixels.iter().any(|s| matches!(&s.pixels, Held::Packed(p) if p.leans()))
     }
 
     /// What its pixels kept compressed off the GPU take.
@@ -5550,6 +5557,8 @@ pub struct Canvas {
     renders: u64,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// What saves know the steps and the layers they hold by (see `history_file.rs`).
+    keys: history_file::Keys,
     /// The history's older pixels being packed (see [`Canvas::pack_history`]), and a count that
     /// goes up whenever its textures' pixels change (a step undone or redone).
     packing: Option<Packing>,
@@ -6095,6 +6104,7 @@ impl Canvas {
             parted_on: true,
             undo: Vec::new(),
             redo: Vec::new(),
+            keys: history_file::Keys::default(),
             packing: None,
             history_generation: 0,
             packer: None,
@@ -9020,9 +9030,10 @@ impl Canvas {
 
     /// `step` with any of its pixels kept compressed (see [`Canvas::pack_history`]) back in
     /// textures, uploaded in `encoder` before what is recorded after: the upload buffers go in
-    /// `uploaded`, to be given back once it is sent.
+    /// `uploaded`, to be given back once it is sent. Those an artwork kept only where they differ
+    /// from what the layer has now take the rest from the layer, as it is when the step is applied.
     fn unpacked(
-        &self,
+        &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         mut step: Step,
@@ -9031,11 +9042,18 @@ impl Canvas {
         for s in &mut step.pixels {
             let Held::Packed(bytes) = &s.pixels else { continue };
             let (w, h) = (s.rect.width(), s.rect.height());
-            let size = w as usize * h as usize * 4;
-            let Some(rows) = bytes.unpack(size) else {
+            let Some(region) = bytes.region(w, h) else {
                 log::error!("an undo step's kept pixels are damaged");
                 continue;
             };
+            let (rows, as_it_is) = (region.rows, region.as_it_is);
+            if !as_it_is.is_empty() {
+                self.restore_all(gpu, [s.layer], true);
+                if !self.layers.contains_key(&s.layer) {
+                    log::error!("an undo step's layer isn't here");
+                    continue;
+                }
+            }
             // a whole layer's into a texture the canvas's size, as it was kept, else the region's
             let texture = if s.rect == self.full() {
                 self.take_spare().unwrap_or_else(|| texture(gpu, "undo", self.width, self.height, LAYER_FORMAT))
@@ -9052,6 +9070,16 @@ impl Canvas {
                 })
             };
             uploaded.extend(self.upload(gpu, encoder, &texture, IRect::from_size(w, h), &rows, 0, w as usize * 4));
+            if let Some(layer) = self.layers.get(&s.layer) {
+                for [x, y, w, h] in as_it_is {
+                    gpu.copy_texture_to_texture(
+                        encoder,
+                        copy_at(&layer.texture, s.rect.x0 + x as i32, s.rect.y0 + y as i32),
+                        copy_at(&texture, x as i32, y as i32),
+                        extent(w, h),
+                    );
+                }
+            }
             s.pixels = Held::Texture(texture);
         }
         step
@@ -9390,8 +9418,15 @@ impl Canvas {
     /// that only put pixels back: the document now follows another's layers (a model's channels
     /// share theirs), which its own such steps would undo and redo out of step with.
     pub fn forget_document_steps(&mut self) {
-        self.undo.retain(|s| s.doc.is_none());
-        self.redo.retain(|s| s.doc.is_none());
+        for steps in [&mut self.undo, &mut self.redo] {
+            // (a step kept only where it differs from what comes after it, with one of those gone)
+            if let Some(last) = steps.iter().rposition(|s| s.doc.is_some() && !s.pixels.is_empty())
+                && let Some(apart) = steps.get(..last).and_then(|s| s.iter().rposition(Step::leans))
+            {
+                steps.drain(..=apart);
+            }
+            steps.retain(|s| s.doc.is_none());
+        }
     }
 
     /// An undo step that changes nothing here, named `name`: a change kept outside the canvas
@@ -10097,6 +10132,7 @@ impl Canvas {
         match self.undo.last_mut() {
             Some(step) if step.made == made && step.selection.is_none() => {
                 step.selection = Some(before);
+                self.keys.step_changed(made);
                 self.set_selection(gpu, coverage);
                 true
             }
@@ -11864,8 +11900,9 @@ impl Canvas {
                     let first = self.undo.iter().position(|s| s.made > since).unwrap_or(self.undo.len());
                     let flips = self.undo.get(first..).is_some_and(|steps| steps.iter().any(|s| s.flip.is_some()));
                     if self.undo.len() - first >= 2 && !flips {
-                        let steps = self.undo.split_off(first);
-                        self.undo.push(collapsed(steps));
+                        let step = collapsed(self.undo.split_off(first));
+                        self.keys.step_changed(step.made);
+                        self.undo.push(step);
                         history_changed = true;
                     }
                 }
@@ -14198,7 +14235,7 @@ impl Canvas {
         let mut pixels = Vec::with_capacity(step.pixels.len());
         // what the history's textures hold changes: packing under way reads what they held
         self.history_generation = self.history_generation.wrapping_add(1);
-        for mut s in step.pixels {
+        for s in step.pixels {
             // (a step's pixels kept compressed are back on the GPU by now: see `Canvas::unpacked`)
             let Some(texture) = s.texture().cloned() else {
                 log::error!("an undo step's pixels couldn't be brought back");
@@ -14227,7 +14264,6 @@ impl Canvas {
                     size,
                 );
                 gpu.copy_texture_to_texture(encoder, copy_at(scratch, 0, 0), copy_at(&texture, 0, 0), size);
-                s.saved = Arc::default();
                 pixels.push(s);
             } else if let Some(layer) = self.layers.get(&s.layer) {
                 if let Some(current) = self.snapshot(gpu, encoder, s.layer, s.rect) {
@@ -14270,6 +14306,7 @@ impl Canvas {
             self.encode_flip(gpu, encoder, layers, *horizontal);
             self.dirty = self.full();
         }
+        self.keys.step_changed(made);
         Step { made, name, doc: replaced, pixels, selection, flip: step_flip, stores }
     }
 
@@ -14982,6 +15019,7 @@ impl Canvas {
         self.dry_changed(&mut step);
         self.steps_made += 1;
         step.made = self.steps_made;
+        self.keys.step_changed(step.made);
         if step.name.is_none() {
             step.name = self.next_name.take();
         }

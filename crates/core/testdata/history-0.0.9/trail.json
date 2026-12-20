@@ -1,0 +1,1421 @@
+[
+  {
+    "layers": [
+      [
+        2,
+        "Layer 2",
+        true,
+        "d0211aedeab794cc"
+      ]
+    ],
+    "selection": "d939b330ca08e170",
+    "size": [
+      200,
+      150
+    ]
+  },
+  [
+    "undone",
+    "draw selection",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "d0211aedeab794cc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "30deac067fc85298"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "5bad57552d953862"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "delete layer",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "5bad57552d953862"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "0754f87be8d7c365"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "83ee0b050f93d125"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "ce09b8f1e5584793"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "a08a87036273ad25"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "701993f4e1886e43"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Crop canvas",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "65e6e73cabc752e0"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "0ba66f9b9dd89a52"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "merge down",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "c0fd38cd9e7b5abf"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "f860a176c760748f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "duplicate layer",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "2bade14eb4e08ecb"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "589a7f7428eacd96"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "flip canvas horizontally",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "c727318d525db1f6"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "a5fa8b129892d40f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "077c4af4b6da3de7"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "970506f482ca408f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "34fb17eafd22e53f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "new layer",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "2eaaf7bd9942da06"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "e1814df2ca78340a"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "58a31f9f3b708f14"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "3a6ef84382d27770"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "261a8229441d09cc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "undone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "34fb17eafd22e53f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "261a8229441d09cc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "3a6ef84382d27770"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "58a31f9f3b708f14"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "e1814df2ca78340a"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "2eaaf7bd9942da06"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "new layer",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "34fb17eafd22e53f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "970506f482ca408f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "077c4af4b6da3de7"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "a5fa8b129892d40f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "177fdcd0061225bc"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "c727318d525db1f6"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "flip canvas horizontally",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "589a7f7428eacd96"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "2bade14eb4e08ecb"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "duplicate layer",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "f860a176c760748f"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "80089b3b19cd84ad"
+        ],
+        [
+          3,
+          "Layer 2",
+          true,
+          "c0fd38cd9e7b5abf"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "merge down",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "0ba66f9b9dd89a52"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "ef6419759126df3f"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "65e6e73cabc752e0"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        240,
+        180
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Crop canvas",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "701993f4e1886e43"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "a08a87036273ad25"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "ce09b8f1e5584793"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "83ee0b050f93d125"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "0754f87be8d7c365"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          1,
+          "Layer 1",
+          true,
+          "07b2d795a1942a0e"
+        ],
+        [
+          2,
+          "Layer 2",
+          true,
+          "5bad57552d953862"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "delete layer",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "5bad57552d953862"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "30deac067fc85298"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "d0211aedeab794cc"
+        ]
+      ],
+      "selection": null,
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "draw selection",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "d0211aedeab794cc"
+        ]
+      ],
+      "selection": "d939b330ca08e170",
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "d0211aedeab794cc"
+        ]
+      ],
+      "selection": "d939b330ca08e170",
+      "size": [
+        200,
+        150
+      ]
+    }
+  ],
+  [
+    "redone",
+    "Paint stroke",
+    {
+      "layers": [
+        [
+          2,
+          "Layer 2",
+          true,
+          "d0211aedeab794cc"
+        ]
+      ],
+      "selection": "d939b330ca08e170",
+      "size": [
+        200,
+        150
+      ]
+    }
+  ]
+]

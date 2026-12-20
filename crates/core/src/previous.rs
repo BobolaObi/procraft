@@ -32,10 +32,18 @@ const RESTORING: &str = "previous.restoring";
 const NOTE: &str = "kept.txt";
 /// The artwork's document, in its folder and in the kept version's.
 const DOCUMENT: &str = "artwork.json";
-/// What the folder holds that no version is made of: the time-lapse (it only grows), the kept
-/// version and those being made, and what a save writes beside its place before it goes there.
+/// What the folder holds that no version is made of: the time-lapse (it only grows), the undo history
+/// (its files never change, and stay while a version's document names them: see
+/// `project/history_file.rs`), the kept version and those being made, and what a save writes beside
+/// its place before it goes there.
 fn left_out(name: &str) -> bool {
-    name == "timelapse" || name == FOLDER || name.starts_with("previous.") || name.ends_with(".tmp")
+    use crate::project::history_file;
+    name == "timelapse"
+        || name == history_file::FOLDER
+        || name == history_file::OLD_FILE
+        || name == FOLDER
+        || name.starts_with("previous.")
+        || name.ends_with(".tmp")
 }
 
 /// What a session's `previous_due` holds: no version due to be kept by the next save, or one due
