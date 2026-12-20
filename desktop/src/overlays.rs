@@ -7,7 +7,9 @@ use procraft_core::tr;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
-use procraft_core::{CanvasSession, LOUPE_LIFT, Pick, QuickShapeAnchor, QuickShapeInfo, QuickShapeKind};
+use procraft_core::{
+    CanvasSession, GesturePurpose, LOUPE_LIFT, Pick, QuickShapeAnchor, QuickShapeInfo, QuickShapeKind,
+};
 
 use crate::icons;
 use crate::look::{Look, Themed, Weight, argb, modes_ink, pc, text};
@@ -18,6 +20,10 @@ const NOTICE_INK: u32 = 0xFFD7D7D7;
 const NOTICE_IN: f32 = 0.3;
 const NOTICE_SHOWN: Duration = Duration::from_millis(750);
 const NOTICE_WARNING_SHOWN: Duration = Duration::from_millis(1500);
+/// One with a way to a page of Gesture controls: long enough to read it and go there.
+const NOTICE_PAGE_SHOWN: Duration = Duration::from_millis(5000);
+/// Between what it says and the page's name.
+const NOTICE_PAGE_GAP: f32 = 14.0;
 const MESSAGE_BAR: Themed = Themed(0xFF606060, 0xFFD0D0D0);
 const MESSAGE_TEXT: Themed = Themed(0xFFB5B5B5, 0xFF3B3B3B);
 const LOUPE_OUTER: f32 = 69.0;
@@ -30,11 +36,13 @@ const CURSOR_FILL_FAINTEST: u8 = 8;
 /// A hover fill drawn at least this strong (the brush's opacity) shows by itself.
 const CURSOR_FILL_SEEN: f32 = 0.1;
 
-/// A passing message under the top bar; a warning stays longer.
+/// A passing message under the top bar; a warning stays longer, and one with a way to a page of
+/// Gesture controls (its name beside it, to click) longer still.
 struct Notice {
     text: String,
     since: Instant,
     warning: bool,
+    page: Option<GesturePurpose>,
 }
 
 /// The eyedropper: where it is (window pixels), what it shows there, and the colour under it.
@@ -50,6 +58,8 @@ pub struct Picking {
 
 pub struct Overlays {
     notice: Option<Notice>,
+    /// The page of Gesture controls a notice's way there was clicked to.
+    pub page_wanted: Option<GesturePurpose>,
     /// Whether the notices of something done go by unseen, as the plugins said at their generation
     /// (asked again when it changes).
     hide_done: bool,
@@ -97,6 +107,7 @@ impl Default for Overlays {
     fn default() -> Overlays {
         Overlays {
             notice: None,
+            page_wanted: None,
             hide_done: false,
             notices_for: None,
             frost: None,
@@ -123,7 +134,12 @@ impl Overlays {
     /// Shows `text` in the band under the top bar, in place of any message there: a notice of
     /// something gone wrong, which always shows.
     pub fn notice(&mut self, text: impl Into<String>, warning: bool) {
-        self.notice = Some(Notice { text: text.into(), since: Instant::now(), warning });
+        self.notice = Some(Notice { text: text.into(), since: Instant::now(), warning, page: None });
+    }
+
+    /// Shows `text` there with a way to `page` of Gesture controls beside it.
+    pub fn notice_to_page(&mut self, text: impl Into<String>, page: GesturePurpose) {
+        self.notice = Some(Notice { text: text.into(), since: Instant::now(), warning: true, page: Some(page) });
     }
 
     /// Shows `text`, the notice of something done (copied, cleared, applied, switched on), unless
@@ -284,6 +300,7 @@ impl Overlays {
         let window = ctx.content_rect();
         let under_bar = window.top() + if bar_shown { crate::panel::bar_shown(&ctx) } else { 0.0 };
         let mut chosen = None;
+        let mut way = None;
         self.spent = None;
         self.frost = None;
         // the brush's outline (and its fill) on the canvas, under the bars and panels over it, as
@@ -325,7 +342,7 @@ impl Overlays {
                         );
                     }
                 }
-                self.notice_band(ui, under_bar, window);
+                way = self.notice_band(ui, under_bar, window);
                 if self.shape_editing
                     && let Some(info) = &self.shape
                 {
@@ -336,6 +353,18 @@ impl Overlays {
                     shape_handles(ui, &points, info);
                 }
             });
+        // the way to a page: an area of its own, no bigger than its name, so that the canvas takes
+        // every press beside it
+        if let Some((at, page)) = way {
+            // i18n: literal
+            strip_area("notice way", at, &ctx, |ui| {
+                let pressed = ui.allocate_rect(at, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if pressed.clicked() {
+                    self.notice = None;
+                    self.page_wanted = Some(page);
+                }
+            });
+        }
         if let (Some(info), true, true) = (self.shape.clone(), bar_shown, self.picking.is_none()) {
             chosen = self.shape_bar(&ctx, look, info, under_bar, window);
         }
@@ -464,11 +493,17 @@ impl Overlays {
         shown
     }
 
-    /// The notice band: it slides down from under the bar, stays a moment, and slides back.
-    fn notice_band(&mut self, ui: &Ui, top: f32, window: Rect) {
-        let Some(n) = &self.notice else { return };
+    /// The notice band: it slides down from under the bar, stays a moment, and slides back. Where the
+    /// way to its page is, and the page, if it has one.
+    fn notice_band(&mut self, ui: &Ui, top: f32, window: Rect) -> Option<(Rect, GesturePurpose)> {
+        let n = self.notice.as_ref()?;
         let t = n.since.elapsed().as_secs_f32();
-        let stay = if n.warning { NOTICE_WARNING_SHOWN } else { NOTICE_SHOWN }.as_secs_f32();
+        let stay = match n.page {
+            Some(_) => NOTICE_PAGE_SHOWN,
+            None if n.warning => NOTICE_WARNING_SHOWN,
+            None => NOTICE_SHOWN,
+        }
+        .as_secs_f32();
         let shown = if t < NOTICE_IN {
             ease(t / NOTICE_IN)
         } else if t < NOTICE_IN + stay {
@@ -478,14 +513,30 @@ impl Overlays {
         };
         if t > 2.0 * NOTICE_IN + stay {
             self.notice = None;
-            return;
+            return None;
         }
         let band = Rect::from_min_size(pos2(window.left(), top - (1.0 - shown) * 24.0), vec2(window.width(), 24.0));
         let below = Rect::from_min_max(pos2(window.left(), top), window.max);
         self.frost = Some(band.intersect(below)).filter(|r| r.height() > 0.0);
         let painter = ui.painter().with_clip_rect(below);
         painter.rect_filled(band, 0, argb(NOTICE_FILL));
-        text(&painter, band.center(), Align2::CENTER_CENTER, &n.text, 13.0, Weight::Regular, argb(NOTICE_INK));
+        let (ink, size) = (argb(NOTICE_INK), 13.0);
+        let Some(page) = n.page else {
+            text(&painter, band.center(), Align2::CENTER_CENTER, &n.text, size, Weight::Regular, ink);
+            return None;
+        };
+        // what it says and the page's way, in the middle together
+        let wide = |s: &str, w: Weight| crate::look::layout_no_wrap(&painter, s.into(), w.font(size), ink).size().x;
+        let name = tr("Gesture controls");
+        let whole = wide(&n.text, Weight::Regular) + NOTICE_PAGE_GAP + wide(name, Weight::Medium);
+        let at = pos2(band.center().x - whole / 2.0, band.center().y);
+        let said = text(&painter, at, Align2::LEFT_CENTER, &n.text, size, Weight::Regular, ink);
+        let at = pos2(said.right() + NOTICE_PAGE_GAP, at.y);
+        // (white and underlined: the accent is lost on the band over a white canvas)
+        let way = text(&painter, at, Align2::LEFT_CENTER, name, size, Weight::Medium, Color32::WHITE);
+        painter.hline(way.x_range(), way.bottom() - 1.0, egui::Stroke::new(1.0, Color32::WHITE));
+        let reach = Rect::from_x_y_ranges(way.x_range().expand(NOTICE_PAGE_GAP / 2.0), band.y_range());
+        Some((reach, page))
     }
 
     /// The bar a snapped stroke shows: the shape's name (and, while its handles show, "Editing"

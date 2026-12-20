@@ -294,6 +294,7 @@ impl CanvasSession {
         let tick = if let Input::Tick(ms) = &input { Some(*ms) } else { None };
         let mut out = self.lift_told(tick, matches!(input, Input::Move(..) | Input::Moves(_)));
         out.extend(self.run_input_now(input));
+        out.extend(self.stroke_tool_told());
         crate::trail::note_gestures(&out);
         crate::touch_ring::took(seen, &out);
         out

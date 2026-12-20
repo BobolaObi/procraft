@@ -308,6 +308,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     var tool by mutableStateOf(ToolKind.PAINT)
         private set
+
+    /** The tool the stroke going on uses in place of [tool] (the pen set to erase), as the touches say: the top bar lights it meanwhile. */
+    var strokeTool by mutableStateOf<ToolKind?>(null)
     var size by mutableFloatStateOf(0f)
         private set
     var opacity by mutableFloatStateOf(1f)
@@ -4942,6 +4945,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         freehand = emptyList()
         selectionOutlines = emptyList()
         tool = ToolKind.PAINT
+        strokeTool = null
         applyColor()
         readSliders()
         refresh()
@@ -9379,9 +9383,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * A passing message under the top bar (what undo and redo did, and the like); [id] tells
-     * repeats apart; a [warning] stays longer.
+     * repeats apart; a [warning] stays longer, and one with a way to a [page] of Gesture controls
+     * beside it longer still.
      */
-    data class Notice(val text: String, val id: Long, val warning: Boolean = false)
+    data class Notice(val text: String, val id: Long, val warning: Boolean = false, val page: GesturePurpose? = null)
 
     var notice by mutableStateOf<Notice?>(null)
         private set
@@ -9403,6 +9408,22 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The message under the top bar has gone. */
     fun noticeGone(n: Notice) {
         if (notice == n) notice = null
+    }
+
+    /**
+     * A stroke erased or smudged ([purpose]) with the brush chosen, as the [pen] or a finger is set to: said, with the way to
+     * the page that sets it (the core says when: once or twice a run).
+     */
+    fun strokeTurned(purpose: GesturePurpose, pen: Boolean) {
+        notice = Notice(io.github.artcraftandroid.procraft.core.strokeTurnedNotice(purpose, pen), ++notices, warning = true, page = purpose)
+    }
+
+    /** Gesture controls opens on [page], from a message's way there. */
+    fun openGesturePage(page: GesturePurpose) {
+        notice = null
+        panel = Panel.NONE
+        gesturePage = page
+        gestureControlsOpen = true
     }
 
     fun redo() {

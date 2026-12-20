@@ -1632,6 +1632,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Impossible d'exporter la palette."),
     ("The palettes couldn't be kept.", "Les palettes n'ont pas pu être conservées."),
+    ("The pen is set to erase", "Le stylet est réglé pour effacer"),
+    ("The pen is set to smudge", "Le stylet est réglé pour étaler la couleur"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Maintenez □ et touchez avec le stylet pour ouvrir le menu Copier-coller.",
@@ -2024,6 +2026,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Nombre total de traits"),
     ("Touch", "Toucher"),
     ("Touch and hold", "Appui prolongé"),
+    ("Touch is set to erase", "Le toucher est réglé pour effacer"),
+    ("Touch is set to smudge", "Le toucher est réglé pour étaler la couleur"),
     ("Touch only", "Touche seule"),
     ("Touch properties", "Propriétés du toucher"),
     ("Touch taper", "Effilement au toucher"),

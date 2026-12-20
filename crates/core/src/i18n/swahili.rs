@@ -1599,6 +1599,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Paleti haikuweza kuhamishwa."),
     ("The palettes couldn't be kept.", "Paleti hazikuweza kuhifadhiwa."),
+    ("The pen is set to erase", "Kalamu imewekwa kufuta"),
+    ("The pen is set to smudge", "Kalamu imewekwa kusambaza rangi"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Gusa kwa kalamu ukishikilia □ ili kufungua menyu ya kunakili na kubandika",
@@ -1976,6 +1978,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Jumla ya mipigo iliyochorwa"),
     ("Touch", "Mguso"),
     ("Touch and hold", "Gusa na ushikilie"),
+    ("Touch is set to erase", "Mguso umewekwa kufuta"),
+    ("Touch is set to smudge", "Mguso umewekwa kusambaza rangi"),
     ("Touch only", "Mguso pekee"),
     ("Touch properties", "Sifa za mguso"),
     ("Touch taper", "Ncha nyembamba kwa mguso"),

@@ -1611,6 +1611,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Hindi na-export ang paleta."),
     ("The palettes couldn't be kept.", "Hindi na-save ang mga paleta."),
+    ("The pen is set to erase", "Nakatakda ang pen na magbura"),
+    ("The pen is set to smudge", "Nakatakda ang pen na magkalat ng kulay"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Binubuksan ng tap ng pen ang menu ng pagkopya at pag-paste habang nakapindot ang □",
@@ -1979,6 +1981,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Kabuuang bilang ng mga hagod"),
     ("Touch", "Pagdampi"),
     ("Touch and hold", "I-tap at hawakan"),
+    ("Touch is set to erase", "Nakatakda ang pagdampi na magbura"),
+    ("Touch is set to smudge", "Nakatakda ang pagdampi na magkalat ng kulay"),
     ("Touch only", "Dampi lang"),
     ("Touch properties", "Mga katangian ng pagdampi"),
     ("Touch taper", "Pagnipis sa pagdampi"),

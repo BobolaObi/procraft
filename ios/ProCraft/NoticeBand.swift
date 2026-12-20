@@ -15,22 +15,46 @@ struct NoticeBand: View {
     /// How far down the band is (0 hidden behind the bar, 1 all the way).
     @State private var shown: CGFloat = 0
     @State private var text = ""
+    /// The page of Gesture controls the message has a way to, if any.
+    @State private var page: GesturePurpose?
 
     var body: some View {
         ZStack {
             // frosted over the canvas, as measured
-            Rectangle().fill(.ultraThinMaterial)
-                .environment(\.colorScheme, .dark)
-            Rectangle().fill(noticeFill)
-            VStack(spacing: 0) {
-                Rectangle().fill(noticeEdge).frame(height: 1)
-                Spacer(minLength: 0)
-                Rectangle().fill(noticeEdge).frame(height: 1)
+            Group {
+                Rectangle().fill(.ultraThinMaterial)
+                    .environment(\.colorScheme, .dark)
+                Rectangle().fill(noticeFill)
+                VStack(spacing: 0) {
+                    Rectangle().fill(noticeEdge).frame(height: 1)
+                    Spacer(minLength: 0)
+                    Rectangle().fill(noticeEdge).frame(height: 1)
+                }
             }
-            Text(verbatim: text)
-                .font(.system(size: 14))
-                .foregroundStyle(noticeInk)
-                .lineLimit(1)
+            .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                Text(verbatim: text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(noticeInk)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                // only the page's name takes a touch: a stroke begun beside it is the canvas's
+                if let page {
+                    // (white and underlined: the accent is lost on the band over a white canvas)
+                    Text(verbatim: tr("Gesture controls"))
+                        .font(.system(size: 14, weight: .medium))
+                        .underline()
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
+                        .frame(height: noticeHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.openGesturePage(page) }
+                        .accessibilityAddTraits(.isButton)
+                }
+            }
+            .padding(.horizontal, 8)
         }
         .frame(height: noticeHeight)
         .offset(y: -(1 - shown) * noticeHeight)
@@ -39,10 +63,16 @@ struct NoticeBand: View {
         .clipped()
         .offset(y: Pc.barShown)
         .opacity(shown > 0 ? 1 : 0)
-        .allowsHitTesting(false)
+        .allowsHitTesting(page != nil)
         .task(id: model.notice?.id) {
-            guard let n = model.notice else { return }
-            text = n.text
+            guard let n = model.notice else {
+                // (gone at once as its page opens)
+                if page != nil {
+                    (shown, page) = (0, nil)
+                }
+                return
+            }
+            (text, page) = (n.text, n.page)
             let start = ContinuousClock.now
             let easeInOut = Animation.timingCurve(0.42, 0, 0.58, 1, duration: 0.3)
             if shown < 1 {
@@ -50,7 +80,8 @@ struct NoticeBand: View {
                 try? await Task.sleep(for: .milliseconds(300))
             }
             // its time counts from the message, the slide down included
-            let shownFor: Duration = .milliseconds(n.warning ? 1500 : 750)
+            // (one with a way to a page: long enough to read it and go there)
+            let shownFor: Duration = .milliseconds(n.page != nil ? 5000 : n.warning ? 1500 : 750)
             let left = shownFor - (ContinuousClock.now - start)
             if left > .zero {
                 try? await Task.sleep(for: left)

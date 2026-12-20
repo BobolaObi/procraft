@@ -1557,6 +1557,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Palet dışa aktarılamadı."),
     ("The palettes couldn't be kept.", "Paletler saklanamadı."),
+    ("The pen is set to erase", "Kalem silmeye ayarlı"),
+    ("The pen is set to smudge", "Kalem renk dağıtmaya ayarlı"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "□ basılıyken kalemle dokunmak kopyala ve yapıştır menüsünü açar",
@@ -1907,6 +1909,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Toplam darbe sayısı"),
     ("Touch", "Dokunma"),
     ("Touch and hold", "Dokun ve basılı tut"),
+    ("Touch is set to erase", "Dokunma silmeye ayarlı"),
+    ("Touch is set to smudge", "Dokunma renk dağıtmaya ayarlı"),
     ("Touch only", "Yalnızca dokunma"),
     ("Touch properties", "Dokunma özellikleri"),
     ("Touch taper", "Dokunmada incelme"),

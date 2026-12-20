@@ -70,6 +70,12 @@ impl Default for GestureControls {
 }
 
 impl GestureControls {
+    /// Opens on `page`.
+    pub fn open_at(&mut self, page: GesturePurpose) {
+        self.page = page;
+        self.open = true;
+    }
+
     /// Draws the page while open. Returns whether a setting changed.
     pub fn show(&mut self, ctx: &egui::Context, look: &mut Look, settings: &GestureSettings) -> bool {
         if !self.open {

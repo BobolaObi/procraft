@@ -5520,6 +5520,9 @@ pub struct Canvas {
     /// read again only when theirs has.
     versions: HashMap<LayerId, u64>,
     version: u64,
+    /// The layers known to hold nothing (see [`Canvas::layer_is_blank`]), each with the steps made
+    /// as it was found so: every step since has only erased or smudged there.
+    blank: HashMap<LayerId, u64>,
     /// Layers past the budget are still to be parked (a render parks only a few).
     parking_left: bool,
     /// How the last remake of the caches went.
@@ -6061,6 +6064,7 @@ impl Canvas {
             changed: HashSet::new(),
             versions: HashMap::new(),
             version: 0,
+            blank: HashMap::new(),
             parking_left: false,
             last_remake: None,
             resident_budget: 0,
@@ -8103,7 +8107,15 @@ impl Canvas {
 
     /// Whether work queued and not yet done changes `layer`'s pixels (a stroke open on it counts).
     pub fn writes_queued(&self, layer: LayerId) -> bool {
-        self.ops_layers().1.contains(&layer)
+        self.ops_layers(true).1.contains(&layer)
+    }
+
+    /// Whether `layer` is known to hold nothing at all, so that erasing or smudging there shows
+    /// nothing: made and not painted on since, or read from its artwork so. Known without asking
+    /// the GPU; one it can't be told of (painted, then undone or cleared) isn't.
+    pub fn layer_is_blank(&self, layer: LayerId) -> bool {
+        let new = !self.layers.contains_key(&layer) && !self.parked.contains_key(&layer);
+        (new || self.blank.contains_key(&layer)) && !self.ops_layers(false).1.contains(&layer)
     }
 
     /// Ends the open stroke as [`Canvas::end_stroke`] does, knowing that it changes pixels only
@@ -9603,6 +9615,7 @@ impl Canvas {
         self.changed.insert(id);
         self.version += 1;
         self.versions.insert(id, self.version);
+        self.blank.remove(&id);
     }
 
     /// Layer `id`'s pixels' version as of the last render: it is new whenever they may have
@@ -9671,14 +9684,16 @@ impl Canvas {
     }
 
     /// The layers the queued work reads and those it writes (which need their textures and lose
-    /// their compressed copies).
-    fn ops_layers(&self) -> (Vec<LayerId>, Vec<LayerId>) {
+    /// their compressed copies); those strokes only erase or smudge among the written if `erased`.
+    fn ops_layers(&self, erased: bool) -> (Vec<LayerId>, Vec<LayerId>) {
+        let lays = |s: &ActiveStroke| erased || !matches!(s.style.tool, StrokeTool::Erase | StrokeTool::Smudge);
         let (mut read, mut written) = (Vec::new(), Vec::new());
         let contents = |d: &Document, id: LayerId| -> Vec<LayerId> {
             if d.layer(id).is_some_and(|l| l.kind == LayerKind::Group) { d.contents(id) } else { vec![id] }
         };
         for op in &self.ops {
             match op {
+                Op::Commit(s) if !lays(s) => {}
                 Op::Commit(s) => written.push(s.layer),
                 Op::Clear(id, _)
                 | Op::Invert(id, _)
@@ -9721,13 +9736,14 @@ impl Canvas {
                 _ => {}
             }
         }
-        written.extend(self.active.map(|a| a.layer));
+        let active = self.active.filter(lays);
+        written.extend(active.map(|a| a.layer));
         // a stroke into a store and a transform (as far as it moves them) write its planes too
         let moved = self.ops.iter().filter_map(|op| match op {
             Op::TransformBegin(id) | Op::TransformAlso(id) => Some(*id),
             _ => None,
         });
-        let planes: Vec<LayerId> = self.active.map(|a| a.layer).into_iter().chain(moved).collect();
+        let planes: Vec<LayerId> = active.map(|a| a.layer).into_iter().chain(moved).collect();
         written.extend(self.with_planes(&planes).into_iter().skip(planes.len()));
         (read, written)
     }
@@ -10603,9 +10619,14 @@ impl Canvas {
         if let Some(s) = self.active {
             ids.push(s.layer);
         }
-        let (read, written) = self.ops_layers();
+        let (read, written) = self.ops_layers(true);
+        // (a blank layer only erased or smudged stays so)
+        let laid = self.ops_layers(false).1;
+        let blank: Vec<(LayerId, u64)> =
+            self.blank.iter().filter(|(id, _)| !laid.contains(id)).map(|(id, since)| (*id, *since)).collect();
         self.restore_all(gpu, read, false);
         self.restore_all(gpu, written, true);
+        self.blank.extend(blank);
         let mut added = false;
         // spares cleared before this render's work
         let mut clears: Option<wgpu::CommandEncoder> = None;
@@ -10623,6 +10644,9 @@ impl Canvas {
                 drop(render_pass(encoder, "spare cleared", &view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)));
             }
             self.layers.insert(id, LayerGpu { texture, view });
+            if !laid.contains(&id) {
+                self.blank.insert(id, self.steps_made);
+            }
             added = true;
         }
         if let Some(encoder) = clears {
@@ -14128,7 +14152,10 @@ impl Canvas {
                 log::error!("an undo step's pixels couldn't be brought back");
                 continue;
             };
+            // (undone or redone, a step made since its layer was blank leaves it so)
+            let blank = self.blank.get(&s.layer).copied().filter(|since| made > *since);
             self.restore_all(gpu, [s.layer], true);
+            self.blank.extend(blank.map(|since| (s.layer, since)));
             let rect = s.rect.intersect(self.full());
             if let Some(layer) = self.layers.get(&s.layer).filter(|_| rect == s.rect && !rect.is_empty()) {
                 // swapped through the scratch texture: the layer's pixels there go into the step's
@@ -16312,7 +16339,15 @@ impl Canvas {
         self.pictures.insert(id, ready.pictures);
         // new pixels, as an upload's: saved next (a canvas made from its files forgets this)
         self.touched(id);
+        self.note_blank(id);
         self.invalidate();
+    }
+
+    /// Layer `id` was just read: noted as blank if its compressed copy says it holds nothing.
+    fn note_blank(&mut self, id: LayerId) {
+        if self.parked.get(&id).is_some_and(|p| p.rect.is_none()) {
+            self.blank.insert(id, self.steps_made);
+        }
     }
 
     /// The most uniform slots `op` takes in a render (among `ops`, the render's work): a liquify
@@ -18002,6 +18037,9 @@ impl Canvas {
         let offset = rect
             .map_or(0, |r| (u64::from(r.y0.max(0) as u32) * u64::from(self.width) + u64::from(r.x0.max(0) as u32)) * 4);
         self.put_layer_pixels(gpu, id, rect, rgba, offset, self.width * 4);
+        if rect.is_none() {
+            self.blank.insert(id, self.steps_made);
+        }
         Ok(())
     }
 

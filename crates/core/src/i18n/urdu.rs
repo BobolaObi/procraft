@@ -1545,6 +1545,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "پیلیٹ برآمد نہیں ہو سکا۔"),
     ("The palettes couldn't be kept.", "پیلیٹ محفوظ نہیں ہو سکے۔"),
+    ("The pen is set to erase", "قلم مٹانے پر سیٹ ہے"),
+    ("The pen is set to smudge", "قلم رنگ پھیلانے پر سیٹ ہے"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "□ دبا کر قلم سے چھونے پر نقل اور چسپاں کا مینو کھلتا ہے",
@@ -1880,6 +1882,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "لکیروں کی کل تعداد"),
     ("Touch", "لمس"),
     ("Touch and hold", "چھو کر ٹھہریں"),
+    ("Touch is set to erase", "لمس مٹانے پر سیٹ ہے"),
+    ("Touch is set to smudge", "لمس رنگ پھیلانے پر سیٹ ہے"),
     ("Touch only", "صرف لمس"),
     ("Touch properties", "لمس کی خصوصیات"),
     ("Touch taper", "لمس میں پتلا سرا"),

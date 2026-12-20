@@ -223,6 +223,20 @@ pub fn gesture_purpose_heading(purpose: GesturePurpose) -> String {
     crate::tr(purpose_entry(purpose).3).to_owned()
 }
 
+/// What the app says of a stroke that erased or smudged (`purpose`) with the brush chosen, as the pen
+/// (`pen`) or a finger is set to on that page (see [`crate::TouchCommand::StrokeTurned`]): the way to
+/// the page stands beside it.
+#[uniffi::export]
+pub fn stroke_turned_notice(purpose: GesturePurpose, pen: bool) -> String {
+    let said = match (purpose, pen) {
+        (GesturePurpose::Smudge, true) => crate::message!("The pen is set to smudge"),
+        (GesturePurpose::Smudge, false) => crate::message!("Touch is set to smudge"),
+        (_, true) => crate::message!("The pen is set to erase"),
+        (_, false) => crate::message!("Touch is set to erase"),
+    };
+    crate::tr(said).to_owned()
+}
+
 /// The pages in order.
 #[uniffi::export]
 pub fn gesture_purposes() -> Vec<GesturePurpose> {

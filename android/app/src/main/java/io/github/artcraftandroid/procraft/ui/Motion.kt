@@ -77,6 +77,8 @@ object Motion {
     fun noticeIn(): AnimationSpec<Float> = tween(300, easing = EaseInOut)
     const val NOTICE_SHOWN_MS = 750L
     const val NOTICE_WARNING_SHOWN_MS = 1500L
+    /** One with a way to a page of Gesture controls: long enough to read it and go there. */
+    const val NOTICE_PAGE_SHOWN_MS = 5000L
     fun noticeOut(): AnimationSpec<Float> = tween(300, easing = EaseInOut)
 
     /** Messages coming and going. */

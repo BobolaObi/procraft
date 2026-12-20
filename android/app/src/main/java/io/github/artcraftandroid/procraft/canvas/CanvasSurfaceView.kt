@@ -402,6 +402,9 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             TouchCommand.BrushChanged -> vm.brushTouched()
             // a pen gesture chose another tool: the top bar lights it
             TouchCommand.ToolChanged -> vm.penButtonDone()
+            // a stroke made with another tool than the one chosen (the pen set to erase): lit while it goes on; and said
+            is TouchCommand.StrokeTool -> vm.strokeTool = c.tool
+            is TouchCommand.StrokeTurned -> vm.strokeTurned(c.purpose, c.pen)
             // Recolor's reticle dragged or tapped elsewhere (its fills on the view model's fill thread)
             is TouchCommand.RecolorMoved -> vm.recolorMoveTo(Offset(c.x, c.y))
             is TouchCommand.RecolorTapped -> vm.recolorTap(Offset(c.x, c.y))

@@ -196,21 +196,23 @@ private fun ActionButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean)
 private fun ToolButtons(vm: CanvasViewModel, fit: Pc.BarFit, upright: Boolean) {
     // the layers and colour panels take the highlight from the current tool while open
     val panelOpen = vm.panel == Panel.LAYERS || vm.panel == Panel.COLOR || vm.transforming || vm.selecting || vm.adjustment != null
+    // the tool in use: the stroke's own while it goes on with another (the pen set to erase)
+    val tool = vm.strokeTool ?: vm.tool
     // painting an adjustment on (or cloning), the brush shows it
     ToolButton(
         if (vm.adjustPencil) PcIcons.BrushPaintedOn else PcIcons.Brush,
         tr("Paint"),
         fit.button,
-        selected = vm.adjustPencil || (!panelOpen && vm.tool == ToolKind.PAINT),
+        selected = vm.adjustPencil || (!panelOpen && tool == ToolKind.PAINT),
         onHold = { vm.toolHeld(ToolKind.PAINT) },
         upright = upright,
     ) {
         vm.toolPressed(ToolKind.PAINT)
     }
-    ToolButton(PcIcons.Smudge, tr("Smudge"), fit.button, selected = !panelOpen && vm.tool == ToolKind.SMUDGE, onHold = { vm.toolHeld(ToolKind.SMUDGE) }, upright = upright) {
+    ToolButton(PcIcons.Smudge, tr("Smudge"), fit.button, selected = !panelOpen && tool == ToolKind.SMUDGE, onHold = { vm.toolHeld(ToolKind.SMUDGE) }, upright = upright) {
         vm.toolPressed(ToolKind.SMUDGE)
     }
-    ToolButton(PcIcons.Erase, tr("Erase"), fit.button, selected = !panelOpen && vm.tool == ToolKind.ERASE, onHold = { vm.toolHeld(ToolKind.ERASE) }, upright = upright) {
+    ToolButton(PcIcons.Erase, tr("Erase"), fit.button, selected = !panelOpen && tool == ToolKind.ERASE, onHold = { vm.toolHeld(ToolKind.ERASE) }, upright = upright) {
         vm.toolPressed(ToolKind.ERASE)
     }
     ToolButton(PcIcons.Layers, tr("Layers"), fit.button, selected = vm.panel == Panel.LAYERS, upright = upright) { vm.toggle(Panel.LAYERS) }

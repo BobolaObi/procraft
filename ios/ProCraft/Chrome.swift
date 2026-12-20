@@ -91,13 +91,15 @@ private struct ToolButtons: View {
         // the layers and colour panels take the highlight from the current tool while open
         let panelOpen = model.panel == .layers || model.panel == .color || model.transforming
             || model.selecting || model.adjusting
-        ToolButton(icon: PcIcons.brush, selected: !panelOpen && model.tool == .paint, upright: upright, onHold: { model.toolHeld(.paint) }) {
+        // the tool in use: the stroke's own while it goes on with another (the Pencil set to erase)
+        let tool = model.strokeTool ?? model.tool
+        ToolButton(icon: PcIcons.brush, selected: !panelOpen && tool == .paint, upright: upright, onHold: { model.toolHeld(.paint) }) {
             model.toolPressed(.paint)
         }
-        ToolButton(icon: PcIcons.smudge, selected: !panelOpen && model.tool == .smudge, upright: upright, onHold: { model.toolHeld(.smudge) }) {
+        ToolButton(icon: PcIcons.smudge, selected: !panelOpen && tool == .smudge, upright: upright, onHold: { model.toolHeld(.smudge) }) {
             model.toolPressed(.smudge)
         }
-        ToolButton(icon: PcIcons.erase, selected: !panelOpen && model.tool == .erase, upright: upright, onHold: { model.toolHeld(.erase) }) {
+        ToolButton(icon: PcIcons.erase, selected: !panelOpen && tool == .erase, upright: upright, onHold: { model.toolHeld(.erase) }) {
             model.toolPressed(.erase)
         }
         ToolButton(icon: PcIcons.layers, selected: model.panel == .layers, upright: upright) { model.toggle(.layers) }

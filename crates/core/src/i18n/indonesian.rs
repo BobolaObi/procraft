@@ -1602,6 +1602,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Palet tidak dapat diekspor."),
     ("The palettes couldn't be kept.", "Palet tidak dapat disimpan."),
+    ("The pen is set to erase", "Pena diatur untuk menghapus"),
+    ("The pen is set to smudge", "Pena diatur untuk mengusap warna"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Sentuh dengan pena sambil menahan □ untuk membuka menu salin dan tempel",
@@ -1970,6 +1972,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Jumlah goresan"),
     ("Touch", "Sentuh"),
     ("Touch and hold", "Sentuh dan tahan"),
+    ("Touch is set to erase", "Sentuhan diatur untuk menghapus"),
+    ("Touch is set to smudge", "Sentuhan diatur untuk mengusap warna"),
     ("Touch only", "Sentuh saja"),
     ("Touch properties", "Properti sentuhan"),
     ("Touch taper", "Peruncingan sentuhan"),

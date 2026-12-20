@@ -1542,6 +1542,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "팔레트를 내보낼 수 없습니다."),
     ("The palettes couldn't be kept.", "팔레트를 저장할 수 없습니다."),
+    ("The pen is set to erase", "펜이 지우기로 설정되어 있습니다"),
+    ("The pen is set to smudge", "펜이 색 혼합으로 설정되어 있습니다"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "□를 누른 채 펜으로 터치해 복사 및 붙여넣기 메뉴 열기",
@@ -1859,6 +1861,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "총 획 수"),
     ("Touch", "터치"),
     ("Touch and hold", "길게 누르기"),
+    ("Touch is set to erase", "터치가 지우기로 설정되어 있습니다"),
+    ("Touch is set to smudge", "터치가 색 혼합으로 설정되어 있습니다"),
     ("Touch only", "터치만"),
     ("Touch properties", "터치 속성"),
     ("Touch taper", "터치로 획 끝 가늘게"),

@@ -1611,6 +1611,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Não foi possível exportar a paleta."),
     ("The palettes couldn't be kept.", "Não foi possível salvar as paletas."),
+    ("The pen is set to erase", "A caneta está definida para apagar"),
+    ("The pen is set to smudge", "A caneta está definida para borrar"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Mantenha □ pressionado e toque com a caneta para abrir o menu de copiar e colar",
@@ -1964,6 +1966,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Total de pinceladas"),
     ("Touch", "Toque"),
     ("Touch and hold", "Toque e segure"),
+    ("Touch is set to erase", "O toque está definido para apagar"),
+    ("Touch is set to smudge", "O toque está definido para borrar"),
     ("Touch only", "Apenas toque"),
     ("Touch properties", "Propriedades do toque"),
     ("Touch taper", "Afinamento por toque"),

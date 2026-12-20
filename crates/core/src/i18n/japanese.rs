@@ -1566,6 +1566,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "パレットを書き出せませんでした。"),
     ("The palettes couldn't be kept.", "パレットを保存できませんでした。"),
+    ("The pen is set to erase", "ペンは消去に設定されています"),
+    ("The pen is set to smudge", "ペンは色混ぜに設定されています"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "□を押しながらペンで触れてコピー＆ペーストメニューを開く",
@@ -1895,6 +1897,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "総ストローク数"),
     ("Touch", "タッチ"),
     ("Touch and hold", "長押し"),
+    ("Touch is set to erase", "タッチは消去に設定されています"),
+    ("Touch is set to smudge", "タッチは色混ぜに設定されています"),
     ("Touch only", "タッチのみ"),
     ("Touch properties", "タッチのプロパティ"),
     ("Touch taper", "タッチの入り抜き"),

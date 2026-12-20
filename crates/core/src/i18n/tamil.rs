@@ -1557,6 +1557,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "நிறத்தட்டை ஏற்றுமதி செய்ய முடியவில்லை."),
     ("The palettes couldn't be kept.", "நிறத்தட்டுகளைச் சேமிக்க முடியவில்லை."),
+    ("The pen is set to erase", "பேனா அழிக்கும்படி அமைக்கப்பட்டுள்ளது"),
+    ("The pen is set to smudge", "பேனா நிறத்தைப் பரப்பும்படி அமைக்கப்பட்டுள்ளது"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "□ பொத்தானைப் பிடித்தபடி பேனாவால் தொட்டால் நகல், ஒட்டுதல் பட்டியல் திறக்கும்",
@@ -1889,6 +1891,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "வரைந்த தடங்களின் மொத்த எண்ணிக்கை"),
     ("Touch", "தொடுதல்"),
     ("Touch and hold", "தொட்டுப் பிடி"),
+    ("Touch is set to erase", "தொடுதல் அழிக்கும்படி அமைக்கப்பட்டுள்ளது"),
+    ("Touch is set to smudge", "தொடுதல் நிறத்தைப் பரப்பும்படி அமைக்கப்பட்டுள்ளது"),
     ("Touch only", "தொடுதல் மட்டும்"),
     ("Touch properties", "தொடுதல் பண்புகள்"),
     ("Touch taper", "தொடுதலால் முனை மெலிவு"),

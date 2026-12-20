@@ -1572,6 +1572,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Не вдалося експортувати палітру."),
     ("The palettes couldn't be kept.", "Не вдалося зберегти палітри."),
+    ("The pen is set to erase", "Перо налаштовано на стирання"),
+    ("The pen is set to smudge", "Перо налаштовано на розмазування"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Дотик пером з утриманням □ відкриває меню копіювання й вставлення",
@@ -1919,6 +1921,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Усього штрихів"),
     ("Touch", "Дотик"),
     ("Touch and hold", "Торкнутися й утримувати"),
+    ("Touch is set to erase", "Дотик налаштовано на стирання"),
+    ("Touch is set to smudge", "Дотик налаштовано на розмазування"),
     ("Touch only", "Лише дотик"),
     ("Touch properties", "Властивості дотику"),
     ("Touch taper", "Звуження від дотику"),

@@ -15,11 +15,13 @@ enum SliderPanel {
 }
 
 /// A passing message under the top bar (what undo and redo did, and the like); `id` tells repeats
-/// apart; a `warning` stays longer.
+/// apart; a `warning` stays longer, and one with a way to a `page` of Gesture controls beside it
+/// longer still.
 struct Notice: Equatable {
     let text: String
     let id: Int
     let warning: Bool
+    var page: GesturePurpose?
 }
 
 /// The current layer turned a change away, and why: a dialog offers to unlock or show it, or open
@@ -70,6 +72,9 @@ final class CanvasModel {
     @ObservationIgnored var leaveWithoutSaving: () -> Void = {}
 
     private(set) var tool: ToolKind = .paint
+    /// The tool the stroke going on uses in place of `tool` (the Pencil set to erase), as the touches
+    /// say: the top bar lights it meanwhile.
+    var strokeTool: ToolKind?
     private(set) var size: Float = 0
     private(set) var opacity: Float = 1
     /// The colour panel's mode, kept from one session to the next.
@@ -2994,6 +2999,21 @@ final class CanvasModel {
         if notice == n {
             notice = nil
         }
+    }
+
+    /// A stroke erased or smudged (`purpose`) with the brush chosen, as the `pen` or a finger is set
+    /// to: said, with the way to the page that sets it (the core says when: once or twice a run).
+    func strokeTurned(_ purpose: GesturePurpose, pen: Bool) {
+        notices += 1
+        notice = Notice(text: strokeTurnedNotice(purpose: purpose, pen: pen), id: notices, warning: true, page: purpose)
+    }
+
+    /// Gesture controls opens on `page`, from a message's way there.
+    func openGesturePage(_ page: GesturePurpose) {
+        notice = nil
+        panel = .none
+        gesturePage = page
+        withAnimation(Motion.studioIn) { gestureControlsOpen = true }
     }
 }
 

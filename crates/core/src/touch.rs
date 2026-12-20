@@ -30,8 +30,10 @@ pub use pen::{HoverCursor, PenHover, PenPreferred, SqueezePhase};
 use crate::adjust::PerspectiveKind;
 use crate::adjust_menu::Adjustment;
 use crate::adjusting::{CLONE_PUCK_RADIUS, CLONE_PUCK_SLOP, DIRECTIONAL_INNER, DIRECTIONAL_REACH, POSITIONAL_GRAB};
+use crate::gestures::GesturePurpose;
 use crate::pour::{PourTarget, pour_target};
 use crate::{CanvasSession, PenSample, PointerKind, ToolKind};
+use procraft_engine::document::LayerKind;
 
 /// A tap: down and up within this, moving no further than [`TAP_SLOP`] points.
 const TAP_MS: f64 = 300.0;
@@ -448,6 +450,20 @@ pub enum TouchCommand {
     /// A pen gesture chose another tool (the eraser and back, the previous tool): the top bar
     /// lights it, and its sliders and brush show it.
     ToolChanged,
+    /// The stroke going on is made with `tool` in place of the one chosen (the pen or a finger set to
+    /// erase or smudge, or □ held to), or is over (none): the top bar lights the tool in use
+    /// meanwhile, the one chosen staying so.
+    StrokeTool {
+        tool: Option<ToolKind>,
+    },
+    /// A stroke ended that erased or smudged (`purpose`) with the brush chosen, as Gesture controls set
+    /// the pen (`pen`) or a finger to: the app says so ([`crate::stroke_turned_notice`]), with a way to
+    /// that page. Told of the first in a run, and of one more that left nothing to see, on an empty
+    /// layer (#617: a pen set to erase long ago seemed to draw nothing).
+    StrokeTurned {
+        purpose: GesturePurpose,
+        pen: bool,
+    },
     /// Recolor's reticle dragged to window pixel (`x`, `y`)
     /// ([`CanvasSession::recolor_move_to`]), or a tap there starting it again
     /// ([`CanvasSession::recolor_tap`]): the app moves it, at once or on its fill thread.
@@ -632,6 +648,54 @@ struct Held {
     moves: Vec<PenSample>,
 }
 
+/// A stroke a gesture setting turned from the brush chosen into another tool's, to be told of as it
+/// ends (see [`TouchCommand::StrokeTurned`]): what it was set to, by the pen or a finger, and whether
+/// its layer held nothing (so that it shows nothing either).
+#[derive(Clone, Copy, Debug)]
+struct Turned {
+    purpose: GesturePurpose,
+    pen: bool,
+    blank: bool,
+}
+
+/// Which strokes a gesture setting turned have been told of in this run: the first, and one that left
+/// nothing to see.
+#[derive(Debug, Default)]
+struct TurnedTold {
+    first: AtomicBool,
+    blank: AtomicBool,
+}
+
+impl TurnedTold {
+    const fn new() -> TurnedTold {
+        TurnedTold { first: AtomicBool::new(false), blank: AtomicBool::new(false) }
+    }
+
+    /// Whether another may still be told of.
+    fn left(&self) -> bool {
+        !self.first.load(Ordering::Relaxed) || !self.blank.load(Ordering::Relaxed)
+    }
+
+    /// Whether a stroke is told of, its layer `blank` or not.
+    fn tells(&self, blank: bool) -> bool {
+        !self.first.swap(true, Ordering::Relaxed) || (blank && !self.blank.swap(true, Ordering::Relaxed))
+    }
+}
+
+/// This run's (a test's own on its thread).
+fn turned_told<T>(with: impl FnOnce(&TurnedTold) -> T) -> T {
+    #[cfg(test)]
+    {
+        std::thread_local!(static TOLD: TurnedTold = const { TurnedTold::new() });
+        TOLD.with(with)
+    }
+    #[cfg(not(test))]
+    {
+        static TOLD: TurnedTold = TurnedTold::new();
+        with(&TOLD)
+    }
+}
+
 /// The touches' state: kept by the session, apart from the canvas's (they call into it).
 pub(crate) struct Touches {
     settings: TouchSettings,
@@ -647,6 +711,12 @@ pub(crate) struct Touches {
     stroke_pointer: u64,
     /// The tool chosen before this stroke used another (Touch set to erase), to put back after.
     tool_before: Option<ToolKind>,
+    /// The one it used instead, and the one the app was last told it uses
+    /// ([`TouchCommand::StrokeTool`]).
+    tool_borrowed: Option<ToolKind>,
+    tool_told: Option<ToolKind>,
+    /// Whether the app is to be told of it as it ends.
+    turned: Option<Turned>,
     /// The tool the pen's button left for the eraser, to go back to.
     tool_before_eraser: Option<ToolKind>,
     /// The pen's button held down to erase (Erase's Pen button): see [`pen::HeldEraser`].
@@ -850,6 +920,9 @@ impl Default for Touches {
             down: Vec::new(),
             stroke_pointer: 0,
             tool_before: None,
+            tool_borrowed: None,
+            tool_told: None,
+            turned: None,
             tool_before_eraser: None,
             held_eraser: None,
             pen_press_due: None,
@@ -3087,8 +3160,15 @@ impl CanvasSession {
             Some(GestureAction::Smudge) => Some(ToolKind::Smudge),
             _ => None,
         };
+        t.turned = None;
         if let Some(tool) = other {
-            t.tool_before = Some(self.swap_tool(tool));
+            let before = self.swap_tool(tool);
+            t.tool_before = Some(before);
+            t.tool_borrowed = Some(tool);
+            // (the eraser or smudge chosen, the person knows)
+            if before == ToolKind::Paint {
+                t.turned = self.turned(tool, pen);
+            }
         }
         t.assisted = does == Some(GestureAction::Assisted);
         if t.assisted {
@@ -3403,11 +3483,13 @@ impl CanvasSession {
                 }
                 let before = t.tool_before.take();
                 self.end_stroke_tools(&mut t);
+                let turned = t.turned.take();
                 drop(t);
                 if cancelled {
                     self.stroke_cancel();
                 } else {
                     self.lift_stroke(samples, now, &mut out);
+                    Self::tell_turned(turned, &mut out);
                 }
                 if let Some(before) = before {
                     self.put_tool(before);
@@ -3442,6 +3524,7 @@ impl CanvasSession {
                 let before = t.tool_before.take();
                 self.end_stroke_tools(&mut t);
                 let text = t.text_touch.take();
+                let turned = t.turned.take();
                 drop(t);
                 if cancelled {
                     self.stroke_cancel();
@@ -3450,6 +3533,7 @@ impl CanvasSession {
                     // now is)
                     self.lift_stroke(samples, now, &mut out);
                     self.text_touched(text, &mut out);
+                    Self::tell_turned(turned, &mut out);
                 }
                 if let Some(before) = before {
                     self.put_tool(before);
@@ -3653,10 +3737,17 @@ impl CanvasSession {
                 out.push(TouchCommand::Pick { x: at.0, y: at.1 });
             }
             GestureAction::Smudge | GestureAction::Erase | GestureAction::Assisted => {
-                match purpose {
-                    GestureAction::Erase => self.touches().tool_before = Some(self.swap_tool(ToolKind::Erase)),
-                    GestureAction::Smudge => self.touches().tool_before = Some(self.swap_tool(ToolKind::Smudge)),
-                    _ => self.set_stroke_assist(true),
+                let tool = match purpose {
+                    GestureAction::Erase => Some(ToolKind::Erase),
+                    GestureAction::Smudge => Some(ToolKind::Smudge),
+                    _ => None,
+                };
+                if let Some(tool) = tool {
+                    let before = self.swap_tool(tool);
+                    let mut t = self.touches();
+                    (t.tool_before, t.tool_borrowed) = (Some(before), Some(tool));
+                } else {
+                    self.set_stroke_assist(true);
                 }
                 // (on a text layer, told as it lifts)
                 let pointer = self.touches().modify_pointer.map(|(pointer, _)| pointer);
@@ -3676,6 +3767,43 @@ impl CanvasSession {
         if std::mem::take(&mut t.assisted) {
             self.set_stroke_assist(false);
         }
+    }
+
+    /// The stroke about to begin with `tool` in place of the brush, by the `pen`'s or a finger's own
+    /// setting, if it may still be told of as it ends (see [`TouchCommand::StrokeTurned`]); not on a
+    /// layer that takes no paint whatever the tool (the app says why).
+    fn turned(&self, tool: ToolKind, pen: bool) -> Option<Turned> {
+        if !turned_told(TurnedTold::left) || self.current_is_text() || self.why_unpainted().is_some() {
+            return None;
+        }
+        let st = self.shared.lock();
+        let current = st.doc.current();
+        // (a mask holding nothing hides its layer or shows it, so erasing it may show)
+        let own = st.doc.layer(current).is_some_and(|l| l.kind == LayerKind::Paint && !l.drawn_from_data());
+        let blank = own && !st.scene_shown() && st.canvas.as_deref().is_some_and(|c| c.layer_is_blank(current));
+        let purpose = if tool == ToolKind::Smudge { GesturePurpose::Smudge } else { GesturePurpose::Erase };
+        Some(Turned { purpose, pen, blank })
+    }
+
+    /// A stroke ended: if it was `turned`, and is to be told of, it is (see [`TurnedTold`]).
+    fn tell_turned(turned: Option<Turned>, out: &mut Vec<TouchCommand>) {
+        if let Some(Turned { purpose, pen, blank }) = turned
+            && turned_told(|told| told.tells(blank))
+        {
+            let empty = if blank { ", its layer empty" } else { "" }; // i18n: literal
+            log::info!(
+                "a stroke with the brush chosen, set to {purpose:?} in Gesture controls (a pen: {pen}){empty}: said so"
+            );
+            out.push(TouchCommand::StrokeTurned { purpose, pen });
+        }
+    }
+
+    /// The tool the stroke going on uses in place of the one chosen, to tell the app of, if it is
+    /// another than it was last told (see [`TouchCommand::StrokeTool`]).
+    fn stroke_tool_told(&self) -> Option<TouchCommand> {
+        let mut t = self.touches();
+        let tool = t.tool_before.and(t.tool_borrowed);
+        (std::mem::replace(&mut t.tool_told, tool) != tool).then_some(TouchCommand::StrokeTool { tool })
     }
 
     /// Paints with `tool` for a stroke; returns the tool chosen before, to put back after (as for
@@ -5049,6 +5177,155 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{} of {cases}:\n{}", wrong.len(), wrong.join("\n"));
         assert!(cases >= 150, "{cases} cases");
+    }
+
+    /// A pen stroke across the canvas from `ms` on (its pointer `id`): what the app is asked.
+    fn crosses(s: &CanvasSession, id: u64, kind: PointerKind, ms: f64) -> Vec<TouchCommand> {
+        let mut out = s.touch_down(id, kind, at(10.0, 10.0, ms));
+        out.extend(s.touch_move(id, at(60.0, 10.0, ms + 20.0)));
+        out.extend(s.touch_up(id, at(60.0, 10.0, ms + 40.0)));
+        out
+    }
+
+    fn turned_in(out: &[TouchCommand]) -> Vec<&TouchCommand> {
+        out.iter().filter(|c| matches!(c, TouchCommand::StrokeTurned { .. })).collect()
+    }
+
+    /// #617: a pen set to erase in Gesture controls, the brush in hand. The app is told of the first
+    /// stroke it makes so as the stroke ends, once a run, and of the tool each uses while it goes on
+    /// (the top bar's); not of one taken back, nor with the eraser chosen, nor with □ held to erase.
+    #[test]
+    fn a_pen_set_to_erase_is_told_of_once_and_its_tool_while_it_is_down() {
+        let s = session();
+        let erase = Some(GestureAction::Erase);
+        let tells = TouchCommand::StrokeTurned { purpose: GesturePurpose::Erase, pen: true };
+        let (uses, over) =
+            (TouchCommand::StrokeTool { tool: Some(ToolKind::Erase) }, TouchCommand::StrokeTool { tool: None });
+        // □ held to erase: the person's own doing, though its tool is told
+        s.set_touch_settings(TouchSettings { modify_pen: erase, ..TouchSettings::default() });
+        s.set_modify_held(true);
+        let out = crosses(&s, 1, PointerKind::Stylus, 0.0);
+        s.set_modify_held(false);
+        assert!(turned_in(&out).is_empty() && out.contains(&uses) && out.last() == Some(&over), "{out:?}");
+        // the pen set so, the eraser chosen as well: nothing to say
+        s.set_touch_settings(TouchSettings { pen: erase, ..TouchSettings::default() });
+        s.set_tool(ToolKind::Erase);
+        assert!(turned_in(&crosses(&s, 2, PointerKind::Stylus, 1000.0)).is_empty());
+        s.set_tool(ToolKind::Paint);
+        // taken back (a hand's): not a stroke
+        s.touch_down(3, PointerKind::Stylus, at(10.0, 10.0, 2000.0));
+        let out = s.touch_cancel_one(3);
+        assert!(turned_in(&out).is_empty() && out.last() == Some(&over), "{out:?}");
+        // with the brush chosen: its tool as it lands, and as it lifts that it was set so
+        let down = s.touch_down(4, PointerKind::Stylus, at(10.0, 10.0, 3000.0));
+        assert!(down.contains(&uses) && turned_in(&down).is_empty(), "{down:?}");
+        assert!(!s.touch_move(4, at(60.0, 10.0, 3020.0)).contains(&uses), "told once a stroke");
+        let up = s.touch_up(4, at(60.0, 10.0, 3040.0));
+        assert!(up.contains(&TouchCommand::StrokeEnded) && turned_in(&up) == [&tells], "{up:?}");
+        assert_eq!(up.last(), Some(&over));
+        assert_eq!(s.info().tool, ToolKind::Paint);
+        // never again in the run, on whatever it erases (or in another artwork); the tool each time
+        for (k, again) in [&s, &s, &session()].into_iter().enumerate() {
+            again.set_touch_settings(TouchSettings { pen: erase, ..TouchSettings::default() });
+            let out = crosses(again, 5, PointerKind::Stylus, 4000.0 + 1000.0 * k as f64);
+            assert!(turned_in(&out).is_empty() && out.contains(&uses), "{out:?}");
+        }
+        // the pen painting as ever asks nothing of either
+        s.set_touch_settings(TouchSettings::default());
+        let out = crosses(&s, 6, PointerKind::Stylus, 9000.0);
+        assert!(!out.iter().any(|c| matches!(c, TouchCommand::StrokeTool { .. } | TouchCommand::StrokeTurned { .. })));
+    }
+
+    /// A finger set to smudge, under Touch: told as the pen is, but not for a pinch's first finger, nor
+    /// on a layer that takes no paint (which the app says as ever).
+    #[test]
+    fn a_finger_set_to_smudge_is_told_of_but_not_as_a_pinch_begins_or_on_a_locked_layer() {
+        let s = session();
+        s.set_touch_settings(TouchSettings { touch: Some(GestureAction::Smudge), ..TouchSettings::default() });
+        let mut out = s.touch_down(1, PointerKind::Finger, at(10.0, 10.0, 0.0));
+        out.extend(s.touch_down(2, PointerKind::Finger, at(50.0, 50.0, 60.0)));
+        out.extend(s.touch_up(1, at(10.0, 10.0, 400.0)));
+        out.extend(s.touch_up(2, at(50.0, 50.0, 420.0)));
+        assert!(turned_in(&out).is_empty(), "{out:?}");
+        assert!(out.contains(&TouchCommand::StrokeTool { tool: None }), "{out:?}");
+        let layer = s.layers()[0].id;
+        s.set_layer_locked(layer, true);
+        assert!(turned_in(&crosses(&s, 3, PointerKind::Finger, 1000.0)).is_empty());
+        s.set_layer_locked(layer, false);
+        let out = crosses(&s, 4, PointerKind::Finger, 2000.0);
+        assert_eq!(turned_in(&out), [&TouchCommand::StrokeTurned { purpose: GesturePurpose::Smudge, pen: false }]);
+        let said = crate::stroke_turned_notice(GesturePurpose::Smudge, false);
+        assert_eq!((said.as_str(), out.contains(&TouchCommand::StrokeEnded)), ("Touch is set to smudge", true));
+    }
+
+    /// Told once more, of a stroke that leaves nothing to see on an empty layer: the same layer as the
+    /// first's, though the first was undone; never a third time; and not of one erasing what is painted.
+    /// The canvas knows which layers are empty without asking the GPU, and says so of none that isn't:
+    /// held against the GPU's own finding at each step, in the artwork saved and opened again too.
+    #[test]
+    fn a_pen_set_to_erase_is_told_of_once_more_on_an_empty_layer() {
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        // which of the layers the canvas knows to be empty, the work so far done; none of them painted
+        let empty = |s: &CanvasSession| -> Vec<bool> {
+            let mut st = s.shared.lock();
+            st.flush();
+            let ids: Vec<_> = st.doc.pixel_layer_ids().collect();
+            let (canvas, gpu) = (st.canvas.as_ref().unwrap(), st.gpu.as_ref().unwrap());
+            let painted = canvas.painted_boxes(gpu, &ids);
+            let known: Vec<bool> = ids.iter().map(|id| canvas.layer_is_blank(*id)).collect();
+            for (known, painted) in known.iter().zip(&painted) {
+                assert!(!known || painted.is_none(), "known as empty, painted within {painted:?}");
+            }
+            known
+        };
+        let erasing = TouchSettings { pen: Some(GestureAction::Erase), ..TouchSettings::default() };
+        let s = session();
+        s.use_gpu(gpu.clone());
+        s.show_in(64, 64);
+        let lower = s.layers()[0].id;
+        let upper = s.add_layer();
+        assert_eq!(empty(&s), [true, true], "just made");
+        // the lower layer painted: erasing there is told of, the run's first, and leaves the rest
+        s.select_layer(lower);
+        crosses(&s, 1, PointerKind::Stylus, 0.0);
+        assert!(!s.shared.lock().canvas.as_ref().unwrap().layer_is_blank(procraft_engine::document::LayerId(lower)));
+        assert_eq!(empty(&s), [false, true], "the lower painted");
+        s.set_touch_settings(erasing.clone());
+        assert_eq!(turned_in(&crosses(&s, 2, PointerKind::Stylus, 1000.0)).len(), 1);
+        assert!(turned_in(&crosses(&s, 3, PointerKind::Stylus, 2000.0)).is_empty(), "painted there");
+        // on the empty one: once more (a stroke there undone first leaves it known as empty), never again
+        s.select_layer(upper);
+        s.set_touch_settings(TouchSettings { modify_pen: Some(GestureAction::Erase), ..TouchSettings::default() });
+        s.set_modify_held(true);
+        crosses(&s, 4, PointerKind::Stylus, 3000.0);
+        s.set_modify_held(false);
+        assert_eq!(empty(&s), [false, true], "only erased");
+        s.undo();
+        assert_eq!(empty(&s), [false, true], "that undone");
+        s.redo();
+        assert_eq!(empty(&s), [false, true], "and redone");
+        s.set_touch_settings(erasing);
+        assert_eq!(turned_in(&crosses(&s, 5, PointerKind::Stylus, 4000.0)).len(), 1, "nothing to see");
+        for k in 0..3 {
+            assert!(turned_in(&crosses(&s, 6, PointerKind::Stylus, 5000.0 + 1000.0 * f64::from(k))).is_empty());
+        }
+        // saved and opened again: the empty layer known as it is read; painted, then undone, no more told
+        let dir = std::env::temp_dir().join(format!("procraft-turned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.to_string_lossy().into_owned();
+        s.save(path.clone()).unwrap();
+        let painted = empty(&s);
+        let again = CanvasSession::open(path).unwrap();
+        again.use_gpu(gpu);
+        again.show_in(64, 64);
+        assert_eq!(empty(&again).len(), 2);
+        assert!(empty(&again)[1] && painted[1], "read as empty");
+        again.select_layer(upper);
+        crosses(&again, 7, PointerKind::Stylus, 9000.0);
+        assert!(!empty(&again)[1], "painted");
+        again.undo();
+        empty(&again);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A stroke erasing or smudging in place of the brush (a touch set to erase or smudge) ends as

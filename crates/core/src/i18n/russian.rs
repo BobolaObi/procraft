@@ -1575,6 +1575,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Не удалось экспортировать палитру."),
     ("The palettes couldn't be kept.", "Не удалось сохранить палитры."),
+    ("The pen is set to erase", "Перо настроено на стирание"),
+    ("The pen is set to smudge", "Перо настроено на растушёвку"),
     (
         "The pen opens the copy and paste menu while □ is held down",
         "Касание пером при зажатой □ открывает меню копирования и вставки",
@@ -1922,6 +1924,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Total strokes made", "Всего штрихов"),
     ("Touch", "Касание"),
     ("Touch and hold", "Касание с удержанием"),
+    ("Touch is set to erase", "Касание настроено на стирание"),
+    ("Touch is set to smudge", "Касание настроено на растушёвку"),
     ("Touch only", "Только касание"),
     ("Touch properties", "Свойства касания"),
     ("Touch taper", "Сужение при касании"),

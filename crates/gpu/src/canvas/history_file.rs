@@ -293,6 +293,8 @@ impl Canvas {
         self.undo = undo;
         self.redo = redo;
         self.steps_made = history.steps_made;
+        // (the steps read were made before the layers found blank were: undone, they may bring paint back)
+        self.blank.values_mut().for_each(|since| *since = history.steps_made);
         self.next_plane = history.next_plane;
         self.stores = stores;
         self.set_selection(gpu, selection.as_deref());
