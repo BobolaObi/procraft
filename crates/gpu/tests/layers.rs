@@ -1909,3 +1909,182 @@ fn the_layers_under_a_touch_are_read_where_copies_start_at_multiples_of_512_byte
     assert_eq!(gpu.unplaced_copies_asked(), 0, "copies asked for where they aren't placed");
     assert_eq!(gpu.errors(), 0, "GPU validation errors");
 }
+
+/// #617: an artwork whose layers are nearly all in one group, with room for two on the GPU. Its
+/// layers are brought back a few at a time, as ungrouped ones are, and it shows as them, bit for bit:
+/// the same artwork without its groups is its twin. A group as one item, as it was, held all of them at
+/// once under the same room (a tablet of 6 GB: 1.2 GB of layers under a budget of 61 MB). Opened, drawn
+/// on in the group, another of its layers chosen, part of it hidden, and the group moved up. Printed:
+/// the most layers held at once each way.
+#[test]
+fn a_group_of_more_layers_than_fit_is_brought_back_a_few_at_a_time_and_shows_as_ungrouped() {
+    let Some((gpu, _, _)) = setup() else { return };
+    let mut flat = Document::new(W, W);
+    for _ in 0..23 {
+        flat.add_layer();
+    }
+    let ids: Vec<LayerId> = flat.layers().iter().map(|l| l.id).collect();
+    // one multiplied, and two clipped to the one below, in the group
+    flat.set_blend(ids[6], BlendMode::Multiply);
+    assert!(flat.set_clipped(ids[13], true) && flat.set_clipped(ids[14], true));
+    flat.set_opacity(ids[9], 0.6);
+    // each a soft band over its neighbours
+    let pixels: Vec<Vec<u8>> = (0..ids.len())
+        .map(|i| {
+            let mut px = vec![0u8; (W * W * 4) as usize];
+            for (k, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let y = k / W as usize;
+                if (i / 2..i / 2 + 5).contains(&y) {
+                    let a = 120 + (k % 8) as u16 * 16;
+                    *p = [(i * 10) as u16, 220 - (i * 8) as u16, 90, 255].map(|c| (c * a / 255) as u8);
+                }
+            }
+            px
+        })
+        .collect();
+    // all but the two lowest and the two uppermost in a group, six of them in one of their own in it
+    let mut grouped = flat.clone();
+    let group = |doc: &mut Document, ids: &[LayerId]| {
+        doc.clear_picks();
+        doc.set_current(ids[0]);
+        for id in &ids[1..] {
+            assert!(doc.toggle_pick(*id));
+        }
+        doc.group_chosen().unwrap()
+    };
+    let inner = group(&mut grouped, &ids[9..15]);
+    let mut outer: Vec<LayerId> = ids[2..9].to_vec();
+    outer.push(inner);
+    outer.extend(&ids[15..22]);
+    let outer = group(&mut grouped, &outer);
+    assert!(grouped.is_inside(ids[10], outer) && !grouped.is_inside(ids[22], outer));
+    for doc in [&mut flat, &mut grouped] {
+        doc.clear_picks();
+        doc.set_current(ids[11]);
+    }
+    let per = u64::from(W * W * 4);
+    let canvas = |doc: &Document, whole: bool| {
+        let mut canvas = Canvas::new(&gpu, doc).unwrap();
+        canvas.set_resident_budget(2 * per);
+        canvas.whole_groups(whole);
+        for (id, px) in ids.iter().zip(&pixels) {
+            canvas.park_pixels(*id, px).unwrap();
+        }
+        canvas
+    };
+    let mut t = Twins { canvases: [canvas(&grouped, false), canvas(&flat, false)], docs: [grouped.clone(), flat] };
+    t.same(&gpu, 0, "opened");
+    let held = t.canvases[0].most_layers_held();
+    // as it was: the same picture, all of the group at once
+    let mut was = canvas(&grouped, true);
+    let mut doc = grouped.clone();
+    was.render_finished(&gpu, &mut doc);
+    let shown = t.canvases[0].read_composite(&gpu).unwrap();
+    let apart = was.read_composite(&gpu).unwrap().iter().zip(&shown).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    println!(
+        "24 layers, 20 in a group, room for 2: at most {held} on the GPU at once, {} with the group as one item; \
+         pictures at most {apart} of 255 apart",
+        was.most_layers_held()
+    );
+    assert!(held <= 6, "{held} layers at once");
+    assert!(was.most_layers_held() >= 20, "{}", was.most_layers_held());
+    assert!(apart <= 2, "{apart}");
+    // and its picture alone, composited in turn: as with no caches at all, bit for bit
+    let mut alone = canvas(&grouped, false);
+    alone.set_picture_only(true);
+    alone.render_finished(&gpu, &mut doc);
+    let mut every = Canvas::new(&gpu, &grouped).unwrap();
+    for (id, px) in ids.iter().zip(&pixels) {
+        every.upload_layer(&gpu, *id, px).unwrap();
+    }
+    every.render_finished(&gpu, &mut doc);
+    assert!(alone.read_composite(&gpu).unwrap() == every.read_composite(&gpu).unwrap(), "its picture alone");
+    assert!(alone.most_layers_held() <= 4, "{} layers at once for its picture", alone.most_layers_held());
+    // drawn on in the group
+    t.each(|_, canvas| {
+        canvas.begin_stroke(ids[11], StrokeStyle::new(StrokeTool::Paint, [0.9, 0.1, 0.6], 1.0));
+        canvas.add_stamps(&[Stamp::round(Vec2::new(8.0, 8.0), 3.0, 1.0)]);
+    });
+    t.same(&gpu, 0, "a stroke open");
+    assert!(t.canvases[0].composites_cached(), "around caches");
+    t.each(|_, canvas| canvas.end_stroke());
+    t.same(&gpu, 0, "drawn on");
+    // another of its layers chosen, the clipped one, its mode's neighbour, and the group itself
+    for id in [ids[14], ids[6], ids[20], outer] {
+        let (grouped, chosen) = (t.docs[0].clone(), id);
+        assert!(grouped.layer(chosen).is_some());
+        for (doc, canvas) in t.docs.iter_mut().zip(t.canvases.iter_mut()) {
+            // (the flat twin has no group: its uppermost layer there)
+            let id = if doc.layer(chosen).is_some() { chosen } else { ids[21] };
+            let before = doc.clone();
+            doc.set_current(id);
+            canvas.record_chosen(before);
+        }
+        t.same(&gpu, 0, &format!("{chosen:?} chosen"));
+    }
+    // a layer of it hidden, then all of the inner group
+    t.each(|doc, canvas| {
+        doc.set_visible(ids[12], false);
+        canvas.invalidate();
+    });
+    t.same(&gpu, 0, "one hidden");
+    let held = t.canvases[0].most_layers_held();
+    assert!(held <= 8, "{held} layers at once, drawn on and chosen");
+    for (doc, canvas) in t.docs.iter_mut().zip(t.canvases.iter_mut()) {
+        if !doc.set_visible(inner, false) {
+            ids[9..15].iter().for_each(|id| assert!(doc.set_visible(*id, false)));
+        }
+        canvas.invalidate();
+    }
+    t.same(&gpu, 0, "the inner group hidden");
+    for (id, px) in ids.iter().zip(&pixels).filter(|(id, _)| **id != ids[11]) {
+        assert_eq!(&t.canvases[0].read_layer(&gpu, *id).unwrap(), px, "{id:?} as it was");
+    }
+}
+
+/// A group moved whole, of more layers than fit: every layer moved is worked on, so composited live, and
+/// the picture is the full composite's as it goes, once let go, and undone.
+#[test]
+fn a_group_of_more_layers_than_fit_moves_whole() {
+    let Some((gpu, _, _)) = setup() else { return };
+    let docs = [Document::new(W, W), Document::new(W, W)];
+    let canvases = [Canvas::new(&gpu, &docs[0]).unwrap(), Canvas::new(&gpu, &docs[1]).unwrap()];
+    let mut t = Twins { docs, canvases };
+    t.canvases[0].set_resident_budget(2 * u64::from(W * W * 4));
+    t.each(|doc, canvas| {
+        let base = doc.current();
+        fill(canvas, doc, base, [180, 180, 180]);
+        let mut members = Vec::new();
+        for i in 0..6u8 {
+            let id = doc.add_layer();
+            let at = Vec2::new(f32::from(i) * 2.0 + 2.0, 5.0);
+            paint(canvas, doc, id, [i * 40, 200 - i * 30, 90], at, 2.5, StrokeTool::Paint);
+            members.push(id);
+        }
+        doc.set_current(members[0]);
+        for &id in &members[1..] {
+            doc.toggle_pick(id);
+        }
+        let group = doc.group_chosen().unwrap();
+        doc.set_current(group);
+        canvas.invalidate();
+    });
+    t.same(&gpu, 2, "made");
+    let members: Vec<LayerId> = t.docs[0].contents(t.docs[0].current());
+    assert_eq!(members.len(), 6);
+    t.each(|_, canvas| {
+        canvas.begin_transform(members[0]);
+        for &id in &members[1..] {
+            canvas.transform_also(id);
+        }
+    });
+    for step in 1..4u8 {
+        let to_source = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -2.0 * f32::from(step), 1.0];
+        t.each(|_, canvas| canvas.set_transform(to_source, Resample::Nearest));
+        t.same(&gpu, 2, "moved");
+    }
+    t.each(|_, canvas| canvas.end_transform(true));
+    t.same(&gpu, 2, "let go");
+    t.each(|_, canvas| canvas.undo());
+    t.same(&gpu, 2, "undone");
+}

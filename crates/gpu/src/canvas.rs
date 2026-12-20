@@ -5519,6 +5519,12 @@ pub struct Canvas {
     parted_on: bool,
     /// Whether the composite is made around pictures of what isn't being worked on, and them.
     cache_composites: bool,
+    /// Only its picture is wanted, nothing on it worked on (see [`Canvas::set_picture_only`]).
+    picture_only: bool,
+    /// A group's layers are brought back all at once, as they were (see [`Canvas::whole_groups`]).
+    whole_groups: bool,
+    /// The most layers' textures it has held at once (see [`Canvas::most_layers_held`]).
+    layers_most: usize,
     /// The ways of making the composite said in the log so far (see `tell_composite_path`): 1
     /// from every layer, 2 around the cached pictures.
     composite_told: u8,
@@ -6082,6 +6088,9 @@ impl Canvas {
             stroke_step: None,
             ops: Vec::new(),
             cache_composites: false,
+            picture_only: false,
+            whole_groups: false,
+            layers_most: 0,
             composite_told: 0,
             dragged: None,
             caches: None,
@@ -9556,6 +9565,33 @@ impl Canvas {
         }
     }
 
+    /// Only its picture is wanted (an artwork opened to be exported or previewed, shown in no
+    /// window and painted on by no one): with a budget, every item is composited into the one picture
+    /// below what is worked on, a few layers brought back at a time, none staying on the GPU for being
+    /// worked on. The picture is that of every layer composited in turn, bit for bit. Before its first
+    /// render.
+    pub fn set_picture_only(&mut self, on: bool) {
+        self.picture_only = on;
+        self.caches = None;
+        self.remake = None;
+        self.spare_caches = None;
+        self.invalidate();
+    }
+
+    /// Takes a group as one item of the composite, all of its layers on the GPU at once while any of
+    /// it is worked on or it is put into a cache, as it was: for tests of what that held.
+    #[doc(hidden)]
+    pub fn whole_groups(&mut self, on: bool) {
+        self.whole_groups = on;
+        self.invalidate();
+    }
+
+    /// The most layers' textures it has held on the GPU at once since it was made: past the budget
+    /// where more were worked on, or composited, at once.
+    pub fn most_layers_held(&self) -> usize {
+        self.layers_most.max(self.layers.len())
+    }
+
     /// Lets the caches go (and any remake of them, with `remake`), their textures kept for the
     /// next.
     fn let_go_caches(&mut self, remake: bool) {
@@ -9752,6 +9788,7 @@ impl Canvas {
                 gpu.queue.submit(std::iter::empty());
             }
         }
+        self.layers_most = self.layers_most.max(self.layers.len());
     }
 
     /// The layers the queued work reads and those it writes (which need their textures and lose
@@ -15230,53 +15267,105 @@ impl Canvas {
         main.settle(gpu, encoder, rect, current);
     }
 
-    /// The top level's items composited live while caches are used (from the one holding the
-    /// current layer, or while one's settings are dragged that layer, up to a run of plain items at
-    /// the top: normal, the first not clipped to what is below the run), with every layer in them;
-    /// none while something else is under way (Animation Assist's frames, but those played between
+    /// The items composited live while caches are used, among all there are (see [`top_items`]: the
+    /// top level's, the members of a group of more layers than fit in its place): from the one holding
+    /// the current layer, or while one's settings are dragged that layer (and from any other worked on in
+    /// its group), up to a run of plain items at the top: normal, the first not clipped to what is below
+    /// the run. With a group as one item, a tablet of 6 GB whose layers were all in one held 18 layers
+    /// of 4000 px square, 1.2 GB, on the GPU under a budget of one (#617). None while something else is under way (Animation Assist's frames, but those played between
     /// a background and a foreground frame: see `played_items`; an adjustment, liquify, a
     /// transform, a stroke elsewhere).
     fn live_items(&self, doc: &Document) -> Option<(Vec<LayerId>, std::ops::Range<usize>)> {
         if let Some(a) = doc.animation.as_ref() {
             return self.played_items(doc, a);
         }
-        let tops = doc.members(None);
-        // (a layer whose settings are being dragged in place of the current one: so the caches are
-        // made around it once, and kept while it changes, see `Canvas::settings_dragged`)
-        let mut top = self.dragged.filter(|id| doc.layer(*id).is_some()).unwrap_or_else(|| doc.current());
-        if doc.layer(top).is_some_and(|l| l.kind == LayerKind::Mask) {
-            top = doc.layer(top)?.parent?;
-        }
-        for _ in 0..doc.layers().len() {
-            match doc.group_of(top) {
-                Some(g) => top = g,
-                None => break,
-            }
-        }
-        let mut start = tops.iter().position(|t| *t == top)?;
-        // a layer clipped to another composites with it, in their clipping group
-        if let Some(base) = doc.clip_base(top).filter(|_| doc.layer(top).is_some_and(|l| l.kind == LayerKind::Paint)) {
-            start = tops.iter().position(|t| *t == base).unwrap_or(start);
-        }
-        let layer = |i: usize| tops.get(i).and_then(|t| doc.layer(*t));
-        let mut end = tops.len();
-        while end > start + 1 && tops.get(end - 1).is_some_and(|t| plain(doc, *t)) {
-            end -= 1;
-        }
-        while end < tops.len() && layer(end).is_some_and(|l| l.clipped) {
-            end += 1;
-        }
-        let live: HashSet<LayerId> = tops.get(start..end)?.iter().flat_map(|t| item_layers(doc, *t)).collect();
+        // a group of more layers than fit is taken a member at a time; one that fits stays whole, so
+        // that another of its layers chosen remakes nothing
+        let fit = if self.whole_groups {
+            usize::MAX
+        } else if self.picture_only {
+            0
+        } else {
+            most_resident(self.resident_budget, self.width, self.height)
+        };
+        let tops = top_items(doc, fit);
         // what is being worked on (a stroke, a smudge, a transform or adjustment, a held edit)
-        // must be among them
-        let worked = self
+        // must be among the live ones
+        let worked: Vec<LayerId> = self
             .active
             .map(|a| a.layer)
             .into_iter()
             .chain(self.smudge.as_ref().map(|s| s.layer))
             .chain(self.transforming.iter().chain(&self.transform_more).map(|t| t.layer))
             .chain(self.held.as_ref().map(|h| h.layer))
-            .chain(self.fill_preview.filter(|_| self.selection.is_some()).map(|f| f.layer));
+            .chain(self.fill_preview.filter(|_| self.selection.is_some()).map(|f| f.layer))
+            .collect();
+        if self.picture_only {
+            let all = tops.len();
+            return worked.is_empty().then_some((tops, all..all));
+        }
+        // (a layer whose settings are being dragged in place of the current one: so the caches are
+        // made around it once, and kept while it changes, see `Canvas::settings_dragged`)
+        let mut top = self.dragged.filter(|id| doc.layer(*id).is_some()).unwrap_or_else(|| doc.current());
+        if doc.layer(top).is_some_and(|l| l.kind == LayerKind::Mask) {
+            top = doc.layer(top)?.parent?;
+        }
+        // which item holds a layer: itself, or the group it is in that composites as one
+        let item_of = |id: LayerId| {
+            let mask = doc.layer(id).filter(|l| l.kind == LayerKind::Mask);
+            let mut at = mask.and_then(|m| m.parent).unwrap_or(id);
+            for _ in 0..doc.layers().len() {
+                if let Some(i) = tops.iter().position(|t| *t == at) {
+                    return Some(i);
+                }
+                at = doc.group_of(at)?;
+            }
+            None
+        };
+        let (mut start, mut last) = match item_of(top) {
+            Some(i) => (i, i),
+            // a group chosen whose members composite in its place: the uppermost of them (and, below,
+            // those worked on)
+            None => {
+                let inside = |t: &LayerId| doc.is_inside(*t, top);
+                let i = tops.iter().rposition(inside).or_else(|| tops.len().checked_sub(1))?;
+                (i, i)
+            }
+        };
+        // others worked on in the same group as the current layer (a group moved whole)
+        let outermost = |id: LayerId| {
+            let mut at = id;
+            for _ in 0..doc.layers().len() {
+                match doc.group_of(at) {
+                    Some(g) => at = g,
+                    None => break,
+                }
+            }
+            at
+        };
+        for &id in &worked {
+            if outermost(id) == outermost(top)
+                && let Some(i) = item_of(id)
+            {
+                (start, last) = (start.min(i), last.max(i));
+            }
+        }
+        // a layer clipped to another composites with it, in their clipping group
+        let first = tops.get(start).copied()?;
+        if let Some(base) =
+            doc.clip_base(first).filter(|_| doc.layer(first).is_some_and(|l| l.kind == LayerKind::Paint))
+        {
+            start = tops.iter().position(|t| *t == base).unwrap_or(start);
+        }
+        let layer = |i: usize| tops.get(i).and_then(|t| doc.layer(*t));
+        let mut end = tops.len();
+        while end > last + 1 && tops.get(end - 1).is_some_and(|t| plain(doc, *t)) {
+            end -= 1;
+        }
+        while end < tops.len() && layer(end).is_some_and(|l| l.clipped) {
+            end += 1;
+        }
+        let live: HashSet<LayerId> = tops.get(start..end)?.iter().flat_map(|t| item_layers(doc, *t)).collect();
         if worked.into_iter().any(|id| !live.contains(&id)) {
             return None;
         }
@@ -15374,6 +15463,8 @@ impl Canvas {
             // (on a device of little memory, with no second textures of their own)
             let paired = !self.low_memory();
             let (width, height) = (self.width, self.height);
+            // (a picture alone has nothing above what is worked on)
+            let above = if self.picture_only { (1, 1) } else { (width, height) };
             Caches {
                 live: Vec::new(),
                 live_layers: HashSet::new(),
@@ -15381,7 +15472,7 @@ impl Canvas {
                 below_items: Vec::new(),
                 // nothing matches until made
                 below_key: !below_key,
-                above: CachePicture::new(gpu, "above", width, height, paired),
+                above: CachePicture::new(gpu, "above", above.0, above.1, paired && !self.picture_only),
                 above_items: Vec::new(),
                 above_key: !above_key,
             }
@@ -16370,13 +16461,16 @@ impl Canvas {
             return;
         }
         log::info!(
-            "caches remade in {} ms over {} renders: {} items (at most {} a part), {} layers brought back in {} ms",
+            "caches remade in {} ms over {} renders: {} items (at most {} a part), {} layers brought back in {} ms; \
+             at most {} layers on the GPU at once so far, room for {}",
             r.started.elapsed().as_millis(),
             r.slices,
             r.below_items.len() + r.above_items.len(),
             r.largest_part,
             r.restored,
-            r.restoring.as_millis()
+            r.restoring.as_millis(),
+            self.most_layers_held(),
+            self.most_resident()
         );
         self.last_remake = Some(RemakeStats { renders: r.slices, largest_part: r.largest_part });
         // made: they are the caches, and the whole picture is composited again around them
@@ -21032,6 +21126,33 @@ fn group_levels(doc: &Document) -> usize {
     }
     let alone = doc.layers().iter().filter(|l| l.kind == LayerKind::Group && !l.passes_through());
     alone.map(|l| doc.depth(l.id) + 1).max().unwrap_or(0)
+}
+
+/// The items the composite draws, bottom up: the top level's, and in place of a group that passes
+/// through and shows more than `fit` layers its members, at any depth, as they composite straight
+/// onto what is below it one after another (see [`Canvas::composite_items`]), so each can be brought
+/// back, cached and let go on its own. A group hidden, or left out while another layer is shown
+/// alone, stays as it is (it draws nothing). With Animation Assist on the top level's alone: each is
+/// a frame.
+fn top_items(doc: &Document, fit: usize) -> Vec<LayerId> {
+    fn open(doc: &Document, items: Vec<LayerId>, fit: usize, out: &mut Vec<LayerId>) {
+        for id in items {
+            let opens = doc.layer(id).is_some_and(|l| l.passes_through() && l.visible) && !doc.soloed_out(id);
+            let has = |id: &LayerId| doc.layer(*id).is_some_and(|l| l.kind != LayerKind::Group);
+            if opens && shown_item_layers(doc, id).iter().filter(|id| has(id)).count() > fit {
+                open(doc, doc.members(Some(id)), fit, out);
+            } else {
+                out.push(id);
+            }
+        }
+    }
+    let tops = doc.members(None);
+    if doc.animation.is_some() {
+        return tops;
+    }
+    let mut items = Vec::with_capacity(tops.len());
+    open(doc, tops, fit, &mut items);
+    items
 }
 
 /// Whether item `id` composited over transparency, then over what is below, shows as it does
