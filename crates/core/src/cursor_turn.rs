@@ -390,6 +390,21 @@ mod tests {
         eprintln!("hover fade at 120 Hz: {shown:?}");
     }
 
+    /// A mouse raced onto the canvas and stopped there sends no more moves: shown again where it
+    /// is (as the tablet app does, at most 20 times 16 ms or more apart), the cursor comes whole,
+    /// though the interface stalls meanwhile (#623).
+    #[test]
+    fn a_pointer_raced_in_and_stopped_gets_its_whole_cursor_shown_still() {
+        for step in [0.016, 0.033, 0.1] {
+            let mut fade = HoverFade::default();
+            let raced = hovered(&mut fade, 0.0, 60, 60.0);
+            assert!(raced.iter().all(|&s| s < 1e-3), "racing, none shows: {raced:?}");
+            let (at, from) = ((60.0 * 59.0, 0.0), 59.0 / 120.0);
+            let still: Vec<f32> = (1..=20).map(|i| shown_after(&mut fade, at, from + f64::from(i) * step)).collect();
+            assert!(still[19] >= 0.999, "{step} s apart: {still:?}");
+        }
+    }
+
     #[test]
     fn a_hover_fades_back_out_while_it_moves_fast_and_in_again_when_it_slows() {
         let mut fade = HoverFade::default();

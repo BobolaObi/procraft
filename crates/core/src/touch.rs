@@ -6365,6 +6365,32 @@ mod tests {
         assert!(!pinch(&shown(1.0), -2.2, 150.0, 0.0).contains(&TouchCommand::Fit));
     }
 
+    /// Zoomed in and drawing, a pinch to zoom out a little never goes all the way out: however
+    /// quick, it fits only a canvas it leaves smaller than fitted; and a slow one whose moves come
+    /// in late, all at once (the interface held up), is as slow as its fingers were.
+    #[test]
+    fn a_pinch_out_from_close_up_or_held_up_on_its_way_fits_nothing() {
+        let s = shown(8.0);
+        let fitted = shown(1.0);
+        assert!(!pinch(&s, -5.0, 120.0, 0.0).contains(&TouchCommand::Fit));
+        assert!(zoom(&s) > zoom(&fitted) * 2.0, "{} of {}", zoom(&s), zoom(&fitted));
+        // a spread of 600 shrunk to 420 over 0.3 s, heard of only as the fingers lift
+        let s = shown(1.0);
+        s.touch_down(1, PointerKind::Finger, at(100.0, 300.0, 0.0));
+        s.touch_down(2, PointerKind::Finger, at(700.0, 300.0, 0.0));
+        let late = |x: f32, way: f32| -> Vec<PenSample> {
+            (1..=30).flat_map(|i| at(x + way * 3.0 * i as f32, 300.0, f64::from(i) * 10.0)).collect()
+        };
+        s.touch_moves(vec![
+            TouchMove { id: 1, samples: late(100.0, 1.0) },
+            TouchMove { id: 2, samples: late(700.0, -1.0) },
+        ]);
+        let mut out = s.touch_up(2, at(610.0, 300.0, 301.0));
+        out.extend(s.touch_up(1, at(190.0, 300.0, 305.0)));
+        assert!(zoom(&s) < zoom(&fitted), "it did end smaller than fitted");
+        assert!(!out.contains(&TouchCommand::Fit), "{out:?}");
+    }
+
     /// A list with a plugin on the gesture lock's hook that locks part `part` of the view.
     fn locking(part: i32) -> std::sync::Arc<crate::hooks::Hooks> {
         let code = format!(
