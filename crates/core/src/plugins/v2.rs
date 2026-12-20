@@ -646,10 +646,9 @@ impl Plugins {
     pub(crate) fn set_off_v2_setting(&self, key: &str, value: Value) -> Option<Value> {
         let id = {
             let list = self.listed();
-            let plugin = list.files.iter().find(|p| {
-                let card = list.shapes.get(&p.id).is_some_and(|shape| shape.card);
-                p.api > 0 && !card && key.strip_prefix(&p.id).is_some_and(|k| k.starts_with('.'))
-            });
+            // (a card's own controls aren't among those it keeps: they go on to the card)
+            let plugin =
+                list.files.iter().find(|p| p.api > 0 && key.strip_prefix(&p.id).is_some_and(|k| k.starts_with('.')));
             plugin.map(|p| p.id.clone())?
         };
         if self.hooks.v2_host(&id).is_some() {
@@ -675,8 +674,9 @@ impl Plugins {
             .map(|(id, shape)| (id.clone(), (shape.card, shape.network.clone(), shape.messages.clone())))
             .collect();
         for plugin in shown.iter_mut().filter(|p| p.api > 0) {
-            // a card's controls and actions are its manifest's, as version 1's; menu items it adds
-            // as it runs come after; the folders granted to it, then its Network switch, last
+            // a card's controls and actions are its manifest's, as version 1's; the settings and menu
+            // items it gives as it runs come after; the folders granted to it, then its Network
+            // switch, last
             let shape = cards.get(&plugin.id);
             let card = shape.is_some_and(|(card, _, _)| *card);
             match self.hooks.v2_host(&plugin.id).filter(|_| plugin.on) {
@@ -684,25 +684,30 @@ impl Plugins {
                     let registry = host.registry();
                     let items = registry.menu_items.iter().map(|m| m.action.clone());
                     if card {
+                        plugin.controls.extend(registry.settings.iter().cloned());
                         plugin.actions.extend(items);
                     } else {
                         plugin.controls = registry.settings.clone();
                         plugin.actions = items.collect();
                     }
                 }
-                None if card => {}
                 None => {
                     // off: its settings as it last gave them, at the values kept
                     let kept = crate::plugin_api::Kept::read(self.store.as_deref(), &plugin.id);
-                    plugin.controls = kept.controls(&plugin.id);
+                    let mut settings = kept.controls(&plugin.id);
                     if let Some((_, _, messages)) = shape {
                         crate::i18n::with_languages(|languages| {
-                            for control in &mut plugin.controls {
+                            for control in &mut settings {
                                 control.localize(messages, languages);
                             }
                         });
                     }
-                    plugin.actions.clear();
+                    if card {
+                        plugin.controls.extend(settings);
+                    } else {
+                        plugin.controls = settings;
+                        plugin.actions.clear();
+                    }
                 }
             }
             let granted = self.granted_rows(&plugin.id);
