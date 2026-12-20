@@ -19,7 +19,7 @@ import java.lang.reflect.Proxy
 /** The plugin store as both interfaces browse it: the list kept then read again, search, a download offered on the import screen before anything is kept, and what Remove and Check for updates tell the store. */
 class PluginBrowseTest {
     private fun card(id: String) = RegistryCard(
-        id = id, name = id, author = "Jane", authorLine = "By Jane", description = "Does a thing.", repo = "jane/$id",
+        id = id, name = id, author = "Jane", authorLine = "By Jane", description = "Does a thing.", repo = "jane/$id", picture = null,
         downloads = 1234uL, downloadsCount = "1,234", downloadsText = "1,234 downloads", updatedText = "Updated 3 days ago",
         tags = emptyList(), installed = null, update = false, badge = null,
     )

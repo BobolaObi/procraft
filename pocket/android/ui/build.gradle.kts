@@ -62,6 +62,7 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/ui/WebPanel.kt",
     // the plugin store's state (Browse, a plugin's page, its downloads) and its README's blocks drawn
     "io/github/artcraftandroid/procraft/canvas/PluginBrowse.kt",
+    "io/github/artcraftandroid/procraft/canvas/StorePictures.kt",
     "io/github/artcraftandroid/procraft/ui/ReadmeView.kt",
     // the strokes' sound a plugin makes, played on a thread of its own
     "io/github/artcraftandroid/procraft/canvas/StrokeSound.kt",

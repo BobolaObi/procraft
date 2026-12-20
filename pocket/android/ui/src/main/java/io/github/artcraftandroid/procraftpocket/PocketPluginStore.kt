@@ -27,11 +27,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.canvas.PluginBrowse
+import io.github.artcraftandroid.procraft.canvas.StorePicture
+import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.core.RegistryCard
 import io.github.artcraftandroid.procraft.core.RegistrySort
 import io.github.artcraftandroid.procraft.core.registrySortNames
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.ui.ReadmeView
+import io.github.artcraftandroid.procraft.ui.StoreCardPicture
+import io.github.artcraftandroid.procraft.ui.StorePictureOver
 import io.github.artcraftandroid.procraft.ui.openWebPage
 
 /** The words Prefs › Plugins' Browse row shows at its end: how many updates are known, if any. */
@@ -113,7 +117,13 @@ fun PluginBrowseSheet(vm: PocketViewModel) {
                             Text(card.name, Modifier.weight(1f), color = c.rowText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Badge(card)
                         }
-                        for (line in storeCardLines(card)) Text(line, color = c.secondaryText, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                        Row {
+                            Column(Modifier.weight(1f)) {
+                                for (line in storeCardLines(card)) Text(line, color = c.secondaryText, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            card.picture?.takeIf { browse.pictures.at(it, StorePictureSize.CARD) != StorePicture.Missing }
+                                ?.let { StoreCardPicture(it, browse.pictures, c.field, Modifier.padding(start = 12.dp, top = 6.dp)) }
+                        }
                         Text(card.description, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
@@ -129,7 +139,7 @@ fun PluginBrowseSheet(vm: PocketViewModel) {
 /**
  * A plugin's page over Browse: who made it, its downloads, where it lives and its versions; Install,
  * Update, its switch and Remove; what it can do while it's installed (the import screen says it
- * before); its release's notes and its README.
+ * before); its release's notes and its README with its pictures (tapped: over the window).
  */
 @Composable
 fun PluginPageSheet(vm: PocketViewModel) {
@@ -179,8 +189,9 @@ fun PluginPageSheet(vm: PocketViewModel) {
             }
             page.noReadme?.let { Text(it, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 12.dp), color = c.secondaryText, fontSize = 13.sp) }
             if (page.readme.isNotEmpty()) {
-                ReadmeView(page.readme, c.rowText, c.title, c.secondaryText, c.field, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 16.dp))
+                ReadmeView(page.readme, c.rowText, c.title, c.secondaryText, c.field, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 16.dp), browse.pictures)
             }
         }
     }
+    StorePictureOver(browse.pictures)
 }

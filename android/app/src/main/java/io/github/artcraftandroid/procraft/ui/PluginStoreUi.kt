@@ -43,6 +43,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.canvas.PluginBrowse
+import io.github.artcraftandroid.procraft.canvas.StorePicture
+import io.github.artcraftandroid.procraft.canvas.StorePictureSize
+import io.github.artcraftandroid.procraft.canvas.StorePictures
 import io.github.artcraftandroid.procraft.core.RegistryCard
 import io.github.artcraftandroid.procraft.core.RegistryPage
 import io.github.artcraftandroid.procraft.core.RegistrySort
@@ -165,21 +168,27 @@ private fun InstalledFlair(card: RegistryCard) {
     }
 }
 
-/** A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was updated, what it does; an update's badge at its corner. */
+/** A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was updated, what it does, and its picture at the right if it has one; an update's badge at its corner. */
 @Composable
-private fun StoreCard(card: RegistryCard, onOpen: () -> Unit) {
+internal fun StoreCard(card: RegistryCard, pictures: StorePictures, onOpen: () -> Unit) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup).clickable(onClick = onOpen)) {
+        val picture = card.picture?.takeIf { pictures.at(it, StorePictureSize.CARD) != StorePicture.Missing }
         Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = if (card.update) 64.dp else 0.dp)) {
-                Text(card.name, color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                InstalledFlair(card)
+            Row {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = if (card.update && picture == null) 64.dp else 0.dp)) {
+                        Text(card.name, color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        InstalledFlair(card)
+                    }
+                    Text(card.authorLine, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        DownloadMark(Pc.TabIdle)
+                        Text(card.downloadsCount, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+                    }
+                    card.updatedText?.let { Text(it, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
+                }
+                picture?.let { StoreCardPicture(it, pictures, CodeFill, Modifier.padding(start = 12.dp)) }
             }
-            Text(card.authorLine, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                DownloadMark(Pc.TabIdle)
-                Text(card.downloadsCount, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
-            }
-            card.updatedText?.let { Text(it, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
             Text(card.description, color = Pc.ActionsRow, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
         }
         if (card.update) {
@@ -245,7 +254,7 @@ internal fun PluginBrowsePage(browse: PluginBrowse, onBack: () -> Unit, onOpen: 
         if (list != null && list.cards.isEmpty()) {
             Text(if (browse.reading) tr("Reading the plugin list…") else list.empty, color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
         }
-        for (card in list?.cards.orEmpty()) androidx.compose.runtime.key(card.id) { StoreCard(card) { onOpen(card.id) } }
+        for (card in list?.cards.orEmpty()) androidx.compose.runtime.key(card.id) { StoreCard(card, browse.pictures) { onOpen(card.id) } }
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup).clickable(enabled = !browse.fetching) { browse.askUrl() }.height(44.dp).padding(horizontal = 16.dp),
             contentAlignment = Alignment.CenterStart,
@@ -270,7 +279,8 @@ private fun StoreSeparator() = Box(Modifier.fillMaxWidth().height(1.dp).backgrou
  * A plugin's page: its name (and Installed), downloads, versions, who made it, its repository (opened
  * in the system's browser), when it was last updated and what it does; Install or Update, Turn on or
  * off and Remove ([onTurn], [onRemove] as on its card); what it can do while it's installed (the
- * import screen says it before it is installed); its release's notes and its README.
+ * import screen says it before it is installed); its release's notes and its README with its
+ * pictures (tapped: over the window).
  */
 @Composable
 internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (String, Boolean) -> Unit, onRemove: (String) -> Unit) {
@@ -334,6 +344,7 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.TabIdle.copy(alpha = 0.3f)))
         page.noReadme?.let { Text(it, color = Pc.TabIdle, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
-        if (page.readme.isNotEmpty()) ReadmeView(page.readme, Pc.ActionsRow, Pc.PanelTitle, Pc.TabIdle, CodeFill, Modifier.padding(horizontal = 4.dp))
+        if (page.readme.isNotEmpty()) ReadmeView(page.readme, Pc.ActionsRow, Pc.PanelTitle, Pc.TabIdle, CodeFill, Modifier.padding(horizontal = 4.dp), browse.pictures)
     }
+    StorePictureOver(browse.pictures)
 }
