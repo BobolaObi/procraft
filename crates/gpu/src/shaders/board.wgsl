@@ -115,10 +115,8 @@ fn fs_picture(i: PictureOut) -> @location(0) vec4<f32> {
         c = textureLoad(picture, clamp(vec2<i32>(floor(own)), vec2<i32>(0), last), 0);
     }
     let shown = cover * i.look.x;
-    if (c.a <= 0.0 || shown <= 0.0) {
-        return vec4<f32>(0.0);
-    }
-    var rgb = c.rgb / c.a;
+    // (no early return: some phones' drivers draw a shader that reads images wrongly after one, #153)
+    var rgb = c.rgb / max(c.a, 1e-6);
     // towards its greys
     let grey = dot(rgb, vec3<f32>(0.34375, 0.5, 0.15625));
     rgb = clamp(mix(vec3<f32>(grey), rgb, i.look.y), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -139,7 +137,7 @@ fn fs_picture(i: PictureOut) -> @location(0) vec4<f32> {
     if (view.m1.z > 0.5) {
         rgb = srgb_to_linear(rgb);
     }
-    let a = c.a * shown;
+    let a = select(0.0, c.a * shown, c.a > 0.0 && shown > 0.0);
     return vec4<f32>(rgb * a, a);
 }
 
