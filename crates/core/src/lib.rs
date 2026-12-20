@@ -78,6 +78,7 @@ mod export_run_tests;
 mod filter_layers;
 mod floating;
 mod folders;
+mod font_files;
 mod frame;
 mod frame_costs;
 mod frame_loop;
@@ -342,6 +343,7 @@ pub use floating::{
     floating_key, floating_moved, floating_read, floating_resized, floating_sizes,
 };
 pub use folders::{FOLDER_UNREACHABLE, FolderAccess, FolderBroughtIn, FolderEntry, FolderError, PlainFolderAccess};
+pub use font_files::linux_font_files;
 pub use frame::{configure, screen_profile};
 pub use gallery::{
     ArtworkStore, DELETE_UNDONE, DragRest, GALLERY_MORE_ALONE, GALLERY_SPRING_MS, GalleryAction, GalleryArtwork,

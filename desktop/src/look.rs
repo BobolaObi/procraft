@@ -366,7 +366,7 @@ fn system_fonts(language: &str) -> Vec<(String, egui::FontData)> {
                 return None;
             }
             let bytes = std::fs::read(&file).ok()?;
-            let index = font_face_index(&bytes, &face);
+            let index = font_face_index(&bytes, |name| name == face);
             read.push((file, face));
             let mut font = egui::FontData::from_owned(bytes);
             font.index = index;
@@ -375,13 +375,15 @@ fn system_fonts(language: &str) -> Vec<(String, egui::FontData)> {
         .collect()
 }
 
-#[cfg(unix)]
-fn font_face_index(bytes: &[u8], face: &str) -> u32 {
+/// Which face of the collection in `bytes` has a PostScript name that `is` the one wanted: the first
+/// where none has.
+#[cfg(any(unix, test))]
+fn font_face_index(bytes: &[u8], is: impl Fn(&str) -> bool) -> u32 {
     swash::FontDataRef::new(bytes)
         .and_then(|data| {
             data.fonts().position(|font| {
                 let name = font.localized_strings().find_by_id(swash::StringId::PostScript, None);
-                name.is_some_and(|name| name.to_string() == face)
+                name.is_some_and(|name| is(&name.to_string()))
             })
         })
         .and_then(|i| u32::try_from(i).ok())
@@ -415,71 +417,103 @@ mod core_text {
 /// The system's fonts for the scripts Inter and egui's own lack (Chinese, Japanese, Korean,
 /// Arabic, Hebrew, Indic, Thai, ...), those of them it has: names (a brush's from another app,
 /// an artwork's typed in any language) shown as written. `(name, font)` each.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(unix))]
 fn system_fonts(language: &str) -> Vec<(String, egui::FontData)> {
-    #[cfg(windows)]
-    let (dir, files): (std::path::PathBuf, &[&str]) = (
-        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts"),
-        &[
-            "msyh.ttc",
-            "malgun.ttf",
-            "segoeui.ttf",
-            "Nirmala.ttc",
-            "LeelawUI.ttf",
-            "ebrima.ttf",
-            "gadugi.ttf",
-            "seguisym.ttf",
-        ],
-    );
-    #[cfg(unix)]
-    let (dir, files): (std::path::PathBuf, &[&str]) = (
-        std::path::PathBuf::from("/usr/share/fonts"),
-        &[
-            "opentype/noto/NotoSansCJK-Regular.ttc",
-            "noto-cjk/NotoSansCJK-Regular.ttc",
-            "google-noto-cjk/NotoSansCJK-Regular.ttc",
-            "truetype/droid/DroidSansFallbackFull.ttf",
-            "truetype/noto/NotoSansArabic-Regular.ttf",
-            "truetype/noto/NotoSansHebrew-Regular.ttf",
-            "truetype/noto/NotoSansDevanagari-Regular.ttf",
-            "truetype/noto/NotoSansGurmukhi-Regular.ttf",
-            "truetype/noto/NotoSansTamil-Regular.ttf",
-            "truetype/noto/NotoSansTelugu-Regular.ttf",
-            "truetype/noto/NotoSansThai-Regular.ttf",
-            "truetype/dejavu/DejaVuSans.ttf",
-        ],
-    );
-    #[cfg(not(any(windows, unix)))]
-    let (dir, files): (std::path::PathBuf, &[&str]) = (std::path::PathBuf::new(), &[]);
-    let preferred: &[&str] = match (cfg!(windows), language) {
-        (true, "ja") => &["YuGothR.ttc", "msgothic.ttc"],
-        (true, "ko") => &["malgun.ttf"],
-        (true, "zh-Hant") => &["msjh.ttc"],
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    let files = [
+        "msyh.ttc",
+        "malgun.ttf",
+        "segoeui.ttf",
+        "Nirmala.ttc",
+        "LeelawUI.ttf",
+        "ebrima.ttf",
+        "gadugi.ttf",
+        "seguisym.ttf",
+    ];
+    let preferred: &[&str] = match language {
+        "ja" => &["YuGothR.ttc", "msgothic.ttc"],
+        "ko" => &["malgun.ttf"],
+        "zh-Hant" => &["msjh.ttc"],
         _ => &[],
     };
     preferred
         .iter()
         .copied()
-        .chain(files.iter().copied().filter(|file| !preferred.contains(file)))
+        .chain(files.into_iter().filter(|file| !preferred.contains(file)))
         .filter_map(|file| {
             let bytes = std::fs::read(dir.join(file)).ok()?;
-            #[cfg(unix)]
-            let face = match language {
-                "ja" if file.ends_with("NotoSansCJK-Regular.ttc") => Some("NotoSansCJKjp-Regular"),
-                "ko" if file.ends_with("NotoSansCJK-Regular.ttc") => Some("NotoSansCJKkr-Regular"),
-                "zh-Hans" if file.ends_with("NotoSansCJK-Regular.ttc") => Some("NotoSansCJKsc-Regular"),
-                "zh-Hant" if file.ends_with("NotoSansCJK-Regular.ttc") => Some("NotoSansCJKtc-Regular"),
-                _ => None,
-            };
-            #[cfg(unix)]
-            let index = face.map_or(0, |face| font_face_index(&bytes, face));
-            #[cfg(not(unix))]
-            let index = 0;
-            let mut font = egui::FontData::from_owned(bytes);
-            font.index = index;
-            Some((format!("system {file}"), font))
+            Some((format!("system {file}"), egui::FontData::from_owned(bytes)))
         })
         .collect()
+}
+
+/// As above on Linux, from wherever the system keeps its fonts.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn system_fonts(language: &str) -> Vec<(String, egui::FontData)> {
+    linux_fonts(&procraft_core::linux_font_files(), language)
+}
+
+/// Those of `files`, a Linux system's fonts, that are for the scripts Inter and egui's own lack:
+/// `(name, font)` each, its face for `language` where it has several.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn linux_fonts(files: &[std::path::PathBuf], language: &str) -> Vec<(String, egui::FontData)> {
+    const WANTED: [&str; 10] = [
+        "NotoSansCJK-Regular.ttc",
+        "DroidSansFallbackFull.ttf",
+        "NotoSansArabic-Regular.ttf",
+        "NotoSansHebrew-Regular.ttf",
+        "NotoSansDevanagari-Regular.ttf",
+        "NotoSansGurmukhi-Regular.ttf",
+        "NotoSansTamil-Regular.ttf",
+        "NotoSansTelugu-Regular.ttf",
+        "NotoSansThai-Regular.ttf",
+        "DejaVuSans.ttf",
+    ];
+    WANTED
+        .iter()
+        .filter_map(|&wanted| {
+            let bytes = std::fs::read(font_named(files, wanted)?).ok()?;
+            let face = match language {
+                "ja" => Some("NotoSansCJKjp"),
+                "ko" => Some("NotoSansCJKkr"),
+                "zh-Hans" => Some("NotoSansCJKsc"),
+                "zh-Hant" => Some("NotoSansCJKtc"),
+                _ => None,
+            }
+            .filter(|_| wanted.starts_with("NotoSansCJK"));
+            // (a file of every weight names its faces by the lightest)
+            let index = face.map_or(0, |face| {
+                font_face_index(&bytes, |name| {
+                    name.strip_prefix(face).is_some_and(|weight| matches!(weight, "-Regular" | "-Thin"))
+                })
+            });
+            let mut font = egui::FontData::from_owned(bytes);
+            font.index = index;
+            // a file of every weight starts at its lightest, or at whichever it likes
+            if font.variation_axes().iter().any(|axis| axis.tag == "wght") {
+                font.tweak.coords.push(b"wght", 400.0);
+            }
+            Some((format!("system {wanted}"), font))
+        })
+        .collect()
+}
+
+/// The one of `files` that is the font `wanted`, whatever its folder; else the font's file of every
+/// weight, as systems name those (`NotoSansThai[wdth,wght].ttf`, `NotoSansThai.ttf`,
+/// `NotoSansCJK-VF.ttc`, `NotoSansCJK-VF.otf.ttc`).
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn font_named<'a>(files: &'a [std::path::PathBuf], wanted: &str) -> Option<&'a std::path::PathBuf> {
+    let find = |is: &dyn Fn(&str) -> bool| {
+        files.iter().find(|file| file.file_name().and_then(|name| name.to_str()).is_some_and(is))
+    };
+    find(&|name| name == wanted).or_else(|| {
+        let (family, kind) = wanted.split_once("-Regular")?;
+        find(&|name| {
+            let weights = name.strip_prefix(family).and_then(|rest| rest.strip_suffix(kind));
+            weights.is_some_and(|w| matches!(w, "" | "-VF" | "-VF.otf") || (w.starts_with('[') && w.ends_with(']')))
+        })
+    })
 }
 
 /// Text in runs of weights, `size` points, placed by `align` at `at`; returns where it went.
@@ -1229,7 +1263,9 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{fonts_follow_language, pc, recolour, spring};
+    use std::path::PathBuf;
+
+    use super::{font_named, fonts_follow_language, linux_fonts, pc, recolour, spring};
 
     /// A language picked in Advanced settings installs the fonts again only where its characters
     /// want another system font first: to or from Chinese, Japanese or Korean.
@@ -1241,6 +1277,97 @@ mod tests {
         assert!(!fonts_follow_language("en", "fr"));
         assert!(!fonts_follow_language("de", "ar"));
         assert!(!fonts_follow_language("ja", "ja"));
+    }
+
+    /// Each system's folders for the same fonts, and its names for a font's file of every weight.
+    #[test]
+    fn a_linux_font_is_known_by_its_name_whatever_folder_it_is_in() {
+        let found = |files: &[&str], wanted: &str| {
+            let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+            font_named(&files, wanted).map(|file| file.to_string_lossy().into_owned())
+        };
+        let (cjk, thai) = ("NotoSansCJK-Regular.ttc", "NotoSansThai-Regular.ttf");
+        // another font of a like name, then the one wanted: as Debian, Arch, Fedora and NixOS have them
+        for (files, wanted) in [
+            (
+                [
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                ],
+                cjk,
+            ),
+            (
+                [
+                    "/usr/share/fonts/noto/NotoSansThaiLooped-Regular.ttf",
+                    "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
+                ],
+                thai,
+            ),
+            (["/usr/share/fonts/cjk/NotoSansMonoCJK-VF.ttc", "/usr/share/fonts/cjk/NotoSansCJK-VF.ttc"], cjk),
+            (
+                [
+                    "/usr/share/fonts/a/NotoSansThaiLooped[wdth,wght].ttf",
+                    "/usr/share/fonts/a/NotoSansThai[wdth,wght].ttf",
+                ],
+                thai,
+            ),
+            (["/nix/store/a/NotoSansMonoCJK-VF.otf.ttc", "/nix/store/a/NotoSansCJK-VF.otf.ttc"], cjk),
+            (["/nix/store/a/NotoSansThaiLooped.ttf", "/nix/store/a/NotoSansThai.ttf"], thai),
+            // the regular weight's own file, where there is one, before that of every weight
+            (["/a/NotoSansThai.ttf", "/b/NotoSansThai-Regular.ttf"], thai),
+            (["/a/DejaVuSansMono.ttf", "/b/DejaVuSans.ttf"], "DejaVuSans.ttf"),
+        ] {
+            assert_eq!(found(&files, wanted).as_deref(), Some(files[1]));
+        }
+        assert_eq!(found(&["/a/NotoSansThai-Bold.ttf", "/a/NotoSansThaiUI.ttf"], thai), None);
+    }
+
+    #[test]
+    fn the_linux_fonts_there_are_read_in_their_order_and_the_others_left_out() {
+        let dir = std::env::temp_dir().join(format!("procraft-linux-fonts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for name in ["DejaVuSans.ttf", "NotoSansThai[wdth,wght].ttf", "NotoSansCJK-VF.otf.ttc", "Other.ttf"] {
+            files.push(dir.join(name));
+            std::fs::write(dir.join(name), super::INTER_FACES[0].1).unwrap();
+        }
+        // gone since the folders were read
+        files.push(dir.join("NotoSansTamil-Regular.ttf"));
+        let names: Vec<String> = linux_fonts(&files, "ja").into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            ["system NotoSansCJK-Regular.ttc", "system NotoSansThai-Regular.ttf", "system DejaVuSans.ttf"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With NixOS's own font files in the folder PROCRAFT_NIXOS_FONTS (each of every weight): the
+    /// interface has the characters Inter lacks, each language its own face of those they share,
+    /// all at the regular weight.
+    #[test]
+    fn nixos_s_fonts_show_the_scripts_inter_lacks() {
+        let Some(dir) = std::env::var_os("PROCRAFT_NIXOS_FONTS") else { return };
+        let files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+        let letters = ['\u{65e5}', '\u{d55c}', '\u{5d0}', '\u{e01}', '\u{905}'];
+        let shown = |system: Vec<(String, egui::FontData)>| {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(super::fonts(system));
+            ctx.clone().run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+            let font = super::Weight::Regular.font(16.0);
+            letters.map(|c| ctx.fonts_mut(|fonts| fonts.has_glyph(&font, c)))
+        };
+        assert_eq!(shown(Vec::new()), [false; 5]);
+        for (language, face) in [("ja", 0), ("ko", 1), ("zh-Hans", 2), ("zh-Hant", 3), ("en", 0)] {
+            let system = linux_fonts(&files, language);
+            assert_eq!(system[0].0, "system NotoSansCJK-Regular.ttc");
+            assert_eq!(system[0].1.index, face, "{language}");
+            for (name, font) in &system {
+                let of_every_weight = font.variation_axes().iter().any(|axis| axis.tag == "wght");
+                let set: Vec<f32> = font.tweak.coords.as_ref().iter().map(|(_, value)| *value).collect();
+                assert_eq!(set, if of_every_weight { vec![400.0] } else { vec![] }, "{name}");
+            }
+            assert_eq!(shown(system), [true; 5], "{language}");
+        }
     }
 
     #[test]

@@ -175,9 +175,10 @@ rustix = { version = "1", default-features = false, features = ["std", "event"] 
 # panel then shows a card saying it needs a web view)
 libloading = "0.8"
 
-# the web view library's loader, tested on every system
+# the web view library's loader, and Linux's choice of fonts, tested on every system
 [dev-dependencies]
 libloading = "0.8"
+swash = "0.2"
 
 [build-dependencies]
 winresource = "0.1"
