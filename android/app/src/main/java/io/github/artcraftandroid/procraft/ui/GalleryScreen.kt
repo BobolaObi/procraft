@@ -1658,10 +1658,12 @@ private fun ArtworkPreview(list: List<Artwork>, version: Int, start: Int, playin
             value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(a.thumbnail.path)?.asImageBitmap() }
         }
         // the artwork itself, as large as it shows: drawn whole on a thread of its own (the
-        // thumbnail, 512 pixels, enlarged till then)
-        val sharp by produceState<ImageBitmap?>(null, a.dir.path, version, box) {
+        // thumbnail, 512 pixels, enlarged till then). Again only for another size: a window that
+        // changed and shows it as large opened it once more beside the first
+        val drawn = if (previewLoads(a, box)) previewSide(a, box) else null
+        val sharp by produceState<ImageBitmap?>(null, a.dir.path, version, drawn) {
             value = null
-            if (box.width > 0 && box.height > 0) value = withContext(Dispatchers.Default) { previewPicture(a, box) }
+            if (drawn != null) value = withContext(Dispatchers.Default) { previewPicture(a, drawn) }
         }
         // an animated artwork plays as its settings say, its thumbnail showing until its frames are read
         val side = androidx.compose.ui.platform.LocalConfiguration.current.let { with(androidx.compose.ui.platform.LocalDensity.current) { maxOf(it.screenWidthDp, it.screenHeightDp).dp.roundToPx() } }
@@ -1717,16 +1719,16 @@ private fun previewSide(a: Artwork, box: IntSize): UInt {
 private fun previewLoads(a: Artwork, box: IntSize): Boolean = box.width > 0 && box.height > 0 && previewSide(a, box) > THUMBNAIL_SIDE
 
 /**
- * [a] as Preview shows it filling [box] (pixels): the whole picture at a pixel of its own a screen
- * pixel, as its thumbnail is made (the shared core's `artwork_preview_png`), never larger than the
- * screen. None where its thumbnail shows as much, it plays, opening it ended the app before (it
- * isn't opened again unasked), or it can't be drawn. Slow: the artwork is opened whole, then let go.
+ * [a] as Preview shows it, [side] pixels on its longest side ([previewSide]): the whole picture at
+ * a pixel of its own a screen pixel, as its thumbnail is made (the shared core's
+ * `artwork_preview_png`). None where it plays, opening it ended the app before (it isn't opened
+ * again unasked), it can't be drawn, or another was asked for meanwhile. Slow: the artwork is opened
+ * whole, then let go.
  */
-private fun previewPicture(a: Artwork, box: IntSize): ImageBitmap? {
+private fun previewPicture(a: Artwork, side: UInt): ImageBitmap? {
     val dir = a.dir.path
-    if (!previewLoads(a, box)) return null
     if (io.github.artcraftandroid.procraft.core.artworkPlays(dir) || io.github.artcraftandroid.procraft.core.openingEndedApp(dir)) return null
-    val png = io.github.artcraftandroid.procraft.core.artworkPreviewPng(dir, previewSide(a, box)) ?: return null
+    val png = io.github.artcraftandroid.procraft.core.artworkPreviewPng(dir, side) ?: return null
     return BitmapFactory.decodeByteArray(png, 0, png.size)?.asImageBitmap()
 }
 
