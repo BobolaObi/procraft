@@ -13,6 +13,7 @@ use procraft_core::{
     RegistrySort, RegistrySources, RemovedCore, registry_sort_names,
 };
 
+use super::store_pictures::{self, At, Pictures, Size};
 use super::{
     ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Act, Actions, GROUP_GAP, PLUGIN_INSET, Page,
     ROW_HEIGHT, SLIDE_VALUE, TAB_IDLE, Tapped,
@@ -53,6 +54,8 @@ pub(crate) struct StoreUi {
     pub url: String,
     pub updates: u32,
     pub choosing_sort: bool,
+    /// The pictures on the cards and on the page open.
+    pub pictures: Pictures,
     /// The updates known have been counted, once the Plugins page first showed.
     pub counted: bool,
     done: Arc<Mutex<Vec<Done>>>,
@@ -98,6 +101,12 @@ impl StoreUi {
         self.list = Some(list);
     }
 
+    /// The pictures on the page shown: what came taken in, the next one asked for.
+    fn poll_pictures(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        let registry = self.registry(plugins);
+        self.pictures.poll(ctx, || registry);
+    }
+
     /// What the threads came back with, taken in.
     pub fn poll(&mut self) {
         let came = std::mem::take(&mut *self.done.lock().unwrap_or_else(|e| e.into_inner()));
@@ -131,6 +140,7 @@ impl StoreUi {
 
     /// Browse opened: the list kept at once, then read again if it's over an hour old.
     pub fn open(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        self.pictures.ask_again();
         let list = self.registry(plugins).list();
         self.shown(list);
         self.refresh(ctx, plugins, false);
@@ -182,6 +192,7 @@ impl StoreUi {
 
     /// Plugin `id`'s page: what is kept at once, then its release and README read again.
     pub fn open_page(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
+        self.pictures.leave_page();
         self.page = self.registry(plugins).page(id.clone());
         self.spawn(ctx, plugins, move |r| {
             let page = r.load_page(id.clone()).map(Box::new);
@@ -438,19 +449,38 @@ fn installed_flair(painter: &egui::Painter, at: Pos2) -> f32 {
     w
 }
 
+/// The room a card gives its picture, at its right.
+const CARD_PICTURE: egui::Vec2 = vec2(112.0, 70.0);
+
 /// A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was
-/// updated and what it does; an update's badge at its corner. Whether it was clicked.
-fn store_card(ui: &mut Ui, card: &RegistryCard) -> bool {
+/// updated and what it does, and its picture at the right if it has one; an update's badge at its
+/// corner. Whether it was clicked.
+fn store_card(ui: &mut Ui, card: &RegistryCard, pictures: &mut Pictures) -> bool {
+    let picture = card.picture.as_deref().filter(|p| !pictures.missing(p, Size::Card));
     let width = ui.available_width();
     let inside = width - 2.0 * PLUGIN_INSET;
     let said = wrapped(ui.painter(), &card.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
     let lines = 2.0 + f32::from(u8::from(card.updated_text.is_some()));
-    let height = 12.0 + 24.0 + lines * 18.0 + 6.0 + said.size().y + 12.0;
+    let mut head = 24.0 + lines * 18.0;
+    if picture.is_some() {
+        head = head.max(CARD_PICTURE.y);
+    }
+    let height = 12.0 + head + 6.0 + said.size().y + 12.0;
     let (area, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let painter = ui.painter().clone();
     painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
     let left = area.left() + PLUGIN_INSET;
     let mut y = area.top() + 12.0;
+    if let Some(address) = picture {
+        let place = Rect::from_min_size(pos2(area.right() - PLUGIN_INSET - CARD_PICTURE.x, y), CARD_PICTURE);
+        ui.painter().rect_filled(place, 10, code_fill());
+        // (asked for once the card is in sight)
+        if ui.is_rect_visible(place)
+            && let At::Here(picture) = pictures.at(ui.ctx(), address, Size::Card)
+        {
+            store_pictures::draw_filling(ui, &picture, place);
+        }
+    }
     let name = text(&painter, pos2(left, y), Align2::LEFT_TOP, &card.name, 17.0, Weight::SemiBold, argb(PANEL_TITLE));
     if card.installed.is_some() {
         installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
@@ -480,6 +510,7 @@ fn store_card(ui: &mut Ui, card: &RegistryCard) -> bool {
         text(&painter, pos2(left, y), Align2::LEFT_TOP, updated, 13.0, Weight::Regular, argb(TAB_IDLE));
         y += 18.0;
     }
+    let y = y.max(area.top() + 12.0 + head);
     crate::look::draw_layout(&painter, pos2(left, y + 6.0), said, argb(ACTIONS_ROW));
     response.clicked()
 }
@@ -492,10 +523,56 @@ fn words_at(ui: &mut Ui, words: &str, size: f32, weight: Weight, ink: Color32, l
     h
 }
 
-/// A README's blocks, as the page shows them (words only).
-fn readme(ui: &mut Ui, blocks: &[ReadmeBlock]) {
+/// Behind code, and where a picture is on its way.
+fn code_fill() -> Color32 {
+    if crate::look::light() { Color32::from_black_alpha(20) } else { Color32::from_white_alpha(20) }
+}
+
+/// The tallest a README's picture shows on its page.
+const TALLEST_PICTURE: f32 = 420.0;
+
+/// A README's picture, no wider than the page or than it is, and its caption under it; clicked, it
+/// shows over the window. One that can't be had isn't there.
+fn readme_picture(ui: &mut Ui, caption: &str, address: &str, pictures: &mut Pictures) {
+    let width = ui.available_width();
+    let picture = match pictures.at(ui.ctx(), address, Size::Page) {
+        At::Missing => return,
+        At::Coming => None,
+        At::Here(picture) => Some(picture),
+    };
+    let size = match &picture {
+        Some(picture) => store_pictures::fitted(picture.size_vec2(), vec2(width, TALLEST_PICTURE)),
+        None => vec2(width, width / 1.6),
+    };
+    ui.add_space(4.0);
+    let (area, _) = ui.allocate_exact_size(vec2(width, size.y), Sense::hover());
+    let place = Rect::from_min_size(area.min, size);
+    match &picture {
+        Some(picture) => {
+            store_pictures::draw_whole(ui, picture, place);
+            let shown = ui.interact(place, ui.scope_id().with(("picture", address)), Sense::click());
+            if shown.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                pictures.open(address);
+            }
+        }
+        None => {
+            ui.painter().rect_filled(place, 10, code_fill());
+        }
+    }
+    let said = wrapped(ui.painter(), caption, 13.0, Weight::Regular, argb(TAB_IDLE), width);
+    let h = if caption.is_empty() { 0.0 } else { said.size().y };
+    let (under, _) = ui.allocate_exact_size(vec2(width, 4.0 + h + 12.0), Sense::hover());
+    crate::look::draw_layout(ui.painter(), pos2(under.left(), under.top() + 4.0), said, argb(TAB_IDLE));
+}
+
+/// A README's blocks, as the page shows them, with its pictures.
+fn readme(ui: &mut Ui, blocks: &[ReadmeBlock], pictures: &mut Pictures) {
     let width = ui.available_width();
     for block in blocks {
+        if let ReadmeBlock::Picture { caption, address } = block {
+            readme_picture(ui, caption, address, pictures);
+            continue;
+        }
         let (size, weight, ink, indent, mark, gap) = match block {
             ReadmeBlock::Heading { level, .. } => (
                 match level {
@@ -519,9 +596,12 @@ fn readme(ui: &mut Ui, blocks: &[ReadmeBlock]) {
                 4.0,
             ),
             ReadmeBlock::Quote { .. } => (15.0, Weight::Regular, argb(ACTIONS_ROW), 13.0, None, 8.0),
-            ReadmeBlock::Code { .. } | ReadmeBlock::Rule => (13.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0),
+            ReadmeBlock::Code { .. } | ReadmeBlock::Rule | ReadmeBlock::Picture { .. } => {
+                (13.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0)
+            }
         };
         match block {
+            ReadmeBlock::Picture { .. } => {}
             ReadmeBlock::Rule => {
                 let (area, _) = ui.allocate_exact_size(vec2(width, 17.0), Sense::hover());
                 ui.painter().rect_filled(
@@ -534,7 +614,7 @@ fn readme(ui: &mut Ui, blocks: &[ReadmeBlock]) {
                 let galley = ui.painter().layout(code.clone(), egui::FontId::monospace(13.0), ink, width - 20.0);
                 let (area, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 20.0 + gap), Sense::hover());
                 let fill = Rect::from_min_size(area.min, vec2(width, galley.size().y + 20.0));
-                ui.painter().rect_filled(fill, 8, Color32::from_white_alpha(14));
+                ui.painter().rect_filled(fill, 8, code_fill());
                 ui.painter().galley(fill.min + vec2(10.0, 10.0), galley, ink);
             }
             ReadmeBlock::Heading { text: words, .. }
@@ -611,6 +691,7 @@ impl Actions {
         if self.store.list.is_none() {
             self.store.open(&ctx, plugins);
         }
+        self.store.poll_pictures(&ctx, plugins);
         let action = if self.store.reading { tr("Reading…") } else { tr("Refresh") };
         if self.store_head(ui, look, body, tr("Browse plugins"), Page::Tabs, Some(action)) {
             self.store.refresh(&ctx, plugins, true);
@@ -724,7 +805,7 @@ impl Actions {
                             ui.add_space(h + 8.0);
                         }
                         for card in &listed.cards {
-                            if store_card(ui, card) {
+                            if store_card(ui, card, &mut self.store.pictures) {
                                 open = Some(card.id.clone());
                             }
                             ui.add_space(12.0);
@@ -768,6 +849,7 @@ impl Actions {
     ) -> Option<Tapped> {
         let ctx = ui.ctx().clone();
         self.store.poll();
+        self.store.poll_pictures(&ctx, plugins);
         let Some(page) = self.store.page.clone() else {
             self.page = Page::PluginBrowse;
             return None;
@@ -775,6 +857,7 @@ impl Actions {
         let card = page.card.clone();
         if self.store_head(ui, look, body, &card.name, Page::PluginBrowse, None) {
             self.store.page = None;
+            self.store.pictures.leave_page();
             return None;
         }
         let list = Rect::from_min_max(
@@ -896,7 +979,7 @@ impl Actions {
                     if !page.notes.is_empty() {
                         ui.add_space(GROUP_GAP);
                         section(ui, tr("What's new"));
-                        readme(ui, &page.notes);
+                        readme(ui, &page.notes, &mut self.store.pictures);
                     }
                     ui.add_space(GROUP_GAP);
                     let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
@@ -915,10 +998,11 @@ impl Actions {
                         );
                         ui.add_space(h);
                     }
-                    readme(ui, &page.readme);
+                    readme(ui, &page.readme, &mut self.store.pictures);
                     ui.add_space(13.0);
                 });
         });
+        self.store.pictures.over(&ctx);
         if let Some(plugin) = remove {
             self.ask_remove(&plugin);
         }
