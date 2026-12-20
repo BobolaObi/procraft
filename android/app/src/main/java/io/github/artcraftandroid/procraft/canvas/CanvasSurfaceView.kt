@@ -49,6 +49,12 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
     /** The pen is hovering over the canvas. */
     private var penHovering = false
 
+    /** When the system last told of the pen hovering (uptime ms). */
+    private var hoverSeenAt = 0L
+
+    /** The hover is a touch's at no pressure, over when the touches say so ([TouchCommand.CursorGone]). */
+    private var touchHovers = false
+
     /** How the pen hovering was last held (its lean's way; Android tells no barrel), for its cursor. */
     private var hoverPen: io.github.artcraftandroid.procraft.core.CursorPen? = null
 
@@ -388,12 +394,19 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
                 if (vm.adjustment == Adjustment.CLONE) vm.followClonePuck()
             }
             TouchCommand.CursorGone -> {
-                vm.showCursor(null)
+                // (a finger's gesture over, the pen still held above the glass: its cursor stays, where it went
+                // and faded in afresh at each one)
+                val since = android.os.SystemClock.uptimeMillis() - hoverSeenAt
+                if (!hoverStays(vm.cursorHovering && penHovering, touchHovers, since)) vm.showCursor(null)
+                touchHovers = false
                 vm.transformHeld = null
             }
             // a pen touching at no pressure before it presses (some begin their touches above the glass; one
             // not known to give a pressure waits a moment for one, then paints at full pressure): as it hovering there
-            is TouchCommand.PenHovers -> hovered(Offset(c.x, c.y), height = 0f)
+            is TouchCommand.PenHovers -> {
+                touchHovers = true
+                hovered(Offset(c.x, c.y), height = 0f)
+            }
             // a fill on a text layer: it takes one once rasterized
             TouchCommand.TextLayer -> vm.askRasterize = true
             // a stroke or tap on a text layer lifted: on text, that text is edited (its layer made current); elsewhere it
@@ -729,6 +742,8 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
                 vm.penHoverSeen()
                 hoverPen = io.github.artcraftandroid.procraft.core.CursorPen(penWay(wayKnown(e), e.getOrientation(0)), 0f)
                 hoverHeight = penHeight(e)
+                hoverSeenAt = android.os.SystemClock.uptimeMillis()
+                touchHovers = false
                 hovered(Offset(e.x, e.y), hoverHeight)
             }
             MotionEvent.ACTION_HOVER_EXIT -> {
@@ -835,6 +850,11 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             AppLog.i(TAG, "its axes: ${axes.joinToString().ifEmpty { "none said" }}")
             // what each of the axes its strokes read ranges over, and whether the system would predict for it
             AppLog.i(TAG, penRangesFacts(penRanges(device, e.source), systemPredicts(context, e.deviceId, e.source)))
+            // how high it says it is, which fades its hovering cursor (see penHeight)
+            device?.getMotionRange(MotionEvent.AXIS_DISTANCE, e.source)?.let { r ->
+                val distance = e.getAxisValue(MotionEvent.AXIS_DISTANCE, i)
+                AppLog.i(TAG, "its distance: $distance, of ${r.min} to ${r.max}; taken for a height of ${penHeight(distance, r.min, r.max) ?: "none"}")
+            }
             // and the keys its buttons may come as, and whether the system hands its buttons on at all
             val has = device?.hasKeys(*PEN_BUTTON_KEYS)
             val keys = PEN_BUTTON_KEYS.filterIndexed { k, _ -> has?.getOrNull(k) == true }.map { android.view.KeyEvent.keyCodeToString(it) }

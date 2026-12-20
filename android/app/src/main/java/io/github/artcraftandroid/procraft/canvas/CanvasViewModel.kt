@@ -511,8 +511,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The brush's stamp as last sent, whether or not it fills the cursor now. */
     private var cursorStamp: androidx.compose.ui.graphics.ImageBitmap? = null
 
-    /** When the hover began (uptime ms). */
-    private var hoverBegan = 0L
+    /** When the hovering pointer last moved (uptime ms), and how often its cursor was shown again since. */
+    private var hoverMovedAt = 0L
+    private var hoverStill = 0
 
     /** The last hover, to show the cursor fading in while the pen holds still (no moves come). */
     private var lastHover: Triple<Offset, io.github.artcraftandroid.procraft.core.CursorPen?, Float?>? = null
@@ -646,10 +647,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 cursorFillShown = shown.fill
                 // the size is the brush's while it hovers, its newest stamp's while it paints
                 cursorRadius = cursorBrushRadius
+                if (!cursorHovering || lastHover?.first != p) {
+                    hoverMovedAt = now
+                    hoverStill = 0
+                } else {
+                    hoverStill++
+                }
                 lastHover = Triple(p, pen, height)
-                if (!cursorHovering) hoverBegan = now
                 // (still fading in: shown again as it goes, though the pen holds still)
-                if ((shown.outline < 1f || shown.fill < 1f) && now - hoverBegan < CURSOR_FADE_MS) fadeOnWhileStill()
+                if (hoverFadesOn(shown.outline, shown.fill, hoverStill)) fadeOnWhileStill()
             } else {
                 // a stroke ends the hover: the next one fades in afresh
                 if (cursorHovering) s.cursorHoverGone()
@@ -703,7 +709,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     private fun fadeOnWhileStill() {
         if (hoverFading?.isActive == true) return
         hoverFading = viewModelScope.launch {
-            kotlinx.coroutines.delay(CURSOR_FADE_STEP_MS)
+            // (moves still coming fade it in themselves: shown between them too, each would seem quicker
+            // than it was, and fade it back out)
+            do {
+                kotlinx.coroutines.delay(CURSOR_FADE_STEP_MS)
+            } while (android.os.SystemClock.uptimeMillis() - hoverMovedAt < CURSOR_STILL_MS)
             hoverFading = null
             val (p, pen, height) = lastHover ?: return@launch
             if (cursorHovering && cursorAt != null) showCursor(p, hovering = true, pen = pen, height = height)
@@ -11686,8 +11696,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         /** While a hovering cursor fades in, it is shown again this often though no moves come, ms. */
         const val CURSOR_FADE_STEP_MS = 16L
 
-        /** A hover's cursor has faded in by this long after it began (the core's fade, a little over), ms. */
-        const val CURSOR_FADE_MS = 300L
+        /** A hovering pointer is still once it has not moved for this long, ms. */
+        const val CURSOR_STILL_MS = 32L
 
         /** The hover fill's stamp is made at most this many pixels across (larger, it is drawn bigger). */
         const val CURSOR_FILL_MOST = 256
@@ -11875,6 +11885,32 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
 /** The curves channel a tap on row [row] of [channels] chooses: Gamma, Red, Green, Blue, and Alpha when there are five. */
 internal fun curveChannelChosen(row: Int, channels: Int): Int = row.coerceIn(0, (channels - 1).coerceAtLeast(0))
+
+/**
+ * Whether a hovering cursor showing this much of its [outline] and [fill] (0..1) is shown again
+ * though its pointer holds still, shown [still] times since it moved: until it has faded in
+ * (a mouse stopping sends no more moves), or as often as fades one in from nothing (one high above
+ * the glass never shows whole).
+ */
+internal fun hoverFadesOn(outline: Float, fill: Float, still: Int): Boolean =
+    (outline < 1f || fill < 1f) && still < CURSOR_FADE_STEPS
+
+/**
+ * The core's fade takes this many showings at most, a little over: 0.225 s at 16 ms each (a longer
+ * step counts as 33 ms).
+ */
+internal const val CURSOR_FADE_STEPS = 20
+
+/**
+ * Whether the brush cursor stays as a touch ends: it shows where the pen is held above the glass
+ * ([hovering]), as the system told [since] ms ago, not where a touch at no pressure hovered
+ * ([touchHovers]), which is over. A hover not told of lately may be over too.
+ */
+internal fun hoverStays(hovering: Boolean, touchHovers: Boolean, since: Long): Boolean =
+    hovering && !touchHovers && since in 0..HOVER_HEARD_MS
+
+/** A hover told of this long ago still goes on, ms (as the shared touches take it). */
+private const val HOVER_HEARD_MS = 500L
 
 /**
  * Whether the brush cursor shows where it is asked for ([hovering]: a pen held over the canvas;

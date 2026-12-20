@@ -22,6 +22,17 @@ class PenHeightTest {
         assertNull(penHeight(3f, null, null))
         assertNull(penHeight(3f, 0f, 0f))
         assertNull(penHeight(3f, 5f, 1f))
-        assertNull(penHeight(Float.NaN, 0f, 1f))
+        assertNull(penHeight(Float.NaN, 0f, 255f))
+    }
+
+    @Test
+    fun aPenWhoseDistanceOnlySaysItTouchesHasNoHeight() {
+        // 0 on the glass, 1 all the while it hovers: read as a height, the top of its reach, where
+        // the hovering cursor fades out to nothing, so it never showed
+        assertNull(penHeight(1f, 0f, 1f))
+        assertNull(penHeight(0f, 0f, 1f))
+        assertNull(penHeight(0.5f, 0f, 0.5f))
+        // two steps or more do say how high
+        assertEquals(0.5f, penHeight(1f, 0f, 2f)!!, 1e-6f)
     }
 }

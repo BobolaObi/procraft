@@ -733,6 +733,16 @@ private val NotchHeight = 4.dp
 /** How a side slider's thumb shadow is drawn: worked out once, the same on either look. */
 private val ThumbShadow: List<ShadowStep> by lazy { sideThumbShadow() }
 
+/** The least the brush cursor's outline shows, its radius in pixels. */
+private const val CURSOR_LEAST = 2f
+
+/**
+ * The radius the cursor's outline is drawn at for a brush (or its newest stamp) [radius] pixels on the
+ * screen: never too small to see. A light touch, a stroke's tapered start and the canvas zoomed out took
+ * it under that, where it went and came back as the stroke did.
+ */
+internal fun cursorRingRadius(radius: Float): Float = radius.coerceAtLeast(CURSOR_LEAST)
+
 /**
  * The brush's outline where the pen paints or hovers, in the brush's own shape (the round tip's a
  * circle): a thin dark line with a light edge outside it, or in the colour painted with. Hovering, the brush's
@@ -743,8 +753,8 @@ private val ThumbShadow: List<ShadowStep> by lazy { sideThumbShadow() }
 fun BrushCursor(vm: CanvasViewModel) {
     LiquifyRing(vm)
     val at = vm.cursorAt ?: return
-    val r = vm.cursorRadius
-    if (r < 2f) return
+    if (vm.cursorRadius <= 0f) return
+    val r = cursorRingRadius(vm.cursorRadius)
     val style = vm.cursorStyle
     val paint = CanvasSpace.color(vm.colorRgb())
     val shape = vm.cursorShape
@@ -757,7 +767,7 @@ fun BrushCursor(vm: CanvasViewModel) {
     val strength = hoverFillStrength(vm.opacity, look.opacity, vm.cursorFillShown)
     val lines = vm.cursorShown.coerceIn(0f, 1f)
     if (lines <= 0f && (fill == null || strength <= 0f)) return
-    val fillR = r * look.size.coerceIn(0f, 1f)
+    val fillR = vm.cursorRadius * look.size.coerceIn(0f, 1f)
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
         // the stamp under the outline, turned as the stamps are
         if (fill != null && fillR >= 1f && strength > 0f) {

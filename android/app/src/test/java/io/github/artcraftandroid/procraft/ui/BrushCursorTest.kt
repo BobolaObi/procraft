@@ -36,6 +36,14 @@ class BrushCursorTest {
     }
 
     @Test
+    fun anOutlineOfATinyStampStillShows() {
+        // a light touch's stamp a pixel across, on a canvas zoomed out: the least ring, not none (#623)
+        assertEquals(2f, cursorRingRadius(0.5f), 0f)
+        assertEquals(2f, cursorRingRadius(1.9f), 0f)
+        assertEquals(37.5f, cursorRingRadius(37.5f), 0f)
+    }
+
+    @Test
     fun theStyleChosenForEveryBrushGoesOverTheBrushsOwn() {
         for (outline in 0..2) for (filled in listOf(false, true)) {
             assertEquals(CursorLines.CONTRAST, cursorLines(CursorStyle.CONTRAST, outline, filled))
