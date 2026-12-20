@@ -1,6 +1,9 @@
 //! The pictures laid round the canvas, from a plugin's calls to the window: added, changed, arranged
 //! by touch, undone, saved and opened again, and never part of the artwork.
 
+#[path = "krita_tests.rs"]
+mod krita;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

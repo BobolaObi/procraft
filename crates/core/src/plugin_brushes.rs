@@ -1924,7 +1924,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         assert_eq!(plugins.install(packed), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id.clone(), true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -2814,7 +2814,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id, true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -2897,7 +2897,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         assert_eq!(plugins.install(packed), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id.clone(), true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3070,7 +3070,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id, true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3156,7 +3156,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id, true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3222,7 +3222,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id, true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3263,7 +3263,7 @@ pub(crate) mod tests {
         let store = || crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let plugins = store();
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id.clone(), true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3326,7 +3326,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id.clone(), true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);
@@ -3516,7 +3516,7 @@ pub(crate) mod tests {
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
         assert_eq!(plugins.install(packed.to_vec()), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         s.use_plugins(Arc::clone(&plugins));
         // a tip 40 pixels a side, a picture (see-through): a bar 8 rows thick from its middle to its
         // right edge, nothing on its left, with a notch up from the bar's end
@@ -4047,7 +4047,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
         let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
         assert_eq!(plugins.install(packed), None);
-        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita brushes").unwrap().id;
+        let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
         assert!(plugins.set_on(id, true));
         // (a version 2 plugin starts on a thread of its own: its doors are open once it settled)
         crate::plugin_migrate_tests::settled(&plugins);

@@ -85,7 +85,7 @@ struct Style {
     even_odd: bool,
 }
 
-type Matrix = [f32; 6];
+pub type Matrix = [f32; 6];
 
 fn times(a: Matrix, b: Matrix) -> Matrix {
     // a after b: a * b
@@ -104,7 +104,7 @@ fn apply(m: Matrix, (x, y): (f32, f32)) -> (f32, f32) {
 }
 
 /// A `transform` attribute's matrix.
-fn transform(text: &str) -> Matrix {
+pub fn transform(text: &str) -> Matrix {
     let mut m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut rest = text;
     while let Some(open) = rest.find('(') {

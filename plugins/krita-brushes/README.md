@@ -1,13 +1,41 @@
-# Krita brushes
+# Krita tools
 
 A plugin for ProCraft and ToonCraft (one file, a version 2 plugin naming both in its manifest's
-`apps`) that is a brush engine behind the `brush_engine` door (see the guide's "Brush engines of
-its own" and "Doors"): it reads
+`apps`). Its id is still `io.github.artcraftandroid.krita-brushes`, the name it had, so what people
+set comes along. It is two things: Krita's brushes, and Krita's reference pictures on the canvas
+(see [Reference pictures](#reference-pictures)).
+
+For its brushes it is a brush engine behind the `brush_engine` door (see the guide's "Brush engines
+of its own" and "Doors"): it reads
 Krita's brush presets (`.kpp`) and bundles (`.bundle`) as they are imported, and draws their
 brushes as Krita's pixel brush and colour smudge brush draw them, its MyPaint brushes (`.myb`) as
 MyPaint's engine draws them in Krita, and its quick, tangent normal, sketch, spray, bristle,
 hatching, curve, particle, grid, clone, deform, filter and shape brushes as far as dabs draw them.
 It comes with the app, off.
+
+## Reference pictures
+
+A switch on the plugin's card, off at first, and offered only by an app that has the guide's
+"Pictures round the canvas" (ProCraft 0.0.9 on; ToonCraft has none, so nothing of it shows there).
+On, Reference pictures is in Actions > Canvas, on the card and among what the pen's buttons can do,
+and opens a panel. While it is open the touches on the canvas arrange the pictures; closed, they
+paint, and the pictures stay up.
+
+- Added from files or photos (several at once go beside the canvas, in columns), the clipboard, the
+  current layer, or all that shows. They are kept in the artwork, never as links.
+- A tap selects, a drag moves, the corners scale, the handle above turns; several at once with Select
+  several. Opacity, saturation, keeping proportions, cropping with the handles, quarter turns,
+  mirroring, back to its own size, order, delete.
+- Hidden and shown together, from the panel or by a pen button. They are never in an export, the
+  thumbnail, the time-lapse or the layers. A second switch on the card has the eyedropper read them.
+- Krita's sets (`.krf`) load and save: pictures, places, opacity, saturation, crop and keeping
+  proportions, both ways. What Krita keeps in points is read at the canvas's dpi. Pictures a set only
+  links to by a path on somebody's computer are left out, and the panel says how many.
+
+How Krita's format is laid out, and what its tool does, was read from Krita's source as facts
+(`KisReferenceImage.cpp`, `KisReferenceImageCollection.cpp`); the code here is ours. The app draws and
+keeps the pictures and carries out the arranging; `src/references.rs` is the panel, `src/krf.rs` the
+format.
 
 ## What it draws
 

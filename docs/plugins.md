@@ -2229,8 +2229,8 @@ paint: the layer stays as it shows and keeps nothing, until undoing that change 
 Only a layer of plain pixels keeps anything, and only a stroke whose dabs move paint: the eraser, a
 brush preview, a layer of a plugin's own and painting on a 3D model draw as they would without it.
 
-`plugins/krita-brushes` is one to start from: it reads Krita's presets and bundles, draws Krita's
-pixel brush, and edits a brush in a Krita brush studio of its own.
+`plugins/krita-brushes` (Krita tools) is one to start from: it reads Krita's presets and bundles,
+draws Krita's pixel brush, and edits a brush in a Krita brush studio of its own.
 
 ## Filters
 

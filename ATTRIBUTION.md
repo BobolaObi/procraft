@@ -271,7 +271,7 @@ Our own among the rest: `ShapeArc`, and the outlines and shapes not listed above
 
 | Path | What | Author | Source | Licence |
 |---|---|---|---|---|
-| `plugins/krita-brushes/src/mypaint.rs` (in the bundled Krita brushes plugin) | MyPaint's brush engine (its settings, inputs, states and dabs), ported to Rust | Martin Renold and the libmypaint contributors | libmypaint 1.6.1, <https://github.com/mypaint/libmypaint> (`mypaint-brush.c`, `mypaint-mapping.c`, `helpers.c`, `brushsettings.json`) | ISC; the notice is in the file, in the plugin's `README.md` and in [`NOTICE`](NOTICE) |
+| `plugins/krita-brushes/src/mypaint.rs` (in the bundled Krita tools plugin) | MyPaint's brush engine (its settings, inputs, states and dabs), ported to Rust | Martin Renold and the libmypaint contributors | libmypaint 1.6.1, <https://github.com/mypaint/libmypaint> (`mypaint-brush.c`, `mypaint-mapping.c`, `helpers.c`, `brushsettings.json`) | ISC; the notice is in the file, in the plugin's `README.md` and in [`NOTICE`](NOTICE) |
 
 ## Tests
 

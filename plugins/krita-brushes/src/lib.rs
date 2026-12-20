@@ -1,5 +1,6 @@
-//! Krita brushes, a plugin for the Craft apps (ProCraft and ToonCraft, one file: its manifest's
-//! `apps`): a version 2 plugin whose brush engine (its card's `brush_engines`, behind the
+//! Krita tools, a plugin for the Craft apps (ProCraft and ToonCraft, one file: its manifest's
+//! `apps`): Krita's brushes, and its reference pictures on the canvas and round it (see
+//! `references.rs`). A version 2 plugin whose brush engine (its card's `brush_engines`, behind the
 //! `brush_engine` door) reads
 //! Krita's presets (`.kpp`) and bundles (`.bundle`) and draws their brushes as Krita's pixel
 //! brush and colour smudge brush do, and its quick, tangent normal, sketch, spray, bristle, hatching,
@@ -25,11 +26,13 @@ mod files;
 mod gimp;
 mod import;
 mod json;
+mod krf;
 mod mypaint;
 mod options;
 mod others;
 mod preset;
 mod rec;
+mod references;
 mod studio;
 mod svg;
 mod tips;
@@ -253,21 +256,44 @@ pub extern "C" fn craft_brush_end(stroke: i32) -> i32 {
 
 /// The plugin as it runs (version 2): its brush engine behind the `brush_engine` door, answered by
 /// the exports above in the copy of its code there; the studio here, opened by its card's action
-/// (`studio`) on the brush the app hands over (`brush.data`), touched through its panel.
+/// (`studio`) on the brush the app hands over (`brush.data`), touched through its panel; and the
+/// reference pictures ([`references`]), through theirs.
 #[derive(Default)]
-struct Krita;
+struct Krita {
+    references: references::References,
+}
 
 impl procraft_plugin::Plugin for Krita {
     fn start(&mut self) -> procraft_plugin::Result<()> {
+        // (the pictures are no reason for the brushes not to start)
+        if let Err(e) = self.references.start() {
+            let words = format!("reference pictures: {e}"); // i18n: literal
+            procraft_plugin::log(procraft_plugin::LogLevel::Warning, &words);
+        }
         procraft_plugin::doors::open("brush_engine")
     }
 
     fn message(&mut self, message: procraft_plugin::Message) {
+        use procraft_plugin::Message;
         match message {
-            procraft_plugin::Message::Command { command, .. } if command == "studio" => with(|s| s.studio.open()),
-            procraft_plugin::Message::Panel { row, value, .. } => {
+            Message::Command { command, .. } if command == "studio" => {
+                // (one panel at a time)
+                self.references.close(false);
+                with(|s| s.studio.open());
+            }
+            Message::Command { command, .. } => self.references.command(&command),
+            Message::Panel { panel, key, value, .. } if panel == references::PANEL => {
+                self.references.touched(key.as_deref().unwrap_or_default(), value);
+            }
+            Message::Panel { row, value, .. } => {
                 with(|s| s.studio.touched(usize::try_from(row).unwrap_or(usize::MAX), value as f32));
             }
+            Message::PanelClosed { panel } if panel == references::PANEL => self.references.close(false),
+            Message::Setting { .. } => {
+                let _ = self.references.follow();
+            }
+            Message::Picked { request, files } => self.references.picked(request, &files),
+            Message::Other(message) => self.references.other(&message),
             _ => {}
         }
     }
