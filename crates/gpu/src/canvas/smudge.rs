@@ -948,6 +948,11 @@ impl Canvas {
         reach: IRect,
         (brush, second): (&wgpu::BindGroup, Option<&wgpu::TextureView>),
     ) -> bool {
+        // (the pixels its pieces are dispatched over, eight by eight, for the stroke's line in the
+        // log: see `counted.rs`)
+        let groups = pieces.iter().flat_map(|p| &p.dispatches).map(|&(_, _, [x, y])| u64::from(x) * u64::from(y));
+        let said = &mut self.counting.said;
+        said.in_place_pixels = said.in_place_pixels.saturating_add(groups.sum::<u64>().saturating_mul(64));
         // without compute passes, in fragment passes (see `fragments`)
         if self.pipelines.compute.is_none() {
             return self.lay_window_in_fragments(gpu, encoder, params, pieces, reach, (brush, second));

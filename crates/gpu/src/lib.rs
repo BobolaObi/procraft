@@ -27,6 +27,7 @@ mod sphere;
 #[cfg(not(target_vendor = "apple"))]
 mod spirv_shapes;
 mod stale;
+mod work_said;
 
 pub use filter_times::take_filter_times;
 #[doc(hidden)]
@@ -38,6 +39,7 @@ pub use pass_times::{PASSES, Pass, PassTimesSaid};
 pub use slow_model::{SlowModel, model_slow, model_slow_by_piece};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+pub use work_said::WorkSaid;
 
 pub use canvas::filter_layers::{FilterReach, FilterTable, LayerFilterProgram, MOST_LAYER_FILTER_VALUES};
 pub use canvas::history_file::PendingHistory;
@@ -716,7 +718,28 @@ fn rule_as_before() -> bool {
 /// [`Gpu::sent`], [`Gpu::finished`]); and, a slow GPU being modelled (see `slow_model.rs`), when
 /// that one is done with it.
 #[derive(Clone, Debug)]
-pub struct Sent(Arc<AtomicBool>, Option<std::time::Instant>);
+pub struct Sent(Arc<SentDone>, Option<std::time::Instant>);
+
+/// Whether work sent is done, and when that was seen (as the device was polled, by whoever did).
+#[derive(Debug, Default)]
+struct SentDone {
+    done: AtomicBool,
+    at: OnceLock<std::time::Instant>,
+}
+
+impl Sent {
+    /// When the work was seen done, as the device was polled by whoever polls it (no sooner than
+    /// it was done; nothing is polled here); none while it hasn't been. A slow GPU being modelled,
+    /// when that one is done with it.
+    pub fn seen_done(&self) -> Option<std::time::Instant> {
+        let at = *self.0.at.get()?;
+        match self.1 {
+            Some(due) if due > std::time::Instant::now() => None,
+            Some(due) => Some(at.max(due)),
+            None => Some(at),
+        }
+    }
+}
 
 /// Elsewhere there's no Direct3D 12 to choose a shader compiler for.
 #[cfg(not(windows))]
@@ -1184,9 +1207,12 @@ impl Gpu {
     /// [`Gpu::finished`]): wgpu says so once all that was sent by then is done (work another
     /// thread sent after it among it, which only takes it for done a little later).
     pub fn sent(&self) -> Sent {
-        let done = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(SentDone::default());
         let told = Arc::clone(&done);
-        self.queue.on_submitted_work_done(move || told.store(true, Ordering::Release));
+        self.queue.on_submitted_work_done(move || {
+            let _ = told.at.set(std::time::Instant::now());
+            told.done.store(true, Ordering::Release);
+        });
         Sent(done, slow_model::due(&self.device))
     }
 
@@ -1201,10 +1227,10 @@ impl Gpu {
         if sent.1.is_some_and(|at| at > std::time::Instant::now()) {
             return false;
         }
-        if !sent.0.load(Ordering::Acquire) {
+        if !sent.0.done.load(Ordering::Acquire) {
             let _ = poll(&self.device, wgpu::PollType::Poll);
         }
-        sent.0.load(Ordering::Acquire)
+        sent.0.done.load(Ordering::Acquire)
     }
 
     /// Whether everything sent to the device is done, looked at and never waited on (true if it is

@@ -715,6 +715,7 @@ impl Canvas {
                                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                             })
                         };
+                        crate::work_said::pass_begun();
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("stamp rule in fragments"),
                             color_attachments: &[
@@ -996,6 +997,7 @@ fn draw_in(
             })
         })
         .collect();
+    crate::work_said::pass_begun();
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &attachments,

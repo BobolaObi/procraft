@@ -21,6 +21,7 @@ use crate::{Gpu, GpuError};
 mod board;
 mod carry_check;
 mod copies;
+mod counted;
 mod display_check;
 pub(crate) mod filter_layers;
 mod fragments;
@@ -5237,6 +5238,8 @@ pub struct Canvas {
     paced_each: bool,
     /// Compute dispatches recorded for smudges, paint laid in place and stamps laid by their rule.
     dispatched: AtomicU64,
+    /// What the renders were counted to lay since last taken (see `counted.rs`).
+    counting: crate::work_said::Counting,
     /// Wet paint and paint laid in place go down a stamp a dispatch, as they did before runs of
     /// stamps were laid at once (see [`Canvas::lay_stamp_by_stamp`]); and whether paint laid in
     /// place may go down in runs on this GPU (see [`Gpu::lays_runs_in_place`]).
@@ -5936,6 +5939,7 @@ impl Canvas {
             paced_holding: false,
             paced_each: false,
             dispatched: AtomicU64::new(0),
+            counting: Default::default(),
             stamp_by_stamp: false,
             runs_in_place: gpu.lays_runs_in_place(),
             wet_settle: gpu.is_gl(),
@@ -10892,6 +10896,9 @@ impl Canvas {
     /// once (not a stroke laid again, or catching up, which the renders that show the canvas lay).
     fn render_piece(&mut self, gpu: &Gpu, doc: &mut Document, target: Option<Target<'_>>) -> bool {
         let started = std::time::Instant::now();
+        // (for the stroke's line in the log: see `counted.rs`)
+        self.counting.look();
+        let passes_before = crate::work_said::passes_begun();
         let passed_before = self.rule_passed;
         let waited_before = self.second_waited;
         self.second_afresh = false;
@@ -11602,6 +11609,7 @@ impl Canvas {
                             pass.draw(0..6, 0..count);
                         }
                         drop(pass);
+                        self.count_stamps(&instances, &style);
                     }
                     // a dual brush's paint laid in place: put together again where the second went
                     // (with the paint's next stamps, or before other work: put together again over
@@ -12726,6 +12734,7 @@ impl Canvas {
         if let Some(target) = target {
             self.pass_is(&mut encoder, crate::pass_times::Pass::Display);
             self.pass_frames = self.pass_frames.saturating_add(1);
+            self.counting.frame_shown(target.size);
             // what the glass shows is worked out first: drawn in the display's own pass, a tiled
             // GPU needn't write the whole target out and read it back for a pass of its own
             let shows = |b: &Backdrop<'_>| !(b.regions.is_empty() && b.windows.is_empty()) && b.sigma > 0.0;
@@ -12748,7 +12757,10 @@ impl Canvas {
         let passed = self.rule_passed.saturating_sub(passed_before);
         crate::slow_model::laid(&gpu.device, (in_place_laid, dry_laid, passed), target_shown && !self.a_share);
         self.passes_sent(gpu, &mut encoder, None);
+        let sending = std::time::Instant::now();
         let sent = gpu.queue.submit([encoder.finish()]);
+        let passes = crate::work_said::passes_begun().wrapping_sub(passes_before);
+        self.counting.render_sent(started, sending, passes);
         self.sent_whole();
         self.strokes_in_a_piece = self.strokes_in_a_piece.max(ended);
         for buffer in uploaded {
@@ -12772,6 +12784,13 @@ impl Canvas {
             || target_shown
             || (relay_laid > 0 && self.relay_sent.is_none());
         let tracked = looked_at.then(|| gpu.sent());
+        // (a frame's: when the GPU is seen done with it is counted for the stroke's line)
+        if target_shown
+            && !self.a_share
+            && let Some(tracked) = tracked.as_ref()
+        {
+            self.counting.frame_sent(tracked.clone(), sending);
+        }
         if let Some(tracked) = tracked.as_ref() {
             if in_place_laid > 0 && self.in_place_sent.is_none() {
                 self.in_place_sent = Some((tracked.clone(), started, in_place_laid));
@@ -16153,6 +16172,7 @@ impl Canvas {
         *wet = UniformData::default();
         self.passes_given = 0;
         self.pieces_sent = self.pieces_sent.wrapping_add(1);
+        self.counting.said.submissions = self.counting.said.submissions.saturating_add(1);
         // (taken to the render's end where no most is set: for tests, as before there was one)
         if self.rule_lists_at_once == u64::MAX {
             self.wait_if_paced(gpu, sent, at, false);
@@ -21753,6 +21773,7 @@ fn render_pass<'e>(
     view: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,
 ) -> wgpu::RenderPass<'e> {
+    crate::work_said::pass_begun();
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {

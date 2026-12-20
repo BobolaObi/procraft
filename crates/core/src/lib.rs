@@ -109,6 +109,8 @@ mod interface_size;
 mod ipad_layout_tests;
 mod kept_colours;
 mod keys;
+#[cfg(test)]
+mod lag_table_tests;
 mod lasso_fill;
 #[cfg(test)]
 mod lasso_fill_tests;
@@ -3909,6 +3911,7 @@ impl CanvasSession {
         // (the GPU's passes timed from here on are the stroke's, see `stroke_lag::tell_passes`)
         if let Some(canvas) = guard.canvas.as_mut() {
             let _ = canvas.take_pass_times();
+            let _ = canvas.take_stroke_work();
         }
         self.stroke_begin_held(&mut guard, pointer, samples);
         self.shared.watch_lag(&guard, &times, arrived);
@@ -4329,8 +4332,10 @@ impl Shared {
                 touch_ring::want("after a stroke that lagged");
             }
         }
-        if let Some(passes) = st.canvas.as_mut().and_then(|c| c.take_pass_times()) {
-            stroke_lag::tell_passes(&passes);
+        // (what its renders were counted to lay goes with it, on any GPU)
+        if let Some(canvas) = st.canvas.as_mut() {
+            let (passes, work) = (canvas.take_pass_times(), canvas.take_stroke_work());
+            stroke_lag::tell_passes(passes.as_ref(), &work);
         }
     }
 

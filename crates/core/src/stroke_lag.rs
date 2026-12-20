@@ -558,9 +558,28 @@ impl Stroke {
 
 /// Logs where the GPU's time at the stroke just told went, pass by pass, where the device times its
 /// passes (see `procraft_gpu::Canvas::take_pass_times`): the stroke's frames came as far apart as the
-/// GPU's work a frame took, and the line of the stroke says only how long the frames waited.
-pub(crate) fn tell_passes(passes: &procraft_gpu::PassTimesSaid) {
-    log::info!(target: "strokes", "that stroke's work on the GPU: {}", passes.said());
+/// GPU's work a frame took, and the line of the stroke says only how long the frames waited. With
+/// it, on any device, what the stroke's renders were counted to lay and how long after a frame was
+/// sent the GPU was seen done with it (see `procraft_gpu::Canvas::take_stroke_work`): a GPU that
+/// times no passes (OpenGL ES) still tells what its frames were made of, and one that does, how
+/// many pixels each of its milliseconds went through.
+pub(crate) fn tell_passes(passes: Option<&procraft_gpu::PassTimesSaid>, work: &procraft_gpu::WorkSaid) {
+    let line = passes_line(passes, work);
+    log::info!(target: "strokes", "{line}");
+    #[cfg(test)]
+    TOLD_PASSES.with(|told| *told.borrow_mut() = Some(line));
+}
+
+/// The line [`tell_passes`] logs.
+fn passes_line(passes: Option<&procraft_gpu::PassTimesSaid>, work: &procraft_gpu::WorkSaid) -> String {
+    match passes {
+        Some(passes) => format!("that stroke's work on the GPU: {}; {}", passes.said(), work.said()),
+        None => format!(
+            "that stroke's work on the GPU: its passes aren't timed here ({} frames shown); {}",
+            work.frames,
+            work.said()
+        ),
+    }
 }
 
 /// Logs a stroke's line (the tests read the last told on their thread).
@@ -573,6 +592,8 @@ pub(crate) fn tell(line: String) {
 #[cfg(test)]
 thread_local! {
     pub(crate) static TOLD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The line of a stroke's work on the GPU last told on this thread (see [`tell_passes`]).
+    pub(crate) static TOLD_PASSES: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -1150,5 +1171,83 @@ mod tests {
         assert!(took < Duration::from_millis(100), "{took:?}");
         assert!(line.contains(&format!("{KEPT_MOST} frames")), "{line}");
         assert!(line.contains("; pen to screen "), "{line}");
+    }
+
+    /// A stroke's work on the GPU is told with what its renders were counted to lay, on any
+    /// device, timed or not: the stamps drawn and their pixels, the screen's pixels, the passes and
+    /// submissions a frame, and how long after a frame was sent the GPU was seen done with it; a
+    /// smudge's with the pixels it was laid in place over. And the line where the passes aren't
+    /// timed says so, with the count all the same.
+    #[test]
+    fn a_stroke_s_work_is_told_as_counted_on_any_gpu() {
+        use crate::tests::sample;
+        let Some(s) = crate::tests::session(256, 256) else { return };
+        let view = crate::tests::window_view(&s, 256);
+        let draw = || {
+            let format = procraft_gpu::wgpu::TextureFormat::Rgba8Unorm;
+            s.draw(&view, format, (256, 256), procraft_engine::profile::Profile::Srgb, Instant::now());
+        };
+        let stroke = |tool: crate::ToolKind| {
+            s.set_tool(tool);
+            draw();
+            TOLD_PASSES.with(|told| told.borrow_mut().take());
+            s.stroke_begin(crate::PointerKind::Stylus, vec![sample(30.0, 30.0, 0.0)]);
+            for i in 1..=24 {
+                s.stroke_add(vec![sample(30.0 + i as f32 * 6.0, 60.0 + i as f32, f64::from(i) * 4.0)]);
+                if i % 4 == 0 {
+                    draw();
+                    // (so the GPU is seen done with each frame by the next)
+                    let gpu = s.shared.lock().gpu.clone().unwrap();
+                    gpu.wait().unwrap();
+                }
+            }
+            s.stroke_end(vec![sample(180.0, 86.0, 100.0)]);
+            for _ in 0..200 {
+                draw();
+                if let Some(line) = TOLD_PASSES.with(|told| told.borrow_mut().take()) {
+                    return line;
+                }
+            }
+            panic!("the stroke's work was never told");
+        };
+        // a number of the line, after `before` up to the next space
+        let number = |line: &str, before: &str| -> f64 {
+            let at = line.find(before).unwrap_or_else(|| panic!("no {before:?} in {line}")) + before.len();
+            let word = line[at..].split(' ').next().unwrap();
+            let scale = if word.ends_with('M') {
+                1e6
+            } else if word.ends_with('k') {
+                1e3
+            } else {
+                1.0
+            };
+            word.trim_end_matches(['M', 'k']).parse::<f64>().unwrap_or_else(|_| panic!("{word:?} in {line}")) * scale
+        };
+        let painted = stroke(crate::ToolKind::Paint);
+        println!("{painted}");
+        assert!(painted.starts_with("that stroke's work on the GPU: "), "{painted}");
+        assert!(number(&painted, "counted a frame: ") > 0.0, "no stamps counted: {painted}");
+        assert!(number(&painted, " stamps over ") > 0.0, "no stamp pixels counted: {painted}");
+        // (the window's 256 by 256 each frame)
+        assert!((number(&painted, " px composited, ") - 65_536.0).abs() <= 1000.0, "{painted}");
+        assert!(number(&painted, " px of the screen, ") >= 1.0, "no passes counted: {painted}");
+        assert!(number(&painted, " passes in ") >= 1.0, "no submissions counted: {painted}");
+        assert!(painted.contains("; recorded in ") && painted.contains(" ms, sent in "), "{painted}");
+        assert!(painted.contains("; the GPU seen done "), "no frame was seen done: {painted}");
+        let smudged = stroke(crate::ToolKind::Smudge);
+        println!("{smudged}");
+        assert!(number(&smudged, " px, ") > 0.0 && smudged.contains(" px laid in place in "), "{smudged}");
+        // where the passes aren't timed, the line says so and counts all the same
+        let work = procraft_gpu::WorkSaid { frames: 3, stamps: 30, stamp_pixels: 3000, ..Default::default() };
+        let untimed = passes_line(None, &work);
+        assert!(
+            untimed.starts_with(
+                "that stroke's work on the GPU: its passes aren't timed here (3 frames shown); counted a frame: 10 \
+                 stamps over 1k px, "
+            ),
+            "{untimed}"
+        );
+        let timed = passes_line(Some(&procraft_gpu::PassTimesSaid::default()), &work);
+        assert!(timed.contains("nothing timed; counted a frame: 10 stamps over 1k px, "), "{timed}");
     }
 }
