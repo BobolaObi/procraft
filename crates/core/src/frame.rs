@@ -102,6 +102,12 @@ impl State {
         Instant::now() + Duration::from_secs_f32(pixel.clamp(1.0 / 240.0, 0.1))
     }
 
+    /// A frame showed the artwork: counted, and it is opening no more.
+    fn showed(&mut self) {
+        self.frames += 1;
+        self.opening = None;
+    }
+
     /// Draws a frame into `view` (`format`, `size` window pixels, its colours shown in `screen`):
     /// the model open to paint on, the drawing pad as a sphere, or the canvas with its surround,
     /// grid, selection and frosted panels. `started` is when drawing began, for the bands' drift.
@@ -188,11 +194,11 @@ impl State {
             }
             self.scene_selection_look(look);
             self.render_scene(view, format, size, convert);
-            self.frames += 1;
+            self.showed();
         } else if self.sphere.is_some() {
             let convert = colours_to(self.doc.profile, screen);
             self.render_sphere(view, format, size, convert);
-            self.frames += 1;
+            self.showed();
         } else if let (shown_look, Some(canvas), Some(gpu), Some(to_screen)) =
             (self.shown_look(), self.canvas.as_mut(), self.gpu.as_ref(), to_screen)
         {
@@ -277,7 +283,7 @@ impl State {
             // counted only when the canvas was drawn, so a first frame means the artwork shows (and
             // its opening didn't end the app)
             if !busy {
-                self.frames += 1;
+                self.showed();
                 if let Some(mark) = self.open_mark.take() {
                     // (its file written off the frame's thread; on it if no thread can be made)
                     let _ = std::thread::Builder::new().name("open mark".into()).spawn(move || drop(mark));

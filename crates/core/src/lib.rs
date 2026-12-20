@@ -53,6 +53,7 @@ mod brush_quality_tests;
 mod brushes;
 mod bundled;
 mod button_repeat;
+mod canvas_turns;
 mod clipboard;
 mod colour;
 mod colour_blob;
@@ -149,6 +150,8 @@ mod open_cost_tests;
 mod open_marks;
 #[cfg(test)]
 mod open_memory_tests;
+#[cfg(test)]
+mod open_twice_tests;
 mod pacing;
 mod palettes;
 mod pick;
@@ -1321,7 +1324,32 @@ pub(crate) struct State {
     /// The current layer's Drawing Assist as the guide editor opened and what its Done gives it,
     /// while it is open (see [`guide::EditorAssist`]).
     pub(crate) guide_assist: Option<guide::EditorAssist>,
+    /// Opened for its picture or its layers alone, shown in no window (see
+    /// [`CanvasSession::prepare_offscreen`]): its canvas holds a layer or two at a time.
+    pub(crate) picture_only: bool,
+    /// The artwork opens to be painted on, until it shows: canvases not shown wait for it.
+    pub(crate) opening: Option<canvas_turns::Opening>,
+    /// Its canvas's turn, where it isn't shown (see [`canvas_turns`]). Last, so that the next one's
+    /// comes once the canvas has gone.
+    pub(crate) turn: Option<canvas_turns::Turn>,
 }
+
+/// How a canvas is made of an opened artwork's layers (see [`canvas_of_opened`]).
+struct Making<'a> {
+    /// Whether it is wanted no more: asked before each layer.
+    stop: &'a dyn Fn() -> bool,
+    /// For its picture or its layers alone (see [`State::picture_only`]).
+    picture: bool,
+}
+
+impl Making<'_> {
+    /// To be shown and painted on.
+    const SHOWN: Making<'static> = Making { stop: &|| false, picture: false };
+}
+
+/// How many layers' textures a canvas made for its picture alone holds at once, on a device that
+/// gives the layers a budget: the one composited and the next.
+const PICTURE_LAYERS: u64 = 2;
 
 impl State {
     /// The plugins to tell of `event`, if it `happened`, a version 2 plugin subscribed to it, and no
@@ -1886,6 +1914,12 @@ impl State {
     /// on it (or kept compressed, past what fits) as it is decoded (see [`canvas_of_opened`]).
     #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
     pub(crate) fn ensure_canvas(&mut self) {
+        self.ensure_canvas_unless(&|| false);
+    }
+
+    /// [`State::ensure_canvas`], left off at the next layer once `stop` says it is wanted no more:
+    /// what was opened stays then, and nothing is told as failed.
+    pub(crate) fn ensure_canvas_unless(&mut self, stop: &dyn Fn() -> bool) {
         // one that couldn't be made isn't made again: what was opened stays, and a save writes it;
         // nor one whose pixels went with a lost device (it would be empty); nor one beside the one
         // being made on another thread (what was opened is still what there is meanwhile)
@@ -1895,8 +1929,10 @@ impl State {
         let Some(gpu) = self.gpu.clone() else { return };
         let pending = std::mem::take(&mut self.pending_pixels);
         let ids: Vec<_> = pending.iter().map(|(id, _)| *id).collect();
-        let made = canvas_of_opened(&gpu, &self.doc, &ids, |i| pending.get(i).map(|(_, p)| p.clone()), |_, _| {});
+        let how = Making { stop, picture: self.picture_only };
+        let made = canvas_of_opened(&gpu, &self.doc, &ids, how, |i| pending.get(i).map(|(_, p)| p.clone()), |_, _| {});
         match made {
+            Err(_) if stop() => self.pending_pixels = pending,
             Ok((c, hashes, unread)) => {
                 // its plugins' layers as they were saved, those whose pixels were read
                 self.opened_laid = if ids.is_empty() {
@@ -2257,6 +2293,8 @@ pub(crate) struct Shared {
     pub(crate) export_progress: std::sync::atomic::AtomicU32,
     /// The exports' ids for Cancel, and the stage the one under way is at (see `export_run.rs`).
     pub(crate) exports: export_run::Exports,
+    /// Set as the artwork is left: a canvas still being made for it stops at its next layer.
+    pub(crate) left: Arc<std::sync::atomic::AtomicBool>,
     /// Why the autosave failed, not yet asked for, and whether it is failing (told once until a
     /// save works again); a lock of its own, never held through a save.
     pub(crate) save_failure: Mutex<(Option<String>, bool)>,
@@ -3148,6 +3186,12 @@ impl Shared {
             st.canvas_making = true;
             made
         };
+        // what isn't shown, or was left as it opened, makes way first (a new canvas, with no layers to bring, needs none to)
+        let opening = (!ids.is_empty()).then(|| canvas_turns::turns().opening(&self.left));
+        if opening.as_ref().is_some_and(|(_, made_way)| *made_way) {
+            // (its memory given back by the GPU)
+            let _ = gpu.wait();
+        }
         /// Says the canvas is no longer being made as this ends, however it ends.
         struct Made<'a>(&'a Shared);
         impl Drop for Made<'_> {
@@ -3158,6 +3202,12 @@ impl Shared {
         let made = Made(self);
         let outcome = self.make_canvas_from(&gpu, &doc, &ids);
         drop(made);
+        {
+            let mut st = self.lock();
+            if st.canvas.is_some() && !st.closed {
+                st.opening = opening.map(|(opening, _)| opening);
+            }
+        }
         outcome
     }
 
@@ -3179,7 +3229,15 @@ impl Shared {
                 saved.read(id, hash);
             }
         };
-        let made = canvas_of_opened(gpu, doc, ids, opened, read);
+        // (left meanwhile: made no further)
+        let stop = || {
+            #[cfg(test)]
+            if canvas_turns::LEFT_GOES_ON.with(std::cell::Cell::get) {
+                return false;
+            }
+            self.left.load(std::sync::atomic::Ordering::Acquire)
+        };
+        let made = canvas_of_opened(gpu, doc, ids, Making { stop: &stop, picture: false }, opened, read);
         let mut st = self.lock();
         // (made: one may be made here again below, if this one is stale)
         st.canvas_making = false;
@@ -3203,6 +3261,7 @@ impl Shared {
                 st.layers_unread(unread);
                 st.ensure_canvas();
             }
+            Err(_) if stop() => log::info!("an artwork left as it opened: its canvas made no further"),
             Err(e) => {
                 log::warn!("canvas: {e}");
                 st.canvas_failed = true;
@@ -3263,11 +3322,13 @@ type MadeCanvas =
 /// (past what the textures' budget holds) is kept compressed as soon as it is decoded, so an
 /// artwork of many layers is never all in memory at once; `read(id, hash)` hears each layer read.
 /// Every layer is up as it was read, or there is no canvas: one the GPU had no memory for would
-/// show empty, and be saved so once painted on.
+/// show empty, and be saved so once painted on. `how`: shown, or for its picture alone, when it is
+/// given up once wanted no more (an error then).
 fn canvas_of_opened(
     gpu: &Gpu,
     doc: &Document,
     ids: &[procraft_engine::document::LayerId],
+    how: Making<'_>,
     opened: impl Fn(usize) -> Option<project::Opened> + Sync,
     mut read: impl FnMut(procraft_engine::document::LayerId, u64),
 ) -> Result<MadeCanvas, procraft_gpu::GpuError> {
@@ -3283,6 +3344,8 @@ fn canvas_of_opened(
         let (w, h) = (doc.width(), doc.height());
         // (no more than the memory free holds now)
         let budget = crate::layers::opening_budget(w, h, ids.len());
+        // (for its picture alone, a layer or two at a time; with no budget every layer, as ever)
+        let budget = if how.picture { budget.min(PICTURE_LAYERS * u64::from(w) * u64::from(h) * 4) } else { budget };
         // (noted before the first goes up: the app ended as it opens an artwork is ended for them)
         let on_gpu = ids.len().min(procraft_gpu::most_resident(budget, w, h)) as u64;
         memory_ceiling::making(on_gpu * u64::from(w) * u64::from(h) * 4);
@@ -3330,18 +3393,28 @@ fn canvas_of_opened(
         // the canvas made as the first layer comes (its textures take a while, and the next
         // layers are read meanwhile)
         let mut canvas: Option<Box<Canvas>> = None;
+        let unfilled = || {
+            Canvas::unfilled(gpu, doc).map(|c| {
+                let mut c = Box::new(c);
+                c.set_resident_budget(budget);
+                if how.picture {
+                    c.set_picture_only(true);
+                }
+                c
+            })
+        };
         let mut failed = None;
         let mut hashes = HashMap::new();
         let mut unread = Vec::new();
         project::read_in_order(ids.len(), layers_at_once(budget, w, h), decode, |i, layer| {
             let Some(id) = ids.get(i) else { return true };
+            if (how.stop)() {
+                failed = Some(procraft_gpu::GpuError::Failed("wanted no more".to_owned())); // i18n: literal
+                return false;
+            }
             if canvas.is_none() {
-                match Canvas::unfilled(gpu, doc) {
-                    Ok(c) => {
-                        let mut c = Box::new(c);
-                        c.set_resident_budget(budget);
-                        canvas = Some(c);
-                    }
+                match unfilled() {
+                    Ok(c) => canvas = Some(c),
                     Err(e) => {
                         failed = Some(e);
                         return false;
@@ -3393,11 +3466,7 @@ fn canvas_of_opened(
         }
         let mut c = match canvas {
             Some(c) => c,
-            None => {
-                let mut c = Box::new(Canvas::unfilled(gpu, doc)?);
-                c.set_resident_budget(budget);
-                c
-            }
+            None => unfilled()?,
         };
         c.fill_rest(gpu, doc);
         // as read: not changed
@@ -3729,6 +3798,9 @@ impl CanvasSession {
             assist_angle: None,
             guide_before: None,
             guide_assist: None,
+            picture_only: false,
+            opening: None,
+            turn: None,
             name,
             pending_pixels: project::opened(pixels),
             canvas_failed: false,
@@ -3760,6 +3832,7 @@ impl CanvasSession {
                 edits_saved: std::sync::atomic::AtomicU64::new(project::NOT_SAVED),
                 export_progress: std::sync::atomic::AtomicU32::new(0),
                 exports: export_run::Exports::default(),
+                left: Arc::default(),
                 save_failure: Mutex::new((None, false)),
                 found_full: std::sync::atomic::AtomicBool::new(false),
                 previous_due: std::sync::atomic::AtomicU8::new(previous::DUE_OPENED),
@@ -5001,6 +5074,7 @@ impl CanvasSession {
     /// or not, and a model's), once the artwork is saved and left: a large artwork's memory is
     /// free at once rather than whenever this object is collected. Nothing is drawn after.
     pub fn release_canvas(&self) {
+        self.shared.left.store(true, std::sync::atomic::Ordering::Release);
         {
             let mut st = self.shared.lock();
             st.closed = true;
@@ -5012,6 +5086,9 @@ impl CanvasSession {
             // and the canvas the brushes' sample strokes are drawn on, and the pictures they drew
             st.preview = None;
             st.preview_pictures.clear();
+            st.opening = None;
+            // (the next canvas not shown may be made, this one gone)
+            st.turn = None;
         }
         log_notes::canvas_made(None);
         trail::note(trail::Act::CanvasLetGo, [0; 3]);

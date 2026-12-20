@@ -8,7 +8,8 @@
 //! canvas, so an export stops at its next layer or frame, or as soon as the canvas is free.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::MobileError;
@@ -35,6 +36,11 @@ pub(crate) struct Exports {
     stage: parking_lot::Mutex<String>,
     /// [`LOCK_MOST`], shorter in tests (ms).
     lock_most_ms: AtomicU64,
+    /// Set once its canvas, not shown, is wanted no more (see `canvas_turns.rs`): whatever is made of
+    /// the session stops, for good.
+    off: Arc<AtomicBool>,
+    /// When its session was asked for (see `canvas_turns::asked_now`): the newest of two previews.
+    asked: AtomicU64,
 }
 
 impl Default for Exports {
@@ -45,6 +51,8 @@ impl Default for Exports {
             cancelled: AtomicU64::new(0),
             stage: parking_lot::Mutex::new(String::new()),
             lock_most_ms: AtomicU64::new(u64::try_from(LOCK_MOST.as_millis()).unwrap_or(u64::MAX)),
+            off: Arc::default(),
+            asked: AtomicU64::new(crate::canvas_turns::asked_now()),
         }
     }
 }
@@ -61,6 +69,34 @@ impl Exports {
     pub(crate) fn cancel(&self) {
         let upto = self.begun.load(Ordering::SeqCst).max(self.armed.load(Ordering::SeqCst));
         self.cancelled.fetch_max(upto, Ordering::SeqCst);
+    }
+
+    /// The session was asked for then, before its artwork was read.
+    pub(crate) fn asked_at(&self, when: u64) {
+        self.asked.store(when, Ordering::Relaxed);
+    }
+
+    /// A preview of the session, as it was asked for.
+    pub(crate) fn preview(&self) -> crate::canvas_turns::For {
+        crate::canvas_turns::For::Preview(self.asked.load(Ordering::Relaxed))
+    }
+
+    /// What calls the session's canvas off (see [`Exports::off`]).
+    pub(crate) fn off(&self) -> &Arc<AtomicBool> {
+        &self.off
+    }
+
+    /// Whether the canvas being made for an export is wanted no more: called off, or the export made
+    /// ready to begin cancelled.
+    pub(crate) fn called_off(&self) -> bool {
+        let armed = self.armed.load(Ordering::SeqCst);
+        self.off.load(Ordering::SeqCst) || (armed > self.begun.load(Ordering::SeqCst) && self.is_cancelled(armed))
+    }
+
+    /// The export made ready to begin never will: cancelled before its canvas was made. The next goes on
+    /// as asked.
+    pub(crate) fn passed_over(&self) {
+        self.begun.fetch_max(self.armed.load(Ordering::SeqCst), Ordering::SeqCst);
     }
 
     /// The stage the export under way is at (empty with none).
@@ -156,7 +192,7 @@ impl<'a> ExportRun<'a> {
     }
 
     pub(crate) fn cancelled(&self) -> bool {
-        !self.quiet && self.exports.is_cancelled(self.id)
+        !self.quiet && (self.exports.is_cancelled(self.id) || self.exports.off.load(Ordering::SeqCst))
     }
 
     fn spend(&self, kind: &'static str, time: Duration) {

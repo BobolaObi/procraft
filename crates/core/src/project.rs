@@ -111,7 +111,9 @@ pub fn preview_side(width: u32, height: u32, box_width: u32, box_height: u32) ->
 /// The artwork in `dir` as Preview shows it: the whole picture fitted to `max_side` pixels (see
 /// [`preview_side`]), as its gallery thumbnail is made (its private layers left out, turned and in
 /// its colours as the gallery shows it, its profile carried), as a PNG; none if it can't be opened
-/// or drawn. Slow: the artwork is opened and drawn whole (on the GPU), then let go at once.
+/// or drawn, or is wanted no more: another is asked for meanwhile, or an artwork opens to be painted
+/// on. Slow: the artwork is opened and drawn whole (on the GPU), then let go at once, one at a time
+/// (see `canvas_turns.rs`).
 #[uniffi::export]
 pub fn artwork_preview_png(dir: String, max_side: u32) -> Option<Vec<u8>> {
     let session = CanvasSession::open(dir).ok()?;
@@ -121,11 +123,92 @@ pub fn artwork_preview_png(dir: String, max_side: u32) -> Option<Vec<u8>> {
 }
 
 impl CanvasSession {
+    /// [`CanvasSession::prepare_offscreen`], for `what`.
+    pub(crate) fn prepare_offscreen_for(&self, what: crate::canvas_turns::For) -> bool {
+        if self.shared.lock().canvas.is_some() {
+            return true;
+        }
+        let ready = self.offscreen_turn(what).is_some_and(|turn| self.prepare_in(turn));
+        if !ready && self.shared.exports.called_off() {
+            self.shared.exports.passed_over();
+        }
+        ready
+    }
+
+    /// The turn of a canvas of this session that isn't shown, made for `what` (see
+    /// [`crate::canvas_turns::Turns::take`]); none if it is wanted no more, or not now.
+    pub(crate) fn offscreen_turn(&self, what: crate::canvas_turns::For) -> Option<crate::canvas_turns::Turn> {
+        let exports = &self.shared.exports;
+        let began = std::time::Instant::now();
+        let turn = crate::canvas_turns::turns().take(what, exports.off(), &|| exports.called_off());
+        let waited = began.elapsed().as_millis();
+        if turn.is_none() {
+            log::info!("an artwork's canvas for {what:?} not made, {waited} ms after it was asked for: wanted no more");
+        } else if waited > 0 {
+            log::info!("an artwork's canvas for {what:?} waited {waited} ms for its turn");
+        }
+        turn
+    }
+
+    /// [`CanvasSession::prepare_offscreen`], its `turn` taken.
+    pub(crate) fn prepare_in(&self, turn: crate::canvas_turns::Turn) -> bool {
+        let stop = || self.shared.exports.called_off();
+        let started = std::time::Instant::now();
+        // (a lost one can't draw: made again, else one of its own)
+        if crate::device::kept().as_ref().is_some_and(procraft_gpu::Gpu::is_lost) {
+            crate::device::warm_gpu();
+        }
+        let app = crate::device::kept().clone().filter(|g| !g.is_lost());
+        let mut st = self.shared.lock();
+        if st.gpu.is_none() {
+            match app.map_or_else(procraft_gpu::Gpu::headless, Ok) {
+                Ok(gpu) => st.gpu = Some(gpu),
+                Err(e) => {
+                    log::error!("exporting offscreen: {e}");
+                    return false;
+                }
+            }
+        }
+        // what the one before held given back by the GPU first
+        if let Some(gpu) = &st.gpu {
+            let _ = gpu.wait();
+        }
+        let gpu_ms = started.elapsed().as_millis();
+        st.picture_only = true;
+        st.turn = Some(turn);
+        st.ensure_canvas_unless(&stop);
+        // how long each part took, and why there is no canvas if there isn't (an export's first stages)
+        let (w, h, layers) = (st.doc.width(), st.doc.height(), st.doc.layers().len());
+        let ms = started.elapsed().as_millis();
+        if st.canvas.is_some() {
+            log::info!(
+                "an artwork made ready to export offscreen in {ms} ms ({w}×{h}, {layers} layers; the GPU {gpu_ms} ms, its layers {} ms)",
+                ms.saturating_sub(gpu_ms)
+            );
+        } else {
+            let why = st.error.clone().unwrap_or_else(|| {
+                let why = if st.closed {
+                    "it was closed"
+                } else if stop() {
+                    "wanted no more" // i18n: literal
+                } else {
+                    "its canvas wasn't made"
+                };
+                why.to_owned()
+            });
+            log::warn!(
+                "an artwork ({w}×{h}, {layers} layers) couldn't be made ready to export offscreen in {ms} ms: {why}"
+            );
+            st.turn = None;
+        }
+        st.canvas.is_some()
+    }
+
     /// The picture [`artwork_preview_png`] makes, of this artwork opened for it.
-    fn preview_png(&self, max_side: u32) -> Option<Vec<u8>> {
+    pub(crate) fn preview_png(&self, max_side: u32) -> Option<Vec<u8>> {
         // on the app's own device (made now if the app has none yet), not one of its own
         crate::device::warm_gpu();
-        if !self.prepare_offscreen() {
+        if !self.prepare_offscreen_for(self.shared.exports.preview()) {
             return None;
         }
         let (pending, icc, proof, turns) = {
@@ -133,7 +216,14 @@ impl CanvasSession {
             let st = &mut *guard;
             let private = st.doc.private_layers();
             let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) else { return None };
-            canvas.render_finished(gpu, &mut st.doc);
+            // (a part at a time, left off once another is asked for)
+            canvas.render(gpu, &mut st.doc, None);
+            while canvas.busy() {
+                if self.shared.exports.called_off() {
+                    return None;
+                }
+                canvas.render(gpu, &mut st.doc, None);
+            }
             let pending = canvas.start_composite_thumbnail_without(gpu, &mut st.doc, max_side.max(1), &private);
             (pending, st.doc.picture_icc(), proof_table(&st.doc), st.turns)
         };
@@ -1879,6 +1969,7 @@ impl CanvasSession {
     /// Opens an artwork saved with [`CanvasSession::save`].
     #[uniffi::constructor]
     pub fn open(dir: String) -> Result<Arc<CanvasSession>, MobileError> {
+        let asked = crate::canvas_turns::asked_now();
         let dir = PathBuf::from(dir);
         // noted as being opened before anything is read, until it shows (see `open_marks.rs`): an
         // opening that ends the app, even as its session is built, is asked about when next picked.
@@ -1957,6 +2048,7 @@ impl CanvasSession {
         let scene = file.model.as_ref().map(|m| crate::scene3d::open_saved_model(&dir, m)).transpose()?;
         let changes = file.changes;
         let session = CanvasSession::with_document(doc, file.name, Vec::new());
+        session.shared.exports.asked_at(asked);
         // its files are as the last save left them: one unchanged since isn't written again
         let reference_picture = fs::read(dir.join(crate::reference_window::REFERENCE_PICTURE)).ok();
         let more_references: Vec<crate::reference_window::MoreReference> = file
@@ -2125,43 +2217,12 @@ impl CanvasSession {
     /// Gives an artwork opened only to be exported (never shown) a GPU device, so its exports
     /// work: the app's own where it has made one (the backend chosen for this machine, not
     /// whichever comes first, as a driver that takes the app down on another may), else one of its
-    /// own; false if there is none.
+    /// own; false if there is none. Its canvas is made once no other that isn't shown is on the GPU
+    /// and no artwork is opening (see `canvas_turns.rs`), and goes as the session does, or by
+    /// [`CanvasSession::release_canvas`]: let go of one before making the next ready. A Cancel ends the
+    /// wait, and the making; false then too.
     pub fn prepare_offscreen(&self) -> bool {
-        let started = std::time::Instant::now();
-        // (a lost one can't draw: made again, else one of its own)
-        if crate::device::kept().as_ref().is_some_and(procraft_gpu::Gpu::is_lost) {
-            crate::device::warm_gpu();
-        }
-        let app = crate::device::kept().clone().filter(|g| !g.is_lost());
-        let mut st = self.shared.lock();
-        if st.gpu.is_none() {
-            match app.map_or_else(procraft_gpu::Gpu::headless, Ok) {
-                Ok(gpu) => st.gpu = Some(gpu),
-                Err(e) => {
-                    log::error!("exporting offscreen: {e}");
-                    return false;
-                }
-            }
-        }
-        let gpu_ms = started.elapsed().as_millis();
-        st.ensure_canvas();
-        // how long each part took, and why there is no canvas if there isn't (an export's first stages)
-        let (w, h, layers) = (st.doc.width(), st.doc.height(), st.doc.layers().len());
-        let ms = started.elapsed().as_millis();
-        if st.canvas.is_some() {
-            log::info!(
-                "an artwork made ready to export offscreen in {ms} ms ({w}×{h}, {layers} layers; the GPU {gpu_ms} ms, its layers {} ms)",
-                ms.saturating_sub(gpu_ms)
-            );
-        } else {
-            let why = st.error.clone().unwrap_or_else(|| {
-                if st.closed { "it was closed".to_owned() } else { "its canvas wasn't made".to_owned() }
-            });
-            log::warn!(
-                "an artwork ({w}×{h}, {layers} layers) couldn't be made ready to export offscreen in {ms} ms: {why}"
-            );
-        }
-        st.canvas.is_some()
+        self.prepare_offscreen_for(crate::canvas_turns::For::Export)
     }
 
     /// Stops the export under way, and one the app has made ready to begin

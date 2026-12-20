@@ -1408,7 +1408,7 @@ impl PadTwin {
     /// A second picture for a pad whose document is `doc`, at its [`State::pad_epoch`] `epoch`; none
     /// where its canvas can't be made.
     fn made(gpu: &procraft_gpu::Gpu, doc: procraft_engine::document::Document, epoch: u64) -> Option<PadTwin> {
-        let (canvas, _, _) = crate::canvas_of_opened(gpu, &doc, &[], |_| None, |_, _| {}).ok()?;
+        let (canvas, _, _) = crate::canvas_of_opened(gpu, &doc, &[], crate::Making::SHOWN, |_| None, |_, _| {}).ok()?;
         let unseen = gpu.texture(&wgpu::TextureDescriptor {
             label: Some("pad unseen"),
             size: wgpu::Extent3d { width: PAD_UNSEEN_SIDE, height: PAD_UNSEEN_SIDE, depth_or_array_layers: 1 },

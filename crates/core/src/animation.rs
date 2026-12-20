@@ -107,15 +107,32 @@ impl CanvasSession {
     }
 
     /// Gives an artwork opened to be looked at, with no window, the app's device and its canvas,
-    /// so its frames can be drawn (`animation_frame`). False if either can't be had. Slow: call it
-    /// off the main thread.
+    /// so its frames can be drawn (`animation_frame`). False if either can't be had, or another
+    /// preview is asked for meanwhile (its frames are none from then on). Slow: call it off the main
+    /// thread.
     pub fn draw_without_window(&self) -> bool {
         crate::device::warm_gpu();
+        if self.shared.lock().canvas.is_some() {
+            return true;
+        }
+        let exports = &self.shared.exports;
+        let stop = || exports.called_off();
+        let Some(turn) = crate::canvas_turns::turns().take(exports.preview(), exports.off(), &stop) else {
+            return false;
+        };
         // (one lost draws nothing)
         let gpu = crate::device::kept().clone().filter(|g| !g.is_lost());
         let mut st = self.shared.lock();
+        if let Some(gpu) = &gpu {
+            // (what the one before held given back first)
+            let _ = gpu.wait();
+        }
         st.gpu = gpu;
-        st.ensure_canvas();
+        st.turn = Some(turn);
+        st.ensure_canvas_unless(&stop);
+        if st.canvas.is_none() {
+            st.turn = None;
+        }
         st.canvas.is_some()
     }
 
@@ -128,6 +145,10 @@ impl CanvasSession {
     /// frame over it, straight alpha, scaled to fit `max_side` (0: full size), over the background
     /// unless `transparent`; none if there is no such frame.
     pub fn animation_frame(&self, index: u32, transparent: bool, max_side: u32) -> Option<ThumbnailImage> {
+        // (its preview wanted no more)
+        if self.shared.exports.called_off() {
+            return None;
+        }
         let unit = played(&self.shared.lock().doc).get(usize::try_from(index).ok()?).copied()?;
         match self.render_frame(unit, transparent, max_side) {
             Ok((width, height, rgba)) => Some(ThumbnailImage { width, height, rgba }),
