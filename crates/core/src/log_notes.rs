@@ -490,6 +490,8 @@ struct Notes {
 /// where a line telling what wgpu's allocator holds is due, what makes that line of the device.
 struct Looking {
     held: u64,
+    /// What its layers' textures hold of it, bytes.
+    layers_hold: u64,
     history: u64,
     canvas: usize,
     size: (u32, u32),
@@ -508,6 +510,7 @@ impl Drop for FrameNotes {
     fn drop(&mut self) {
         let key = std::ptr::from_ref::<FrameNotes>(self) as usize;
         HELD_BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|h| h.key != key);
+        crate::memory_ceiling::session_gone(key);
     }
 }
 
@@ -533,6 +536,7 @@ impl FrameNotes {
             notes.memory_looked = Some(now);
             let canvas = st.canvas.as_deref();
             let held = canvas.map_or(0, |c| c.texture_bytes().saturating_add(c.work_buffer_bytes()) >> 20);
+            let layers_hold = canvas.map_or(0, layers_bytes);
             let history = canvas.map_or(0, |c| c.history_bytes() >> 20);
             let size = canvas.map_or((0, 0), procraft_gpu::Canvas::size);
             let at = canvas.map_or(0, |c| std::ptr::from_ref::<procraft_gpu::Canvas>(c) as usize);
@@ -549,7 +553,8 @@ impl FrameNotes {
             if allocator.is_some() {
                 notes.gpu_memory_told = Some(now);
             }
-            notes.looking = Some(Looking { held, history, canvas: at, size, painting: painting.clone(), allocator });
+            let painting = painting.clone();
+            notes.looking = Some(Looking { held, layers_hold, history, canvas: at, size, painting, allocator });
         }
         notes.last = Some((painting, stamps));
         notes.laid = st.canvas.as_deref().map(procraft_gpu::Canvas::last_render);
@@ -565,7 +570,7 @@ impl FrameNotes {
     /// Nothing where no look is due (most frames).
     pub(crate) fn look(&self) {
         let Some(looking) = self.0.try_lock().and_then(|mut notes| notes.looking.take()) else { return };
-        let Looking { held, history, canvas, size, painting, allocator } = looking;
+        let Looking { held, layers_hold, history, canvas, size, painting, allocator } = looking;
         let resident = resident_mb();
         // what the canvas holds, for a warning of memory from the system (see
         // [`log_memory_warning`])
@@ -573,6 +578,8 @@ impl FrameNotes {
         HISTORY_MB.store(history, Ordering::Relaxed);
         // beside what the other sessions' canvases hold
         let key = std::ptr::from_ref::<FrameNotes>(self) as usize;
+        // (and what the layers hold, for the next start: see `memory_ceiling`)
+        crate::memory_ceiling::layers_hold(key, layers_hold);
         let layers = painting.layers.1;
         let others = {
             let mut all = HELD_BY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -730,12 +737,19 @@ pub(crate) fn gpu_held_said() -> String {
     )
 }
 
+/// What `canvas`'s layers' textures hold, bytes.
+fn layers_bytes(canvas: &procraft_gpu::Canvas) -> u64 {
+    let (w, h) = canvas.size();
+    canvas.layer_texture_count() as u64 * u64::from(w) * u64::from(h) * 4
+}
+
 /// A canvas made: what it holds on the GPU, and its budget (see [`gpu_budget_line`]); the peak
 /// counts from it.
 pub(crate) fn canvas_on_gpu(canvas: &procraft_gpu::Canvas) {
     let (textures, budget) = (canvas.texture_bytes() >> 20, canvas.resident_budget() >> 20);
-    let (w, h) = canvas.size();
-    let layers = (canvas.layer_texture_count() as u64 * u64::from(w) * u64::from(h) * 4) >> 20;
+    let layers = layers_bytes(canvas);
+    crate::memory_ceiling::making(layers);
+    let layers = layers >> 20;
     GPU_BUDGET_MB.store(budget, Ordering::Relaxed);
     GPU_PEAK_MB.store(textures, Ordering::Relaxed);
     log::info!("{}", gpu_budget_line(textures, layers, budget, canvas.history_most() >> 20));
@@ -745,6 +759,7 @@ pub(crate) fn canvas_on_gpu(canvas: &procraft_gpu::Canvas) {
 pub(crate) fn canvas_made(made: Option<((u32, u32), usize)>) {
     *CANVAS_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = made.map(|((w, h), l)| (w, h, l));
     if made.is_none() {
+        crate::memory_ceiling::artwork_left();
         CANVAS_HELD_MB.store(0, Ordering::Relaxed);
         HISTORY_MB.store(0, Ordering::Relaxed);
     }
@@ -910,6 +925,7 @@ pub fn log_crash_trail() {
 /// [`log_action_trail`]), with the worst moments of the run so far (see `worst.rs`).
 #[uniffi::export]
 pub fn log_app_in_background() {
+    crate::memory_ceiling::front_left();
     tell_what_waits("as the app went to the background");
 }
 

@@ -3268,6 +3268,9 @@ fn canvas_of_opened(
         let (w, h) = (doc.width(), doc.height());
         // (no more than the memory free holds now)
         let budget = crate::layers::opening_budget(w, h, ids.len());
+        // (noted before the first goes up: the app ended as it opens an artwork is ended for them)
+        let on_gpu = ids.len().min(procraft_gpu::most_resident(budget, w, h)) as u64;
+        memory_ceiling::making(on_gpu * u64::from(w) * u64::from(h) * 4);
         // each file decoded and its compressed copy made on the readers' threads: those below the
         // top layers that fit are parked, those that fit keep it, so letting them go later needs
         // no reading back

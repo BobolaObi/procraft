@@ -46,6 +46,9 @@ pub struct EndedRun {
     pub importance: i32,
     /// The memory it held then, bytes (resident).
     pub resident: u64,
+    /// What Android passes on of how it was ended, if anything (`ApplicationExitInfo`'s
+    /// description): the system's own words, or a phone's cleaner's name.
+    pub description: String,
 }
 
 /// Hands the core how the app's last runs ended (`runs`, newest first: Android keeps them from

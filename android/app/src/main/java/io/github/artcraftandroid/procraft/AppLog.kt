@@ -166,9 +166,10 @@ object AppLog {
                 val native = exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
                 val trace = if (native) runCatching { exit.traceInputStream?.use { readAtMost(it, GPU_TRACE_READ_MOST) } }.getOrNull() else null
                 // and why, how much it mattered then and what it held: a run the system ended short of memory
-                // in front lowers what the layers' textures may take (see the core's memory_ceiling)
+                // in front, its layers holding much of it, lowers what they may take (see the core's memory_ceiling)
                 io.github.artcraftandroid.procraft.core.EndedRun(
                     exit.timestamp, native, trace, exit.reason, exit.importance, (exit.rss.coerceAtLeast(0L) * 1024L).toULong(),
+                    exit.description.orEmpty(),
                 )
             }
     }.getOrElse {

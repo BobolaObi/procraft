@@ -60,6 +60,7 @@ impl Shared {
         // (let go outside the hold: a canvas has many textures)
         drop(held);
         self.drop_queued_input();
+        crate::memory_ceiling::artwork_left();
     }
 
     /// Opens the artwork again on `gpu`, a new device made after its own was lost, from its folder
