@@ -1,15 +1,17 @@
 //! What plugins ask of the desktop app (crates/core plugins/v2.rs): the window drawn again when
 //! one changed something the interface shows, from a plugin's thread (a version 2 plugin's, or the
-//! one a plugin's code compiled on, the plugin now on), and the folder picker, shown on the
-//! interface's thread as it next draws ([`take_folder_asks`]). Requests and the file picker come
-//! with the plugin list (docs/plugins/v2.md, step 2): until then they answer that the desktop
+//! one a plugin's code compiled on, the plugin now on), and the pickers of folders and files, shown
+//! on the interface's thread as it next draws ([`take_folder_asks`], [`take_file_asks`]). Requests
+//! come with the plugin list (docs/plugins/v2.md, step 2): until then they answer that the desktop
 //! can't.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use procraft_core::{PluginPlatform, PluginRequest, PluginResponse};
+use procraft_core::{PluginPick, PluginPlatform, PluginRequest, PluginResponse};
 use winit::event_loop::EventLoopProxy;
+
+use crate::plugin_files::Ask;
 
 pub struct DesktopPlatform(pub egui::Context);
 
@@ -22,7 +24,10 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 /// The folders plugins asked for, each its plugin and request, waiting for the interface's thread.
 static FOLDER_ASKS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
-/// The most folder asks kept waiting: a plugin asking on and on doesn't open a picker for each.
+/// The files plugins asked for, or asked to have saved, each its plugin and request, waiting likewise.
+static FILE_ASKS: Mutex<Vec<(String, u64, Ask)>> = Mutex::new(Vec::new());
+
+/// The most asks of each kind kept waiting: a plugin asking on and on doesn't open a picker for each.
 const MOST_ASKS: usize = 8;
 
 /// A plugin's wake comes to the window through `wake`: egui's own repaint asked from another thread
@@ -43,6 +48,26 @@ pub fn take_folder_asks() -> Vec<(String, u64)> {
     std::mem::take(&mut *FOLDER_ASKS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// The files plugins asked for since this was last asked, in order (see
+/// [`crate::plugin_files::carry_out`]).
+pub fn take_file_asks() -> Vec<(String, u64, Ask)> {
+    std::mem::take(&mut *FILE_ASKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+impl DesktopPlatform {
+    /// `ask` kept for the interface's thread, woken to take it; false with too many waiting.
+    fn ask_file(&self, plugin: String, request: u64, ask: Ask) -> bool {
+        let mut asks = FILE_ASKS.lock().unwrap_or_else(|e| e.into_inner());
+        if asks.len() >= MOST_ASKS {
+            return false;
+        }
+        asks.push((plugin, request, ask));
+        drop(asks);
+        self.wake();
+        true
+    }
+}
+
 impl PluginPlatform for DesktopPlatform {
     fn wake(&self) {
         self.0.request_repaint();
@@ -61,8 +86,12 @@ impl PluginPlatform for DesktopPlatform {
         }
     }
 
-    fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
-        false
+    fn pick_file(&self, plugin: String, request: u64, pick: PluginPick) -> bool {
+        self.ask_file(plugin, request, Ask::Pick(pick))
+    }
+
+    fn save_file(&self, plugin: String, request: u64, path: String, name: String) -> bool {
+        self.ask_file(plugin, request, Ask::Save { path, name })
     }
 
     fn pick_folder(&self, plugin: String, request: u64) -> bool {
@@ -86,6 +115,24 @@ mod tests {
     fn a_plugin_waking_the_app_has_the_window_drawn_again() {
         DesktopPlatform(egui::Context::default()).wake();
         assert!(take_woken());
+    }
+
+    #[test]
+    fn file_asks_wait_for_the_interface_in_order() {
+        let platform = DesktopPlatform(egui::Context::default());
+        let _ = take_file_asks();
+        let pick = PluginPick {
+            accept: vec!["image/*".into()],
+            from: procraft_core::PluginPickFrom::Files,
+            many: true,
+            most_side: Some(2048),
+        };
+        assert!(platform.pick_file("jane.refs".into(), 1, pick.clone()));
+        assert!(platform.save_file("jane.refs".into(), 2, "set.krf".into(), "Set.krf".into()));
+        let asks = take_file_asks();
+        assert_eq!(asks[0], ("jane.refs".to_owned(), 1, Ask::Pick(pick)));
+        assert_eq!(asks[1].2, Ask::Save { path: "set.krf".into(), name: "Set.krf".into() });
+        assert!(take_file_asks().is_empty());
     }
 
     #[test]

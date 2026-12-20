@@ -2129,8 +2129,40 @@ fn panel_row_height(painter: &Painter, row: &PanelRow, inside: f32) -> f32 {
         PanelRow::Slider { .. } => SLIDE_HEIGHT,
         // its label, then its brushes under it
         PanelRow::Brushes { .. } => BRUSHES_ROW_HEIGHT,
+        // its label, then its buttons under it, on as many lines as they take
+        PanelRow::Buttons { buttons, .. } => {
+            let lines = button_places(painter, buttons, inside).last().map_or(0.0, |r| r.bottom());
+            BUTTONS_TOP + lines + 12.0
+        }
         _ => ROW_HEIGHT,
     }
+}
+
+/// A plugin panel's row of small buttons: how far below its top they start (its label above them),
+/// how tall each is, how far apart, and how much wider than its words.
+const BUTTONS_TOP: f32 = 38.0;
+const BUTTON_HEIGHT: f32 = 32.0;
+const BUTTON_GAP: f32 = 8.0;
+const BUTTON_PAD: f32 = 12.0;
+
+/// Where a row's `buttons` go in a card `inside` wide, from its left edge and the buttons' top: side by
+/// side, on to another line where one doesn't fit.
+fn button_places(painter: &Painter, buttons: &[String], inside: f32) -> Vec<Rect> {
+    let room = inside - 32.0;
+    let (mut x, mut y) = (0.0, 0.0);
+    buttons
+        .iter()
+        .map(|words| {
+            let words = wrapped(painter, words, 15.0, Weight::Regular, Color32::WHITE, f32::INFINITY).size().x;
+            let width = (words + 2.0 * BUTTON_PAD).min(room);
+            if x > 0.0 && x + width > room {
+                (x, y) = (0.0, y + BUTTON_HEIGHT + BUTTON_GAP);
+            }
+            let place = Rect::from_min_size(pos2(16.0 + x, y), vec2(width, BUTTON_HEIGHT));
+            x += width + BUTTON_GAP;
+            place
+        })
+        .collect()
 }
 
 /// A plugin panel's row of brushes: how tall, how big each brush's disc is and how far apart.
@@ -2394,6 +2426,32 @@ pub fn plugin_panel(
                                 );
                                 if tapped(ui) {
                                     asked = Some(PanelTouch::Touch(row_at, 1.0));
+                                }
+                            }
+                            // its label, then small buttons under it, each its own
+                            PanelRow::Buttons { label, buttons } => {
+                                let label_at = pos2(cell.left() + 16.0, cell.top() + 21.0);
+                                let ink = argb(ACTIONS_ROW);
+                                text(&painter, label_at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
+                                for (at, place) in button_places(&painter, buttons, inside).into_iter().enumerate() {
+                                    let place = place.translate(vec2(cell.left(), cell.top() + BUTTONS_TOP));
+                                    painter.rect_filled(place, 8, argb(pc::ACTION_DISC));
+                                    let words = buttons.get(at).map_or("", String::as_str);
+                                    let accent = argb(pc::ACCENT);
+                                    text(
+                                        &painter,
+                                        place.center(),
+                                        Align2::CENTER_CENTER,
+                                        words,
+                                        15.0,
+                                        Weight::Regular,
+                                        accent,
+                                    );
+                                    let id = ui.scope_id().with(("plugin button", i, at)); // i18n: literal
+                                    let spot = place.expand2(vec2(BUTTON_GAP / 2.0, 4.0));
+                                    if ui.interact(spot, id, Sense::click()).clicked() {
+                                        asked = Some(PanelTouch::Touch(row_at, at as f32));
+                                    }
                                 }
                             }
                             // its label, then each colour a disc from the row's right end, the
@@ -2845,6 +2903,12 @@ mod tests {
                     colours: vec![0xFF0000, 0x00FF00, 0x0000FF],
                     chosen: None,
                 },
+                PanelRow::Buttons {
+                    label: "Order".to_owned(),
+                    buttons: ["To front", "Raise", "Lower", "To back", "Something longer", "And more"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                },
             ],
             key_press: false,
             ring: false,
@@ -2930,6 +2994,17 @@ mod tests {
         assert_eq!(panel_tapped(colour(0.0)), Some(PanelTouch::Touch(4, 2.0)), "the last colour");
         assert_eq!(panel_tapped(colour(2.0)), Some(PanelTouch::Touch(4, 0.0)), "the first colour");
         assert_eq!(panel_tapped(row(4.0)), None, "the colours' label");
+        // the small buttons under their label, each its place; those that don't fit on a line below
+        let button = |x: f32, line: f32| {
+            move |r: Rect| pos2(r.left() + x, r.top() + 60.0 + 5.0 * 45.0 + BUTTONS_TOP + 16.0 + line * 40.0)
+        };
+        assert_eq!(panel_tapped(button(40.0, 0.0)), Some(PanelTouch::Touch(5, 0.0)), "the first button");
+        assert_eq!(panel_tapped(button(130.0, 0.0)), Some(PanelTouch::Touch(5, 1.0)), "the next");
+        let Some(PanelTouch::Touch(5, below)) = panel_tapped(button(40.0, 1.0)) else {
+            panic!("none on a second line")
+        };
+        assert!(below >= 2.0, "{below}");
+        assert_eq!(panel_tapped(row(5.0)), None, "the buttons' label");
         assert_eq!(panel_tapped(|r| pos2(r.right() - 40.0, r.top() + 33.0)), Some(PanelTouch::Close));
         assert_eq!(panel_tapped(|r| pos2(r.left() + 60.0, r.top() + 20.0)), None, "the title does nothing");
     }

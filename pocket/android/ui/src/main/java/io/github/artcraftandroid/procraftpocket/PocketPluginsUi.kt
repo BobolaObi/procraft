@@ -30,7 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -558,11 +561,19 @@ private fun PluginSliderRow(s: PluginSlider, set: (Float) -> Unit) {
     }
 }
 
+/** The heights a plugin's panel has: while pictures are arranged on the canvas over it ([arranging]), half the screen at most, and low at its foot. */
+internal fun pluginPanelDetents(arranging: Boolean): List<Detent> = if (arranging) listOf(Detent.Small, Detent.Half) else listOf(Detent.Half, Detent.Full)
+
 /** The panel a plugin's action shows, as a sheet: its title and its rows, each touch told to the plugin; dragged away, it closes. */
 @Composable
 fun PluginPanelSheet(vm: PocketViewModel, panel: PluginPanel) {
     val c = LocalPocketColors.current
-    PocketSheet(Detent.Half, {}, { vm.plugins.closePanel() }, detents = listOf(Detent.Half, Detent.Full)) {
+    // (asked off the main thread, which never waits on the canvas)
+    val arranging by produceState(false, panel) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { vm.session?.arrangingPictures() }.getOrNull() == true }
+    }
+    var detent by remember { mutableStateOf(Detent.Half) }
+    PocketSheet(detent, { detent = it }, { vm.plugins.closePanel() }, detents = pluginPanelDetents(arranging)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(panel.title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = c.title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             RowGroup {
@@ -579,6 +590,7 @@ fun PluginPanelSheet(vm: PocketViewModel, panel: PluginPanel) {
                             Text(row.options.getOrElse(row.chosen.toInt()) { "" }, color = c.accent, fontSize = 17.sp)
                         }
                         is PanelRow.Button -> GroupRow(row.label, onClick = { vm.touchPluginPanel(i, 1f) }) {}
+                        is PanelRow.Buttons -> io.github.artcraftandroid.procraft.ui.PanelButtonsRow(row.label, row.buttons, c.rowText, c.sheet, c.accent) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Colours -> PanelColoursRow(row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Brushes -> PanelBrushesRow(vm, row) { vm.touchPluginPanel(i, it.toFloat()) }
                         is PanelRow.Keys -> PanelKeysRow(row) { vm.touchPluginPanel(i, 1f) }

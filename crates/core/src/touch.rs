@@ -573,6 +573,9 @@ pub enum TouchCommand {
     /// Crop and Resize ([`CanvasSession::set_touch_cropping`]): its frame moved or was let go
     /// (read it again with [`CanvasSession::crop_shown`]).
     CropChanged,
+    /// The pictures laid round the canvas ([`CanvasSession::arranging_pictures`]) were moved, scaled,
+    /// turned or cropped by hand: there is another step to undo.
+    PicturesArranged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -619,6 +622,9 @@ enum Mode {
     Guide,
     /// Crop and Resize's touch: it drags the part of the frame it took.
     Crop,
+    /// The pictures laid round the canvas being arranged: the touch picks and drags them, or where
+    /// none lies moves the canvas.
+    Arrange,
     /// The touch that opened the QuickMenu: it aims at the menu's buttons as it moves and taps the
     /// one it aims at as it lifts (the app tells which). Others landing meanwhile are on the menu,
     /// so they do nothing here.
@@ -1448,6 +1454,7 @@ impl CanvasSession {
             Mode::Held => "a touch by an open panel",
             Mode::Guide => "the guide editor",
             Mode::Crop => "crop and resize",
+            Mode::Arrange => "arranging pictures", // i18n: literal
             Mode::QuickMenu => "the quick menu",
         };
         (said, true)
@@ -2034,6 +2041,16 @@ impl CanvasSession {
             }
             return out;
         }
+        // the pictures laid round the canvas being arranged: a touch takes one, whatever panel is
+        // open beside them, and more fingers do what they do anywhere
+        if !t.pick_next && self.shared.lock().arranges() {
+            if t.down.len() == 1 {
+                self.first_down(&mut t, kind, first, &samples, &mut out);
+            } else {
+                self.another_down(&mut t, kind, first.time_ms, &mut out);
+            }
+            return out;
+        }
         // a plugin pinning panels open: the canvas takes the touch as if none were
         let pinned = t.panel_open && hooks.is_some_and(|hooks| hooks.pin_panels());
         // the companion's Zoom or Move takes a lone press, and others while it is held do nothing
@@ -2572,6 +2589,16 @@ impl CanvasSession {
                 self.crop_drag(at.0, at.1);
                 out.push(TouchCommand::CropChanged);
             }
+            Mode::Arrange if id == t.stroke_pointer => {
+                let last = t.pan_last.replace(at).unwrap_or(at);
+                let several = t.modify_held;
+                t.modify_used |= several;
+                drop(t);
+                if self.arrange_drag(at, several) == crate::board::Arranged::Pans {
+                    self.view_gesture(at.0, at.1, at.0 - last.0, at.1 - last.1, 1.0, 0.0);
+                    out.push(TouchCommand::ViewMoved);
+                }
+            }
             Mode::Guide if id == t.stroke_pointer => {
                 // the handle stays put until the touch has gone far enough not to be a tap
                 if !t.guide_moved && dist(at, t.down_at) > GUIDE_SLOP * t.scale {
@@ -2920,6 +2947,14 @@ impl CanvasSession {
             out.push(TouchCommand::CropChanged);
             return;
         }
+        // the pictures laid round the canvas: the touch takes one of them, or a node of the box
+        if !t.pick_next && self.shared.lock().arranges() {
+            t.stroke_pointer = id;
+            t.pan_last = Some(at);
+            t.mode = Mode::Arrange;
+            self.arrange_press(at);
+            return;
+        }
         // the modify button was tapped (or the pen is squeezed for the eyedropper, and touches):
         // this touch picks a colour
         if t.pick_next || (is_pen(kind) && t.pen.squeeze_takes_touch()) {
@@ -3261,6 +3296,9 @@ impl CanvasSession {
             self.crop_cancel_drag();
             out.push(TouchCommand::CropChanged);
         }
+        if t.mode == Mode::Arrange {
+            self.arrange_release(false, true);
+        }
         out.push(TouchCommand::CursorGone);
         if t.mode == Mode::Finger {
             self.stroke_cancel();
@@ -3290,6 +3328,7 @@ impl CanvasSession {
                 | Mode::Held
                 | Mode::Guide
                 | Mode::Crop
+                | Mode::Arrange
         ) {
             t.gesture_scale = 1.0;
             t.pinch.clear();
@@ -3321,6 +3360,11 @@ impl CanvasSession {
         if t.guide_editing || t.cropping {
             t.guide_grab = None;
             t.rapid_due = None;
+            t.scrub_legs = -1;
+            t.swiped = true;
+        }
+        // (nor, arranging the pictures round the canvas, do three clear a layer or swipe)
+        if self.shared.lock().arranges() {
             t.scrub_legs = -1;
             t.swiped = true;
         }
@@ -3673,6 +3717,19 @@ impl CanvasSession {
                     self.crop_release();
                 }
                 out.push(TouchCommand::CropChanged);
+            }
+            // a touch arranging the pictures laid round the canvas lifted: its drag kept, or a tap
+            // picked one
+            Mode::Arrange => {
+                let several = t.modify_held;
+                t.modify_used |= several;
+                t.pan_last = None;
+                drop(t);
+                let edits = self.edits();
+                self.arrange_release(several, cancelled);
+                if self.edits() != edits {
+                    out.push(TouchCommand::PicturesArranged);
+                }
             }
             // a tap on a handle rather than a drag of it: a curve's anchor steps to its next state
             Mode::Shape(i) => {

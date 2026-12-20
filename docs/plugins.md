@@ -1659,6 +1659,10 @@ some words, or a button. The plugin describes the panel as JSON text and hands i
 - A `colours` row (interface 10) shows 1 to 8 colours to tap, each 0xRRGGBB, the one at `chosen`
   ringed (leave it out for none): `{ "type": "colours", "label": "Colour", "colours": [15026509,
   4130810], "chosen": 1 }`. A tap is told as the colour's place.
+- A `buttons` row (version 2's `ui.show_panel` of 0.0.9 on, and version 1's panels with it) shows 1 to
+  6 small buttons side by side under its label, for things done to one thing: `{ "type": "buttons",
+  "label": "Order", "buttons": ["To front", "Raise", "Lower"] }`, each at most 24 characters. A tap is
+  told as the button's place.
 - A `brushes` row (interface 11) shows 1 to 8 brushes to tap, each by its sample stroke and by the
   key `recent_brush` or `current_brush` gave, the one at `chosen` ringed (leave it out for none):
   `{ "type": "brushes", "label": "Brushes", "brushes": [4294967297], "chosen": 0 }`. A tap is told as

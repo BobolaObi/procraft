@@ -64,13 +64,9 @@ class MainActivity : ComponentActivity() {
         runCatching { pluginFolderPicker.launch(null) }.onFailure { AppLog.e("ProCraft", "opening the folder picker for a plugin", it) }.isSuccess
     }
 
-    // a file a plugin asked for (files.pick): the system's document picker for the types it takes, its answer back to the model
-    private val pluginFilePicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        vm.pluginFiles.picked(uri)
-    }
-    private val pluginFileOpener: (Array<String>) -> Boolean = { types ->
-        runCatching { pluginFilePicker.launch(types) }.onFailure { AppLog.e("ProCraft", "opening the file picker for a plugin", it) }.isSuccess
-    }
+    // files a plugin asked for, or asked to have saved (files.pick, files.save): the system's pickers, their answers back to the model
+    private val pluginPickers = io.github.artcraftandroid.procraft.canvas.PluginPickers(this) { vm.pluginFiles.picked(it) }
+    private val pluginFileOpener: (io.github.artcraftandroid.procraft.canvas.PluginFileAsk) -> Boolean = { pluginPickers.open(it) }
 
     /** This start went on to the phone interface: nothing of the full one's was made, nor is let go. */
     private var handedOn = false

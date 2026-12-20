@@ -18,6 +18,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
     ("stamp", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/stamp.wgsl"))),
     ("composite", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/composite.wgsl"))),
     ("display", include_str!("shaders/display.wgsl")),
+    ("board", include_str!("shaders/board.wgsl")),
     ("surround", include_str!("shaders/surround.wgsl")),
     ("surround picture", include_str!("shaders/surround_picture.wgsl")),
     ("backdrop", include_str!("shaders/backdrop.wgsl")),

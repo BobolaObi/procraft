@@ -6,6 +6,9 @@
 //! Each method that changes the artwork begins the message's step ([`HostState::changing`]): what
 //! one message changes is one step undo takes back.
 
+mod files;
+mod pictures;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -337,6 +340,14 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             mark(state);
             Ok(json!({}))
         }
+        "view.show" => {
+            let rect = pictures::numbers::<4>(&args, "rect")?
+                .filter(|[.., w, h]| *w > 0.0 && *h > 0.0)
+                .ok_or_else(|| ApiError::bad("`rect` is left, top, width and height, canvas pixels"))?; // i18n: literal
+            state.reading().ok_or_else(ApiError::no_document)?.settle_to_show(rect);
+            mark(state);
+            Ok(json!({}))
+        }
         "tool.get" => {
             let session = state.reading().ok_or_else(ApiError::no_document)?;
             Ok(json!({ "tool": tool_name(session.info().tool) }))
@@ -495,19 +506,9 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
                 .ok_or_else(|| ApiError::not_found("no such asset"))?;
             Ok(json!({ "data": base64(&bytes) }))
         }
-        "files.pick" => {
-            let accept: Vec<String> = arg(&args, "accept")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                .unwrap_or_default();
-            let platform = state.shared.plugins.upgrade().and_then(|p| p.platform());
-            let request = state.shared.number();
-            let started = platform.is_some_and(|p| p.pick_file(state.shared.id.clone(), request, accept));
-            if !started {
-                return Err(ApiError::unsupported("this app can't show a file picker to plugins yet"));
-            }
-            Ok(json!({ "request": request }))
-        }
+        "files.pick" => files::pick(state, &args),
+        "files.save" => files::save(state, &args),
+        "files.zip" | "files.unzip" => not_counted(state, |state| files::packed(state, method, &args)),
         "files.pick_folder" => {
             let platform = state.shared.plugins.upgrade().and_then(|p| p.platform());
             let platform = platform.map(crate::plugins::HostPlatform);
@@ -531,6 +532,7 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
         "jobs.start" | "jobs.cancel" | "jobs.list" => {
             crate::plugin_work::jobs_call(state, method, &args).map_err(|(code, why)| ApiError::new(code, why))
         }
+        _ if method.starts_with("pictures.") => pictures::call(state, method, &args),
         "gpu.compute" => crate::plugin_work::compute(state, &args).map_err(|(code, why)| ApiError::new(code, why)),
         _ => Err(ApiError::new("unknown_method", format!("this app has no method `{method}`"))),
     }

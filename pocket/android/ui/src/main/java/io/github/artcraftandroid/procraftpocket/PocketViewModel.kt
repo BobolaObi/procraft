@@ -111,8 +111,20 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         plugins.list.firstOrNull { it.id == id }?.let { askRemovePlugin(this, it) }
     }
 
-    /** Version 2 plugins' asks for a file (files.pick): the system's file picker (the activity sets its opener), one at a time, each answered once. */
-    val pluginFiles = io.github.artcraftandroid.procraft.canvas.PluginFilePicks<android.net.Uri> { plugin, request, uri -> answerPluginFile(plugin, request, uri) }
+    /** Version 2 plugins' asks for files picked or saved (files.pick, files.save): the system's pickers (the activity sets their opener), one at a time, each answered once, off the main thread. */
+    val pluginFiles = io.github.artcraftandroid.procraft.canvas.PluginFilePicks<android.net.Uri> { ask, uris -> viewModelScope.launch(Dispatchers.IO) { pluginFileHands.answer(ask, uris) } }
+    private val pluginFileHands by lazy { io.github.artcraftandroid.procraft.canvas.PluginFileHands(getApplication(), plugins.plugins) }
+
+    /** A plugin's ask for files: the system's picker shown on the main thread, or the clipboard's pictures taken. */
+    private fun askPluginFile(ask: io.github.artcraftandroid.procraft.canvas.PluginFileAsk): Boolean {
+        val pick = (ask as? io.github.artcraftandroid.procraft.canvas.PluginFileAsk.Pick)?.pick
+        if (pick?.from == io.github.artcraftandroid.procraft.core.PluginPickFrom.CLIPBOARD) {
+            viewModelScope.launch(Dispatchers.IO) { pluginFileHands.answer(ask, pluginFileHands.clipboardPictures()) }
+        } else {
+            viewModelScope.launch { pluginFiles.ask(ask) }
+        }
+        return true
+    }
 
     /** Opens the system's folder picker for a plugin's ask (the activity's), true if it opened; none while there is no activity. */
     var openPluginFolderPicker: (() -> Boolean)? = null
@@ -148,7 +160,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             io.github.artcraftandroid.procraft.canvas.AndroidPluginPlatform(
                 wakeUp = { viewModelScope.launch { pluginsWoke() } },
                 askFolder = { plugin, request -> viewModelScope.launch { askPluginFolder(plugin, request) }; true },
-                askFile = { plugin, request, accept -> viewModelScope.launch { pluginFiles.ask(plugin, request, accept) }; true },
+                askFile = ::askPluginFile,
             ),
         )
     }
@@ -317,16 +329,6 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                     .isSuccess && plugins.keepFolder(key, tree.toString(), io.github.artcraftandroid.procraft.canvas.SystemFolders.shownName(app, tree) ?: tr("Folder"))
             }
             if (kept) plugins.filesKept() else tell(tr("This folder couldn't be used."))
-        }
-    }
-
-    /** The file picked at [uri] for a plugin's ask (none: cancelled), read whole up to the most a plugin is handed, and handed to it. */
-    private fun answerPluginFile(plugin: String, request: ULong, uri: android.net.Uri?) {
-        val app: Application = getApplication()
-        viewModelScope.launch(Dispatchers.IO) {
-            val bytes = uri?.let { picked -> runCatching { app.contentResolver.openInputStream(picked)?.use { io.github.artcraftandroid.procraft.canvas.PluginFilePicks.readUpTo(it) } }.getOrNull() }
-            val name = if (uri != null && bytes != null) io.github.artcraftandroid.procraft.canvas.PluginFilePicks.shownName(providedName(app, uri)) else ""
-            runCatching { plugins.plugins.filePicked(plugin, request, name, bytes) }.onFailure { Log.e(TAG, "handing a picked file to a plugin", it) }
         }
     }
 

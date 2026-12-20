@@ -62,6 +62,7 @@ mod overlays;
 mod panel;
 mod pdf;
 mod pen;
+mod plugin_files;
 mod plugin_platform;
 mod prefs;
 mod projection;

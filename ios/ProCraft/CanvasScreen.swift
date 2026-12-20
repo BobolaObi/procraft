@@ -1135,6 +1135,9 @@ final class CanvasViewController: UIViewController, UIPencilInteractionDelegate 
                 model.guide.nodeTapped(point: point, x: x, y: y)
             case .cropChanged:
                 model.crop.read()
+            case .picturesArranged:
+                // the undo button takes it back
+                model.refresh()
             default:
                 break
             }

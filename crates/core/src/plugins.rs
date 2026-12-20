@@ -38,7 +38,10 @@ mod web;
 use craft_plugin_host::trust::Shipped;
 pub use drawn::{DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect};
 pub(crate) use v2::HostPlatform;
-pub use v2::{FULL_ACCESS_WARNING, PluginHeader, PluginPlatform, PluginRequest, PluginResponse, SafeModeOffer};
+pub use v2::{
+    FULL_ACCESS_WARNING, PickedFile, PluginHeader, PluginPick, PluginPickFrom, PluginPlatform, PluginRequest,
+    PluginResponse, SafeModeOffer,
+};
 pub use web::{WEB_PANEL_SCHEME, WebAnswer, WebPanel};
 
 /// A setting the app used to have and a plugin now brings: what it was kept under, as it started

@@ -446,6 +446,16 @@ impl Hooks {
             || self.held_on("panels.stay_open")
     }
 
+    /// Whether a plugin has the pictures laid round the canvas show.
+    pub(crate) fn pictures_shown(&self) -> bool {
+        self.held_on("pictures.shown")
+    }
+
+    /// Whether a plugin has the eyedropper read them where they lie.
+    pub(crate) fn picks_pictures(&self) -> bool {
+        self.held_on("eyedropper.pictures")
+    }
+
     /// The clear hook: whether the interface keeps clear of the status bar and the screen's cutouts
     /// (a camera's), rather than taking the whole window.
     pub(crate) fn keep_clear(&self) -> bool {
@@ -1521,6 +1531,7 @@ impl CanvasSession {
         let look = hooks.view_look();
         let dim = hooks.view_dim_others();
         let smooth = hooks.view_smooth();
+        let (pictures, picks_pictures) = (hooks.pictures_shown(), hooks.picks_pictures());
         lap.mark("view");
         let sets = plugins.brush_sets();
         lap.mark("brush sets");
@@ -1575,6 +1586,11 @@ impl CanvasSession {
         }
         if st.plugin_surround != surround {
             st.plugin_surround = surround;
+            changed = true;
+        }
+        st.board.picks = picks_pictures;
+        if st.board.on != pictures {
+            st.board.on = pictures;
             changed = true;
         }
         let id = |p: &Option<Arc<crate::surround::SurroundPicture>>| p.as_ref().map(|p| p.id);

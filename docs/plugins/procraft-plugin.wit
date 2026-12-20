@@ -350,8 +350,19 @@ interface files {
     write: func(path: string, data: list<u8>) -> result<_, error>;
     delete: func(path: string) -> result<_, error>;
     %list: func(path: option<string>) -> result<list<entry>, error>;
-    /// Asks the person for a file: the request's number; the file comes as a `picked` message.
-    pick: func(accept: option<list<string>>) -> result<u64, error>;
+    enum pick-from {
+        files,
+        photos,
+        clipboard,
+    }
+
+    /// Asks the person for files: the request's number; they come as a `picked` message.
+    pick: func(accept: option<list<string>>, from: option<pick-from>, many: option<bool>, most-side: option<u32>) -> result<u64, error>;
+    /// Its own file at `path` saved where the person chooses, `name` offered; told as `saved`.
+    save: func(path: string, name: string) -> result<u64, error>;
+    /// A folder of its own packed as a zip file, and one unpacked into a folder: the files' names.
+    zip: func(%from: string, path: string) -> result<list<string>, error>;
+    unzip: func(path: string, to: string) -> result<list<string>, error>;
 
     record granted {
         folder: string,
@@ -371,6 +382,69 @@ interface files {
     /// What it keeps of a granted folder, JSON; gone when another folder takes its place.
     note: func(folder: string) -> result<option<string>, error>;
     set-note: func(folder: string, note: option<string>) -> result<_, error>;
+}
+
+/// Pictures laid in the artwork's own space, over the art and round it, never part of it.
+interface pictures {
+    use types.{error};
+
+    /// From a picture's own pixels to the canvas's: x' = a x + c y + e, y' = b x + d y + f.
+    type matrix = tuple<f32, f32, f32, f32, f32, f32>;
+
+    record picture {
+        id: u64,
+        size: tuple<f32, f32>,
+        matrix: matrix,
+        opacity: f32,
+        saturation: f32,
+        /// Left, top, width and height, 0 to 1 of the picture.
+        crop: tuple<f32, f32, f32, f32>,
+        keep-shape: bool,
+    }
+
+    /// Where a picture's pixels are: a file in its own folder, the file's bytes, a layer or the canvas.
+    variant source {
+        path(string),
+        data(list<u8>),
+        layer(u64),
+        canvas,
+    }
+
+    record setting {
+        matrix: option<matrix>,
+        /// Done after the map each has.
+        by: option<matrix>,
+        opacity: option<f32>,
+        saturation: option<f32>,
+        crop: option<tuple<f32, f32, f32, f32>>,
+        keep-shape: option<bool>,
+    }
+
+    enum order {
+        front,
+        forward,
+        backward,
+        back,
+    }
+
+    record laid {
+        /// The bottom one first.
+        pictures: list<picture>,
+        selected: list<u64>,
+        shown: bool,
+        arranging: bool,
+    }
+
+    %list: func() -> result<laid, error>;
+    add: func(source: source, size: option<tuple<f32, f32>>, set: setting, more: option<bool>) -> result<u64, error>;
+    set: func(ids: list<u64>, set: setting) -> result<bool, error>;
+    order: func(ids: list<u64>, to: order) -> result<bool, error>;
+    remove: func(ids: list<u64>) -> result<bool, error>;
+    select: func(ids: list<u64>) -> result<list<u64>, error>;
+    /// Written as a PNG into its own folder.
+    save: func(id: u64, path: string) -> result<_, error>;
+    /// The touches on the canvas arrange them, or paint again.
+    arrange: func(on: bool, crop: option<bool>, several: option<bool>) -> result<_, error>;
 }
 
 interface assets {
@@ -416,6 +490,11 @@ interface guest {
         http(tuple<u64, u16, list<u8>, option<string>>),
         /// request, and each file's name and path in its folder.
         picked(tuple<u64, list<tuple<string, string>>>),
+        /// request, and whether its file was saved (files.save).
+        saved(tuple<u64, bool>),
+        /// The pictures round the canvas arranged by hand: those selected, whether they still are
+        /// arranged, and whether one changed.
+        pictures(tuple<list<u64>, bool, bool>),
     }
 
     /// Called once as it's turned on: false keeps it from starting.
@@ -442,6 +521,7 @@ world plugin {
     import events;
     import storage;
     import files;
+    import pictures;
     import assets;
     import timers;
     import http;

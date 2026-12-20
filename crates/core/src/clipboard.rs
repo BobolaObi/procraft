@@ -380,7 +380,9 @@ impl CanvasSession {
             doc.layers().iter().zip(before.layers()).any(|(a, b)| a.plugin.is_none() && b.plugin.is_some());
         // the guide goes with the picture (undone with it)
         doc.guide.mirror(w, h, horizontal);
-        let guide_moved = doc.guide != before.guide;
+        // (and the pictures laid round it)
+        doc.follow_board(flip);
+        let guide_moved = doc.guide != before.guide || doc.board != before.board;
         // paint kept off the canvas is cut off as the canvas turns over (undone with it)
         let mut outside_dropped = false;
         for id in &ids {

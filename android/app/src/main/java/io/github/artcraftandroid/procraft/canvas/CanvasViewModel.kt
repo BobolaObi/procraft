@@ -785,8 +785,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         pluginsChanged()
     }
 
-    /** Version 2 plugins' asks for a file (files.pick): the system's file picker (MainActivity sets its opener), one at a time, every ask answered once. */
-    val pluginFiles = PluginFilePicks<android.net.Uri> { plugin, request, uri -> answerPluginFile(plugin, request, uri) }
+    /** Version 2 plugins' asks for files picked or saved (files.pick, files.save): the system's pickers (MainActivity sets their opener), one at a time, every ask answered once, off the main thread. */
+    val pluginFiles = PluginFilePicks<android.net.Uri> { ask, uris -> viewModelScope.launch(Dispatchers.IO) { pluginFileHands.answer(ask, uris) } }
+    private val pluginFileHands by lazy { PluginFileHands(getApplication(), plugins) }
 
     init {
         // version 2 plugins run on threads of their own: woken here to read what they changed
@@ -838,24 +839,14 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A version 2 plugin asked for a file (files.pick), from its thread: the system's file picker shown on the main thread ([pluginFiles]); what is picked, or nothing, always comes back to the plugin. */
-    private fun askPluginFile(plugin: String, request: ULong, accept: List<String>): Boolean {
-        viewModelScope.launch { pluginFiles.ask(plugin, request, accept) }
-        return true
-    }
-
-    /** The file picked at [uri] for plugin [plugin]'s request [request] (null: cancelled), read whole up to [PluginFilePicks.MOST_BYTES] and handed to the plugin (copied into its folder's picked/); a file that can't be read, or a larger one, comes back as none. */
-    private fun answerPluginFile(plugin: String, request: ULong, uri: android.net.Uri?) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val bytes = uri?.let { picked ->
-                runCatching { getApplication<Application>().contentResolver.openInputStream(picked)?.use { PluginFilePicks.readUpTo(it) } }
-                    .onFailure { AppLog.e(TAG, "reading a file picked for a plugin", it) }
-                    .getOrNull()
-            }
-            if (uri != null && bytes == null) AppLog.w(TAG, "a file picked for a plugin wasn't handed to it: unreadable or over ${PluginFilePicks.MOST_BYTES shr 20} MB")
-            val name = if (uri != null && bytes != null) PluginFilePicks.shownName(fileName(uri)) else ""
-            runCatching { plugins.filePicked(plugin, request, name, bytes) }.onFailure { AppLog.e(TAG, "handing a picked file to a plugin", it) }
+    /** A version 2 plugin asked for files (files.pick, files.save), from its thread: the system's picker shown on the main thread ([pluginFiles]), or the clipboard's pictures taken; what is picked, or nothing, always comes back to the plugin. */
+    private fun askPluginFile(ask: PluginFileAsk): Boolean {
+        if (ask is PluginFileAsk.Pick && ask.pick.from == io.github.artcraftandroid.procraft.core.PluginPickFrom.CLIPBOARD) {
+            viewModelScope.launch(Dispatchers.IO) { pluginFileHands.answer(ask, pluginFileHands.clipboardPictures()) }
+        } else {
+            viewModelScope.launch { pluginFiles.ask(ask) }
         }
+        return true
     }
 
     /** Restricted mode (Actions › Plugins): while it's on, plugins from outside the app don't run. */
@@ -6294,6 +6285,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The canvas's touches moved the crop's frame or let it go (they drag it; two fingers move the canvas with it). */
     fun cropTouched() = readCrop()
+
+    /** The pictures laid round the canvas were arranged by hand: there is another step to undo. */
+    fun picturesArranged() = refreshFlags()
 
     /** The turn: the picture turns under the frame, which stays where it shows. */
     fun changeCropAngle(radians: Float) {

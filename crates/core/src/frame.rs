@@ -43,6 +43,9 @@ impl State {
         // the second display's own density isn't known: crisp once a pixel covers more
         let crisp_from = self.crisp_from(1.0);
         let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref()) else { return };
+        // (the art alone: what is laid round it is for the one drawing)
+        canvas.set_board(None, None);
+        canvas.set_board_marks(gpu, &[]);
         let to_screen = procraft_engine::view::View::fit((self.doc.width(), self.doc.height()), size).to_screen();
         let convert = colours_to(self.doc.profile, screen);
         let key = crate::colour::table_key(&self.doc, screen);
@@ -167,6 +170,9 @@ impl State {
             // the line where the selection fades out, while its feathering is dragged
             canvas.set_selection_edge(self.feather_edge && self.selection.is_some() && self.transform.is_none());
         }
+        // the pictures laid round the canvas, and the box they are arranged by
+        let reading = self.show_board(screen);
+        let arranging = self.arranges();
         // while a transform is open the selection shows no bands: its box shows what moves
         let banded = self.transform.is_none();
         // what filter layers run, before they are drawn
@@ -196,8 +202,10 @@ impl State {
             canvas.set_dim_others(self.plugin_dim);
             // and the picture round it, likewise
             crate::surround::put_on(canvas, gpu, self.surround_picture.as_deref());
-            // the brush cursor's outline as last told (sent again only when it changed)
-            canvas.set_cursor_outline(gpu, &self.cursor_outline.0, self.cursor_outline.1);
+            // the brush cursor's outline as last told (sent again only when it changed), while the
+            // touches paint
+            let outline = if arranging { &[][..] } else { &self.cursor_outline.0 };
+            canvas.set_cursor_outline(gpu, outline, self.cursor_outline.1);
             let s = self.display_scale;
             // the bands over what is not selected drift, so they keep drawing
             let look = canvas_selection.filter(|_| canvas.has_selection() && banded);
@@ -277,6 +285,9 @@ impl State {
             }
         }
         self.heed_filter_run();
+        if reading {
+            self.board_frame_due();
+        }
         // a time-lapse frame asked for: taken once this frame has laid what it waited for (a model
         // or the pad as a sphere lays the canvas only as a read does: taken at once)
         let at_once = self.scene_shown() || self.sphere.is_some();

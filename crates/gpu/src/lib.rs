@@ -55,6 +55,7 @@ pub use canvas::{
     Stripes, StrokeLeft, StrokeStyle, StrokeTool, SurroundGrid, Target, Thumbnail, TipKind, VEIL_GRID, VeilCell,
     VeilCells, grey_levels, most_resident, read_texture, start_reading, textures_bytes,
 };
+pub use canvas::{BoardMark, BoardQuad, BoardShown, BoardTexture, board_texture_bytes};
 pub use canvas::{
     CanvasPaper, CarryFault, DisplayCheck, GREY_LOOK, PYRAMID_LEVELS, STROKES_AT_ONCE, ViewLook, pyramid_levels,
 };
@@ -675,6 +676,8 @@ pub struct Gpu {
     /// Whether its rule passes work each pixel out for itself, as a test asks (see
     /// [`Gpu::lay_rule_pixel_by_pixel`]).
     rule_each_pixel: Arc<AtomicBool>,
+    /// How the pictures laid round a canvas are drawn, once there is one (see `canvas/board.rs`).
+    board: Arc<OnceLock<Arc<canvas::BoardDrawing>>>,
 }
 
 /// Where the compute passes laying stamps by their stroke's rule write a part of the canvas, to be
@@ -1117,6 +1120,7 @@ impl Gpu {
             refuses: Arc::default(),
             rule_out: Arc::default(),
             rule_each_pixel: Arc::default(),
+            board: Arc::default(),
         };
         // what an old GPU can't do, and what the canvas does without it (in the shared log)
         for lack in gpu.lacks() {

@@ -21,19 +21,15 @@ import io.github.artcraftandroid.procraftpocket.PocketViewModel
 class PocketActivity : ComponentActivity() {
     private val vm: PocketViewModel by viewModels()
 
-    // a folder or a file a plugin asked for (files.pick_folder, files.pick): the system's pickers, their answers back to the model
+    // a folder or files a plugin asked for (files.pick_folder, files.pick, files.save): the system's pickers, their answers back to the model
     private val pluginFolderPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { tree ->
         vm.pluginFolderPicked(tree)
     }
     private val pluginFolderOpener: () -> Boolean = {
         runCatching { pluginFolderPicker.launch(null) }.onFailure { AppLog.e("ProCraft", "opening the folder picker for a plugin", it) }.isSuccess
     }
-    private val pluginFilePicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        vm.pluginFiles.picked(uri)
-    }
-    private val pluginFileOpener: (Array<String>) -> Boolean = { types ->
-        runCatching { pluginFilePicker.launch(types) }.onFailure { AppLog.e("ProCraft", "opening the file picker for a plugin", it) }.isSuccess
-    }
+    private val pluginPickers = io.github.artcraftandroid.procraft.canvas.PluginPickers(this) { vm.pluginFiles.picked(it) }
+    private val pluginFileOpener: (io.github.artcraftandroid.procraft.canvas.PluginFileAsk) -> Boolean = { pluginPickers.open(it) }
 
     /** The language the interface was made in (see [onRestart]). */
     private val language = LanguageFollower(this)

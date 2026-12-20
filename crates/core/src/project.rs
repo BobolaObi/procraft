@@ -321,6 +321,9 @@ pub(crate) struct SaveSnapshot {
     reference_picture: Option<Arc<Vec<u8>>>,
     /// The pictures of the windows opened besides it, each if it has one.
     more_pictures: Vec<Option<Arc<Vec<u8>>>>,
+    /// The files of the pictures laid in the canvas's space, each by its name: those the document
+    /// or its undo history names (see `board.rs`).
+    board: Vec<(u64, crate::board::Held)>,
     /// A plugin's artwork's data, if it is one.
     plugin_data: Option<Vec<u8>>,
     /// The data of each plugin's layer (empty while it has none yet), for its file beside the
@@ -766,6 +769,8 @@ impl crate::State {
         let gpu = self.gpu.clone();
         let reference_picture = self.reference_picture.clone();
         let more_pictures = self.more_references.iter().map(|m| m.picture.clone()).collect();
+        let board = self.board_files();
+        let board = self.board.for_save(&board);
         let plugin_data = self
             .plugin_artwork
             .as_ref()
@@ -794,6 +799,7 @@ impl crate::State {
             gpu,
             reference_picture,
             more_pictures,
+            board,
             plugin_data,
             layer_data,
             stores,
@@ -814,6 +820,7 @@ fn write_or_keep_changed(
     edits: u64,
 ) -> Result<(), MobileError> {
     let changed = snapshot.changed.clone();
+    let pictures: Vec<u64> = snapshot.board.iter().map(|(file, _)| *file).collect();
     let count = saved.changes_for(dir, edits);
     snapshot.file.changes = count;
     // the version the folder holds kept first, once a run and before a canvas-wide change, so a
@@ -833,6 +840,9 @@ fn write_or_keep_changed(
     }
     if result.is_ok() {
         saved.changed = Some((dir.to_path_buf(), count, edits));
+        if !pictures.is_empty() {
+            session.shared.lock().board.saved(dir, &pictures);
+        }
     }
     if result.is_err()
         && let Some(canvas) = session.shared.lock().canvas.as_mut()
@@ -1268,6 +1278,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         gpu,
         reference_picture,
         more_pictures,
+        board,
         plugin_data,
         layer_data,
         stores,
@@ -1439,6 +1450,26 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             });
             stage(written, path, &mut staged)?;
         }
+        // the pictures laid in the canvas's space, each once (its name is what is in it); one whose
+        // file can't be read any more is no reason to lose the save
+        for (file, held) in &board {
+            let path = crate::board::picture_path(dir, *file);
+            if path.is_file() {
+                continue;
+            }
+            let bytes = match held.read() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    log::error!("picture {file:016x} laid on the canvas can't be kept: {e}");
+                    continue;
+                }
+            };
+            let written = stage_beside(&path, |p| {
+                crate::storage::write(p, bytes.as_slice())
+                    .map_err(|e| file_error(crate::message!("writing a reference picture"), e))
+            });
+            stage(written, path, &mut staged)?;
+        }
         // plugins' layers' data, each whole, unless its file there has it already
         for (id, data) in &layer_data {
             let path = layer_data_path(dir, *id);
@@ -1589,6 +1620,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
             .chain(stores)
             .chain(thumbnails)
             .chain(file.outside.iter().map(|&(id, hash)| outside_path(dir, id, hash)))
+            .chain(board.iter().map(|(file, _)| crate::board::picture_path(dir, *file)))
             .collect();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1783,6 +1815,8 @@ impl CanvasSession {
             st.reference_window = file.reference.unwrap_or_default();
             st.reference_picture = reference_picture.map(Arc::new);
             st.more_references = more_references;
+            let pictures = st.board_files();
+            st.board.opened(&dir, pictures);
             st.plugin_values = file.plugin_values.into_iter().filter(|(_, v)| v.is_finite()).collect();
             // a plugin's artwork: its kind and data, for the app to open it with its plugin
             st.plugin_opened = file.plugin.map(|kind| crate::plugin_artwork::PluginOpened {

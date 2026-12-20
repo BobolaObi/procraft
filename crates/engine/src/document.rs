@@ -812,6 +812,10 @@ pub struct Document {
     /// that upright screen has them, turned with it (see `StrokeBuilder::on_canvas_made_turned`).
     #[serde(default, deserialize_with = "or_default", skip_serializing_if = "is_upright")]
     pub made_turns: u8,
+    /// The pictures laid in the canvas's space, over the art and around it, bottom first (see
+    /// [`crate::board`]): no part of the artwork's picture.
+    #[serde(default, deserialize_with = "crate::board::readable", skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<crate::board::BoardPicture>,
 }
 
 /// Whether a canvas was made with the screen upright (see [`Document::made_turns`]).
@@ -901,6 +905,7 @@ impl Document {
             solo: None,
             text_style: None,
             made_turns: 0,
+            board: Vec::new(),
         };
         doc.add_layer();
         doc
@@ -930,6 +935,18 @@ impl Document {
     /// another's layers): a canvas may still hold pixels for that id.
     pub fn keep_ids_from(&mut self, other: &Document) {
         self.next_id = self.next_id.max(other.next_id);
+    }
+
+    /// The pictures laid in the canvas's space moved as its own pixels are by `m`.
+    pub fn follow_board(&mut self, m: crate::geom::Affine) {
+        crate::board::follow(&mut self.board, m);
+    }
+
+    /// An id no layer or picture of the document has or had.
+    pub fn take_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
     }
 
     pub fn width(&self) -> u32 {
@@ -969,6 +986,8 @@ impl Document {
         if let Some(to_new) = crop.to_old.inverse() {
             d.guide = self.guide.clone();
             d.guide.follow(to_new);
+            // (so are the pictures laid round it: each beside what it was beside)
+            crate::board::follow(&mut d.board, to_new);
         }
         d
     }
@@ -2289,8 +2308,9 @@ impl Document {
                 l.name = "Layer".to_owned();
             }
         }
-        let top = self.layers.iter().map(|l| l.id.0).max().unwrap_or(0);
-        self.next_id = self.next_id.max(top + 1);
+        self.board = crate::board::repaired(self.board);
+        let top = self.layers.iter().map(|l| l.id.0).chain(self.board.iter().map(|p| p.id)).max().unwrap_or(0);
+        self.next_id = self.next_id.max(top.saturating_add(1));
         // masks only just above their layers; parents only groups that exist
         let ids: Vec<LayerId> = self.layers.iter().map(|l| l.id).collect();
         let kinds: Vec<(LayerId, LayerKind)> = self.layers.iter().map(|l| (l.id, l.kind)).collect();

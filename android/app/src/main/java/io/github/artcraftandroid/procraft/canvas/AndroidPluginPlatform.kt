@@ -1,6 +1,7 @@
 package io.github.artcraftandroid.procraft.canvas
 
 import io.github.artcraftandroid.procraft.core.PluginHeader
+import io.github.artcraftandroid.procraft.core.PluginPick
 import io.github.artcraftandroid.procraft.core.PluginPlatform
 import io.github.artcraftandroid.procraft.core.PluginRequest
 import io.github.artcraftandroid.procraft.core.PluginResponse
@@ -13,18 +14,20 @@ import java.net.URL
  * something the interface shows (called from a plugin's thread: it hops to the main thread
  * itself), its HTTP requests, made whole on the plugin's request thread, and the system's file and
  * folder pickers ([askFile] and [askFolder], from a plugin's thread too: what is picked comes back
- * through Plugins.filePicked and Plugins.folderPicked).
+ * through Plugins.filesPicked, Plugins.fileSaved and Plugins.folderPicked).
  */
 class AndroidPluginPlatform(
     private val wakeUp: () -> Unit,
     private val askFolder: (plugin: String, request: ULong) -> Boolean,
-    private val askFile: (plugin: String, request: ULong, accept: List<String>) -> Boolean,
+    private val askFile: (PluginFileAsk) -> Boolean,
 ) : PluginPlatform {
     override fun wake() = wakeUp()
 
     override fun fetch(request: PluginRequest): PluginResponse = androidFetch(request)
 
-    override fun pickFile(plugin: String, request: ULong, accept: List<String>): Boolean = askFile(plugin, request, accept)
+    override fun pickFile(plugin: String, request: ULong, pick: PluginPick): Boolean = askFile(PluginFileAsk.Pick(plugin, request, pick))
+
+    override fun saveFile(plugin: String, request: ULong, path: String, name: String): Boolean = askFile(PluginFileAsk.Save(plugin, request, path, name))
 
     override fun pickFolder(plugin: String, request: ULong): Boolean = askFolder(plugin, request)
 }

@@ -38,16 +38,53 @@ pub trait PluginPlatform: Send + Sync {
     /// redirect comes back as it was answered, and the core follows it only to an address the
     /// plugin may reach.
     fn fetch(&self, request: PluginRequest) -> PluginResponse;
-    /// The system's file picker shown for plugin `plugin`'s request `request`, taking files of the
-    /// `accept` types (MIME types; none: any); false if this app can't show one. The file comes
-    /// back through [`Plugins::file_picked`].
-    fn pick_file(&self, plugin: String, request: u64, accept: Vec<String>) -> bool;
+    /// The system's picker of files or of photos shown for plugin `plugin`'s request `request`, or
+    /// the picture on the clipboard taken, as `pick` says; false if this app can't. What was picked
+    /// comes back through [`Plugins::files_picked`] (or a file's bytes through
+    /// [`Plugins::file_picked`]), always, once: nothing if it was cancelled.
+    fn pick_file(&self, plugin: String, request: u64, pick: PluginPick) -> bool;
+    /// The file at `path` (the plugin's own) saved where the person chooses, `name` offered as what
+    /// to call it, for plugin `plugin`'s request `request`; false if this app can't. Whether it was
+    /// comes back through [`Plugins::file_saved`], always, once.
+    fn save_file(&self, plugin: String, request: u64, path: String, name: String) -> bool;
     /// The system's folder picker shown for plugin `plugin`'s request `request`
     /// (`files.pick_folder`); false if this app can't show one. The folder picked (a document
     /// tree's address on Android, a bookmark on the iPad, a path on the desktop, as the app's
     /// [`crate::folders::FolderAccess`] reaches it), or none if it was cancelled, comes back
     /// through [`Plugins::folder_picked`], always, once.
     fn pick_folder(&self, plugin: String, request: u64) -> bool;
+}
+
+/// Where a plugin has files picked from (`files.pick`'s `from`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PluginPickFrom {
+    Files,
+    /// The system's own picker of photos, where it has one (else that of files).
+    Photos,
+    /// What is on the clipboard, with nothing to pick.
+    Clipboard,
+}
+
+/// What a plugin asks a picker for (`files.pick`).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PluginPick {
+    /// The types it takes (MIME types; none: any).
+    pub accept: Vec<String>,
+    pub from: PluginPickFrom,
+    /// Whether more than one may be picked.
+    pub many: bool,
+    /// Pictures are handed over with their longer side at most this many pixels (none: as they are).
+    pub most_side: Option<u32>,
+}
+
+/// A file picked for a plugin: what it is called, and where it is now for the app to copy it from.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PickedFile {
+    pub name: String,
+    pub path: String,
+    /// A picture's size as it was picked, before it was made smaller (0: not told).
+    pub width: u32,
+    pub height: u32,
 }
 
 /// A header of a request or an answer.
@@ -101,6 +138,18 @@ pub(crate) const FULL_ACCESS_SENTENCE: &str = crate::message!(
 const RESTRICTED_OFFER: &str =
     crate::message!("Restricted mode is on: turn it off on the Plugins page to use this plugin.");
 
+/// The most files one pick hands a plugin, and the most bytes of each.
+const MOST_PICKED: usize = 64;
+const MOST_PICKED_BYTES: u64 = 1 << 30;
+
+/// `name` as a file in a plugin's own folder is called.
+fn plain_name(name: &str) -> String {
+    let plain: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
+    let plain: String = plain.trim_start_matches('.').chars().take(100).collect();
+    if crate::plugin_file::safe_path(&plain) { plain } else { "picked".to_owned() }
+}
+
 /// The app's platform, held for plugins.
 pub(crate) struct Platform(pub(crate) Arc<dyn PluginPlatform>);
 
@@ -131,7 +180,8 @@ impl craft_plugin_host::app::PluginPlatform for HostPlatform {
     }
 
     fn pick_file(&self, plugin: &str, request: u64, accept: &[String]) -> bool {
-        self.0.pick_file(plugin.to_owned(), request, accept.to_vec())
+        let pick = PluginPick { accept: accept.to_vec(), from: PluginPickFrom::Files, many: false, most_side: None };
+        self.0.pick_file(plugin.to_owned(), request, pick)
     }
 
     fn pick_folder(&self, plugin: &str, request: u64) -> bool {
@@ -1056,13 +1106,7 @@ impl Plugins {
         let Some(host) = self.hooks.v2_host(&plugin) else { return };
         let mut files = Vec::new();
         if let (Some(bytes), Some(store)) = (bytes, self.store.as_deref()) {
-            let plain: String = name
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
-                .collect();
-            let plain = plain.trim_start_matches('.').chars().take(100).collect::<String>();
-            let plain = if crate::plugin_file::safe_path(&plain) { plain } else { "picked".to_owned() };
-            let path = format!("picked/{plain}");
+            let path = format!("picked/{}", plain_name(&name));
             let to = store.join(&plugin).join(crate::plugin_v2::DATA).join(&path);
             let written =
                 to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::storage::write(&to, &bytes));
@@ -1071,6 +1115,53 @@ impl Plugins {
             }
         }
         host.post(json!({ "type": "picked", "request": request, "files": files }));
+    }
+
+    /// The files picked for plugin `plugin`'s request `request` (none: the picker was cancelled):
+    /// each copied into the plugin's folder (`picked/<request>/`), never through memory, and the
+    /// plugin told. The copies the app made to hand over are its own to delete.
+    pub fn files_picked(&self, plugin: String, request: u64, files: Vec<PickedFile>) {
+        let Some(host) = self.hooks.v2_host(&plugin) else { return };
+        let mut told = Vec::new();
+        if let Ok(mut sizes) = host.picked_sizes.lock() {
+            // (those of a pick before this one were read by now, or never will be)
+            sizes.clear();
+        }
+        for (i, file) in files.iter().take(MOST_PICKED).enumerate() {
+            let Some(store) = self.store.as_deref() else { break };
+            let path = format!("picked/{request}/{i}-{}", plain_name(&file.name));
+            let to = store.join(&plugin).join(crate::plugin_v2::DATA).join(&path);
+            let small = std::fs::metadata(&file.path).is_ok_and(|m| m.len() <= MOST_PICKED_BYTES);
+            let copied = small
+                && to
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| std::fs::copy(&file.path, &to).map_err(crate::storage::noted))
+                    .inspect_err(|e| log::warn!("a file picked for a plugin wasn't handed to it: {e}"))
+                    .is_ok();
+            if copied {
+                let mut entry = json!({ "name": file.name, "path": path });
+                if file.width > 0
+                    && file.height > 0
+                    && let Ok(mut sizes) = host.picked_sizes.lock()
+                {
+                    sizes.insert(path.clone(), [file.width as f32, file.height as f32]);
+                }
+                if let Some(entry) = entry.as_object_mut().filter(|_| file.width > 0 && file.height > 0) {
+                    entry.insert("width".into(), file.width.into());
+                    entry.insert("height".into(), file.height.into());
+                }
+                told.push(entry);
+            }
+        }
+        host.post(json!({ "type": "picked", "request": request, "files": told }));
+    }
+
+    /// Whether the file plugin `plugin` had saved (`files.save`, request `request`) was: the plugin
+    /// told.
+    pub fn file_saved(&self, plugin: String, request: u64, saved: bool) {
+        let Some(host) = self.hooks.v2_host(&plugin) else { return };
+        host.post(json!({ "type": "saved", "request": request, "saved": saved }));
     }
 
     /// The folder picked for plugin `plugin`'s request `request` (`files.pick_folder`) at

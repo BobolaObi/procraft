@@ -9,7 +9,8 @@ use crate::CanvasSession;
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Pick {
     /// The colour under the point (0xRRGGBB): the canvas's, or the current layer's when a plugin
-    /// says to read that (none where it is clear); none when the point is off the canvas.
+    /// says to read that (none where it is clear), or a picture's laid there where a plugin says to
+    /// read those; none when the point is off all of them.
     pub rgb: Option<u32>,
     /// The window around the point as it is shown, `side` × `side` RGBA8, rows top to bottom.
     pub side: u32,
@@ -31,7 +32,7 @@ impl CanvasSession {
         if let Some(queue) = queue {
             queue.catch_up();
         }
-        let (window, colour, unpremultiply) = {
+        let (window, colour, unpremultiply, from_picture) = {
             let mut guard = self.shared.lock();
             let st = &mut *guard;
             if st.scene_shown() {
@@ -49,6 +50,9 @@ impl CanvasSession {
             // smoothed or crisp as the window shows it; the colour picked is the canvas's pixel all
             // the same
             let crisp_from = st.crisp_from(st.display_scale);
+            // the pictures laid round the canvas show in it too; their colours are read only where
+            // a plugin says so
+            let from_picture = st.show_board_to_pick(x, y);
             let (Some(canvas), Some(gpu)) = (st.canvas.as_mut(), st.gpu.as_ref()) else { return None };
             if !frames {
                 canvas.render(gpu, &mut st.doc, None);
@@ -93,22 +97,30 @@ impl CanvasSession {
             // clear with the background hidden, that is what the composite holds, not the surround
             let (w, h) = (st.doc.width() as f32, st.doc.height() as f32);
             let at = view.screen_to_canvas(Vec2::new(x, y)).filter(|p| p.x >= 0.0 && p.y >= 0.0 && p.x < w && p.y < h);
-            if st.hooks.as_ref().is_some_and(|hooks| hooks.pick_layer()) {
+            if from_picture {
+                (window, None, false, true)
+            } else if st.hooks.as_ref().is_some_and(|hooks| hooks.pick_layer()) {
                 // the current layer's own pixel (kept premultiplied): its colour, where it isn't clear
                 let colour = at.and_then(|p| {
                     let (px, py) = (p.x as i32, p.y as i32);
                     let rect = procraft_engine::geom::IRect::new(px, py, px + 1, py + 1);
                     canvas.start_reading_layer_part(gpu, st.doc.current(), rect).ok()
                 });
-                (window, colour, true)
+                (window, colour, true, false)
             } else {
                 let colour = at
                     .filter(|_| shown)
                     .and_then(|p| canvas.start_reading_composite_pixel(gpu, p.x as u32, p.y as u32));
-                (window, colour, false)
+                (window, colour, false, false)
             }
         };
         let pixels = window.pixels().ok()?;
+        if from_picture {
+            // the colour as it shows there, in the middle of the window's part
+            let middle = (side as usize / 2 * side as usize + side as usize / 2) * 4;
+            let [r, g, b] = [0, 1, 2].map(|c| pixels.get(middle + c).copied().map_or(0, u32::from));
+            return Some(Pick { rgb: Some(r << 16 | g << 8 | b), side, pixels });
+        }
         let rgb = colour.and_then(|c: Readback| c.pixels().ok()).and_then(|pixel| {
             let [r, g, b, a] = [pixel.first()?, pixel.get(1)?, pixel.get(2)?, pixel.get(3)?].map(|c| u32::from(*c));
             if !unpremultiply {

@@ -74,6 +74,22 @@ impl ProjectHistory {
     pub(super) fn steps_made(&self) -> u64 {
         self.canvas.steps_made
     }
+
+    /// Every document it keeps, the crop's other side's with them.
+    pub(crate) fn documents(&self) -> impl Iterator<Item = &Document> {
+        documents_of(&self.canvas).chain(self.crop.iter().flat_map(CropHistory::documents))
+    }
+}
+
+impl CropHistory {
+    /// Every document it keeps.
+    pub(crate) fn documents(&self) -> impl Iterator<Item = &Document> {
+        std::iter::once(&*self.document).chain(documents_of(&self.canvas))
+    }
+}
+
+fn documents_of(history: &History) -> impl Iterator<Item = &Document> {
+    history.undo.iter().chain(&history.redo).filter_map(|step| step.doc.as_deref())
 }
 
 pub(super) enum Capture {

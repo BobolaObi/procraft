@@ -369,6 +369,7 @@ fn carry_over(st: &mut State, old: &mut State) {
     swap(&mut st.paper_picture, &mut old.paper_picture);
     swap(&mut st.plugin_surround, &mut old.plugin_surround);
     swap(&mut st.surround_picture, &mut old.surround_picture);
+    st.board.take_over(&mut old.board);
     swap(&mut st.filter_layers.defs, &mut old.filter_layers.defs);
     swap(&mut st.sound_heard, &mut old.sound_heard);
     swap(&mut st.sound_hover, &mut old.sound_hover);
@@ -388,6 +389,8 @@ fn keep_unsaved_artwork(st: &mut State, old: &mut State) {
     swap(&mut st.reference_window, &mut old.reference_window);
     swap(&mut st.reference_picture, &mut old.reference_picture);
     swap(&mut st.more_references, &mut old.more_references);
+    swap(&mut st.doc.board, &mut old.doc.board);
+    st.board.take_files(&mut old.board);
     swap(&mut st.plugin_values, &mut old.plugin_values);
     swap(&mut st.plugin_opened, &mut old.plugin_opened);
 }

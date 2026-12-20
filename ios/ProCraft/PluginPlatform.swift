@@ -47,7 +47,11 @@ final class IosPluginPlatform: PluginPlatform, @unchecked Sendable {
         return answer
     }
 
-    func pickFile(plugin: String, request: UInt64, accept: [String]) -> Bool {
+    func pickFile(plugin: String, request: UInt64, pick: PluginPick) -> Bool {
+        false
+    }
+
+    func saveFile(plugin: String, request: UInt64, path: String, name: String) -> Bool {
         false
     }
 

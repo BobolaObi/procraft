@@ -1,64 +1,60 @@
 package io.github.artcraftandroid.procraft.canvas
 
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
+import io.github.artcraftandroid.procraft.core.PluginPick
+
+/** A version 2 plugin's ask for the system's file pickers: the plugin, and the number its answer goes back under. */
+sealed interface PluginFileAsk {
+    val plugin: String
+    val request: ULong
+
+    /** Files picked for it, as [pick] says (files.pick). */
+    data class Pick(override val plugin: String, override val request: ULong, val pick: PluginPick) : PluginFileAsk
+
+    /** Its own file at [path] saved where the person chooses, [name] offered (files.save). */
+    data class Save(override val plugin: String, override val request: ULong, val path: String, val name: String) : PluginFileAsk
+}
 
 /**
- * Version 2 plugins' asks for a file (files.pick) and the system's file picker that answers them,
- * one at a time. An ask while the picker shows is answered as cancelled, as is one with no picker to
- * show, and every ask is answered once: with what was picked, or nothing. [ask] and [picked] run on
- * the main thread; [T] is what the picker hands back (a document's address on Android).
+ * Version 2 plugins' asks for the system's file pickers, for both interfaces: one picker at a time, on
+ * the main thread, every ask answered once ([answer]): with what was picked (the place to save to, for a
+ * save), or nothing when it was cancelled, nothing could show, or another ask's picker shows.
  */
-class PluginFilePicks<T : Any>(private val answer: (plugin: String, request: ULong, picked: T?) -> Unit) {
-    /** Shows the system's file picker for these types, true if it opened; null while there is none to show (no activity). */
-    var opener: ((types: Array<String>) -> Boolean)? = null
+class PluginFilePicks<T : Any>(private val answer: (ask: PluginFileAsk, picked: List<T>) -> Unit) {
+    /** Shows the picker for an ask, true if it opened; null while there is none to show (no activity). */
+    var opener: ((PluginFileAsk) -> Boolean)? = null
 
-    /** The plugin and request the picker shows for, until it answers. */
-    private var asking: Pair<String, ULong>? = null
+    /** The ask the picker shows for, until it answers. */
+    private var asking: PluginFileAsk? = null
 
     /** Whether the picker shows for an ask. */
     val showing: Boolean get() = asking != null
 
-    /** Plugin [plugin]'s request [request] for a file of the [accept] types (MIME types; none: any). */
-    fun ask(plugin: String, request: ULong, accept: List<String>) {
+    /** [ask]'s picker shown; answered with nothing at once if it can't be. */
+    fun ask(ask: PluginFileAsk) {
         if (asking != null) {
-            answer(plugin, request, null)
+            answer(ask, emptyList())
             return
         }
-        asking = plugin to request
-        val opened = runCatching { opener?.invoke(types(accept)) == true }.getOrDefault(false)
-        if (!opened) picked(null)
+        asking = ask
+        val opened = runCatching { opener?.invoke(ask) == true }.getOrDefault(false)
+        if (!opened) picked(emptyList())
     }
 
-    /** What the picker gave for the ask it showed for ([file] null: cancelled). Nothing if none waits. */
-    fun picked(file: T?) {
-        val (plugin, request) = asking ?: return
+    /** What the picker gave for the ask it showed for (none: cancelled). Nothing if none waits. */
+    fun picked(files: List<T>) {
+        val ask = asking ?: return
         asking = null
-        answer(plugin, request, file)
+        answer(ask, files)
     }
 
     companion object {
-        /** The most bytes of a picked file handed to a plugin: the most it can read back (the core's MOST_FILE, plugin_api.rs). */
-        const val MOST_BYTES = 32 shl 20
-
         private val MIME = Regex("""(\*/\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\*|[a-z0-9][a-z0-9!#$&^_.+-]*))""")
 
-        /** The types the picker takes for a plugin's [accept] list: its MIME types, cleaned, or any file if it names none. */
+        /** The types the picker takes for a plugin's [accept] list: its MIME types, cleaned, or any file if it names none (an extension names no type here). */
         fun types(accept: List<String>): Array<String> {
             val types = accept.map { it.trim().lowercase() }.filter { MIME.matches(it) }.distinct()
-            return if (types.isEmpty() || "*/*" in types) arrayOf("*/*") else types.toTypedArray()
-        }
-
-        /** All of [input], or null if it holds more than [most] bytes. */
-        fun readUpTo(input: InputStream, most: Int = MOST_BYTES): ByteArray? {
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) return out.toByteArray()
-                if (n > most - out.size()) return null
-                out.write(buffer, 0, n)
-            }
+            val others = accept.any { it.trim().startsWith(".") }
+            return if (types.isEmpty() || others || "*/*" in types) arrayOf("*/*") else types.toTypedArray()
         }
 
         /** The name a picked file is told by: the one its provider shows, else "file". */

@@ -449,6 +449,8 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             is TouchCommand.GuideNodeTapped -> vm.guideNodeMenu = CanvasViewModel.GuideNodeMenu(c.point?.toInt(), Offset(c.x, c.y))
             // Crop and Resize: the touch moved its frame or let it go
             TouchCommand.CropChanged -> vm.cropTouched()
+            // the pictures laid round the canvas arranged by hand: the undo button takes it back
+            TouchCommand.PicturesArranged -> vm.picturesArranged()
         }
         // Automatic Full Screen: the bars step aside while a stroke is laid
         vm.followAutoBars()

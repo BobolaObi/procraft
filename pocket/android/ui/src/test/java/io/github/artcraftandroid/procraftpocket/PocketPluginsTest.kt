@@ -660,6 +660,15 @@ class PocketPluginsTest {
     }
 
     @Test
+    fun aPanelShowsItsRowsOfSmallButtonsAndIsLowWhilePicturesAreArrangedOverTheCanvas() {
+        val sheet = File(pluginsUi).readText().substringAfter("fun PluginPanelSheet(").substringBefore("\n}\n")
+        assertTrue(sheet.contains("is PanelRow.Buttons -> io.github.artcraftandroid.procraft.ui.PanelButtonsRow(row.label, row.buttons,"))
+        assertTrue(sheet.contains("detents = pluginPanelDetents(arranging)"))
+        assertEquals(listOf(Detent.Half, Detent.Full), pluginPanelDetents(false))
+        assertEquals("the canvas in reach over it", listOf(Detent.Small, Detent.Half), pluginPanelDetents(true))
+    }
+
+    @Test
     fun aPanelShowsItsRowsOfBrushesAndKeysAndTellsThePluginOfATap() {
         val ui = File(pluginsUi).readText()
         val sheet = ui.substringAfter("fun PluginPanelSheet(").substringBefore("\n}\n")

@@ -30,6 +30,10 @@
 //! and brushes each a ring about it, the first innermost, with no title or Done: a tap off it closes
 //! it.
 //!
+//! A `buttons` row shows up to six small buttons side by side under its label, for things done to one
+//! thing (`{ "type": "buttons", "label": "Order", "buttons": ["To front", "Raise", "Lower"] }`), told
+//! as the place of the one tapped.
+//!
 //! From interface 15 a `control` row shows one of the plugin's own `texture` controls, by its key, as
 //! its card does (`{ "type": "control", "key": "texture" }`): set there, it is set as on the card,
 //! and the panel isn't told.
@@ -41,6 +45,8 @@ use serde::Deserialize;
 const MOST_ROWS: usize = 16;
 const MOST_OPTIONS: usize = 8;
 const MOST_KEYS: usize = 8;
+/// The most buttons on a row of them.
+const MOST_BUTTONS: usize = 6;
 /// The most rows a ring has, and the most colours or brushes on each of them.
 const MOST_RINGS: usize = 3;
 const MOST_ON_A_RING: usize = 12;
@@ -75,9 +81,9 @@ impl PluginPanel {
                         translate(label);
                         translate(unit);
                     }
-                    PanelRow::Choice { label, options, .. } => {
+                    PanelRow::Choice { label, options: words, .. } | PanelRow::Buttons { label, buttons: words } => {
                         translate(label);
-                        options.iter_mut().for_each(translate);
+                        words.iter_mut().for_each(translate);
                     }
                     PanelRow::Switch { label, .. }
                     | PanelRow::Button { label }
@@ -135,6 +141,12 @@ pub enum PanelRow {
     /// A row tapped, its words in the accent colour.
     Button {
         label: String,
+    },
+    /// Small buttons side by side under the row's label, their words in the accent colour, each
+    /// tapped on its own (told as its place).
+    Buttons {
+        label: String,
+        buttons: Vec<String>,
     },
     /// `colours` (0xRRGGBB) to tap, the one at `chosen` ringed if any is (interface 10).
     Colours {
@@ -202,6 +214,10 @@ enum RawRow {
     },
     Button {
         label: String,
+    },
+    Buttons {
+        label: String,
+        buttons: Vec<String>,
     },
     Colours {
         label: String,
@@ -293,6 +309,12 @@ fn read_row(
             fits.then_some(PanelRow::Choice { label, options, chosen })?
         }
         RawRow::Button { label } => plain(&label, 40).then_some(PanelRow::Button { label })?,
+        RawRow::Buttons { label, buttons } => {
+            let fits = plain(&label, 40)
+                && (1..=MOST_BUTTONS).contains(&buttons.len())
+                && buttons.iter().all(|words| plain(words, 24));
+            fits.then_some(PanelRow::Buttons { label, buttons })?
+        }
         RawRow::Colours { label, colours, chosen } => {
             let fits = plain(&label, 40)
                 && (1..=most).contains(&colours.len())
@@ -340,6 +362,10 @@ pub(crate) fn touched(panel: &PluginPanel, row: usize, value: f32) -> Option<f32
         PanelRow::Choice { options, .. } => {
             let at = value.round();
             (at >= 0.0 && (at as usize) < options.len()).then_some(at)
+        }
+        PanelRow::Buttons { buttons, .. } => {
+            let at = value.round();
+            (at >= 0.0 && (at as usize) < buttons.len()).then_some(at)
         }
         PanelRow::Colours { colours, .. } => {
             let at = value.round();
@@ -437,6 +463,25 @@ mod tests {
         assert_eq!(touched(&panel, 0, 1.2), Some(1.0));
         assert_eq!((touched(&panel, 0, 2.0), touched(&panel, 0, -1.0)), (None, None));
         assert!(matches!(with_value(none, 0, 0.0).rows[0], PanelRow::Colours { chosen: Some(0), .. }));
+    }
+
+    #[test]
+    fn a_row_of_buttons_is_read_and_a_tap_on_one_is_told_as_its_place() {
+        let one = |row: &str| read_panel(&format!(r#"{{ "title": "T", "rows": [{row}] }}"#));
+        let panel = one(r#"{ "type": "buttons", "label": "Order", "buttons": ["To front", "To back"] }"#).unwrap();
+        let buttons = vec!["To front".to_owned(), "To back".to_owned()];
+        assert_eq!(panel.rows, [PanelRow::Buttons { label: "Order".into(), buttons }]);
+        assert_eq!(
+            (touched(&panel, 0, 1.0), touched(&panel, 0, 2.0), touched(&panel, 0, -1.0)),
+            (Some(1.0), None, None)
+        );
+        // tapped, it shows as it did
+        assert_eq!(with_value(panel.clone(), 0, 1.0), panel);
+        // none, more than six, words that don't show: it doesn't hold up
+        assert!(one(r#"{ "type": "buttons", "label": "O", "buttons": [] }"#).is_none());
+        let seven = [r#""a""#; 7].join(",");
+        assert!(one(&format!(r#"{{ "type": "buttons", "label": "O", "buttons": [{seven}] }}"#)).is_none());
+        assert!(one(r#"{ "type": "buttons", "label": "O", "buttons": [" "] }"#).is_none());
     }
 
     /// A brush for each key past 0 (where it is: `key - 1` in set 0), named by it.

@@ -91,6 +91,18 @@ pub(crate) const VALUES: &[Held] = &[
         usual: 0,
         words: crate::message!("Undo and redo go by without the notice naming what they did."),
     },
+    Held {
+        key: "pictures.shown",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The pictures laid round the canvas show, on the screen alone."),
+    },
+    Held {
+        key: "eyedropper.pictures",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The eyedropper reads the pictures laid round the canvas where they lie."),
+    },
 ];
 
 /// The value of that name, if there is one.

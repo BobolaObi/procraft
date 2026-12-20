@@ -384,8 +384,12 @@ impl PluginPlatform for Fake {
         }
     }
 
-    fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
+    fn pick_file(&self, _plugin: String, _request: u64, _pick: PluginPick) -> bool {
         self.picks.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    fn save_file(&self, _plugin: String, _request: u64, _path: String, _name: String) -> bool {
         true
     }
 
@@ -532,7 +536,11 @@ impl PluginPlatform for Redirecting {
         }
     }
 
-    fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
+    fn pick_file(&self, _plugin: String, _request: u64, _pick: PluginPick) -> bool {
+        false
+    }
+
+    fn save_file(&self, _plugin: String, _request: u64, _path: String, _name: String) -> bool {
         false
     }
 

@@ -1748,8 +1748,8 @@ impl Interface {
                 TouchCommand::GuideNodeTapped { point, x, y } => {
                     self.guide_editor.node_tapped(ctx, point, egui::pos2(x, y) / ctx.pixels_per_point());
                 }
-                // (the crop's frame is read each frame)
-                TouchCommand::CropChanged => {}
+                // (the crop's frame is read each frame, and so is whether there is a step to undo)
+                TouchCommand::CropChanged | TouchCommand::PicturesArranged => {}
             }
         }
         // a slid threshold redoes the whole fill: once a frame, at the last
@@ -2787,7 +2787,11 @@ impl Interface {
             self.prefs.plugins.set_foreground(true);
         }
         self.safe_mode_alert(ctx);
-        self.plugin_folder_asks();
+        // (a test's frames show no dialog of the system's, nor take the asks of another test)
+        if !cfg!(test) {
+            self.plugin_folder_asks();
+            self.plugin_file_asks();
+        }
         if let Some(said) = self.prefs.plugins.take_moved_notice() {
             self.plugin_alert.tell(tr("Now a plugin"), &said, None);
         }
@@ -2842,6 +2846,16 @@ impl Interface {
             let (location, label) =
                 crate::files::pick_plugin_folder(&title).map_or((None, String::new()), |(l, n)| (Some(l), n));
             self.prefs.plugins.folder_picked(plugin, request, location, label);
+        }
+    }
+
+    /// The files version 2 plugins asked for, or asked to have saved (`files.pick`, `files.save`): each
+    /// dialog titled with the plugin's name.
+    fn plugin_file_asks(&mut self) {
+        for (plugin, request, ask) in crate::plugin_platform::take_file_asks() {
+            let name = self.prefs.plugins.plugins().into_iter().find(|p| p.id == plugin).map(|p| p.name);
+            let name = name.unwrap_or_default();
+            crate::plugin_files::carry_out(&self.prefs.plugins, plugin, &name, request, ask);
         }
     }
 

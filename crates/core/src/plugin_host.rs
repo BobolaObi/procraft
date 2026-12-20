@@ -266,6 +266,9 @@ pub(crate) struct HostShared {
     next: AtomicU64,
     /// What it stores (`storage.*`) and its settings' values, as kept in `storage.json`.
     pub(crate) kept: Mutex<crate::plugin_api::Kept>,
+    /// How big pictures picked for it were before they were made smaller to hand over, by where they
+    /// are in its folder: the size they are laid at (`pictures.add`).
+    pub(crate) picked_sizes: Mutex<std::collections::HashMap<String, [f32; 2]>>,
     /// Its start is done, and it is on a message now.
     started: AtomicBool,
     busy: AtomicBool,
@@ -308,6 +311,7 @@ impl HostShared {
             dirty: AtomicBool::new(false),
             next: AtomicU64::new(1),
             kept: Mutex::new(kept),
+            picked_sizes: Mutex::default(),
             started: AtomicBool::new(false),
             busy: AtomicBool::new(false),
         })

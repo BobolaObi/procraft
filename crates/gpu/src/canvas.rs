@@ -18,6 +18,7 @@ use procraft_engine::textures::{self, GrayImage, TEXTURE_SIZE};
 
 use crate::{Gpu, GpuError};
 
+mod board;
 mod carry_check;
 mod copies;
 mod display_check;
@@ -39,6 +40,8 @@ mod store;
 mod tip_pace;
 pub(crate) mod window_check;
 
+pub(crate) use board::Drawing as BoardDrawing;
+pub use board::{BoardMark, BoardQuad, BoardShown, BoardTexture, board_texture_bytes};
 pub(crate) use carry_check::CarryCheck;
 pub use carry_check::CarryFault;
 use copies::Copies;
@@ -957,6 +960,8 @@ struct FrostMade {
     /// The colour table's (see [`DisplayLut::id`]).
     lut: Option<u64>,
     look: Option<ViewLook>,
+    /// The pictures over the canvas (see [`board::BoardDraw::id`]).
+    board: u64,
 }
 
 impl BackdropGpu {
@@ -5444,6 +5449,8 @@ pub struct Canvas {
     kept_stroke: Option<Box<smudge::KeptStroke>>,
     /// The picture round the canvas, by the id it was given, bound to be drawn.
     surround_picture: Option<(u64, wgpu::BindGroup)>,
+    /// The pictures laid over the canvas and round it (see `board.rs`), while there are any.
+    board: board::BoardDraw,
     smudge_params: wgpu::Buffer,
     /// The slots it holds (a smudge stamp's uniform takes two).
     smudge_capacity: u64,
@@ -6034,6 +6041,7 @@ impl Canvas {
             keeps_stroke: false,
             kept_stroke: None,
             surround_picture: None,
+            board: board::BoardDraw::default(),
             smudge_params: smudge_params(device, SMUDGE_SLOTS_MADE),
             smudge_spare: [spare_buffer(device), spare_buffer(device)],
             smudge_capacity: SMUDGE_SLOTS_MADE,
@@ -12731,6 +12739,7 @@ impl Canvas {
             let copy =
                 self.copy_for(&shown, traced).filter(|&c| self.copies_ready(gpu, &mut encoder, &mut uniforms, c));
             self.copies.read(copy);
+            self.board_ready(gpu, board::Where::Display, &target, target.to_screen, target.size);
             self.display(device, &mut encoder, &mut uniforms, &target, predicted, glass, copy);
         }
         self.write_uniforms(gpu, &uniforms);
@@ -17164,6 +17173,9 @@ impl Canvas {
             pass.draw(0..6, 0..predicted.end - predicted.start);
         }
 
+        // the pictures laid round the canvas and over it
+        self.board.draw(&mut pass, board::Where::Display);
+
         // the brush cursor's outline, on the window's own view: each of its pixels 1 - v² of what
         // the canvas shows there (see `fs_cursor`)
         let outline = self.cursor_outline.as_ref().filter(|o| target.traced && !o.segments.is_empty());
@@ -17372,6 +17384,7 @@ impl Canvas {
             convert: target.convert,
             lut: target.lut.map(|l| l.id),
             look: target.look,
+            board: self.board.id(),
         };
         // the scene as drawn last still shows where the glass is: kept (another's scene never is)
         let reach = (radius + 2.0) * k;
@@ -17407,6 +17420,9 @@ impl Canvas {
         let copy = self
             .copy_for(&display_uniform, traced || other.is_some())
             .filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
+        if other.is_none() {
+            self.board_ready(gpu, board::Where::Panels, target, target.to_screen.then(shrink), size);
+        }
         let Some(small) = self.backdrop.as_ref() else { return (k, true) };
         let Pipelines { display_pipeline_layout, backdrop_module, .. } = &*self.pipelines;
         let kept = self.pipelines.cache.as_ref();
@@ -17478,6 +17494,7 @@ impl Canvas {
                 pass.set_bind_group(2, &lut.bind, &[]);
             }
             pass.draw(0..6, 0..1);
+            self.board.draw(&mut pass, board::Where::Panels);
         }
         // blurred across, then down
         for (from, to, step) in
@@ -17541,6 +17558,7 @@ impl Canvas {
                 convert: target.convert,
                 lut: target.lut.map(|l| l.id),
                 look: target.look,
+                board: self.board.id(),
             },
             origin,
         };
@@ -17574,6 +17592,7 @@ impl Canvas {
             Some(c) => (Average::Copies { blend: c.1 }, display_uniform.reading(canvas_size, c)),
             None => (display_uniform.average(canvas_size), display_uniform),
         };
+        self.board_ready(gpu, board::Where::Windows, target, target.to_screen.then(there), size);
         let blur = self.screen.blur.get(&target.format)?;
         let w = self.windows_glass.as_mut()?;
         let shown_by = (target.format, target.lut.is_some());
@@ -17593,6 +17612,7 @@ impl Canvas {
                 pass.set_bind_group(2, &lut.bind, &[]);
             }
             pass.draw(0..6, 0..1);
+            self.board.draw(&mut pass, board::Where::Windows);
         }
         // blurred across, then down
         for (from, to, step) in [

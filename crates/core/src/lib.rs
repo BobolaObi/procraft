@@ -36,6 +36,7 @@ mod big_stamp_tests;
 #[cfg(test)]
 mod blank_grain_tests;
 mod blend_wheel;
+mod board;
 #[cfg(test)]
 mod brush_choice_tests;
 #[cfg(test)]
@@ -300,6 +301,7 @@ pub use blend_wheel::{
     BLEND_TAP_SECONDS, BlendStep, blend_centred, blend_coast, blend_coast_at, blend_pull_for, blend_pulled,
     blend_stretch, blend_tap, blend_tap_at, blend_unstretch,
 };
+pub use board::picture_made_smaller;
 pub use brush_files::BrushEngines;
 pub use brush_files::{
     BrushFileBytes, BrushFileReading, BrushFileWriting, BrushesRead, IMPORT_CANCELLED, OTHER_BRUSH_EXTENSIONS,
@@ -407,11 +409,12 @@ pub use plugin_registry::{
 pub use plugin_run::set_memory_available;
 pub use plugins::{
     DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING, InterfacePart, NoticeKind,
-    PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader, PluginInfo,
-    PluginMenuPlace, PluginOffer, PluginPart, PluginPicture, PluginPlace, PluginPlatform, PluginPressed, PluginRequest,
-    PluginResponse, PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, RemovedCore, SafeModeOffer,
-    SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes, plugin_slider_along, plugin_slider_at,
-    plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
+    PickedFile, PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader,
+    PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPick, PluginPickFrom, PluginPicture, PluginPlace,
+    PluginPlatform, PluginPressed, PluginRequest, PluginResponse, PluginSlider, PluginSource, PluginSwitch,
+    PluginTexture, Plugins, RemovedCore, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel,
+    plugin_file_most_bytes, plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices,
+    plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
 };
 pub use presets::{
     CanvasPreset, P3, SRGB, custom_canvas_kept, custom_canvas_start, per_inch, preset_height, preset_label,
@@ -1113,6 +1116,9 @@ pub(crate) struct State {
     pub(crate) plugin_values: std::collections::BTreeMap<String, f32>,
     /// The Reference windows opened besides the artwork's own, kept with it as its own is.
     pub(crate) more_references: Vec<crate::reference_window::MoreReference>,
+    /// The pictures laid in the canvas's space: their files, what shows of them and how they are
+    /// arranged (where each lies is in the document).
+    pub(crate) board: board::Board,
     /// The picture the Reference windows showed of the canvas last: the edits, the composites
     /// drawn and the size it was read at, and it ([`CanvasSession::reference_canvas`]).
     pub(crate) reference_canvas: Option<(u64, u64, u32, Arc<crate::ThumbnailImage>)>,
@@ -2458,6 +2464,8 @@ pub(crate) fn told_as_is(st: &mut State) {
         st.v2_told_selection = Some((st.revision, st.selection_version, st.selection.clone()));
     }
     st.v2_told_view = view_told(st);
+    st.told_board();
+    st.board_message_done();
 }
 
 /// The view as `view.change` tells it: the one it settles on (zoom, turn in degrees, and where the
@@ -3094,6 +3102,7 @@ impl Shared {
         {
             tell_v2_frame(st, &hooks);
         }
+        st.tell_board();
         if st.holding_frames {
             st.frame_held = true;
             return;
@@ -3642,6 +3651,7 @@ impl CanvasSession {
             surround_picture: None,
             plugin_values: std::collections::BTreeMap::new(),
             more_references: Vec::new(),
+            board: board::Board::default(),
             reference_canvas: None,
             grid_origin: None,
             light: false,
@@ -4986,6 +4996,7 @@ impl CanvasSession {
             let mut st = self.shared.lock();
             st.closed = true;
             st.canvas = None;
+            st.board.let_go_textures();
             st.shape_aside = None;
             st.pending_pixels.clear();
             st.scene = None;
@@ -5053,6 +5064,8 @@ impl CanvasSession {
             trail::note_named(trail::Act::Tool, trail::Name::of(name), [0; 3]);
         }
         st.tool = tool;
+        // (a brush chosen paints: the touches arrange the pictures no more)
+        st.end_arranging();
         crate::brushes::warm_pictures([st.brush(tool)]);
         st.load_brush_pictures();
         // version 2 plugins subscribed are told, once the canvas is let go

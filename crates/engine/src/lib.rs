@@ -14,6 +14,7 @@ pub mod abr;
 pub mod animation;
 pub mod applz4;
 pub mod base64;
+pub mod board;
 pub mod brush;
 pub mod brushfile;
 pub mod brushlibrary;

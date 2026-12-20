@@ -220,6 +220,34 @@ struct PluginPanelView: View {
             .onTapGesture { model.touchPluginPanel(i, Float((Int(chosen) + 1) % max(options.count, 1))) }
         case let .button(label):
             PluginActionRow(label: label) { model.touchPluginPanel(i, 1) }
+        case let .buttons(label, buttons):
+            // its label, then small buttons under it, scrolled sideways where they don't fit
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: label)
+                    .font(.system(size: 17))
+                    .foregroundStyle(Pc.actionsRow)
+                    .lineLimit(1)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(buttons.indices, id: \.self) { at in
+                            Text(verbatim: buttons[at])
+                                .font(.system(size: 15))
+                                .foregroundStyle(Pc.accent)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(Pc.actionDisc))
+                                .contentShape(Rectangle())
+                                .onTapGesture { model.touchPluginPanel(i, Float(at)) }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         case let .colours(label, colours, chosen):
             HStack(spacing: 0) {
                 Text(verbatim: label)

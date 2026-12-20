@@ -2739,7 +2739,11 @@ mod tests {
             procraft_core::PluginResponse { status: 0, headers: Vec::new(), body: Vec::new(), error: None }
         }
 
-        fn pick_file(&self, _plugin: String, _request: u64, _accept: Vec<String>) -> bool {
+        fn pick_file(&self, _plugin: String, _request: u64, _pick: procraft_core::PluginPick) -> bool {
+            false
+        }
+
+        fn save_file(&self, _plugin: String, _request: u64, _path: String, _name: String) -> bool {
             false
         }
 
