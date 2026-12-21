@@ -2360,6 +2360,15 @@ impl CanvasSession {
         // the layers that changed read ahead first, the canvas held only a moment at a time (as
         // the autosave reads them); after a few rounds, whatever is still left is read in the
         // snapshot's hold
+        // a GPU that refuses work (the iPad's, once the app is in the background) would lose what
+        // strokes have left as the save lays it, and give back nothing true: told before any of it
+        let gpu = {
+            let st = self.shared.lock();
+            st.gpu.clone().filter(|gpu| st.canvas.is_some() && !gpu.is_lost())
+        };
+        if let Some(gpu) = gpu {
+            gpu.takes_work().map_err(|e| file_error(crate::message!("reading the layers"), e))?;
+        }
         let mut ahead = LayersAhead::new(dir, &saved);
         let mut round = 0;
         let (snapshot, edits) = loop {

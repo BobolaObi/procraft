@@ -216,6 +216,8 @@ mod quickshape_undo_tests;
 mod recolor;
 mod reference_view;
 mod reference_window;
+#[cfg(test)]
+mod refused_work_tests;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod render;
 mod reveal;

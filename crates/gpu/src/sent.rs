@@ -101,11 +101,18 @@ pub struct Queue {
     in_flight: Arc<Mutex<VecDeque<wgpu::SubmissionIndex>>>,
     /// The last steps sent, for the log of the device lost.
     steps: Steps,
+    /// Whether what is sent is left undone, as a test asks (see [`crate::Gpu::refuse_work`]).
+    refuses: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Queue {
     pub(crate) fn new(queue: wgpu::Queue, device: wgpu::Device, steps: Steps) -> Queue {
-        Queue { queue, device, in_flight: Arc::default(), steps }
+        Queue { queue, device, in_flight: Arc::default(), steps, refuses: Arc::default() }
+    }
+
+    /// Leaves what is sent from now on undone (`on`), see [`crate::Gpu::refuse_work`].
+    pub(crate) fn refuse(&self, on: bool) {
+        self.refuses.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Marks `what` (as "canvas made") among the steps sent (see [`Steps`]), with where in the code
@@ -128,7 +135,12 @@ impl Queue {
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, command_buffers: I) -> wgpu::SubmissionIndex {
         sent_here();
         self.steps.add("submit", Location::caller());
-        let index = self.queue.submit(command_buffers);
+        let index = if self.refuses.load(std::sync::atomic::Ordering::Relaxed) {
+            drop(command_buffers.into_iter().collect::<Vec<_>>());
+            self.queue.submit([])
+        } else {
+            self.queue.submit(command_buffers)
+        };
         crate::slow_model::submitted(&self.device, &index);
         self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).push_back(index.clone());
         self.wait_past(MOST_IN_FLIGHT);

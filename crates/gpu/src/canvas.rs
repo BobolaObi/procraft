@@ -4605,7 +4605,7 @@ fn pack_region(gpu: &Gpu, band: &mut Option<wgpu::Buffer>, texture: &wgpu::Textu
     let row = width as usize * 4;
     let padded = row.div_ceil(256) * 256;
     let rows = u32::try_from(PACK_BAND / padded.max(1)).unwrap_or(u32::MAX).clamp(1, height.max(1));
-    let size = padded as u64 * u64::from(rows);
+    let size = gpu.marked_size(padded as u64 * u64::from(rows));
     if band.as_ref().is_none_or(|b| b.size() < size) {
         *band = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("history band"),
@@ -4637,20 +4637,26 @@ fn pack_region(gpu: &Gpu, band: &mut Option<wgpu::Buffer>, texture: &wgpu::Textu
                 },
                 extent(width, n),
             );
+            let used = padded as u64 * u64::from(n);
+            let mark = gpu.mark(&mut encoder, buffer, used);
             gpu.queue.submit([encoder.finish()]);
             if pollster::block_on(invalid.pop()).is_some() {
                 return None;
             }
-            let used = padded as u64 * u64::from(n);
+            let all = mark.map_or(used, crate::proof::Mark::end);
             let (sent, mapped) = mpsc::channel();
-            buffer.slice(..used).map_async(wgpu::MapMode::Read, move |r| {
+            buffer.slice(..all).map_async(wgpu::MapMode::Read, move |r| {
                 let _ = sent.send(r);
             });
             gpu.wait().ok()?;
             mapped.recv().ok()?.ok()?;
             {
-                let view = buffer.slice(..used).get_mapped_range().ok()?;
-                for chunk in view.chunks(padded.max(1)) {
+                let view = buffer.slice(..all).get_mapped_range().ok()?;
+                // (its copy never done, the band holds the one before it)
+                if mark.is_some_and(|m| !m.found(&view)) {
+                    return None;
+                }
+                for chunk in view.get(..padded * n as usize)?.chunks(padded.max(1)) {
                     packer.push(chunk.get(..row).unwrap_or(chunk));
                 }
             }
@@ -17950,22 +17956,10 @@ impl Canvas {
                 extent(1, 1),
             );
         }
+        let mark = gpu.mark(&mut encoder, &buffer, size);
         gpu.queue.submit([encoder.finish()]);
-        let (tx, rx) = mpsc::channel();
-        buffer.slice(..size).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
         // each layer's pixel the first 4 bytes of its row
-        let read = Readback::Copying {
-            device: gpu.device.clone(),
-            lost: gpu.lost.clone(),
-            buffer,
-            size,
-            kept: gpu.readbacks.clone(),
-            row: 4,
-            padded: row as usize,
-            mapped: rx,
-        };
+        let read = Readback::started(gpu, buffer, size, 4, row as usize, mark);
         PendingAlphas { paint, ids, parked, read: Some(read) }
     }
 
@@ -22083,6 +22077,8 @@ pub enum Readback {
         row: usize,
         padded: usize,
         mapped: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+        /// What shows that the copy was done (see `proof.rs`).
+        mark: Option<crate::proof::Mark>,
     },
 }
 
@@ -22123,6 +22119,25 @@ impl PendingAlphas {
 const READBACKS_KEPT: u64 = 96 << 20;
 
 impl Readback {
+    /// The readback of `size` bytes whose copy into `buffer`, and `mark` behind it, was just sent: rows
+    /// `padded` bytes apart, the first `row` bytes of each the pixels.
+    pub(crate) fn started(
+        gpu: &Gpu,
+        buffer: wgpu::Buffer,
+        size: u64,
+        row: usize,
+        padded: usize,
+        mark: Option<crate::proof::Mark>,
+    ) -> Readback {
+        let (tx, rx) = mpsc::channel();
+        buffer.slice(..mark.map_or(size, crate::proof::Mark::end)).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let kept = gpu.readbacks.clone();
+        let (device, lost) = (gpu.device.clone(), gpu.lost.clone());
+        Readback::Copying { device, lost, buffer, size, kept, row, padded, mapped: rx, mark }
+    }
+
     /// How many bytes the pixels take.
     pub fn bytes(&self) -> usize {
         match self {
@@ -22136,7 +22151,7 @@ impl Readback {
     /// The pixels (4 bytes each, rows top to bottom without padding), once the GPU has copied
     /// them.
     pub fn pixels(self) -> Result<Vec<u8>, GpuError> {
-        let (device, buffer, size, kept, row, padded, mapped) = match self {
+        let (device, buffer, size, kept, row, padded, mapped, mark) = match self {
             Readback::Ready(p) => return Ok(p),
             Readback::Packed(p) => {
                 return p
@@ -22145,11 +22160,11 @@ impl Readback {
                     .ok_or_else(|| GpuError::Readback("a parked layer damaged".into()));
             }
             Readback::Failed(why) => return Err(GpuError::Readback(why)),
-            Readback::Copying { device, lost, buffer, size, kept, row, padded, mapped } => {
+            Readback::Copying { device, lost, buffer, size, kept, row, padded, mapped, mark } => {
                 if lost.load(Ordering::Relaxed) {
                     return Err(GpuError::Lost);
                 }
-                (device, buffer, size, kept, row, padded, mapped)
+                (device, buffer, size, kept, row, padded, mapped, mark)
             }
         };
         // a device lost or out of memory meanwhile is an error, not a panic as in wgpu's own wait
@@ -22159,9 +22174,15 @@ impl Readback {
             .recv_timeout(MAPPED_GRACE)
             .map_err(|e| GpuError::Readback(format!("the pixels never came back: {e}")))?
             .map_err(|e| GpuError::Readback(e.to_string()))?;
-        let view = buffer.slice(..size).get_mapped_range().map_err(|e| GpuError::Readback(e.to_string()))?;
-        let mut out = Vec::with_capacity(row * (view.len() / padded.max(1)));
-        for chunk in view.chunks(padded.max(1)) {
+        let all = mark.map_or(size, crate::proof::Mark::end);
+        let view = buffer.slice(..all).get_mapped_range().map_err(|e| GpuError::Readback(e.to_string()))?;
+        // the GPU refused the copy: the buffer holds nothing, or another readback's pixels
+        if mark.is_some_and(|m| !m.found(&view)) {
+            return Err(GpuError::Readback("the GPU didn't do the work it was sent".into()));
+        }
+        let pixels = view.get(..usize::try_from(size).unwrap_or(usize::MAX)).unwrap_or(&view);
+        let mut out = Vec::with_capacity(row * (pixels.len() / padded.max(1)));
+        for chunk in pixels.chunks(padded.max(1)) {
             out.extend_from_slice(chunk.get(..row).unwrap_or(chunk));
         }
         drop(view);
@@ -22214,17 +22235,12 @@ fn start_reading_part(gpu: &Gpu, texture: &wgpu::Texture, rect: IRect) -> Readba
         },
         extent(width, height),
     );
+    let mark = gpu.mark(&mut encoder, &buffer, size);
     gpu.queue.submit([encoder.finish()]);
     if let Some(e) = pollster::block_on(invalid.pop()) {
         return Readback::Failed(e.to_string());
     }
-    let (tx, rx) = mpsc::channel();
-    buffer.slice(..size).map_async(wgpu::MapMode::Read, move |r| {
-        let _ = tx.send(r);
-    });
-    let kept = gpu.readbacks.clone();
-    let (device, lost) = (gpu.device.clone(), gpu.lost.clone());
-    Readback::Copying { device, lost, buffer, size, kept, row, padded, mapped: rx }
+    Readback::started(gpu, buffer, size, row, padded, mark)
 }
 
 #[cfg(test)]
