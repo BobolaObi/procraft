@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.canvas.joinsCanvasTouches
 import io.github.artcraftandroid.procraft.tr
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -79,9 +80,11 @@ fun PocketCanvas(vm: PocketViewModel) {
     val c = LocalPocketColors.current
     BoxWithConstraints(Modifier.fillMaxSize().background(c.gallery)) {
         key(session) {
+            val canvas = remember { arrayOfNulls<PocketCanvasView>(1) }
             AndroidView(
                 factory = { ctx ->
                     PocketCanvasView(ctx, session).also { v ->
+                        canvas[0] = v
                         v.onStep = { name, verb -> vm.step(name, verb) }
                         v.onUndo = { vm.undo() }
                         v.onChanged = { vm.changed(lapse = !v.touching) }
@@ -122,7 +125,7 @@ fun PocketCanvas(vm: PocketViewModel) {
                         }
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().joinsCanvasTouches { e, here -> canvas[0]?.landed(e, here) },
                 onRelease = {
                     it.finish()
                     vm.canvasReleased()

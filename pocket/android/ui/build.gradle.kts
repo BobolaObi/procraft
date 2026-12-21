@@ -35,6 +35,7 @@ android {
  */
 val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/I18n.kt",
+    "io/github/artcraftandroid/procraft/canvas/JoinedTouch.kt",
     "io/github/artcraftandroid/procraft/canvas/PenKeys.kt",
     "io/github/artcraftandroid/procraft/canvas/PenLean.kt",
     "io/github/artcraftandroid/procraft/canvas/ReferencePicture.kt",

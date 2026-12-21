@@ -659,15 +659,18 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         joined.handed(e.actionMasked)
-        vm.canvasHoldsTouch = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
-        return super.dispatchTouchEvent(e)
+        // (without the fingers on the interface over the canvas)
+        return joined.own(e) {
+            vm.canvasHoldsTouch = it.actionMasked != MotionEvent.ACTION_UP && it.actionMasked != MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(it)
+        }
     }
 
     /** A pen's hover the window gave the canvas alone (see [PenHoversAside]). */
     private val hoverAside: (MotionEvent) -> Boolean = { e -> PenHoversAside.hoverOn(this, e) }
 
     /** The events of the canvas's place on the screen, for a touch it joins late (see [JoinedTouch]). */
-    private val joinedTouch: (MotionEvent) -> Unit = { e -> joined.heard(e) { onTouchEvent(it) } }
+    private val joinedTouch: (MotionEvent, Boolean) -> Unit = { e, here -> joined.heard(e, here) { onTouchEvent(it) } }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

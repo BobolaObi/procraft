@@ -180,7 +180,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             // begins on the canvas goes on coming through that view)
             AndroidView(
                 factory = { CanvasSurfaceView(it, vm) },
-                modifier = Modifier.fillMaxSize().joinsCanvasTouches { e -> vm.canvasJoined?.invoke(e) },
+                modifier = Modifier.fillMaxSize().joinsCanvasTouches { e, here -> vm.canvasJoined?.invoke(e, here) },
             )
             // the drawing guide is the canvas's: under every bar and panel
             GuideOverlay(vm)

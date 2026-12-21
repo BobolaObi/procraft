@@ -58,7 +58,7 @@ class CanvasTouchesThroughComposeTest {
 
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             joined.handed(e.actionMasked)
-            return super.dispatchTouchEvent(e)
+            return joined.own(e) { super.dispatchTouchEvent(it) }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -88,7 +88,7 @@ class CanvasTouchesThroughComposeTest {
             Box(Modifier.fillMaxSize()) {
                 AndroidView(
                     factory = { TestCanvas(it).also { view -> canvas = view } },
-                    modifier = Modifier.fillMaxSize().joinsCanvasTouches { e -> canvas.joined.heard(e) { canvas.onTouchEvent(it) } },
+                    modifier = Modifier.fillMaxSize().joinsCanvasTouches { e, here -> canvas.joined.heard(e, here) { canvas.onTouchEvent(it) } },
                 )
                 // the modify button: a finger held there is the button's
                 Box(
@@ -288,6 +288,44 @@ class CanvasTouchesThroughComposeTest {
         heard.clear()
         penHovers(120f, 300f)
         stroke(pen = true, 132f, 308f)
+        assertEquals(oneStroke, heard)
+    }
+
+    @Test
+    fun a_thumb_on_a_button_while_a_finger_paints_leaves_the_stroke_alone() {
+        // taken for a second finger on the canvas, it took the stroke back and moved the canvas
+        show()
+        downTime = now
+        send(event(MotionEvent.ACTION_DOWN, false, P(0, 150f, 200f)))
+        send(event(MotionEvent.ACTION_MOVE, false, P(0, 160f, 200f)))
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_DOWN, 1), false, P(0, 160f, 200f), P(1, 30f, 30f)))
+        send(event(MotionEvent.ACTION_MOVE, false, P(0, 170f, 200f), P(1, 30f, 40f)))
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_UP, 1), false, P(0, 170f, 200f), P(1, 30f, 40f)))
+        send(event(MotionEvent.ACTION_MOVE, false, P(0, 180f, 200f)))
+        send(event(MotionEvent.ACTION_UP, false, P(0, 180f, 200f)))
+        assertEquals(listOf("down 0", "move 0", "move 0", "move 0", "up 0"), heard)
+        // and the touch after it is whole again
+        heard.clear()
+        stroke(pen = false, 100f, 300f)
+        assertEquals(oneStroke, heard)
+    }
+
+    @Test
+    fun the_finger_lifted_and_landing_again_under_a_held_thumb_paints_again() {
+        show()
+        downTime = now
+        send(event(MotionEvent.ACTION_DOWN, false, P(0, 150f, 200f)))
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_DOWN, 1), false, P(0, 150f, 200f), P(1, 30f, 30f)))
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_UP, 0), false, P(0, 150f, 200f), P(1, 30f, 30f)))
+        assertEquals(listOf("down 0", "up 0"), heard)
+        heard.clear()
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_DOWN, 0), false, P(0, 120f, 250f), P(1, 30f, 30f)))
+        send(event(MotionEvent.ACTION_MOVE, false, P(0, 140f, 250f), P(1, 30f, 30f)))
+        send(event(pointerAction(MotionEvent.ACTION_POINTER_UP, 0), false, P(0, 140f, 250f), P(1, 30f, 30f)))
+        send(event(MotionEvent.ACTION_UP, false, P(1, 30f, 30f)))
+        assertEquals(listOf("down 0", "move 0", "up 0"), heard)
+        heard.clear()
+        stroke(pen = false, 100f, 300f)
         assertEquals(oneStroke, heard)
     }
 

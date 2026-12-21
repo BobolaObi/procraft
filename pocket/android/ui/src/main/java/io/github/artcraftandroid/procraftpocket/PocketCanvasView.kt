@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.ui.geometry.Offset
 import io.github.artcraftandroid.procraft.canvas.NativeWindows
+import io.github.artcraftandroid.procraft.canvas.JoinedTouch
 import io.github.artcraftandroid.procraft.canvas.palmContact
 import io.github.artcraftandroid.procraft.canvas.penSamples
 import io.github.artcraftandroid.procraft.canvas.pointerKindOf
@@ -176,6 +177,16 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
         val at = session.cursorPoint(e.x, e.y).takeIf { it.size == 2 }
         onCursor(at?.get(0) ?: e.x, at?.get(1) ?: e.y, session.cursorRadius())
     }
+
+    /** Tells the canvas's fingers from those on the interface over it (a thumb on a slider while a finger paints). */
+    private val joined = JoinedTouch()
+
+    /** A pointer landed, [here] on the canvas or on the interface over it: told before the touch comes. */
+    fun landed(e: MotionEvent, here: Boolean) {
+        if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) joined.landed(e.getPointerId(e.actionIndex), here)
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean = joined.own(e) { super.dispatchTouchEvent(it) }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {

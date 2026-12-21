@@ -4630,7 +4630,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * pointer went down elsewhere (holding the modify button), which the view holding the canvas
      * never passes on.
      */
-    var canvasJoined: ((android.view.MotionEvent) -> Unit)? = null
+    var canvasJoined: ((android.view.MotionEvent, Boolean) -> Unit)? = null
 
     /**
      * The canvas view's own hover handling, for a pen's hover (the window's) kept away from the interface while a
