@@ -2024,6 +2024,9 @@ their brushes its own way.
   (a file with no name, to every engine on). Each brush the engine makes joins the brush of its name
   the app read of the file, or comes in on a round brush. The app keeps the engine's data with it, in
   the library, as it is.
+- A plugin still starting as the file comes (the file opened with the app, or brought in just as
+  the plugin is turned on) is waited for, up to 20 seconds, so its engine gets the file. Past that,
+  with the plugin off, or with its engine failing on the file, the file comes in as the app read it.
 - With the plugin off or gone, such a brush draws as the app read it.
 - With `studio`, opening the brush studio on such a brush runs that action instead, its panel the
   brush's studio. The `brush.data` permission gives it the brush's data, and takes it back changed.

@@ -346,8 +346,8 @@ fn data(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("\\{b:02x}")).collect()
 }
 
-#[test]
-fn a_brush_engine_behind_its_door_makes_brushes_of_the_files_it_reads_and_goes_as_it_stops() {
+/// A brush engine's exports that make one brush, "Ink", of any file.
+fn ink_engine() -> String {
     use craft_plugin_host::brushes::field;
     use craft_plugin_host::records::Record;
     let mut ink = Record::default();
@@ -355,7 +355,7 @@ fn a_brush_engine_behind_its_door_makes_brushes_of_the_files_it_reads_and_goes_a
     let mut made = Record::default();
     made.field(field::MADE, &ink.bytes());
     let made = made.bytes();
-    let engine = format!(
+    format!(
         r#"(global $out (mut i32) (i32.const 0))
         (data (i32.const 60000) "{made}")
         (func (export "procraft_brush_in") (param i32) (result i32) (i32.const 40000))
@@ -368,7 +368,12 @@ fn a_brush_engine_behind_its_door_makes_brushes_of_the_files_it_reads_and_goes_a
         (func (export "procraft_brush_end") (param i32) (result i32) (i32.const 0))"#,
         made = data(&made),
         len = made.len(),
-    );
+    )
+}
+
+#[test]
+fn a_brush_engine_behind_its_door_makes_brushes_of_the_files_it_reads_and_goes_as_it_stops() {
+    let engine = ink_engine();
     let dir = store("engine");
     let id = "jane.pens";
     let card = json!({ "brush_engines": [{ "key": "pens", "label": "Pens", "accepts": ["pens"] }] });
@@ -387,20 +392,89 @@ fn a_brush_engine_behind_its_door_makes_brushes_of_the_files_it_reads_and_goes_a
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file brought in while the plugin whose engine reads it is still starting (opened with the
+/// app, or as the plugin is turned on) waits for it, and goes to its engine: it came in read by
+/// the app alone. One it doesn't read doesn't wait.
+#[test]
+fn a_file_brought_in_as_its_engine_s_plugin_starts_goes_to_the_engine() {
+    let dir = store("engine-late");
+    let id = "jane.latepens";
+    // its door's copy starts slowly, as compiling one on a phone under load does
+    super::v2::SLOW_DOOR_START.lock().unwrap().push((id.to_owned(), Duration::from_millis(700)));
+    let card = json!({ "brush_engines": [{ "key": "pens", "label": "Pens", "accepts": ["pens"] }] });
+    let plugins = started_with(&dir, id, &module_in("craft", &[open("brush_engine")], &[], &ink_engine()), card);
+    let hooks = plugins.hooks();
+    assert!(!hooks.listens(Hook::Brushes), "the door is still opening");
+    let asked = Instant::now();
+    assert!(crate::plugin_brushes::make_brushes(&hooks, "Set.abr", b"a file").is_empty());
+    assert!(asked.elapsed() < Duration::from_millis(400), "not its file: no wait ({:?})", asked.elapsed());
+    let brushes = crate::plugin_brushes::make_brushes(&hooks, "Set.pens", b"a file");
+    let waited = asked.elapsed();
+    super::v2::SLOW_DOOR_START.lock().unwrap().retain(|(slow, _)| slow != id);
+    assert_eq!(brushes.len(), 1, "the engine made its brush, after {waited:?}");
+    assert_eq!((brushes[0].engine.as_str(), brushes[0].name.as_str()), ("jane.latepens.pens", "Ink"));
+    assert!(waited < Duration::from_secs(20), "{waited:?}");
+    drop(plugins);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same with the Krita plugin as it ships and a bundle of two presets, read as the app reads
+/// a file dropped or picked in the library (as the plugin starts): each brush the app read is
+/// joined by the engine's, none comes in twice, and the studio is the plugin's.
+#[test]
+fn a_krita_bundle_brought_in_as_the_plugin_starts_is_drawn_by_its_engine() {
+    let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "krita-brushes").unwrap().1;
+    let dir = store("krita-late");
+    let plugins = Plugins::with_store(dir.clone());
+    assert_eq!(plugins.install(packed.to_vec()), None);
+    let id = plugins.plugins().into_iter().find(|p| p.name == "Krita tools").unwrap().id;
+    super::v2::SLOW_DOOR_START.lock().unwrap().push((id.clone(), Duration::from_millis(700)));
+    assert!(plugins.set_on(id.clone(), true));
+    let s = crate::CanvasSession::new(64, 64);
+    s.use_plugins(Arc::clone(&plugins));
+    assert!(!plugins.hooks().listens(Hook::Brushes), "the plugin is still starting");
+    let mut zip = procraft_engine::zip::ZipWriter::new();
+    zip.add("mimetype", b"application/x-krita-resourcebundle");
+    let preset = crate::plugin_brushes::tests::square_preset();
+    zip.add("paintoppresets/Square_One.kpp", &preset);
+    zip.add("paintoppresets/Square_Two.kpp", &preset);
+    let path = std::path::Path::new(&dir).join("Field notes.bundle");
+    std::fs::write(&path, zip.finish()).unwrap();
+    let read = crate::brush_files::read_brushes_file(
+        path.to_string_lossy().into_owned(),
+        Some("Field notes.bundle".into()),
+        None,
+    )
+    .expect("the app reads the bundle");
+    s.make_engine_brushes(Arc::clone(&read), None);
+    super::v2::SLOW_DOOR_START.lock().unwrap().retain(|(slow, _)| *slow != id);
+    let set = s.add_brushes_read(read, 0).unwrap() as usize;
+    let brushes: Vec<_> = s.shared.lock().library[set].brushes.clone();
+    let engines: Vec<_> = brushes.iter().map(|b| b.engine.as_ref().map(|e| e.engine.clone())).collect();
+    assert_eq!(brushes.len(), 2, "{engines:?}");
+    assert!(engines.iter().all(|e| e.as_deref() == Some(&format!("{id}.krita")[..])), "{engines:?}");
+    assert!(s.select_brush(set as u32, 0));
+    let studio = s.brush_studio_action();
+    assert!(studio.as_deref().is_some_and(|a| a.starts_with(&id[..])), "its studio is the plugin's: {studio:?}");
+    drop(s);
+    drop(plugins);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_setting_changed_while_a_door_s_copy_starts_reaches_the_copy() {
     let dir = store("slow-start");
     let id = "jane.slow";
     // the door opens on its command, its copy starting slowly (as compiling one under load does)
     let plugins = started(&dir, id, &module(&[settings(), any()], &[open("position")], POSITION));
-    *super::v2::SLOW_DOOR_START.lock().unwrap() = Some((id.to_owned(), Duration::from_millis(600)));
+    super::v2::SLOW_DOOR_START.lock().unwrap().push((id.to_owned(), Duration::from_millis(600)));
     crate::plugin_migrate_tests::settled(&plugins);
     assert!(plugins.run_plugin_command(&format!("{id}:any"), Value::Null));
     // set while the copy is starting: the copy on before it (none) is told, the one starting isn't
     std::thread::sleep(Duration::from_millis(150));
     assert!(plugins.set_slider(format!("{id}.x"), 5.0).is_some());
     crate::plugin_migrate_tests::settled(&plugins);
-    *super::v2::SLOW_DOOR_START.lock().unwrap() = None;
+    super::v2::SLOW_DOOR_START.lock().unwrap().retain(|(slow, _)| slow != id);
     let hooks = plugins.hooks();
     assert!(hooks.listens(Hook::Position));
     assert_eq!(hooks.position(10.0, 20.0), (15.0, 20.0), "the setting made while it started reached it");

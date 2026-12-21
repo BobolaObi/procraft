@@ -239,16 +239,17 @@ pub(super) fn community(list: &Listed, id: &str) -> bool {
     list.shipped.community(id, kept)
 }
 
-/// A plugin whose door copies start slowly, as compiling one under load does, and how slowly: for
-/// the tests that change its settings meanwhile.
+/// The plugins whose door copies start slowly, as compiling one under load does, and how slowly:
+/// for the tests that change its settings meanwhile, or bring a file in as it starts (several
+/// such tests run at once, each with a plugin of its own).
 #[cfg(test)]
-pub(crate) static SLOW_DOOR_START: std::sync::Mutex<Option<(String, std::time::Duration)>> =
-    std::sync::Mutex::new(None);
+pub(crate) static SLOW_DOOR_START: std::sync::Mutex<Vec<(String, std::time::Duration)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 fn slow_door_start(id: &str) {
-    let slow = SLOW_DOOR_START.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some((_, wait)) = slow.filter(|(slow, _)| slow == id) {
+    let slow = SLOW_DOOR_START.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(slow, _)| slow == id).cloned();
+    if let Some((_, wait)) = slow {
         std::thread::sleep(wait);
     }
 }

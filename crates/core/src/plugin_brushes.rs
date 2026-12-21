@@ -773,11 +773,15 @@ pub(crate) fn make_brushes_following(
     limits: ImportLimits,
 ) -> Option<EnginesMade> {
     let ending = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let cancelled = || following.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    // a plugin on whose engine reads the file, still starting (the file opened with the app, or
+    // brought in as the plugin was turned on), is waited for: else the app's own reading alone
+    // took it
+    wait_for_starting(hooks, ending.as_deref(), &cancelled, STARTING_WAIT);
     let engines = hooks.engines_reading(ending.as_deref());
     if engines.is_empty() {
         return None;
     }
-    let cancelled = || following.cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
     let mut out = EnginesMade::default();
     for (plugin, running, index, key) in engines {
         let label = hooks.engine_label(&key).unwrap_or_default();
@@ -840,6 +844,27 @@ pub(crate) fn make_brushes_following(
         }
     }
     Some(out)
+}
+
+/// The longest an import waits for a plugin still starting whose brush engine reads the file
+/// (compiling its code on a slow phone under load takes seconds); past it the file comes in as
+/// the app read it.
+const STARTING_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Waits, up to `most` or until `cancelled`, while a plugin on is still starting whose brush engine
+/// reads files whose names end `ending` (see [`Hooks::engines_starting`]).
+fn wait_for_starting(hooks: &Hooks, ending: Option<&str>, cancelled: &dyn Fn() -> bool, most: std::time::Duration) {
+    let started = std::time::Instant::now();
+    let mut starting = hooks.engines_starting(ending);
+    while !starting.is_empty() && !cancelled() && started.elapsed() < most {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        starting.retain(|h| hooks.still_starting(h));
+    }
+    if let Some(host) = starting.first() {
+        log::warn!("an import went on without {} (still starting)", host.id);
+    } else if started.elapsed() >= std::time::Duration::from_millis(5) {
+        log::info!("an import waited {:?} for a brush engine to start", started.elapsed());
+    }
 }
 
 /// The most characters of one thing an engine says of a file.
