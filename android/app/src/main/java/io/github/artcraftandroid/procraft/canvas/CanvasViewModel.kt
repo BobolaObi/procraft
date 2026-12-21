@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -3147,9 +3148,46 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (timeLapseDisabled) changeTimeLapseRecording(false)
     }
 
+    /** Pictures being read to be new artworks (the gallery says so once one takes long). */
+    var picturesComing by mutableIntStateOf(0)
+        private set
+
+    /**
+     * A new artwork [s] made of a file read meanwhile, opened; or, another artwork opened or opening
+     * by now, saved in the gallery beside it: put in its place, the canvas still showed the other,
+     * its strokes going there and everything else to the new one. Whether it was opened.
+     */
+    private suspend fun startRead(s: CanvasSession): Boolean {
+        val dir = store.newFolder(galleryDir)
+        if (!opening && session == null) {
+            start(s, dir, brushesLoaded = true)
+            startedNew()
+            return true
+        }
+        withContext(Dispatchers.IO) {
+            runCatching { s.save(dir.path) }.onFailure {
+                AppLog.e("ProCraft", "keeping an artwork read while another was open", it)
+                dir.deleteRecursively()
+            }.also { s.releaseCanvas() }
+        }.onFailure {
+            val reason = (it as? io.github.artcraftandroid.procraft.core.MobileException.File)?.reason ?: it.message.orEmpty()
+            message = io.github.artcraftandroid.procraft.core.saveFailureSaid(reason)
+        }
+        galleryVersion++
+        refreshGallery()
+        return false
+    }
+
     /** A new artwork from a photo or picture file, its size, the picture as its one layer. */
     fun newFromPicture(uri: android.net.Uri) {
-        viewModelScope.launch { pictureArtwork(uri) }
+        viewModelScope.launch {
+            picturesComing++
+            try {
+                pictureArtwork(uri)
+            } finally {
+                picturesComing--
+            }
+        }
     }
 
     /** [newFromPicture], the artwork called [title] (an imported file's name). */
@@ -3168,8 +3206,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 loadBrushes(it)
             }
         }
-        start(s, store.newFolder(galleryDir), brushesLoaded = true)
-        startedNew()
+        startRead(s)
     }
 
     /** The open artwork paints on a model: one finger turns it. */
@@ -3570,8 +3607,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             message = why?.takeIf { it.isNotEmpty() }?.let { tr("This model can't be opened: {0}.", it) } ?: tr("This model can't be opened.")
             return
         }
-        start(s, store.newFolder(galleryDir), brushesLoaded = true)
-        startedNew()
+        startRead(s)
     }
 
     /**

@@ -732,14 +732,14 @@ fun GalleryScreen(vm: CanvasViewModel) {
         ) { CustomCanvasScreen(vm) { newCanvas = false } }
         // only a slow artwork (a big one) shows it is being opened; a quick one just zooms in
         var slowOpening by remember { mutableStateOf(false) }
-        LaunchedEffect(vm.opening) {
+        LaunchedEffect(vm.opening || vm.picturesComing > 0) {
             slowOpening = false
-            if (vm.opening) {
+            if (vm.opening || vm.picturesComing > 0) {
                 delay(SLOW_OPENING_MS)
                 slowOpening = true
             }
         }
-        if (vm.opening && slowOpening) {
+        if ((vm.opening || vm.picturesComing > 0) && slowOpening) {
             Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
                 Text(tr("Opening…"), color = Pc.Text, fontSize = 17.sp)
             }
