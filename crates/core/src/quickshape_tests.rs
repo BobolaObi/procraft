@@ -2833,3 +2833,220 @@ fn the_phone_offers_its_own_kinds_for_each_stroke_drawn() {
     let xs: Vec<f32> = shown[0].nodes.iter().map(|p| p.x).collect();
     assert!(xs.iter().all(|&x| (x - 100.0).abs() < 6.0 || (x - 300.0).abs() < 6.0), "{xs:?}");
 }
+
+/// #556: a heavy shape (wet paint laid in place, a second) moved about where the memory free has
+/// no room for its smaller canvas at the k its zoom wants is shown from a coarser one that fits:
+/// here a third of the canvas each way (96 MB with the layer as it was and what its wet stroke works
+/// in there), not a half (120 MB), with 100 MB free past what is left to the system. A tablet short of memory failed to make it (its
+/// frames and undo with it). Must fail with the canvas made at the k wanted.
+#[test]
+fn a_moving_shape_s_smaller_canvas_is_coarser_where_the_memory_free_is_short() {
+    use procraft_engine::brush::{Brush, Taper};
+    use procraft_engine::profile::Profile;
+    use procraft_gpu::wgpu;
+    use std::time::Instant;
+    const WINDOW: u32 = 1024;
+    let Some(s) = session(2048, WINDOW) else { return };
+    let Some(gpu) = s.shared.lock().gpu.clone() else { return };
+    {
+        let mut st = s.shared.lock();
+        let tool = st.tool;
+        let Some(chosen) = st.brush_mut(tool) else { return };
+        *chosen = Brush { spacing: 0.03, pen_taper: Taper::NONE, ..Brush::round_pen() };
+        chosen.set_setting("wet_dilution", 0.6);
+        chosen.set_setting("wet_charge", 0.5);
+        chosen.set_setting("wet_pull", 0.5);
+        chosen.secondary = Some(Box::new(Brush::round_pen()));
+        chosen.set_setting("dual_blend", 1.0);
+    }
+    s.set_color(0.1, 0.2, 0.6);
+    s.set_brush_size(0.25);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("coarser moving shape"),
+        size: wgpu::Extent3d { width: WINDOW, height: WINDOW, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let started = Instant::now();
+    // a frame drawn: the smaller canvas the shape shows from, if any, and whether more are wanted
+    let frame = |s: &CanvasSession| {
+        let mut st = s.shared.lock();
+        st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (WINDOW, WINDOW), Profile::Srgb, started);
+        let more = st.needs_frame || st.shape.as_ref().is_some_and(|e| e.moves_behind() > 0);
+        let shown = st.provisional_shown();
+        drop(st);
+        let _ = gpu.wait();
+        (shown, more)
+    };
+    let (cx, cy, r0) = (512.0f32, 512.0f32, 150.0f32);
+    let pen =
+        |x: f32, y: f32, t: f64| PenSample { x, y, pressure: 1.0, tilt: 0.0, orientation: 0.0, time_ms: t, roll: 0.0 };
+    let round: Vec<PenSample> = (0..=100)
+        .map(|i| {
+            let a = i as f32 / 100.0 * TAU;
+            pen(cx + r0 * a.cos(), cy + r0 * a.sin(), f64::from(i) * 8.0)
+        })
+        .collect();
+    s.stroke_begin(PointerKind::Stylus, round[..1].to_vec());
+    s.stroke_add(round[1..].to_vec());
+    assert!(s.quickshape_hold().is_some());
+    for _ in 0..500 {
+        if !frame(&s).1 {
+            break;
+        }
+    }
+    assert_eq!(s.shared.lock().provisional_k_wanted(), 2, "half zoom: a half each way");
+    crate::device::MEMORY_FREE.set(Some(crate::device::LEFT_FREE + (100 << 20)));
+    let mut shown = None;
+    for k in 1..=6 {
+        let x = cx + r0 + 30.0 * k as f32 / 6.0;
+        s.stroke_add(vec![pen(x, cy, 1000.0 + f64::from(k) * 16.0)]);
+        for _ in 0..200 {
+            if let (Some(p), _) = frame(&s) {
+                shown = Some(p);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    crate::device::MEMORY_FREE.set(None);
+    s.stroke_end(vec![]);
+    for _ in 0..500 {
+        if !frame(&s).1 {
+            break;
+        }
+    }
+    assert_eq!(shown, Some((3, (683, 683))), "shown from a third of the canvas");
+    assert_eq!(gpu.errors(), 0, "no GPU error");
+}
+
+/// #556: what a moving shape of a heavy brush (wet paint with a second, laid in place) takes of the
+/// GPU's memory beside the canvas where it is shown from a smaller canvas the canvas's size (zoomed
+/// to a canvas pixel a screen pixel, k = 1), against what `ShapeAside::bytes` reckons it takes: the
+/// GPU's allocations before the stroke, with the stroke held, and at their most as the shape moves.
+/// `cargo test -p procraft-core --lib a_wet_dual_moving_shape_s_memory -- --ignored --nocapture`
+#[test]
+#[ignore = "a measure: run alone"]
+fn a_wet_dual_moving_shape_s_memory() {
+    use procraft_engine::brush::{Brush, Taper};
+    use procraft_engine::profile::Profile;
+    use procraft_engine::view::View;
+    use procraft_gpu::wgpu;
+    use std::time::Instant;
+    let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+    let allocated = || gpu.device.generate_allocator_report().map(|r| r.total_allocated_bytes);
+    if allocated().is_none() {
+        println!("this GPU's backend tells nothing of its allocations");
+        return;
+    }
+    let mb = |b: u64| b >> 20;
+    for (w, h) in [(2048u32, 2732u32), (3000, 4000), (4096, 4096)] {
+        let s = CanvasSession::new(w, h);
+        {
+            let mut st = s.shared.lock();
+            st.window_size = (w, h);
+            st.view = Some(View::fit((w, h), (w, h)));
+            st.gpu = Some(gpu.clone());
+            st.ensure_canvas();
+            let tool = st.tool;
+            let Some(chosen) = st.brush_mut(tool) else { return };
+            *chosen = Brush { spacing: 0.03, pen_taper: Taper::NONE, ..Brush::round_pen() };
+            chosen.set_setting("wet_dilution", 0.6);
+            chosen.set_setting("wet_charge", 0.5);
+            chosen.set_setting("wet_pull", 0.5);
+            chosen.secondary = Some(Box::new(Brush::round_pen()));
+            chosen.set_setting("dual_blend", 1.0);
+        }
+        s.set_color(0.1, 0.2, 0.6);
+        s.set_brush_size(0.25);
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("moving shape memory"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let started = Instant::now();
+        let most = std::cell::Cell::new(0u64);
+        let frame = |s: &CanvasSession| {
+            let mut st = s.shared.lock();
+            st.draw_frame(&view, wgpu::TextureFormat::Rgba8Unorm, (w, h), Profile::Srgb, started);
+            let more = st.needs_frame || st.shape.as_ref().is_some_and(|e| e.moves_behind() > 0);
+            let shown = st.provisional_shown();
+            drop(st);
+            let _ = gpu.wait();
+            most.set(most.get().max(allocated().unwrap_or(0)));
+            (shown, more)
+        };
+        let settle = |s: &CanvasSession| {
+            for _ in 0..500 {
+                if !frame(s).1 {
+                    break;
+                }
+            }
+        };
+        settle(&s);
+        let before = allocated().unwrap_or(0);
+        let (cx, cy, r0) = (w as f32 / 2.0, h as f32 / 2.0, w as f32 / 6.0);
+        let pen = |x: f32, y: f32, t: f64| PenSample {
+            x,
+            y,
+            pressure: 1.0,
+            tilt: 0.0,
+            orientation: 0.0,
+            time_ms: t,
+            roll: 0.0,
+        };
+        let round: Vec<PenSample> = (0..=100)
+            .map(|i| {
+                let a = i as f32 / 100.0 * TAU;
+                pen(cx + r0 * a.cos(), cy + r0 * a.sin(), f64::from(i) * 8.0)
+            })
+            .collect();
+        s.stroke_begin(PointerKind::Stylus, round[..1].to_vec());
+        s.stroke_add(round[1..].to_vec());
+        let held = s.quickshape_hold().is_some();
+        settle(&s);
+        let stroke = allocated().unwrap_or(0);
+        most.set(0);
+        let mut shown = None;
+        for k in 1..=6 {
+            let x = cx + r0 + 30.0 * k as f32 / 6.0;
+            s.stroke_add(vec![pen(x, cy, 1000.0 + f64::from(k) * 16.0)]);
+            for _ in 0..200 {
+                if let (Some(p), _) = frame(&s) {
+                    shown = Some(p);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        let moving = most.get();
+        s.stroke_end(vec![]);
+        settle(&s);
+        let after = allocated().unwrap_or(0);
+        let reckoned = crate::State::provisional_bytes_reckoned(w, h, 1);
+        println!(
+            "{w}x{h}: held {held}, shown from {shown:?}; allocated before the stroke {} MB, the stroke held {} MB \
+             (+{}), at most as it moved {} MB (+{} over the stroke held), after {} MB; reckoned {} MB",
+            mb(before),
+            mb(stroke),
+            mb(stroke.saturating_sub(before)),
+            mb(moving),
+            mb(moving.saturating_sub(stroke)),
+            mb(after),
+            mb(reckoned)
+        );
+        drop(s);
+        let _ = gpu.wait();
+    }
+}

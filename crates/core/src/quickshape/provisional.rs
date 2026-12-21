@@ -126,11 +126,23 @@ impl ShapeAside {
     }
 }
 
+/// The `k` a moving shape's stroke is shown at on a canvas `of` pixels (`dual`: with a second):
+/// the one `wanted`, or the first coarser one (to [`MOST_K`]) whose smaller canvas leaves the system
+/// its memory (`short` of the bytes it takes, see [`ShapeAside::bytes`]: whether that would leave it
+/// short), or the one `kept` (one made for the canvas, which takes nothing more); none if none does.
+fn k_within(wanted: u32, of: (u32, u32), dual: bool, kept: Option<u32>, short: impl Fn(u64) -> bool) -> Option<u32> {
+    let wanted = wanted.max(1);
+    let kept = kept.filter(|&k| k >= wanted);
+    (wanted..=kept.unwrap_or(MOST_K.max(wanted))).find(|&k| Some(k) == kept || !short(ShapeAside::bytes(of, k, dual)))
+}
+
 /// What a canvas aside is wanted for, ahead of a heavy shape's drag (see [`State::aside_wanted`]).
 struct AsideWanted {
     gpu: Gpu,
     of: (u32, u32),
+    /// The k it is made at, and the k the zoom wants (see [`State::shape_k`]).
     k: u32,
+    wanted: u32,
     dual: bool,
     /// Whether the smaller canvas is wanted (warmed with this), and the textures the canvas shows
     /// it by.
@@ -176,6 +188,17 @@ impl State {
         if zoom > 0.0 && zoom.is_finite() { ((1.0 / zoom).round() as u32).clamp(1, MOST_K) } else { 1 }
     }
 
+    /// The k the open shape's stroke (`dual`: with a second) is shown at as it moves: the one its
+    /// zoom wants ([`State::provisional_k`]), or a coarser one where the memory free has no room for
+    /// a smaller canvas that fine, or none where it has none for the coarsest (see [`k_within`]).
+    /// Zoomed in to a canvas pixel a screen pixel, it is a second canvas the canvas's size, which a
+    /// tablet short of memory failed to make, its frames and undo with it (#556).
+    fn shape_k(&self, dual: bool) -> Option<u32> {
+        let of = (self.doc.width(), self.doc.height());
+        let kept = self.shape_aside.as_ref().filter(|a| a.of == of).map(|a| a.k);
+        k_within(self.provisional_k(), of, dual, kept, crate::device::short_of_memory)
+    }
+
     /// Whether the open shape's stroke is one shown from a smaller canvas as it moves (see
     /// [`State::provisional_wanted`]), moving or not.
     fn shape_heavy(&self) -> bool {
@@ -215,9 +238,10 @@ impl State {
             return None;
         }
         let canvas = self.canvas.as_ref()?;
-        let (of, k) = ((self.doc.width(), self.doc.height()), self.provisional_k());
-        let small = (of.0.div_ceil(k), of.1.div_ceil(k));
         let dual = self.shape.as_ref().and_then(|e| e.stroke.as_ref()).is_some_and(|s| s.second.is_some());
+        let (of, wanted) = ((self.doc.width(), self.doc.height()), self.provisional_k());
+        let k = self.shape_k(dual)?;
+        let small = (of.0.div_ceil(k), of.1.div_ceil(k));
         let aside = !self.shape_aside.as_ref().is_some_and(|a| a.k == k && a.of == of);
         let room = !canvas.has_provisional_room(small);
         if !(aside || room) || ShapeAside::bytes(of, k, dual) > self.aside_most() {
@@ -225,7 +249,7 @@ impl State {
         }
         let gpu = self.gpu.clone().filter(|gpu| !gpu.is_lost())?;
         let aside = aside.then(|| self.aside_warm());
-        Some(AsideWanted { gpu, of, k, dual, aside, room })
+        Some(AsideWanted { gpu, of, k, wanted, dual, aside, room })
     }
 
     /// The open shape's stroke as last laid, to warm a smaller canvas made ahead with (see [`Warm`]).
@@ -391,9 +415,24 @@ impl State {
             return true;
         }
         let Some(gpu) = self.gpu.clone() else { return false };
-        let (of, k) = ((self.doc.width(), self.doc.height()), self.provisional_k());
         let Some(stroke) = self.shape.as_ref().and_then(|e| e.stroke.as_ref()) else { return false };
         let (layer, style, second) = (stroke.layer, stroke.style, stroke.second.as_ref().map(|s| s.stroke));
+        let (of, wanted) = ((self.doc.width(), self.doc.height()), self.provisional_k());
+        let Some(k) = self.shape_k(second.is_some()) else {
+            log::warn!(
+                "the memory free has no room for a moving shape's smaller canvas ({} MB at the coarsest)",
+                ShapeAside::bytes(of, MOST_K.max(wanted), second.is_some()) >> 20
+            );
+            self.refuse_provisional();
+            return false;
+        };
+        if k != wanted {
+            log::info!(
+                "a moving shape's stroke shown at a {k}th of the canvas, not a {wanted}th: the memory free has no room for \
+                 that ({} MB)",
+                ShapeAside::bytes(of, wanted, second.is_some()) >> 20
+            );
+        }
         let mut aside = match self.shape_aside.take() {
             Some(aside) if aside.k == k && aside.of == of => aside,
             _ => match ShapeAside::make(&gpu, of, k, second.is_some(), false, None) {
@@ -519,7 +558,7 @@ impl Shared {
     /// drew it barely moves before its drag begins. True if anything was made.
     pub(crate) fn ready_aside(&self) -> bool {
         let Some(wanted) = self.lock().aside_wanted() else { return false };
-        let AsideWanted { gpu, of, k, dual, aside, room } = wanted;
+        let AsideWanted { gpu, of, k, wanted, dual, aside, room } = wanted;
         let small = (of.0.div_ceil(k.max(1)), of.1.div_ceil(k.max(1)));
         let made = aside.as_ref().and_then(|warm| ShapeAside::make(&gpu, of, k, dual, true, warm.as_ref()));
         let room = room.then(|| ProvisionalRoom::new(&gpu, of, small));
@@ -531,7 +570,7 @@ impl Shared {
             st.refuse_provisional();
         }
         // (still for the canvas as it is now: else let go of, the canvas let go first)
-        let fits = (st.doc.width(), st.doc.height()) == of && st.provisional_k() == k;
+        let fits = (st.doc.width(), st.doc.height()) == of && st.provisional_k() == wanted;
         let mut spare: (Option<ShapeAside>, Option<ProvisionalRoom>) = (None, None);
         match (fits, st.canvas.as_mut()) {
             (true, Some(canvas)) => {
@@ -548,6 +587,27 @@ impl Shared {
         drop(guard);
         drop(spare);
         true
+    }
+}
+
+#[cfg(test)]
+impl State {
+    /// The moving shape's smaller canvas, if it is shown from one: how many canvas pixels a pixel
+    /// of it covers each way, and its size.
+    pub(crate) fn provisional_shown(&self) -> Option<(u32, (u32, u32))> {
+        let p = self.shape.as_ref()?.provisional.as_ref()?;
+        Some((p.aside.k, (p.aside.doc.width(), p.aside.doc.height())))
+    }
+
+    /// See [`State::provisional_k`].
+    pub(crate) fn provisional_k_wanted(&self) -> u32 {
+        self.provisional_k()
+    }
+
+    /// What a smaller canvas for a heavy shape with a second on a `width` × `height` canvas at `k`
+    /// is reckoned to take (see [`ShapeAside::bytes`]).
+    pub(crate) fn provisional_bytes_reckoned(width: u32, height: u32, k: u32) -> u64 {
+        ShapeAside::bytes((width, height), k, true)
     }
 }
 
@@ -576,5 +636,45 @@ fn begin_again(
     }
     if let Some(across) = across {
         main.brush_across(across);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #556: zoomed in to a canvas pixel a screen pixel or more, a moving shape's smaller canvas is
+    /// a second canvas the canvas's size: 4096 square, 508 MB with its layer as it was and what a
+    /// wet stroke works in there. Where the memory free (past what is left to the system) has no
+    /// room for it, it is shown from a coarser one that fits (or the one kept for the canvas, which
+    /// takes nothing more), and laid as itself where none does, never made to fail. Must fail with
+    /// the canvas made at the k wanted whatever the memory free.
+    #[test]
+    fn a_moving_shape_s_smaller_canvas_keeps_to_the_memory_free() {
+        let mb = |bytes: u64| bytes >> 20;
+        // as the tablet's memory check has it: no room for `free` MB less what is left to the system
+        let room = |free_mb: u64| move |bytes: u64| crate::device::LEFT_FREE + bytes > free_mb << 20;
+        let big = (4096, 4096);
+        let tablet = (2048, 2732);
+        assert_eq!(mb(ShapeAside::bytes(big, 1, false)), 508);
+        assert_eq!(mb(ShapeAside::bytes(big, 2, false)), 268);
+        assert_eq!(mb(ShapeAside::bytes(tablet, 1, true)), 294);
+        // plenty free: as wanted
+        assert_eq!(k_within(1, big, false, None, room(8 << 10)), Some(1));
+        assert_eq!(k_within(3, big, false, None, room(8 << 10)), Some(3));
+        // 900 MB free (388 MB past what is left): a 4096 canvas shown at half, a tablet's whole
+        assert_eq!(k_within(1, big, false, None, room(900)), Some(2));
+        assert_eq!(k_within(1, tablet, true, None, room(900)), Some(1));
+        // 700 MB free: a quarter, a half
+        assert_eq!(k_within(1, big, false, None, room(700)), Some(4));
+        assert_eq!(k_within(1, tablet, true, None, room(700)), Some(2));
+        // one kept for the canvas takes nothing more: it, unless a finer one fits too
+        assert_eq!(k_within(1, big, false, Some(3), room(700)), Some(3));
+        assert_eq!(k_within(1, big, false, Some(2), room(560)), Some(2));
+        assert_eq!(k_within(2, big, false, Some(1), room(8 << 10)), Some(2), "never finer than wanted");
+        // never finer than wanted, and none where even the coarsest has no room
+        assert_eq!(k_within(4, tablet, true, None, room(8 << 10)), Some(4));
+        assert_eq!(k_within(1, big, false, None, room(560)), None, "not even the coarsest");
+        assert_eq!(k_within(MOST_K, big, false, None, room(600)), None);
     }
 }
