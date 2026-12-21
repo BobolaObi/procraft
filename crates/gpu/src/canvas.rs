@@ -27,6 +27,7 @@ pub(crate) mod filter_layers;
 mod fragments;
 pub(crate) mod history_file;
 mod outside;
+mod place_check;
 pub(crate) mod plugin_compute;
 pub(crate) mod plugin_filter;
 pub(crate) mod plugin_picture;
@@ -50,6 +51,8 @@ pub use display_check::DisplayCheck;
 pub use outside::OutsideTransform;
 #[cfg(all(test, not(target_vendor = "apple")))]
 pub(crate) use outside::outside_transform_source;
+pub(crate) use place_check::PlaceCheck;
+pub use place_check::PlaceFault;
 pub use provisional::ProvisionalRoom;
 pub(crate) use rule_check::RuleCheck;
 pub use rule_check::RuleFault;
@@ -5078,6 +5081,9 @@ pub struct Canvas {
     /// It is the fragment passes' rule check's own canvas (see `rule_check.rs`), and lays its
     /// stroke in them (`Some(true)`) or by the plain pass as told.
     checking_rule: Option<bool>,
+    /// It is the check's own canvas for paint laid in place in fragment passes (see
+    /// `place_check.rs`), and lays its strokes as asked.
+    checking_place: bool,
     /// The lists of tiles the rule's passes read (see [`RuleLists`]), and the most words one may
     /// hold (see [`RULE_LIST_MOST`]).
     rule_lists: RuleLists,
@@ -5869,6 +5875,7 @@ impl Canvas {
             stroke_carries: false,
             lot_work: None,
             checking_rule: None,
+            checking_place: false,
             rule_lists: RuleLists::default(),
             rule_list_most: RULE_LIST_MOST,
             work_left_out: false,
@@ -6135,6 +6142,8 @@ impl Canvas {
     /// render puts them there (making the arrays first, if the canvas goes without them yet),
     /// before any work that reads them.
     pub fn use_sources(&mut self, _gpu: &Gpu, style: &mut StrokeStyle, brush: &Brush) {
+        // (and laid as it is here, which the app goes by from the start: see `Canvas::laid_here`)
+        *style = self.laid_here(*style);
         if brush.shape.source.is_none() && brush.grain.source.is_none() {
             return;
         }
@@ -6775,6 +6784,7 @@ impl Canvas {
         let within = self.lay_within;
         self.laid_second = None;
         self.stroke_carries = false;
+        let style = self.laid_here(style);
         self.active = Some(ActiveStroke::new(layer, style, false, within));
     }
 
@@ -6787,6 +6797,20 @@ impl Canvas {
     /// into those.
     pub fn stroke_format(&self) -> wgpu::TextureFormat {
         self.pipelines.stroke_format
+    }
+
+    /// `style` as this canvas lays it: wet paint and dry paint laid in place laid dry by the plain
+    /// pass where they would go through fragment passes found laying nothing in place, or not yet
+    /// checked (see `place_check.rs`); every other stroke as it is.
+    pub fn laid_here(&self, style: StrokeStyle) -> StrokeStyle {
+        if !style.paints_in_place()
+            || self.pipelines.compute.is_some()
+            || self.checking_place
+            || self.gpu.lays_in_place_in_fragments()
+        {
+            return style;
+        }
+        StrokeStyle { laid_in_place: false, ..style.dry() }
     }
 
     /// Begins a stroke as [`Canvas::begin_stroke`] does, with a dual brush's second (its stamps
@@ -23497,6 +23521,66 @@ mod tests {
         assert_eq!(fragments.rule_in_fragments_checked(), Some(true));
         assert_eq!(blank.rule_in_fragments_checked(), Some(false));
         assert_eq!(full.rule_in_fragments_checked(), None, "a full GPU has no need of the check");
+        for gpu in [&full, &fragments, &blank] {
+            assert_eq!(gpu.errors(), 0);
+        }
+    }
+
+    /// A GPU without compute passes lays wet paint and dry paint laid in place in fragment passes,
+    /// which its check finds laying them. One whose fragment passes lay nothing in place (as a moto
+    /// g56's PowerVR left every pencil, paint and gouache stroke) still paints those strokes: its
+    /// check finds them empty, and they are laid dry by the plain pass, over about as many pixels.
+    #[test]
+    fn a_gpu_whose_fragment_passes_lay_nothing_in_place_still_paints_wet_and_pencil_strokes() {
+        use procraft_engine::geom::Vec2;
+        let (Ok(full), Ok(fragments), Ok(blank)) = (Gpu::headless(), Gpu::headless(), Gpu::headless()) else {
+            return;
+        };
+        if !(full.computes() && full.draws_half_floats()) {
+            return eprintln!("skipped: no full GPU");
+        }
+        fragments.emulate_window_fault(WindowFault::ComputeIdle);
+        blank.emulate_window_fault(WindowFault::ComputeIdle);
+        blank.emulate_place_fault(crate::PlaceFault::Blank);
+        let stamps: Vec<Stamp> = (0..24)
+            .map(|i| Stamp {
+                time_ms: 15.0 * f64::from(i),
+                distance: 6.0 * i as f32,
+                ..Stamp::round(Vec2::new(-4.0 + 7.0 * i as f32, 12.0 + 3.8 * i as f32), 10.0, 0.5 + 0.02 * i as f32)
+            })
+            .collect();
+        let wet = StrokeStyle {
+            wet_pull: Some(0.6),
+            load: 0.6,
+            dilution: 0.3,
+            hardness: 0.4,
+            ..StrokeStyle::new(StrokeTool::Paint, [0.15, 0.2, 0.7], 1.0)
+        };
+        let untouched = patches(150, 110);
+        for (name, style) in [
+            ("laid in place", StrokeStyle { laid_in_place: true, mixes: true, ..wet.dry() }),
+            ("wet", wet),
+            ("wet, modulated", StrokeStyle { rendering: Rendering::Gradual, ..wet }),
+        ] {
+            let on_full = stroked(&full, style, &stamps, None);
+            let in_fragments = stroked(&fragments, style, &stamps, None);
+            let on_blank = stroked(&blank, style, &stamps, None);
+            let (_, changed_full) = differ(&untouched, &on_full);
+            let (_, changed) = differ(&untouched, &on_blank);
+            let (_, changed_fragments) = differ(&untouched, &in_fragments);
+            let (most_fragments, _) = differ(&on_full, &in_fragments);
+            eprintln!(
+                "{name}: {changed} channels changed where the fragment passes lay nothing in place, {changed_full} on \
+                 a full GPU, {changed_fragments} in fragment passes ({most_fragments} apart at most)"
+            );
+            assert!(changed_full > 1000, "{name}: a full GPU changed {changed_full}");
+            assert!(changed * 2 >= changed_full, "{name}: {changed} of {changed_full} changed");
+            assert!(changed_fragments * 5 >= changed_full * 4, "{name}: {changed_fragments} of {changed_full} changed");
+            assert!(most_fragments <= 32, "{name}: in fragment passes, {most_fragments} apart");
+        }
+        assert_eq!(fragments.in_place_checked(), Some(true));
+        assert_eq!(blank.in_place_checked(), Some(false));
+        assert_eq!(full.in_place_checked(), None, "a full GPU has no need of the check");
         for gpu in [&full, &fragments, &blank] {
             assert_eq!(gpu.errors(), 0);
         }

@@ -164,6 +164,7 @@ pub fn warm_gpu() {
             drop(kept);
             // (the device is there for the first artwork meanwhile)
             gpu.check_carry_ahead();
+            gpu.check_in_place_ahead();
         }
         Ok(Err(e)) => log::error!("making the GPU device: {e}"),
         Err(panic) => log::error!("making the GPU device panicked: {}", procraft_gpu::panic_message(panic.as_ref())),

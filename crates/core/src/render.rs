@@ -310,14 +310,16 @@ impl crate::frame_loop::Screen for WindowScreen {
 
 /// Keeps the device's pipelines for the next run (see [`Gpu::keep_pipelines`]): the screen's,
 /// which a canvas's first frame makes, with the canvases'. On a thread of its own (it writes a
-/// file), which makes the device's check for dual strokes too, if it was made with the window and
-/// not ahead of it (see [`Gpu::check_carry_ahead`]).
+/// file), which makes the device's checks for dual strokes and paint laid in place too, if it was
+/// made with the window and not ahead of it (see [`Gpu::check_carry_ahead`],
+/// [`Gpu::check_in_place_ahead`]).
 fn keep_pipelines(shared: &Shared) {
     let Some(gpu) = shared.lock().gpu.clone() else { return };
     let thread = std::thread::Builder::new().name("procraft-keep-pipelines".to_owned());
     let after_first_frame = move || {
         gpu.keep_pipelines();
         gpu.check_carry_ahead();
+        gpu.check_in_place_ahead();
     };
     if let Err(e) = thread.spawn(after_first_frame) {
         log::warn!("keeping the pipelines: {e}");

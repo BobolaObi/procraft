@@ -96,6 +96,7 @@ fn make_canvases(gpu: &Gpu, wake: winit::event_loop::EventLoopProxy<()>) -> Opti
         // waits for it)
         if fine {
             gpu.check_carry_ahead();
+            gpu.check_in_place_ahead();
         }
         let _ = wake.send_event(());
         fine
