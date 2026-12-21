@@ -1943,7 +1943,8 @@ struct BesideReference {
     /// The longest a frame held the canvas, and the longest it waited for it.
     held_most: std::time::Duration,
     waited_most: std::time::Duration,
-    /// The Reference window's reads: made, and the longest one took.
+    /// The Reference window's reads: begun, those that gave a picture, and the longest one took.
+    tries: u32,
     reads: u32,
     read_most: std::time::Duration,
     /// Stamps laid by renders that showed nothing (a read laying the shape at once).
@@ -2055,8 +2056,9 @@ fn shape_beside_the_reference(window: Window) -> Option<BesideReference> {
     let reader = {
         let (s, reading) = (Arc::clone(&s), Arc::clone(&reading));
         std::thread::spawn(move || {
-            let (mut count, mut most) = (0u32, Duration::ZERO);
+            let (mut tries, mut count, mut most) = (0u32, 0u32, Duration::ZERO);
             while reading.load(Ordering::Relaxed) {
+                tries += 1;
                 let t = Instant::now();
                 let read = if window == Window::AsBefore {
                     let until = Instant::now() + Duration::from_secs(3);
@@ -2083,7 +2085,7 @@ fn shape_beside_the_reference(window: Window) -> Option<BesideReference> {
                 most = most.max(t.elapsed());
                 std::thread::sleep(Duration::from_millis(50));
             }
-            (count, most)
+            (tries, count, most)
         })
     };
     let (cx, cy, r0) = (256.0f32, 256.0f32, 60.0f32);
@@ -2125,7 +2127,8 @@ fn shape_beside_the_reference(window: Window) -> Option<BesideReference> {
     s.quickshape_done();
     settle(&s, &mut out, &mut frame)?;
     reading.store(false, Ordering::Relaxed);
-    let (reads, read_most) = reader.join().ok()?;
+    let (tries, reads, read_most) = reader.join().ok()?;
+    out.tries = tries;
     out.reads = reads;
     out.read_most = read_most;
     out.laid_unshown = s.shared.lock().canvas.as_ref()?.laid_unshown();
@@ -2171,7 +2174,11 @@ fn a_heavy_shape_edited_with_the_reference_window_open_is_laid_by_the_frames_alo
             r.errors
         );
     }
-    assert!(beside.reads >= 5, "the window read {} times", beside.reads);
+    // (read beside the shape, not only before it: the first read comes before the stroke begins;
+    // not a rate, as a read waits for the frames to lay what they lay a share at a time, and on
+    // the PC that took from 1 ms to 439 ms of a 0.7 s run, 4 to 8 reads in it)
+    assert!(beside.tries >= 2, "the window read {} times", beside.tries);
+    assert_eq!(beside.reads, beside.tries, "{} of {} reads gave no picture", beside.tries - beside.reads, beside.tries);
     for (name, r) in [("without the window", &alone), ("with the window", &beside)] {
         assert_eq!(r.black, 0, "{name}: {} of {} frames black", r.black, r.frames);
         assert_eq!(r.laid_unshown, 0, "{name}: renders that showed nothing laid the shape");
