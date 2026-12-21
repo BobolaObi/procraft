@@ -1149,7 +1149,12 @@ impl Interface {
             &ctx,
             Some((procraft_core::LayoutPiece::Transform, self.bottom_at(&ctx, procraft_core::LayoutPiece::Transform))),
         );
+        let transforming = self.transform.on;
         self.transform.show(&ctx, &mut self.look, session, &mut backdrops);
+        // left by its toolbar (Reset held), it ends the selection too, as by its button
+        if transforming && !self.transform.on {
+            self.selection.changed(session);
+        }
         crate::panel::drawing_bottom(&ctx, None);
         self.plugin_panel(&ctx, session, &mut backdrops);
         // a texture control's sheet, over everything: what it changed kept as the card's would be
@@ -6096,6 +6101,104 @@ mod tests {
             w.frame();
             w.frame();
             assert_eq!(info(&w).text, "oXee");
+        }
+    }
+
+    /// `words` on the interface pressed and held for a second, then let go.
+    fn hold_words(w: &mut Window, words: &str) {
+        let at = w.text_at(words).expect("it shows");
+        w.hover(at);
+        w.mouse_button(at, true);
+        for _ in 0..60 {
+            w.frame();
+        }
+        w.mouse_button(at, false);
+        w.frame();
+    }
+
+    /// Clear held in the selection tool lets go of what is selected and leaves the tool, tapped only
+    /// the first; Reset held in Transform puts the layer back and leaves, tapped only the first.
+    #[test]
+    fn clear_and_reset_held_leave_their_tools() {
+        let Some(mut w) = Window::open(vec2(1180.0, 820.0), true) else { return };
+        w.stroke();
+        let layer = w.session.layers().into_iter().find(|l| l.current).unwrap().id;
+        for held in [false, true] {
+            w.ui.toggle_selection(&w.session);
+            assert!(w.session.select_layer_contents(layer));
+            w.ui.selection.changed(&w.session);
+            w.frame();
+            w.frame();
+            if held {
+                hold_words(&mut w, "Clear");
+            } else {
+                let at = w.text_at("Clear").unwrap();
+                w.click(at);
+            }
+            assert!(!w.session.has_selection());
+            assert_eq!(w.ui.selection.on, !held);
+            if !held {
+                w.ui.toggle_selection(&w.session);
+            }
+        }
+        let before = w.painted();
+        for held in [false, true] {
+            w.ui.toggle_transform(&w.session);
+            w.frame();
+            w.session.transform_apply(procraft_core::TransformAction::FitToCanvas);
+            w.frame();
+            if held {
+                hold_words(&mut w, "Reset");
+            } else {
+                let at = w.text_at("Reset").unwrap();
+                w.click(at);
+            }
+            assert_eq!(w.ui.transform.on, !held);
+            if !held {
+                w.ui.transform.end(&w.session, true);
+            }
+            assert_eq!(w.painted(), before, "back as it was");
+        }
+    }
+
+    /// Add Frame tapped adds an empty frame; held, a copy of the current one, and only one.
+    #[test]
+    fn add_frame_held_duplicates_the_frame() {
+        let Some(mut w) = Window::open(vec2(1180.0, 820.0), true) else { return };
+        w.stroke();
+        let painted = w.painted();
+        assert!(painted > 0 && w.session.set_animation_assist(true));
+        w.frame();
+        w.frame();
+        let frames = w.session.animation_frames().len();
+        hold_words(&mut w, "Add Frame");
+        assert_eq!(w.session.animation_frames().len(), frames + 1);
+        assert_eq!(w.painted(), painted, "the copy is current");
+        let at = w.text_at("Add Frame").unwrap();
+        w.click(at);
+        assert_eq!(w.session.animation_frames().len(), frames + 2);
+        assert_eq!(w.painted(), 0);
+    }
+
+    /// The colour dragged onto the canvas with the modify key (Alt) held goes straight into Continue
+    /// filling; without it, the band only offers to.
+    #[test]
+    fn a_colour_dropped_with_the_modify_button_held_goes_on_filling() {
+        for held in [false, true] {
+            let Some(mut w) = Window::open(vec2(1180.0, 820.0), true) else { return };
+            w.frame();
+            w.frame();
+            let button = w.tool_button(BarButton::Colour, 1.0);
+            let middle = w.paper().center();
+            w.hover(button);
+            w.input.hold_modify(held);
+            w.mouse_button(button, true);
+            w.mouse_drag(button, middle, 12);
+            w.mouse_button(middle, false);
+            w.input.hold_modify(false);
+            w.frame();
+            assert!(w.painted() > 0, "it filled");
+            assert_eq!(w.ui.drop.filling(), held);
         }
     }
 }

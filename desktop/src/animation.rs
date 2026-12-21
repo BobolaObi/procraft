@@ -18,7 +18,7 @@ use procraft_core::{
 use crate::colours::HarmonyKind;
 use crate::compact_colours::{self, CompactColours};
 use crate::icons;
-use crate::look::{Look, Themed, Weight, argb, cubic_bezier, pc, text};
+use crate::look::{Look, Press, Themed, Weight, argb, cubic_bezier, pc, tap_or_hold, text};
 use crate::panel::{self, PANEL_TITLE};
 
 /// The bar is 657 wide on a wide window, 446 upright; 96 tall, 25 over the bottom edge.
@@ -206,10 +206,23 @@ impl AnimationBar {
                 Weight::Regular,
                 ink,
             );
-            if tapped(ui, add, "add") {
+            // tapped, a frame is added; held, the current one is duplicated
+            let row = Rect::from_min_max(pos2(add.left(), y - 15.0), pos2(add.right(), y + 15.0));
+            if let Some(press) = tap_or_hold(ui, row, ui.scope_id().with("add")) {
                 self.stop(session);
                 self.options_open = false;
-                if session.add_frame() == 0 {
+                let made = match press {
+                    Press::Tap => session.add_frame() != 0,
+                    Press::Hold => current.and_then(|c| Some((c, *frames.get(c)?))).is_none_or(|(c, id)| {
+                        // on a held place it splits there
+                        let first = slots.iter().position(|f| *f == c);
+                        match slot_of(&slots, c, self.held).zip(first).map_or(0, |(at, first)| at - first) {
+                            0 => session.duplicate_layer(id).is_some(),
+                            place => session.split_held_frame(id, place as u32).is_some(),
+                        }
+                    }),
+                };
+                if !made {
                     said = Some(Said::NoRoom);
                 }
             }

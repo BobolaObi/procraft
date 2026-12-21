@@ -319,6 +319,12 @@ final class SelectionTool {
         changed()
     }
 
+    /// Clear held: nothing is selected any more, and the tool closes.
+    func clearAndLeave() {
+        clear()
+        model.closeSelecting()
+    }
+
     private func changed() {
         hasSelection = model.session.hasSelection()
         showLook()
@@ -406,7 +412,7 @@ struct SelectionToolbar: View {
                     model.scene.toggleXRay()
                 }
             }
-            ToolbarButton(icon: PcIcons.clearSelection, label: tr("Clear"), enabled: has || drawing, width: w, iconSize: 44) { tool.clear() }
+            ToolbarButton(icon: PcIcons.clearSelection, label: tr("Clear"), enabled: has || drawing, width: w, iconSize: 44, onHold: { tool.clearAndLeave() }) { tool.clear() }
         }
     }
 }

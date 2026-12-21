@@ -156,6 +156,8 @@ struct ToolbarButton: View {
     var width: CGFloat = 83
     var iconSize: CGFloat = 24
     var labelSize: CGFloat = 13
+    /// Held, it does this, and is not tapped.
+    var onHold: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -179,6 +181,20 @@ struct ToolbarButton: View {
             if enabled {
                 action()
             }
+        }
+        .modifier(Held(action: enabled ? onHold : nil))
+    }
+}
+
+/// Held, does `action`, if it has one.
+struct Held: ViewModifier {
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.onLongPressGesture(perform: action)
+        } else {
+            content
         }
     }
 }

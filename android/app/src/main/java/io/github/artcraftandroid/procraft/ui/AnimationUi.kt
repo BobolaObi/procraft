@@ -5,7 +5,9 @@ import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -189,7 +191,7 @@ fun BoxScope.AnimationBar(vm: CanvasViewModel) {
                         vm.frameOptionsOpen = false
                     }
                     Spacer(Modifier.width(23.dp))
-                    BarText(if (pages) tr("New Page") else tr("Add Frame"), Modifier) { vm.addFrame() }
+                    BarText(if (pages) tr("New Page") else tr("Add Frame"), Modifier, onHold = { vm.duplicateCurrentFrame() }) { vm.addFrame() }
                 }
                 Timeline(vm, barWidth - 24.dp, Modifier.offset(x = 12.dp, y = 42.dp))
             }
@@ -197,9 +199,10 @@ fun BoxScope.AnimationBar(vm: CanvasViewModel) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BarText(label: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.height(30.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+private fun BarText(label: String, modifier: Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
+    Box(modifier.height(30.dp).combinedClickable(onLongClick = onHold, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(label, color = BarInk, fontSize = 17.sp, maxLines = 1)
     }
 }

@@ -188,6 +188,12 @@ final class AnimationAssist {
         model.addLayer()
     }
 
+    /// Add Frame held: a copy of the current frame after it.
+    func duplicateCurrentFrame() {
+        stopPlaying()
+        duplicateFrame()
+    }
+
     private var currentLayer: LayerInfo? {
         guard let f = current, frames.indices.contains(f) else { return nil }
         return model.layers.first { $0.id == frames[f] }
@@ -354,7 +360,7 @@ struct AnimationBar: View {
         model.animationAssist
     }
 
-    private func word(_ label: String, bold: Bool = false, action: (() -> Void)?) -> some View {
+    private func word(_ label: String, bold: Bool = false, onHold: (() -> Void)? = nil, action: (() -> Void)?) -> some View {
         Text(verbatim: label)
             .font(.system(size: 17, weight: bold ? .bold : .regular))
             .foregroundStyle(barInk)
@@ -362,6 +368,7 @@ struct AnimationBar: View {
             .frame(height: 30)
             .contentShape(Rectangle())
             .onTapGesture { action?() }
+            .modifier(Held(action: onHold))
     }
 
     var body: some View {
@@ -403,7 +410,7 @@ struct AnimationBar: View {
                                 }
                             }
                         }
-                        word(pages ? tr("New Page") : tr("Add Frame")) { tool.addFrame() }
+                        word(pages ? tr("New Page") : tr("Add Frame"), onHold: { tool.duplicateCurrentFrame() }, action: { tool.addFrame() })
                             .padding(.leading, 23)
                     }
                     .padding(.horizontal, barInset)

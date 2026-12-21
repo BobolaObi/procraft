@@ -1706,6 +1706,14 @@ impl CanvasSession {
         used
     }
 
+    /// Whether the modify button is held as a colour starts being dragged out: Continue filling then
+    /// goes on once it is let go and has filled. It used the button, whose tap so does nothing.
+    pub fn colour_drag_continues(&self) -> bool {
+        let mut t = self.touches();
+        t.modify_used |= t.modify_held;
+        t.modify_held
+    }
+
     /// The selection tool open (each touch selects, as `how` says) or not.
     pub fn set_touch_selecting(&self, how: Option<SelectTouch>) {
         // (closing, it takes the canvas)
@@ -2798,6 +2806,14 @@ impl CanvasSession {
                 t = self.touches();
             }
         }
+        // the selection tool's touch held still with Color Fill on: the eyedropper takes it over, and
+        // it selects nothing
+        if t.mode == Mode::Select && t.hold_due.is_some_and(|due| due <= now_ms) {
+            t.hold_due = None;
+            t.mode = Mode::Pick;
+            let at = t.down_at;
+            out.push(TouchCommand::Pick { x: at.0, y: at.1 });
+        }
         if t.hold_due.is_some_and(|due| due <= now_ms) {
             t.hold_due = None;
             if matches!(t.mode, Mode::Finger | Mode::Idle | Mode::Turn)
@@ -3097,6 +3113,11 @@ impl CanvasSession {
             t.pour_last = (at.0, now);
             t.select_threshold = t.selecting.map_or(0.5, |s| s.threshold);
             t.mode = Mode::Select;
+            // with Color Fill on, held still it picks the colour to fill with
+            if self.shared.lock().selection_display == crate::SelectionDisplay::ColourFill {
+                t.pick_pen = is_pen(kind);
+                t.hold_due = Some(now + t.settings.hold_ms);
+            }
             return;
         }
         // a transform: the touch takes the node it lands on (or the content), nothing paints
@@ -3884,6 +3905,7 @@ impl CanvasSession {
         let start = t.down_at;
         if dist(at, start) > TRANSFORM_SLOP * t.scale {
             t.select_moved = true;
+            t.hold_due = None;
         }
         let moved = t.select_moved;
         // on a plugin's layer a tap takes the item under it, or on nothing lets the selection go
@@ -7569,6 +7591,57 @@ mod tests {
         let out = s.touch_up(1, at(120.0, 50.0, 1040.0));
         assert!(out.iter().any(|c| matches!(c, TouchCommand::SelectionThreshold { done: true, .. })), "{out:?}");
         s.set_touch_selecting(None);
+    }
+
+    /// With Color Fill on, a touch held still in the selection tool picks a colour and selects
+    /// nothing; one that draws, or with Color Fill off, selects as ever.
+    #[test]
+    fn a_hold_in_the_selection_tool_picks_a_colour_with_color_fill_on() {
+        for kind in [SelectKind::Automatic, SelectKind::Freehand, SelectKind::Rectangle, SelectKind::Ellipse] {
+            for pointer in [PointerKind::Finger, PointerKind::Stylus] {
+                let s = session();
+                let hold = TouchSettings::default().hold_ms;
+                s.set_touch_selecting(Some(SelectTouch { kind, join: crate::SelectionJoin::Add, threshold: 0.5 }));
+                // off: held, it goes on selecting
+                s.touch_down(1, pointer, at(50.0, 50.0, 0.0));
+                let out = s.touch_tick(hold + 1.0);
+                assert!(!out.iter().any(|c| matches!(c, TouchCommand::Pick { .. })), "{kind:?} {out:?}");
+                s.touch_cancel();
+                s.set_selection_display(crate::SelectionDisplay::ColourFill);
+                // on: trembling, it picks where it went down, then under it, and is done as it lifts
+                s.touch_down(1, pointer, at(50.0, 50.0, 1000.0));
+                s.touch_move(1, at(52.0, 51.0, 1050.0));
+                assert!(s.touch_tick(1000.0 + hold - 1.0).is_empty());
+                let out = s.touch_tick(1000.0 + hold + 1.0);
+                assert!(out.contains(&TouchCommand::Pick { x: 50.0, y: 50.0 }), "{kind:?} {out:?}");
+                let out = s.touch_move(1, at(90.0, 80.0, 1100.0 + hold));
+                assert!(out.contains(&TouchCommand::Pick { x: 90.0, y: 80.0 }), "{kind:?} {out:?}");
+                let out = s.touch_up(1, at(90.0, 80.0, 1150.0 + hold));
+                assert!(out.contains(&TouchCommand::PickDone), "{kind:?} {out:?}");
+                assert!(!out.contains(&TouchCommand::SelectionChanged), "{kind:?} {out:?}");
+                assert!(s.freehand_path().is_empty() && !s.has_selection());
+                // drawn with, then held: it goes on selecting
+                s.touch_down(1, pointer, at(20.0, 20.0, 3000.0));
+                s.touch_move(1, at(90.0, 80.0, 3050.0));
+                let out = s.touch_tick(3000.0 + hold * 3.0);
+                assert!(!out.iter().any(|c| matches!(c, TouchCommand::Pick { .. })), "{kind:?} {out:?}");
+                s.touch_cancel();
+            }
+        }
+    }
+
+    /// A colour dragged out with the modify button held asks for Continue filling and uses the
+    /// button; without it, neither.
+    #[test]
+    fn a_colour_dragged_out_with_the_modify_button_held_goes_on_filling() {
+        let s = session();
+        assert!(!s.colour_drag_continues());
+        s.set_modify_held(true);
+        assert!(s.colour_drag_continues());
+        assert!(s.set_modify_held(false), "its tap does nothing");
+        assert!(!s.colour_drag_continues());
+        s.set_modify_held(true);
+        assert!(!s.set_modify_held(false));
     }
 
     #[test]

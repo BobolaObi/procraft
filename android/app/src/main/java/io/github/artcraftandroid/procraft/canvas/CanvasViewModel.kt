@@ -10187,6 +10187,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
         dropBandTimer?.cancel()
         dropSwatch = swatch
+        // dragged out with □ held, filling goes on once it is dropped
+        dropContinues = session?.colourDragContinues() == true
         dropDot = at to (swatch ?: colorRgb())
         dropBand = DropBand.DRAGGING
         drops.start()
@@ -10280,8 +10282,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The band says the colour was dropped, and offers to go on filling, for a moment. */
+    /** □ was held as the colour was dragged out: Continue filling goes on once it has filled. */
+    private var dropContinues = false
+
+    /**
+     * The band says the colour was dropped, and offers to go on filling, for a moment; or filling
+     * goes on ([dropContinues]).
+     */
     private fun droppedBand() {
+        if (dropContinues) return continueFilling()
         dropBand = DropBand.DROPPED
         dropBandTimer?.cancel()
         dropBandTimer = viewModelScope.launch {
@@ -10576,6 +10585,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         selectionChanged()
     }
 
+    /** Clear held: nothing is selected any more, and the tool closes. */
+    fun clearSelectionAndLeave() {
+        clearSelection()
+        closeSelecting()
+    }
+
     private fun selectionChanged() {
         val s = session ?: return
         hasSelection = s.hasSelection()
@@ -10702,6 +10717,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     private inline fun <reified E : Enum<E>> enumPref(key: String, default: E): E =
         transformPrefs.getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
+
+    /** Reset held: what is transformed goes back as it was, and the transform ends. */
+    fun resetTransformAndLeave() {
+        transformAction(TransformAction.RESET)
+        switchModes(ModeButton.Transform)
+    }
 
     fun transformAction(action: TransformAction) {
         transformPopup = TransformPopup.NONE
@@ -11021,6 +11042,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     private fun currentFrameLayer(): LayerInfo? = currentFrame?.let { animationFrames.getOrNull(it) }?.let { id -> layers.firstOrNull { it.id == id } }
 
     /** The frame copied; on a held place it splits there, the copy taking over. */
+    /** Add Frame held: a copy of the current frame after it. */
+    fun duplicateCurrentFrame() {
+        stopPlaying()
+        duplicateFrame()
+    }
+
     fun duplicateFrame() {
         frameOptionsOpen = false
         val held = heldPlace

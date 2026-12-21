@@ -102,7 +102,7 @@ fun SelectionToolbar(vm: CanvasViewModel, screenWidth: Dp, modifier: Modifier = 
         ToolbarButton(PcIcons.ColorFill, tr("Color Fill"), active = vm.colorFill, width = w, iconSize = 37.dp) { vm.toggleColorFill() }
         // on a model: a selection reaches every surface under it
         if (vm.modelOpen) ToolbarButton(PcIcons.XRay, tr("X-Ray"), active = vm.selectionXRay, width = w, iconSize = 44.dp) { vm.toggleSelectionXRay() }
-        ToolbarButton(PcIcons.ClearSelection, tr("Clear"), enabled = has || drawing, width = w, iconSize = 44.dp) { vm.clearSelection() }
+        ToolbarButton(PcIcons.ClearSelection, tr("Clear"), enabled = has || drawing, width = w, iconSize = 44.dp, onHold = { vm.clearSelectionAndLeave() }) { vm.clearSelection() }
     }
 }
 

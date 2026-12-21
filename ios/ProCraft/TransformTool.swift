@@ -186,6 +186,12 @@ final class TransformTool {
         d.set(g.velocity, forKey: Self.velocityKey)
     }
 
+    /// Reset held: what is transformed goes back as it was, and the transform ends.
+    func resetAndLeave() {
+        apply(.reset)
+        model.toggleTransform()
+    }
+
     func apply(_ action: TransformAction) {
         popup = .none
         box = model.session.transformApply(action: action) ?? box
@@ -483,7 +489,7 @@ struct TransformToolbar: View {
             ToolbarButton(icon: PcIcons.interpolation, label: interpolationName(tool.interpolation, short: true), active: popup == .interpolation, width: w, iconSize: 44) {
                 tool.popup = popup == .interpolation ? .none : .interpolation
             }
-            ToolbarButton(icon: PcIcons.transformReset, label: tr("Reset"), width: w, iconSize: 44) { tool.apply(.reset) }
+            ToolbarButton(icon: PcIcons.transformReset, label: tr("Reset"), width: w, iconSize: 44, onHold: { tool.resetAndLeave() }) { tool.apply(.reset) }
         }
     }
 }

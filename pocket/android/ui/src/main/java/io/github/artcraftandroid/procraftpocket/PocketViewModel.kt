@@ -1049,6 +1049,12 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun currentFrameId(): ULong? = currentFrame?.let { animationFrameIds.getOrNull(it) }
 
+    /** Add Frame held: a copy of the current frame after it. */
+    fun duplicateCurrentFrame() {
+        stopPlaying()
+        duplicateFrame()
+    }
+
     fun duplicateFrame() {
         frameOptionsOpen = false
         currentFrameId()?.let { session?.duplicateLayer(it) }

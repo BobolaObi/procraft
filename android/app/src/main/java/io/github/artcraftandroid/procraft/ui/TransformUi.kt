@@ -292,7 +292,7 @@ fun TransformToolbar(vm: CanvasViewModel, screenWidth: Dp, modifier: Modifier = 
             ToolbarButton(PcIcons.Interpolation, interpolationName(vm.interpolation, short = true), active = popup == TransformPopup.INTERPOLATION, width = w, iconSize = 44.dp) {
                 vm.transformPopup = if (popup == TransformPopup.INTERPOLATION) TransformPopup.NONE else TransformPopup.INTERPOLATION
             }
-            ToolbarButton(PcIcons.TransformReset, tr("Reset"), width = w, iconSize = 44.dp) { vm.transformAction(TransformAction.RESET) }
+            ToolbarButton(PcIcons.TransformReset, tr("Reset"), width = w, iconSize = 44.dp, onHold = { vm.resetTransformAndLeave() }) { vm.transformAction(TransformAction.RESET) }
     }
 }
 
@@ -422,6 +422,7 @@ internal fun ToolbarButton(
     width: Dp = ButtonWidth,
     iconSize: Dp = 24.dp,
     labelSize: TextUnit = 12.5.sp,
+    onHold: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val tint = when {
@@ -431,7 +432,12 @@ internal fun ToolbarButton(
     }
     val fit = LocalToolbarFit.current
     val drawn = iconSize * fit.iconScale
-    Box(Modifier.size(width, ButtonHeight).then(if (enabled) Modifier.tap(onClick) else Modifier)) {
+    val touch = when {
+        !enabled -> Modifier
+        onHold != null -> Modifier.tapOrHold(onClick = onClick, onHold = onHold)
+        else -> Modifier.tap(onClick)
+    }
+    Box(Modifier.size(width, ButtonHeight).then(touch)) {
         // icons centred 30 below the top, labels' capitals 50 below it
         Icon(icon, contentDescription = if (fit.names) null else label, tint = tint, modifier = Modifier.align(Alignment.TopCenter).offset(y = 30.dp - drawn / 2).requiredSize(drawn))
         if (fit.names) Text(

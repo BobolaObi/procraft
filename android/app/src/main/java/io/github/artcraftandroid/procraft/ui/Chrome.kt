@@ -347,7 +347,7 @@ private fun ActionButton(
 }
 
 /** A tap target that also does [onHold] when held instead. */
-private fun Modifier.tapOrHold(onClick: () -> Unit, onHold: () -> Unit): Modifier = composed {
+internal fun Modifier.tapOrHold(onClick: () -> Unit, onHold: () -> Unit): Modifier = composed {
     val tap by rememberUpdatedState(onClick)
     val hold by rememberUpdatedState(onHold)
     pointerInput(Unit) { detectTapGestures(onLongPress = { hold() }, onTap = { tap() }) }

@@ -82,6 +82,8 @@ pub struct ColourDrop {
     /// The swatch's colour when a swatch was dropped (filling goes on with it); else the current
     /// colour.
     swatch: Option<u32>,
+    /// The modify button was held as the colour was dragged out: filling goes on once it is dropped.
+    continues: bool,
     /// The threshold the colour fills with (0..1), kept from one drop to the next.
     threshold: f32,
     /// The threshold is being slid: its row shows under the band.
@@ -102,6 +104,7 @@ impl Default for ColourDrop {
             shown: Band::None,
             dot: None,
             swatch: None,
+            continues: false,
             threshold: 0.5,
             sliding: false,
             poured: false,
@@ -229,6 +232,7 @@ impl ColourDrop {
             self.poured = false;
             self.refused = false;
             self.swatch = swatch.then_some(rgb);
+            self.continues = session.colour_drag_continues();
             self.dot = Some((at, rgb));
             self.band = Band::Dragging;
             return Some(Touch::Dragged);
@@ -251,7 +255,7 @@ impl ColourDrop {
         if std::mem::take(&mut self.poured) {
             session.pour_end(true, None);
             self.sliding = false;
-            self.band = Band::Dropped(Instant::now());
+            self.band = self.dropped();
             return;
         }
         let bar = crate::panel::bar_shown(ctx);
@@ -266,10 +270,16 @@ impl ColourDrop {
         };
         if poured {
             session.pour_end(true, None);
-            self.band = Band::Dropped(Instant::now());
+            self.band = self.dropped();
         } else {
             self.band = Band::None;
         }
+    }
+
+    /// What the band shows once a dropped colour has filled: the offer to go on filling, or, dragged
+    /// out with the modify button held, that it goes on.
+    fn dropped(&self) -> Band {
+        if self.continues { Band::Filling } else { Band::Dropped(Instant::now()) }
     }
 
     /// The dragged colour, at rest, slid its threshold: the fill shown with it.

@@ -17,7 +17,7 @@ use procraft_core::{
 };
 
 use crate::icons::{self, Icon, Part};
-use crate::look::{Look, Themed, Weight, argb, mix, pc, text};
+use crate::look::{Look, Press, Themed, Weight, argb, mix, pc, tap_or_hold, text};
 use crate::transform_numeric::Numeric;
 
 pub(crate) const NODE_BLUE: u32 = 0xFF0171EA;
@@ -99,6 +99,8 @@ enum Asked {
     Popup(Popup),
     AdvancedMesh,
     Background,
+    /// Reset held: the transform ends with it.
+    ResetAndLeave,
 }
 
 pub struct Transform {
@@ -225,6 +227,11 @@ impl Transform {
                     session.set_touch_transforming(Some(TransformTouch { advanced_mesh: self.advanced }));
                 }
                 Asked::Background => self.popup = Popup::None,
+                Asked::ResetAndLeave => {
+                    session.transform_apply(TransformAction::Reset);
+                    self.end(session, true);
+                    return;
+                }
             }
         }
         // Escape closes the popover, as a touch on the canvas does
@@ -379,7 +386,7 @@ impl Transform {
             Button::new(&icons::FIT_TO_CANVAS, tr("Fit to Canvas"), 35.0),
             Button::new(&icons::INTERPOLATION, interpolation_name(self.interpolation, true), 44.0)
                 .active(self.popup == Popup::Interpolation),
-            Button::new(&icons::TRANSFORM_RESET, tr("Reset"), 44.0),
+            Button::new(&icons::TRANSFORM_RESET, tr("Reset"), 44.0).holds(),
         ];
         let tapped = floating_toolbar(ctx, look, "transform toolbar", BUTTON_ROOMY, &kinds, &buttons, 43.0)?;
         Some(match tapped {
@@ -393,6 +400,7 @@ impl Transform {
             Tapped::Button(4) => Asked::Action(TransformAction::FitToCanvas),
             Tapped::Button(5) => Asked::Popup(Popup::Interpolation),
             Tapped::Button(_) => Asked::Action(TransformAction::Reset),
+            Tapped::Held => Asked::ResetAndLeave,
         })
     }
 
@@ -597,11 +605,12 @@ pub(crate) struct Button<'a> {
     size: f32,
     active: bool,
     enabled: bool,
+    holds: bool,
 }
 
 impl<'a> Button<'a> {
     pub(crate) fn new(icon: &'a Icon, label: &'a str, size: f32) -> Button<'a> {
-        Button { icon, label, size, active: false, enabled: true }
+        Button { icon, label, size, active: false, enabled: true, holds: false }
     }
 
     pub(crate) fn active(self, active: bool) -> Button<'a> {
@@ -611,6 +620,11 @@ impl<'a> Button<'a> {
     pub(crate) fn enabled(self, enabled: bool) -> Button<'a> {
         Button { enabled, ..self }
     }
+
+    /// Held, it does something of its own ([`Tapped::Held`]).
+    pub(crate) fn holds(self) -> Button<'a> {
+        Button { holds: true, ..self }
+    }
 }
 
 /// What was tapped on a floating toolbar.
@@ -618,6 +632,8 @@ pub(crate) enum Tapped {
     Background,
     Segment(usize),
     Button(usize),
+    /// A button that [`Button::holds`] was held.
+    Held,
 }
 
 /// The floating toolbar at the foot of the window (transform, selection): a row of `segments`
@@ -680,8 +696,10 @@ pub(crate) fn floating_toolbar(
             let rect = Rect::from_min_size(pos2(centre - button / 2.0, top), vec2(button, BUTTON_HEIGHT));
             let label_size = if b.label.len() > 12 { long } else { 12.5 };
             let name = fit.names.then_some((label_size, pitch - 4.0));
-            if toolbar_button(ui, look, rect, b, name, fit.icon_scale) {
-                tapped = Some(Tapped::Button(i));
+            match toolbar_button(ui, look, rect, b, name, fit.icon_scale) {
+                Some(Press::Tap) => tapped = Some(Tapped::Button(i)),
+                Some(Press::Hold) => tapped = Some(Tapped::Held),
+                None => {}
             }
         }
     });
@@ -779,7 +797,14 @@ fn segment(
 /// A toolbar button: its icon (`icon_scale` times its size) centred 30 below its top over its
 /// name (its size and room across; none in a narrow window); blue while its popover is open, grey
 /// when it can't be used. True when tapped.
-fn toolbar_button(ui: &Ui, look: &mut Look, rect: Rect, b: &Button, name: Option<(f32, f32)>, icon_scale: f32) -> bool {
+fn toolbar_button(
+    ui: &Ui,
+    look: &mut Look,
+    rect: Rect,
+    b: &Button,
+    name: Option<(f32, f32)>,
+    icon_scale: f32,
+) -> Option<Press> {
     let tint = if !b.enabled {
         argb(BUTTON_DIMMED)
     } else if b.active {
@@ -793,7 +818,14 @@ fn toolbar_button(ui: &Ui, look: &mut Look, rect: Rect, b: &Button, name: Option
         let at = pos2(rect.center().x, rect.top() + 50.0);
         crate::look::text_in(ui.painter(), at, Align2::CENTER_CENTER, b.label, size, Weight::Regular, ink, room);
     }
-    b.enabled && ui.interact(rect, ui.scope_id().with(("toolbar button", b.label)), Sense::click()).clicked()
+    if !b.enabled {
+        return None;
+    }
+    let id = ui.scope_id().with(("toolbar button", b.label));
+    if b.holds {
+        return tap_or_hold(ui, rect, id);
+    }
+    ui.interact(rect, id, Sense::click()).clicked().then_some(Press::Tap)
 }
 
 /// A node: a coloured dot on a white disc with a faint shadow, `scale` times its size.

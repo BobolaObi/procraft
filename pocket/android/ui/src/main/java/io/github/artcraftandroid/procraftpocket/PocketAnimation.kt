@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -168,7 +169,7 @@ fun BoxWithConstraintsScope.AssistBar(vm: PocketViewModel) {
                 vm.animationSettingsOpen = !vm.animationSettingsOpen
             }
         }
-        AssistButton(PcIcons.Add, if (a.pages) tr("New Page") else tr("Add Frame"), stretched(AssistSize.AddX, LocalWidthExtra.current), k) { vm.addFrame() }
+        AssistButton(PcIcons.Add, if (a.pages) tr("New Page") else tr("Add Frame"), stretched(AssistSize.AddX, LocalWidthExtra.current), k, onHold = { vm.duplicateCurrentFrame() }) { vm.addFrame() }
         FrameStrip(vm, a.pages, f.width - AssistSize.StripInset * 2, k)
     }
     if (vm.animationSettingsOpen && !a.pages) {
@@ -190,10 +191,11 @@ fun BoxWithConstraintsScope.AssistBar(vm: PocketViewModel) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AssistButton(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, x: Dp, k: CardColors, onClick: () -> Unit) {
+private fun AssistButton(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, x: Dp, k: CardColors, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
-        Modifier.offset(x, AssistSize.ButtonTop).size(AssistSize.Button).clip(CircleShape).background(k.barButton).clickable(onClick = onClick),
+        Modifier.offset(x, AssistSize.ButtonTop).size(AssistSize.Button).clip(CircleShape).background(k.barButton).combinedClickable(onLongClick = onHold, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, name, Modifier.size(24.dp), tint = k.barGlyph)

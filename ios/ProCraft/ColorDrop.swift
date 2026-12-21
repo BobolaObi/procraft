@@ -94,6 +94,7 @@ final class ColorDrop {
         }
         bandTimer?.invalidate()
         self.swatch = swatch
+        continues = model.session.colourDragContinues()
         dot = (at, swatch ?? model.colorRgb())
         band = .dragging
         poured = false
@@ -191,8 +192,14 @@ final class ColorDrop {
         }
     }
 
-    /// The band offers to go on filling for a moment.
+    /// □ was held as the colour was dragged out: filling goes on once it has filled.
+    @ObservationIgnored private var continues = false
+
+    /// The band offers to go on filling for a moment; or filling goes on (`continues`).
     private func offerToContinue() {
+        if continues {
+            return continueFilling()
+        }
         band = .dropped
         bandTimer = Timer.scheduledTimer(withTimeInterval: bandShown, repeats: false) { [weak self] _ in
             if self?.band == .dropped {

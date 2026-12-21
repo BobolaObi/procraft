@@ -345,6 +345,12 @@ impl Input {
         self.alt && !self.control
     }
 
+    /// Alt held or let go, as the keyboard would.
+    #[cfg(test)]
+    pub(crate) fn hold_modify(&mut self, held: bool) {
+        self.alt = held;
+    }
+
     /// Space or R is held, or the mouse moves the view.
     pub fn moving_view(&self) -> bool {
         self.space || self.r_key.is_some() || self.panning || self.key_drag.is_some()
