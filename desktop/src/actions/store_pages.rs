@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
-    PluginOffer, PluginRegistry, Plugins, ReadmeBlock, RegistryCard, RegistryList, RegistryOffer, RegistryPage,
-    RegistrySort, RegistrySources, RemovedCore, registry_sort_names,
+    PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, RegistryCard, RegistryList,
+    RegistryOffer, RegistryPage, RegistrySort, RegistrySources, RemovedCore, plugin_byline, registry_sort_names,
 };
 
 use super::store_pictures::{self, At, Pictures, Size};
@@ -27,6 +27,34 @@ use procraft_core::tr;
 /// Browse row and Check for updates).
 pub(super) const SECTION_HEIGHT: f32 = 32.0;
 pub(super) const BROWSE_HEIGHT: f32 = 52.0 + 1.0 + ROW_HEIGHT;
+/// How tall the search over the installed plugins is, with the space under it.
+pub(super) const PLUGIN_SEARCH_HEIGHT: f32 = 40.0 + 12.0;
+/// The line with a plugin's version and author on its card.
+pub(super) const PLUGIN_BYLINE: f32 = 20.0;
+
+/// How tall the store's card is: with Update all under Check for updates, or without.
+pub(super) fn browse_height(update_all: bool) -> f32 {
+    if update_all { BROWSE_HEIGHT + 1.0 + ROW_HEIGHT } else { BROWSE_HEIGHT }
+}
+
+/// Whether the search over the installed plugins shows: there is more than one plugin to choose
+/// from, or it has words in it.
+pub(super) fn plugin_search_shows(plugins: usize, query: &str) -> bool {
+    plugins > 1 || !query.trim().is_empty()
+}
+
+/// What an installed plugin's card has besides what the plugin says of itself.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CardExtra {
+    /// "Version 1.2.0 · By Jane Doe".
+    pub byline: String,
+    /// Taken off the plugin list, with why.
+    pub note: Option<String>,
+    /// An update is known (and Restricted mode is off): its row.
+    pub update: bool,
+    /// A download is under way: the row says so and does nothing.
+    pub busy: bool,
+}
 
 /// What a thread of the store's came back with.
 enum Done {
@@ -35,6 +63,8 @@ enum Done {
     Offer(RegistryOffer),
     Checked(String, RegistryList),
     Updates(u32),
+    /// Update all is done: what to tell.
+    Updated(String),
 }
 
 /// The plugin store's state on the desktop: the core's store (made the first time it is needed),
@@ -60,6 +90,17 @@ pub(crate) struct StoreUi {
     pub pictures: Pictures,
     /// The updates known have been counted, once the Plugins page first showed.
     pub counted: bool,
+    /// The words typed in the search over the installed plugins.
+    pub installed_query: String,
+    /// The installed plugins with an update known, and the lines on those taken off the list (by id).
+    pub update_ids: Vec<String>,
+    pub notes: std::collections::HashMap<String, String>,
+    /// The plugins (id and version) those were last read for.
+    read_for: Vec<(String, String)>,
+    /// Update all is under way.
+    pub updating: bool,
+    /// What was done to the plugins since the app last kept its settings (turned off, updated).
+    kept: bool,
     done: Arc<Mutex<Vec<Done>>>,
     offered: Option<PluginOffer>,
     told: Option<String>,
@@ -101,6 +142,90 @@ impl StoreUi {
         self.query.clone_from(&list.query);
         self.updates = list.updates;
         self.list = Some(list);
+        self.read_extras();
+    }
+
+    /// Which installed plugins have an update and which were taken off the list, as kept (quick).
+    fn read_extras(&mut self) {
+        let Some(registry) = &self.registry else { return };
+        self.update_ids = registry.updates().into_iter().map(|u| u.id).collect();
+        self.updates = u32::try_from(self.update_ids.len()).unwrap_or(u32::MAX);
+        self.notes = registry.removed_notes().into_iter().map(|n| (n.id, n.text)).collect();
+    }
+
+    /// What `plugin`'s card has beside its own words; `restricted` while Restricted mode is on (the
+    /// plugins from outside don't run then, and aren't updated).
+    pub fn extra(&self, plugin: &PluginInfo, restricted: bool) -> CardExtra {
+        CardExtra {
+            byline: plugin_byline(plugin.version.clone(), plugin.publisher.clone()),
+            note: self.notes.get(&plugin.id).cloned(),
+            update: !restricted && self.update_ids.contains(&plugin.id),
+            busy: self.fetching || self.updating,
+        }
+    }
+
+    /// Whether the store's card has Update all.
+    pub fn update_all_shows(&self, restricted: bool) -> bool {
+        !restricted && !self.update_ids.is_empty()
+    }
+
+    /// Whether `plugin` shows for the search over the installed plugins.
+    pub fn matches(&self, plugin: &PluginInfo) -> bool {
+        procraft_core::plugin_matches(plugin.name.clone(), plugin.description.clone(), self.installed_query.clone())
+    }
+
+    /// The app has started: what the list kept says is broken is turned off (no network), and told.
+    /// Whether anything was turned off (the settings are then kept). A test's page without a folder
+    /// of its own reads none, rather than the app's.
+    pub fn start(&mut self, plugins: &Arc<Plugins>) -> bool {
+        if cfg!(test) && self.folder.is_none() {
+            return false;
+        }
+        let off = self.registry(plugins).turn_off_broken();
+        self.read_extras();
+        if off.is_empty() {
+            return false;
+        }
+        self.tell_off(off);
+        true
+    }
+
+    /// `said` to be told, after what is waiting to be.
+    fn tell(&mut self, said: String) {
+        self.told = Some(match self.told.take() {
+            Some(before) => format!("{before}\n{said}"),
+            None => said,
+        });
+    }
+
+    /// Whether plugins were turned off or updated since last asked: the settings are to be kept.
+    pub fn take_kept(&mut self) -> bool {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// What a read of the list turned off as broken, told after what is waiting to be. Asked for
+    /// here, not on the read's thread: what is asked for counts as told, and the settings are kept
+    /// right after.
+    fn turned_off(&mut self) {
+        let off = self.registry.as_ref().map(|r| r.take_turned_off()).unwrap_or_default();
+        if !off.is_empty() {
+            self.kept = true;
+            self.tell_off(off);
+        }
+    }
+
+    fn tell_off(&mut self, off: Vec<PluginTurnedOff>) {
+        let said: Vec<String> = off.into_iter().map(|p| p.said).collect();
+        self.tell(said.join("\n"));
+    }
+
+    /// The updates and notes read again once the plugins `installed` aren't those they were read
+    /// for (one imported, updated or removed on the Plugins page).
+    pub fn follow(&mut self, installed: &[PluginInfo]) {
+        if installed.iter().map(|p| (&p.id, &p.version)).ne(self.read_for.iter().map(|(id, version)| (id, version))) {
+            self.read_for = installed.iter().map(|p| (p.id.clone(), p.version.clone())).collect();
+            self.read_extras();
+        }
     }
 
     /// The pictures on the page shown: what came taken in, the next one asked for.
@@ -117,6 +242,7 @@ impl StoreUi {
                 Done::List(list) => {
                     self.reading = false;
                     self.shown(list);
+                    self.turned_off();
                 }
                 Done::Page(id, page) => {
                     if self.page.as_ref().is_some_and(|p| p.card.id == id) {
@@ -133,9 +259,22 @@ impl StoreUi {
                 Done::Checked(said, list) => {
                     self.reading = false;
                     self.shown(list);
-                    self.told = Some(said);
+                    self.tell(said);
+                    self.turned_off();
                 }
-                Done::Updates(n) => self.updates = n,
+                Done::Updates(n) => {
+                    self.updates = n;
+                    self.read_extras();
+                }
+                Done::Updated(said) => {
+                    self.updating = false;
+                    self.kept = true;
+                    self.read_extras();
+                    if let Some(list) = self.registry.as_ref().filter(|_| self.list.is_some()).map(|r| r.list()) {
+                        self.shown(list);
+                    }
+                    self.tell(said);
+                }
             }
         }
     }
@@ -173,7 +312,31 @@ impl StoreUi {
         if std::mem::replace(&mut self.counted, true) || (cfg!(test) && self.folder.is_none()) {
             return;
         }
+        self.read_extras_of(plugins);
         self.spawn(ctx, plugins, |r| Done::Updates(r.updates_known()));
+    }
+
+    /// The updates and notes read, the store made first if need be.
+    fn read_extras_of(&mut self, plugins: &Arc<Plugins>) {
+        self.registry(plugins);
+        self.read_extras();
+    }
+
+    /// Installed plugin `id`'s update downloaded, to be offered on the import screen.
+    pub fn update(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
+        if !self.fetching && !self.updating {
+            self.fetching = true;
+            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer_update(id)));
+        }
+    }
+
+    /// Update all: every update known installed, one failing not stopping the rest; what was done
+    /// and which failed is told.
+    pub fn update_all(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
+        if !self.fetching && !self.updating {
+            self.updating = true;
+            self.spawn(ctx, plugins, |r| Done::Updated(r.update_all().said));
+        }
     }
 
     pub fn search(&mut self, plugins: &Arc<Plugins>) {
@@ -252,6 +415,7 @@ impl StoreUi {
             return;
         }
         let registry = self.registry(plugins);
+        self.read_extras();
         if self.list.is_some() {
             self.shown(registry.list());
         }
@@ -317,10 +481,12 @@ fn button_rows(ui: &mut Ui, rows: &[(&str, bool, bool)], id: &str) -> Option<usi
 }
 
 /// The Community section's card into the store: Browse plugins (and the updates known), Check for
-/// updates. Which was clicked: 0 Browse, 1 Check.
-pub(super) fn browse_card(ui: &mut Ui, look: &mut Look, store: &StoreUi) -> Option<usize> {
+/// updates, and Update all while an update is known (not while Restricted mode is on, `restricted`).
+/// Which was clicked: 0 Browse, 1 Check, 2 Update all.
+pub(super) fn browse_card(ui: &mut Ui, look: &mut Look, store: &StoreUi, restricted: bool) -> Option<usize> {
     let width = ui.available_width();
-    let (area, _) = ui.allocate_exact_size(vec2(width, BROWSE_HEIGHT), Sense::hover());
+    let all = store.update_all_shows(restricted);
+    let (area, _) = ui.allocate_exact_size(vec2(width, browse_height(all)), Sense::hover());
     let painter = ui.painter().clone();
     painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
     let browse = Rect::from_min_size(area.min, vec2(width, 52.0));
@@ -367,11 +533,67 @@ pub(super) fn browse_card(ui: &mut Ui, look: &mut Look, store: &StoreUi) -> Opti
         Weight::Regular,
         ink,
     );
+    let busy = store.fetching || store.updating;
+    let mut update_all = None;
+    if all {
+        let line = Rect::from_min_size(pos2(area.left(), check.bottom()), vec2(width, 1.0));
+        painter.rect_filled(line, 0, argb(ACTIONS_SEPARATOR));
+        let row = Rect::from_min_size(pos2(area.left(), check.bottom() + 1.0), vec2(width, ROW_HEIGHT));
+        let words = if store.updating { tr("Updating…") } else { tr("Update all") };
+        let ink = if busy { argb(ACTIONS_DISABLED) } else { argb(pc::ACCENT) };
+        text(
+            &painter,
+            pos2(row.left() + PLUGIN_INSET, row.center().y),
+            Align2::LEFT_CENTER,
+            words,
+            17.0,
+            Weight::Regular,
+            ink,
+        );
+        update_all = Some(row);
+    }
     if ui.interact(browse, ui.scope_id().with("browse-plugins"), Sense::click()).clicked() {
         return Some(0);
     }
+    if !busy
+        && update_all.is_some_and(|row| ui.interact(row, ui.scope_id().with("update-all"), Sense::click()).clicked())
+    {
+        return Some(2);
+    }
     (!store.reading && ui.interact(check, ui.scope_id().with("check-for-updates"), Sense::click()).clicked())
         .then_some(1)
+}
+
+/// A search field in a card of its own, over `query` (at most 200 characters), with a mark at the
+/// right to clear it once there are words. Whether the words changed.
+pub(super) fn search_box(ui: &mut Ui, query: &mut String, hint: &str, id: &str) -> bool {
+    let width = ui.available_width();
+    let (field, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
+    ui.painter().rect_filled(field, 10, Color32::from_rgba_unmultiplied(0x76, 0x76, 0x80, 0x1F));
+    // (room for the mark that clears it, once there are words)
+    let room = if query.is_empty() { 0.0 } else { 28.0 };
+    let typed = egui::TextEdit::singleline(query)
+        .id(ui.make_persistent_id(id))
+        .font(Weight::Regular.font(17.0))
+        .text_color(argb(PANEL_TITLE))
+        .hint_text(egui::RichText::new(hint).color(Color32::from_rgba_unmultiplied(0xEB, 0xEB, 0xF5, 0x4D)))
+        .frame(egui::Frame::NONE)
+        .margin(vec2(0.0, 0.0))
+        .desired_width(width - 32.0 - room)
+        .char_limit(200)
+        .show(&mut ui.new_child(UiBuilder::new().max_rect(field.shrink2(vec2(16.0, 9.0)))));
+    let mut changed = typed.response.changed();
+    // once there are words, a mark at the right clears them
+    if !query.is_empty() {
+        let at = pos2(field.right() - 20.0, field.center().y);
+        let tap = Rect::from_center_size(at, vec2(40.0, 40.0));
+        clear_mark(ui.painter(), at);
+        if ui.interact(tap, ui.scope_id().with((id, "clear")), Sense::click()).clicked() {
+            query.clear();
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The core plugins removed, each with Restore; the id of the one whose Restore was clicked.
@@ -721,34 +943,8 @@ impl Actions {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     let width = ui.available_width();
                     // the search field
-                    let (field, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-                    ui.painter().rect_filled(field, 10, Color32::from_rgba_unmultiplied(0x76, 0x76, 0x80, 0x1F));
-                    // (room for the mark that clears it, once there are words)
-                    let room = if self.store.query.is_empty() { 0.0 } else { 28.0 };
-                    let typed = egui::TextEdit::singleline(&mut self.store.query)
-                        .font(Weight::Regular.font(17.0))
-                        .text_color(argb(PANEL_TITLE))
-                        .hint_text(
-                            egui::RichText::new(tr("Search plugins"))
-                                .color(Color32::from_rgba_unmultiplied(0xEB, 0xEB, 0xF5, 0x4D)),
-                        )
-                        .frame(egui::Frame::NONE)
-                        .margin(vec2(0.0, 0.0))
-                        .desired_width(width - 32.0 - room)
-                        .char_limit(200)
-                        .show(&mut ui.new_child(UiBuilder::new().max_rect(field.shrink2(vec2(16.0, 9.0)))));
-                    if typed.response.changed() {
+                    if search_box(ui, &mut self.store.query, tr("Search plugins"), "store-search") {
                         self.store.search(plugins);
-                    }
-                    // once there are words, a mark at the right clears them
-                    if !self.store.query.is_empty() {
-                        let at = pos2(field.right() - 20.0, field.center().y);
-                        let tap = Rect::from_center_size(at, vec2(40.0, 40.0));
-                        clear_mark(ui.painter(), at);
-                        if ui.interact(tap, ui.scope_id().with("store-search-clear"), Sense::click()).clicked() {
-                            self.store.query.clear();
-                            self.store.search(plugins);
-                        }
                     }
                     ui.add_space(12.0);
                     // the order, and Show installed only

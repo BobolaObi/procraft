@@ -806,7 +806,11 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
 @Composable
 private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (PluginInfo) -> Unit, onBrowse: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
-    val shown = vm.pluginList
+    // the search over the plugins installed: each word in a name or a description; while it has
+    // words the cards can't be moved (their places are in the whole list)
+    var search by remember { mutableStateOf("") }
+    val shown = vm.pluginList.filter { io.github.artcraftandroid.procraft.core.pluginMatches(it.name, it.description, search) }
+    val searching = search.isNotBlank()
     // a card held and dragged: whose, where the finger is and where on the card it took hold
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragAt by remember { mutableStateOf(Offset.Zero) }
@@ -819,6 +823,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
     fun drop() {
         val id = dragged ?: return
         dragged = null
+        if (searching) return
         val to = shown.indexOfFirst { cardBounds[it.id]?.contains(dragAt) == true }
         if (to >= 0 && shown.getOrNull(to)?.id != id) vm.movePlugin(id, to)
     }
@@ -878,7 +883,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
             } }
             val core = shown.filter { it.core }
             val community = shown.filter { !it.core }
-            val removed = vm.removedCore
+            val removed = if (searching) emptyList() else vm.removedCore
             if (core.isNotEmpty() || removed.isNotEmpty()) {
                 PluginsSection(tr("Core plugins"))
                 core.forEach { cardFor(it) }
@@ -887,8 +892,9 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
             PluginsSection(tr("Community plugins"))
             RestrictedModeCard(vm)
             // the plugin store: its list, each plugin's page, Install from URL, and updates
-            BrowsePluginsRow(vm.pluginBrowse, onBrowse)
-            if (community.isEmpty()) Text(tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
+            BrowsePluginsRow(vm.pluginBrowse, vm.pluginsRestricted, onBrowse)
+            if (vm.pluginList.size > 1 || searching) StoreSearch(search) { search = it }
+            if (community.isEmpty() && !searching) Text(tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
             community.forEach { cardFor(it) }
         }
         // the dragged card follows the finger: its name and what it does
@@ -943,14 +949,18 @@ private fun RestrictedOffAlert(vm: CanvasViewModel) {
 
 /** A plugin card's head: its name, what it does and what is the matter with it; all in white while it is [lifted] and dragged. */
 @Composable
-private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted: Boolean = false, reach: String? = null) {
+private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted: Boolean = false, reach: String? = null, note: String? = null) {
     Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(plugin.name, color = if (lifted) Color.White else Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
+        // its version and author
+        Text(io.github.artcraftandroid.procraft.core.pluginByline(plugin.version, plugin.publisher), color = if (lifted) Color.White else Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
         Text(plugin.description, color = if (lifted) Color.White else Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         reach?.let { Text(it, color = if (lifted) Color.White else Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
         plugin.problem?.let { Text(it, color = if (lifted) Color.White else Pc.SlideValue, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 4.dp)) }
+        // taken off the plugin list: it stays installed and usable
+        note?.let { Text(it, color = if (lifted) Color.White else Pc.SlideValue, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
     }
 }
 
@@ -961,7 +971,7 @@ private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted
 @Composable
 private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
-        PluginHead(plugin, modifier = head, reach = vm.pluginReachWords(plugin))
+        PluginHead(plugin, modifier = head, reach = vm.pluginReachWords(plugin), note = vm.pluginBrowse.notes[plugin.id])
         if (plugin.on && plugin.problem == null && plugin.features.isNotEmpty()) {
             // its own, under none of its features (a folder of the whole plugin's)
             for (control in plugin.top) {
@@ -991,6 +1001,11 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifi
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
                 PluginActionRow(action.label) { vm.runPluginAction(action.key) }
             }
+        }
+        // an update is known (not while Restricted mode is on)
+        if (vm.pluginBrowse.updateList.any { it.id == plugin.id } && !vm.pluginsRestricted) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
+            ActionRowView(Act(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update")) { vm.pluginBrowse.update(plugin.id) })
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
         ActionRowView(Act(if (plugin.on) tr("Turn off") else tr("Turn on")) { vm.setPluginOn(plugin, !plugin.on) })

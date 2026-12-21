@@ -309,11 +309,15 @@ fun askRemovePlugin(vm: PocketViewModel, info: PluginInfo) {
 fun PluginsList(vm: PocketViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.offerPlugin(it) } }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.pluginBrowse.countUpdates() }
+    // the search over the installed plugins: each word in a name or a description; the removed core plugins are left out while it has words
+    var search by remember { mutableStateOf("") }
+    val searching = search.isNotBlank()
+    val matching = { info: PluginInfo -> io.github.artcraftandroid.procraft.core.pluginMatches(info.name, info.description, search) }
     Column(Modifier.fillMaxWidth()) {
         val accent = LocalPocketColors.current.accent
         // core plugins (those the app comes with) first, removable and restored from there; then the community's
-        val core = vm.plugins.list.filter { it.core }
-        val removed = vm.plugins.removedCore
+        val core = vm.plugins.list.filter { it.core && matching(it) }
+        val removed = if (searching) emptyList() else vm.plugins.removedCore
         if (core.isNotEmpty() || removed.isNotEmpty()) {
             SectionHeader(tr("Core plugins"))
             for (info in core) PluginCard(vm, info)
@@ -332,11 +336,17 @@ fun PluginsList(vm: PocketViewModel) {
                 browseRowEnd(vm.pluginBrowse.updates)?.let { Text(it, color = accent, fontSize = 15.sp, maxLines = 1) }
             }
             GroupRow(if (vm.pluginBrowse.reading) tr("Checking…") else tr("Check for updates"), enabled = !vm.pluginBrowse.reading, onClick = { vm.pluginBrowse.checkUpdates() }) {}
+            // (not while Restricted mode is on: the plugins from outside don't run then)
+            if (updateAllShows(vm.pluginBrowse.updateList.size, vm.plugins.restricted)) {
+                val busy = vm.pluginBrowse.updatingAll || vm.pluginBrowse.fetching
+                GroupRow(if (vm.pluginBrowse.updatingAll) tr("Updating…") else tr("Update all"), enabled = !busy, onClick = { vm.pluginBrowse.updateAll() }) {}
+            }
             GroupRow(tr("Restricted mode")) {
                 PocketSwitch(vm.plugins.restricted) { on -> if (on) vm.plugins.changeRestricted(true) else askRestrictedOff(vm) }
             }
         }
-        for (info in vm.plugins.list.filter { !it.core }) PluginCard(vm, info)
+        if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search plugins"), { search = it }) }
+        for (info in vm.plugins.list.filter { !it.core && matching(it) }) PluginCard(vm, info)
     }
 }
 
@@ -345,7 +355,13 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
     val c = LocalPocketColors.current
     RowGroup {
         GroupRow(info.name) { PocketSwitch(info.on) { on -> vm.plugins.setOn(info, on) } }
-        val words = listOfNotNull(info.description.ifBlank { null }, io.github.artcraftandroid.procraft.canvas.reachWords(vm.plugins.reach(info), io.github.artcraftandroid.procraft.core.PluginInterface.POCKET), info.problem)
+        val words = pluginCardLines(
+            info.description,
+            io.github.artcraftandroid.procraft.core.pluginByline(info.version, info.publisher),
+            io.github.artcraftandroid.procraft.canvas.reachWords(vm.plugins.reach(info), io.github.artcraftandroid.procraft.core.PluginInterface.POCKET),
+            info.problem,
+            vm.pluginBrowse.notes[info.id],
+        )
         for (w in words) Text(w, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp)
         if (info.on) {
             for (control in info.top + info.controls + info.features.flatMap { f -> listOf(PluginControl.Switch(f.control)) + if (f.control.on) f.controls else emptyList() }) {
@@ -354,6 +370,10 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
             for (a in info.actions.filter { it.place == PluginPlace.CARD } + info.features.filter { it.control.on }.flatMap { it.actions }.filter { it.place == PluginPlace.CARD }) {
                 GroupRow(a.label, onClick = { vm.runPluginAction(a.key) }) {}
             }
+        }
+        // an update is known (not while Restricted mode is on)
+        if (updateRowShows(vm.pluginBrowse.updateList.map { it.id }, info.id, vm.plugins.restricted)) {
+            GroupRow(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update"), enabled = !vm.pluginBrowse.fetching && !vm.pluginBrowse.updatingAll, onClick = { vm.pluginBrowse.update(info.id) }) {}
         }
         GroupRow(tr("Remove"), onClick = { askRemovePlugin(vm, info) }) {}
     }

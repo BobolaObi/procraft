@@ -84,7 +84,7 @@ internal fun RemovedCoreCard(removed: List<RemovedCore>, onRestore: (String) -> 
 
 /** The Community section's rows into the plugin store: Browse (with the updates known) and Check for updates. */
 @Composable
-internal fun BrowsePluginsRow(browse: PluginBrowse, onOpen: () -> Unit) {
+internal fun BrowsePluginsRow(browse: PluginBrowse, restricted: Boolean, onOpen: () -> Unit) {
     LaunchedEffect(Unit) { browse.countUpdates() }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).height(52.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -99,6 +99,11 @@ internal fun BrowsePluginsRow(browse: PluginBrowse, onOpen: () -> Unit) {
         }
         StoreSeparator()
         StoreButton(if (browse.reading) tr("Checking…") else tr("Check for updates"), enabled = !browse.reading) { browse.checkUpdates() }
+        // (not while Restricted mode is on: the plugins from outside don't run then)
+        if (browse.updateList.isNotEmpty() && !restricted) {
+            StoreSeparator()
+            StoreButton(if (browse.updatingAll) tr("Updating…") else tr("Update all"), enabled = !browse.updatingAll && !browse.fetching) { browse.updateAll() }
+        }
     }
 }
 
@@ -120,7 +125,7 @@ private fun StoreHead(title: String, onBack: () -> Unit, action: String? = null,
 
 /** Browse's search field: a magnifier, the words typed, what it says while empty, and a mark that clears it once there are words. */
 @Composable
-private fun StoreSearch(query: String, onQuery: (String) -> Unit) {
+internal fun StoreSearch(query: String, onQuery: (String) -> Unit) {
     val focus = LocalFocusManager.current
     Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)).background(SearchFill), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(41.dp, 40.dp)) {
@@ -284,7 +289,7 @@ internal fun PluginBrowsePage(browse: PluginBrowse, onBack: () -> Unit, onOpen: 
 
 /** A button on a plugin's page: blue words, or red for Remove. */
 @Composable
-private fun StoreButton(label: String, red: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun StoreButton(label: String, red: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(44.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
         Text(label, color = if (!enabled) Pc.ActionsDisabled else if (red) RemoveRed else Pc.Accent, fontSize = 17.sp, maxLines = 1)
     }
@@ -299,7 +304,7 @@ private fun LinkLine(text: String, url: String?) {
 }
 
 @Composable
-private fun StoreSeparator() = Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
+internal fun StoreSeparator() = Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
 
 /**
  * A plugin's page: its name (and Installed), downloads, versions, who made it, its repository (opened

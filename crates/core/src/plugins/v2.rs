@@ -1189,6 +1189,12 @@ impl Plugins {
         self.is_restricted()
     }
 
+    /// Whether plugin `id` is kept on while Restricted mode holds it off (it isn't running, and
+    /// is on again when Restricted mode is turned off).
+    pub(crate) fn kept_on_while_restricted(&self, id: &str) -> bool {
+        self.listed().restricted_on.contains(id)
+    }
+
     /// Turns Restricted mode on or off, written down for the next start. On, every plugin from
     /// outside the app stops at once (what each had set kept); off, those that were on start again.
     /// False if it couldn't be written down (it is as asked meanwhile).

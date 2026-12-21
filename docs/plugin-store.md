@@ -355,6 +355,23 @@ A card tapped opens its page, in the app (never the browser):
 - **Installed by a tap**, never by themselves: Update goes through steps 1 to 4 of Install again,
   showing what it can do again (a new version may do more). The plugin keeps its settings, and
   stays on or off as it was.
+- **On the Plugins page**: each installed plugin's card has its version and author, and an **Update**
+  row once an update is known; **Update all** sits under Check for updates. Neither shows while
+  Restricted mode is on. Update all installs each update one after the other without asking, but
+  leaves one whose new version can do something its old one couldn't (it is told which, to update
+  from its own page, where that is shown); one failing doesn't stop the rest, and the ones that
+  failed are named. It never installs an older version than the one here, one `broken.json` lists, or
+  one from another repository than the plugin came from. A search over the installed plugins (name or description, each word) shows once
+  there are two or more; no card can be moved while it has words.
+- **`removed.json` and `broken.json`**, read from the list's repository with the list (an answer
+  that isn't one of them leaves the copy kept; 404 empties it; offline, the copy kept is used).
+  A plugin installed and in `removed.json` says "Taken off the plugin list on <date>: <reason>" on
+  its card, and stays installed and usable. A plugin installed at a version `broken.json` lists
+  exactly is turned off, once for each id and version, with a notice naming it and why: at the
+  app's start from the copy kept, with no network, and after each read of the list. One that was off
+  when its version was listed isn't counted as done: turned on by hand later, it is turned off once
+  more; after that, turned on by hand, it stays on. In Restricted mode a plugin kept on though not
+  running is turned off too. A newer version isn't listed, so it runs as usual.
 
 ## 9. Install from URL
 
@@ -469,8 +486,6 @@ alone.
 
 ## 14. Later
 
-- **The removed list**: `removed.json` in the list (`[{ "id", "reason" }]`), for plugins taken off
-  it; the app offers to remove one that's installed, and says why.
 - **Older apps**: a plugin's `versions.json` (version to the oldest app it runs on), so an app too
   old for the newest release installs the newest it can run.
 - **Automatic updates**, by a switch on the Plugins page, off as it comes.

@@ -52,13 +52,26 @@ fun browseRowEnd(updates: Int): String? = when {
     else -> tr("{0} updates", updates)
 }
 
+/** Whether the Plugins page's Update all shows: an update is known, and Restricted mode (the plugins from outside don't run) is off. */
+fun updateAllShows(updates: Int, restricted: Boolean): Boolean = updates > 0 && !restricted
+
+/** Whether installed plugin [id]'s card has its Update row: [updates] lists the ids with one known. */
+fun updateRowShows(updates: List<String>, id: String, restricted: Boolean): Boolean = !restricted && id in updates
+
+/** Whether the search over the installed plugins shows: more than one plugin to choose from, or words in it. */
+fun pluginSearchShows(count: Int, query: String): Boolean = count > 1 || query.isNotBlank()
+
+/** An installed plugin's lines under its name on the Plugins page, in order: its words, its version and author, how much of it this interface has, why it does nothing, and (if the plugin list lost it) what is said of that. */
+fun pluginCardLines(description: String, byline: String, reach: String?, problem: String?, note: String?): List<String> =
+    listOfNotNull(description.ifBlank { null }, byline, reach, problem, note)
+
 /** A plugin's lines under its name in Browse: who made it, its downloads, and when it was updated if known. */
 fun storeCardLines(card: RegistryCard): List<String> =
     listOfNotNull(card.authorLine, card.downloadsText, card.updatedText)
 
 /** A text field on a row: [hint] while it's empty, a mark that clears it once there is text. */
 @Composable
-private fun FieldRow(text: String, hint: String, onText: (String) -> Unit, url: Boolean = false) {
+internal fun FieldRow(text: String, hint: String, onText: (String) -> Unit, url: Boolean = false) {
     val c = LocalPocketColors.current
     Box(Modifier.fillMaxWidth().height(PocketSize.RowHeight).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
         if (text.isEmpty()) Text(hint, color = c.secondaryText, fontSize = 17.sp, maxLines = 1)

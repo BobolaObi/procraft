@@ -185,6 +185,7 @@ mod plugin_icon;
 mod plugin_layers;
 #[cfg(test)]
 mod plugin_migrate_tests;
+mod plugin_notices;
 mod plugin_panel;
 mod plugin_registry;
 #[cfg(test)]
@@ -412,8 +413,9 @@ pub use plugin_file::read_plugin_file;
 pub use plugin_filter::PluginFilterShown;
 pub use plugin_panel::{PanelBrush, PanelPoint, PanelRow, PluginPanel};
 pub use plugin_registry::{
-    PluginRegistry, ReadmeBlock, RegistryCard, RegistryList, RegistryNetwork, RegistryOffer, RegistryPage,
-    RegistrySort, registry_sort_names,
+    PluginNote, PluginRegistry, PluginTurnedOff, PluginUpdate, ReadmeBlock, RegistryCard, RegistryList,
+    RegistryNetwork, RegistryOffer, RegistryPage, RegistrySort, UpdateFailure, UpdateReport, plugin_byline,
+    plugin_matches, registry_sort_names,
 };
 pub use plugin_run::set_memory_available;
 pub use plugins::{

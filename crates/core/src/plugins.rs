@@ -3484,6 +3484,18 @@ impl Plugins {
         Some(can_do(&manifest))
     }
 
+    /// Whether the plugin file `bytes`, an update of the plugin `id` kept here, is only to come in
+    /// once the import screen has asked: what it can do isn't what its old version could, it takes
+    /// the place of another plugin here, or it can't be read or `id` isn't here (any more).
+    pub(crate) fn update_asks(&self, id: &str, bytes: &[u8]) -> bool {
+        let Ok(package) = crate::plugin_file::read_package(bytes) else { return true };
+        if self.can_do_of(id).as_deref() != Some(can_do(&package.manifest).as_str()) {
+            return true;
+        }
+        let list = self.listed();
+        package.manifest.shape.replaces.iter().any(|r| list.files.iter().any(|p| p.id == r.id))
+    }
+
     /// How big the interface shows in a window `width` × `height` points at 1: as a plugin says, or
     /// as measured.
     pub fn interface_scale(&self, width: f32, height: f32) -> f32 {

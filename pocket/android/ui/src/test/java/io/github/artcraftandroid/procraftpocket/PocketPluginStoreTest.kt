@@ -21,6 +21,33 @@ class PocketPluginStoreTest {
     }
 
     @Test
+    fun updateAllAndAnUpdateRowShowOnlyWhileAnUpdateIsKnownAndRestrictedModeIsOff() {
+        assertEquals(false, updateAllShows(0, false))
+        assertEquals(true, updateAllShows(2, false))
+        assertEquals(false, updateAllShows(2, true))
+        assertEquals(true, updateRowShows(listOf("a.b", "c.d"), "c.d", false))
+        assertEquals(false, updateRowShows(listOf("a.b"), "c.d", false))
+        assertEquals(false, updateRowShows(listOf("c.d"), "c.d", true))
+    }
+
+    @Test
+    fun theSearchShowsWithMoreThanOnePluginOrWithWordsInIt() {
+        assertEquals(false, pluginSearchShows(1, ""))
+        assertEquals(false, pluginSearchShows(1, "  "))
+        assertEquals(true, pluginSearchShows(2, ""))
+        assertEquals(true, pluginSearchShows(1, "grid"))
+    }
+
+    @Test
+    fun anInstalledPluginsLinesAreItsWordsItsVersionAndAuthorWhatIsTheMatterAndWhatIsSaidOfItsListing() {
+        assertEquals(
+            listOf("Grids.", "Version 1.2.0 \u00b7 By Jane", "Does nothing.", "Taken off the plugin list on 2026-12-01: Gone."),
+            pluginCardLines("Grids.", "Version 1.2.0 \u00b7 By Jane", null, "Does nothing.", "Taken off the plugin list on 2026-12-01: Gone."),
+        )
+        assertEquals(listOf("Version 1.0.0"), pluginCardLines(" ", "Version 1.0.0", null, null, null))
+    }
+
+    @Test
     fun aCardSaysWhoMadeItItsDownloadsAndWhenItWasUpdated() {
         assertEquals(listOf("By Jane", "4,321 downloads", "Updated 3 days ago"), storeCardLines(card("Updated 3 days ago")))
         // never released: no line for it

@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
-use crate::plugin_registry::{PluginRegistry, ReadmeBlock, RegistryNetwork, RegistrySort, day_of, downloads_text};
+use crate::plugin_registry::{
+    PluginRegistry, PluginTurnedOff, ReadmeBlock, RegistryNetwork, RegistrySort, day_of, downloads_text, plugin_byline,
+    plugin_matches,
+};
 use crate::plugins::{PluginHeader, PluginRequest, PluginResponse, Plugins};
 
 /// A network of fixed answers by address; one it doesn't know answers 404, and while it is down
@@ -52,6 +55,8 @@ impl RegistryNetwork for Net {
 // ProCraft's own list, not another app's
 const LIST: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/plugins.json";
 const STATS: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/stats.json";
+const REMOVED: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/removed.json";
+const BROKEN: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/broken.json";
 const RELEASE: &str = "https://api.github.com/repos/jane/hello/releases/latest";
 const README: &str = "https://raw.githubusercontent.com/jane/hello/HEAD/README.md";
 const HELLO: &str = "jane.hello";
@@ -133,7 +138,7 @@ fn the_store_reads_procraft_s_own_list_and_its_downloads() {
     // the list and its downloads, from ProCraft's repository and nowhere else
     let asked = net.asked.lock().unwrap().clone();
     let lists: Vec<&str> = asked.iter().map(String::as_str).filter(|u| u.ends_with(".json")).collect();
-    assert_eq!(lists, [LIST, STATS]);
+    assert_eq!(lists, [LIST, STATS, REMOVED, BROKEN]);
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -490,5 +495,439 @@ fn a_plugin_the_app_comes_with_shows_installed_and_updates_from_its_folder() {
     drop(registry);
     let again = Plugins::shipping(store, &[("tools", &first)]);
     assert_eq!(again.plugins()[0].version, "1.1.0");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// Hello installed at `version`, kept on.
+fn install_hello(registry: &PluginRegistry, plugins: &Plugins, net: &Net, version: &str) {
+    serve(net, version, &plugin_file(HELLO, version));
+    registry.refresh(true);
+    registry.offer(HELLO.to_owned());
+    assert_eq!(registry.install(), None);
+    plugins.set_restricted(false);
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+}
+
+/// Check for updates, in a later second than what was read before: a release read in this one is
+/// taken as it was read.
+fn check_again(registry: &PluginRegistry) -> String {
+    let read = craft_plugin_host::registry::now();
+    while craft_plugin_host::registry::now() == read {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    registry.check_updates()
+}
+
+/// What is told of the plugins turned off.
+fn told(off: Vec<PluginTurnedOff>) -> Vec<String> {
+    off.into_iter().map(|p| p.said).collect()
+}
+
+fn hello_on(plugins: &Plugins) -> (String, bool) {
+    let hello = plugins.plugins().into_iter().find(|p| p.id == HELLO).unwrap();
+    (hello.version, hello.on)
+}
+
+#[test]
+fn removed_json_says_so_on_an_installed_plugin_which_stays_installed_and_on() {
+    let (registry, plugins, net, folder) = registry("removed");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    assert!(registry.removed_notes().is_empty());
+    let removed = json!({ "schema": 1, "removed": [
+        { "id": HELLO, "date": "2026-12-01", "reason": "No longer maintained." },
+        { "id": "not an id", "date": "2026-12-01", "reason": "x" },
+        { "id": "other.plugin", "date": "yesterday", "reason": "x" },
+    ]});
+    net.answer(REMOVED, 200, &[], removed.to_string().as_bytes());
+    registry.refresh(true);
+    let notes = registry.removed_notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].id, HELLO);
+    assert_eq!(notes[0].text, "Taken off the plugin list on 2026-12-01: No longer maintained.");
+    // nothing turns it off or takes it away
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    // a file that isn't one leaves the copy kept
+    net.answer(REMOVED, 200, &[], b"<html>not json</html>");
+    registry.refresh(true);
+    assert_eq!(registry.removed_notes(), notes);
+    // offline, at the next start: from the copy kept
+    net.down.store(true, Ordering::SeqCst);
+    let again = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    assert_eq!(again.removed_notes(), notes);
+    net.down.store(false, Ordering::SeqCst);
+    // the file taken away: nothing is listed
+    net.answer(REMOVED, 404, &[], b"");
+    registry.refresh(true);
+    assert!(registry.removed_notes().is_empty());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn broken_json_turns_off_a_listed_version_once_by_hand_stays_on_and_a_newer_one_runs() {
+    let (registry, plugins, net, folder) = registry("broken");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    // garbage with no copy kept: nothing listed, nothing turned off
+    net.answer(BROKEN, 200, &[], b"{ nope");
+    registry.refresh(true);
+    assert!(registry.take_turned_off().is_empty());
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    let broken = json!({ "schema": 1, "broken": [
+        { "id": HELLO, "versions": ["1.0.0"], "date": "2026-12-02", "reason": "Crashes on start." },
+        { "id": HELLO, "versions": ["1.1.0"], "date": "2026-12-02", "reason": "a second entry, passed over" },
+        { "id": "bad id", "versions": ["1.0.0"], "date": "2026-12-02", "reason": "x" },
+    ]});
+    net.answer(BROKEN, 200, &[], broken.to_string().as_bytes());
+    registry.refresh(true);
+    assert_eq!(told(registry.take_turned_off()), ["Hello 1.0.0 was turned off: Crashes on start."]);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // told once; turned on by hand, it stays on through the next reads
+    assert!(registry.take_turned_off().is_empty());
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    registry.refresh(true);
+    assert!(registry.turn_off_broken().is_empty());
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    // a newer version isn't the one listed: it installs and runs as usual
+    serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
+    registry.refresh(true);
+    registry.offer(HELLO.to_owned());
+    assert_eq!(registry.install(), None);
+    registry.refresh(true);
+    assert!(registry.take_turned_off().is_empty());
+    assert_eq!(hello_on(&plugins), ("1.1.0".to_owned(), true));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn broken_json_is_applied_at_start_from_the_copy_kept_with_no_network() {
+    let (registry, plugins, net, folder) = registry("broken-offline");
+    let broken = json!({ "schema": 1, "broken": [
+        { "id": HELLO, "versions": ["1.0.0"], "date": "2026-12-02", "reason": "Loses work." },
+    ]});
+    net.answer(BROKEN, 200, &[], broken.to_string().as_bytes());
+    // (the list read with the plugin not here yet: the copy is kept, nothing to turn off)
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    registry.refresh(true);
+    install_hello_after(&registry, &plugins);
+    net.down.store(true, Ordering::SeqCst);
+    let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    assert_eq!(told(started.turn_off_broken()), ["Hello 1.0.0 was turned off: Loses work."]);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    assert!(started.turn_off_broken().is_empty());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// `broken.json` listing Hello at 1.0.0 is answered by the net.
+fn serve_broken_hello(net: &Net) {
+    let broken = json!({ "schema": 1, "broken": [
+        { "id": HELLO, "versions": ["1.0.0"], "date": "2026-12-02", "reason": "Loses work." },
+    ]});
+    net.answer(BROKEN, 200, &[], broken.to_string().as_bytes());
+}
+
+#[test]
+fn a_plugin_that_was_off_when_its_version_was_listed_is_not_marked_done_so_turned_on_it_is_turned_off_once() {
+    let (registry, plugins, net, folder) = registry("broken-off");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    // off by hand before the listing
+    assert!(plugins.set_on(HELLO.to_owned(), false));
+    serve_broken_hello(&net);
+    registry.refresh(true);
+    assert!(registry.take_turned_off().is_empty(), "off already: nothing to tell");
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // turned on by hand afterwards: the next read turns it off, with its notice
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    registry.refresh(true);
+    assert_eq!(told(registry.take_turned_off()), ["Hello 1.0.0 was turned off: Loses work."]);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // and once turned on again it stays on
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    registry.refresh(true);
+    assert!(registry.turn_off_broken().is_empty());
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn in_restricted_mode_a_plugin_kept_on_is_turned_off_and_told_but_one_that_was_off_is_not() {
+    let (store, plugins, net, folder) = registry("broken-restricted");
+    install_hello(&store, &plugins, &net, "1.0.0");
+    // on, then held off by Restricted mode (kept on, not running)
+    plugins.set_restricted(true);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    assert!(plugins.kept_on_while_restricted(HELLO));
+    serve_broken_hello(&net);
+    store.refresh(true);
+    assert_eq!(told(store.take_turned_off()), ["Hello 1.0.0 was turned off: Loses work."]);
+    assert!(!plugins.kept_on_while_restricted(HELLO), "it is off, not kept on");
+    plugins.set_restricted(false);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false), "still off when Restricted mode ends");
+    // one that was off anyway, in Restricted mode: not told, not marked
+    let (other, plugins, net, folder2) = registry("broken-restricted-off");
+    install_hello(&other, &plugins, &net, "1.0.0");
+    assert!(plugins.set_on(HELLO.to_owned(), false));
+    plugins.set_restricted(true);
+    serve_broken_hello(&net);
+    other.refresh(true);
+    assert!(other.take_turned_off().is_empty());
+    plugins.set_restricted(false);
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    other.refresh(true);
+    assert_eq!(told(other.take_turned_off()), ["Hello 1.0.0 was turned off: Loses work."]);
+    let _ = std::fs::remove_dir_all(folder);
+    let _ = std::fs::remove_dir_all(folder2);
+}
+
+/// Hello offered and installed from what is served, then turned on, without reading the list again.
+fn install_hello_after(registry: &PluginRegistry, plugins: &Plugins) {
+    registry.offer(HELLO.to_owned());
+    assert_eq!(registry.install(), None);
+    plugins.set_restricted(false);
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+}
+
+/// `jane.another` ("Another", sorted before Hello) listed beside Hello, its release `version`
+/// carrying `file`, which the release's digest is of unless `tampered`.
+fn serve_another(net: &Net, version: &str, file: &[u8], tampered: bool) {
+    let both = json!({ "schema": 1, "plugins": [
+        { "id": HELLO, "name": "Hello", "author": "Jane Doe", "description": "Says hello.",
+          "repo": "jane/hello", "apps": ["procraft"] },
+        { "id": "jane.another", "name": "Another", "author": "Jane Doe", "description": "Another.",
+          "repo": "jane/another", "apps": ["procraft"] },
+    ]});
+    net.answer(LIST, 200, &[], both.to_string().as_bytes());
+    let asset = format!("https://github.com/jane/another/releases/download/v{version}/another.craft-plugin");
+    let release = json!({
+        "tag_name": format!("v{version}"), "published_at": "2026-12-01T10:00:00Z", "body": "",
+        "assets": [{ "name": "another.craft-plugin", "browser_download_url": asset, "size": file.len(),
+            "digest": format!("sha256:{}", craft_plugin_host::digest::sha256(file)) }]
+    });
+    net.answer("https://api.github.com/repos/jane/another/releases/latest", 200, &[], release.to_string().as_bytes());
+    net.answer(&asset, 302, &[("Location", "https://release-assets.githubusercontent.com/another")], b"");
+    let served: &[u8] = if tampered { b"not the plugin" } else { file };
+    net.answer("https://release-assets.githubusercontent.com/another", 200, &[], served);
+}
+
+#[test]
+fn update_all_updates_each_plugin_with_an_update_and_names_the_one_that_failed() {
+    let (registry, plugins, net, folder) = registry("update-all");
+    let another = |version: &str| plugin_file_with("jane.another", version, json!({ "name": "Another" }));
+    // both installed at 1.0.0
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    serve_another(&net, "1.0.0", &another("1.0.0"), false);
+    registry.refresh(true);
+    for id in [HELLO, "jane.another"] {
+        registry.offer(id.to_owned());
+        assert_eq!(registry.install(), None);
+    }
+    assert!(registry.updates().is_empty());
+    assert_eq!(registry.update_all().said, "No updates found.");
+    // new releases of both; the other's file doesn't match its release
+    serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
+    serve_another(&net, "1.1.0", &another("1.1.0"), true);
+    check_again(&registry);
+    let names: Vec<(String, String)> = registry.updates().into_iter().map(|u| (u.name, u.versions)).collect();
+    assert_eq!(
+        names,
+        [("Another".to_owned(), "1.0.0 to 1.1.0".to_owned()), ("Hello".to_owned(), "1.0.0 to 1.1.0".to_owned())]
+    );
+    // not while Restricted mode is on
+    plugins.set_restricted(true);
+    let refused = registry.update_all();
+    assert!(refused.updated.is_empty() && refused.failed.is_empty(), "{refused:?}");
+    assert_eq!(hello_on(&plugins).0, "1.0.0");
+    plugins.set_restricted(false);
+    let report = registry.update_all();
+    assert_eq!(report.updated, ["Hello"], "{report:?}");
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(report.failed[0].name, "Another");
+    assert!(report.failed[0].why.starts_with("The downloaded file"), "{}", report.failed[0].why);
+    assert!(
+        report.said.contains("1 plugin updated.") && report.said.contains("Another wasn't updated:"),
+        "{}",
+        report.said
+    );
+    // the failing one came first and the rest was still done
+    assert_eq!(hello_on(&plugins).0, "1.1.0");
+    let left: Vec<String> = registry.updates().into_iter().map(|u| u.name).collect();
+    assert_eq!(left, ["Another"]);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn installed_plugins_are_searched_by_name_or_description_and_show_version_and_author() {
+    assert!(plugin_matches("Grid Tools".into(), "Snaps strokes to a grid.".into(), String::new()));
+    assert!(plugin_matches("Grid Tools".into(), "Snaps strokes to a grid.".into(), "GRID snaps".into()));
+    assert!(plugin_matches("Hello".into(), "Says hi".into(), "  hi ".into()));
+    assert!(!plugin_matches("Grid Tools".into(), "Snaps strokes to a grid.".into(), "grid zebra".into()));
+    assert_eq!(plugin_byline("1.2.0".into(), "Jane Doe".into()), "Version 1.2.0 \u{b7} By Jane Doe");
+    assert_eq!(plugin_byline("1.2.0".into(), "  ".into()), "Version 1.2.0");
+}
+
+/// A version 1 plugin `jane.another` at `version` that acts when tapped and asks for `permissions`
+/// (the module importing only what the first of them gives), taking the place of `replaces`.
+fn acting_plugin(version: &str, permissions: serde_json::Value, replaces: &[&str]) -> Vec<u8> {
+    let module = wat::parse_str(crate::plugin_run::tests::ACTS).unwrap();
+    let mut manifest = crate::plugin_file::tests::coded("jane.another", &module);
+    manifest["version"] = json!(version);
+    manifest["compat"]["procraft"]["interface"] = json!(2);
+    manifest["hooks"] = json!([]);
+    manifest["permissions"] = permissions;
+    if !replaces.is_empty() {
+        manifest["replaces"] = replaces.iter().map(|id| json!({ "id": id })).collect();
+    }
+    manifest["actions"] = json!([{ "key": "grid", "label": "Add a grid layer" }]);
+    crate::plugin_file::tests::pack(&manifest, &[(crate::plugin_run::MODULE, module.as_slice())])
+}
+
+#[test]
+fn update_all_leaves_out_an_update_that_gains_a_permission_and_its_page_still_updates_it() {
+    let (registry, plugins, net, folder) = registry("update-all-permission");
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    serve_another(&net, "1.0.0", &acting_plugin("1.0.0", json!(["artwork.write"]), &[]), false);
+    registry.refresh(true);
+    for id in [HELLO, "jane.another"] {
+        registry.offer(id.to_owned());
+        assert_eq!(registry.install(), None, "{id}");
+    }
+    // Hello's update changes nothing it can do; the other's asks for one more permission
+    serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
+    serve_another(&net, "1.1.0", &acting_plugin("1.1.0", json!(["artwork.write", "artwork.read"]), &[]), false);
+    check_again(&registry);
+    assert_eq!(registry.updates().len(), 2);
+    let report = registry.update_all();
+    assert_eq!(report.updated, ["Hello"], "{report:?}");
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert!(report.failed[0].why.starts_with("Its new version can do something"), "{}", report.failed[0].why);
+    let version_of = |id: &str| plugins.plugins().into_iter().find(|p| p.id == id).unwrap().version;
+    assert_eq!((version_of(HELLO).as_str(), version_of("jane.another").as_str()), ("1.1.0", "1.0.0"));
+    // its own page offers it, with what it can do now
+    let offer = registry.offer_update("jane.another".to_owned());
+    assert_eq!(offer.offer.refused, None);
+    assert_eq!(registry.install(), None);
+    assert_eq!(version_of("jane.another"), "1.1.0");
+    // one that takes another plugin's place is left for its page too, and the other stays
+    let taking = acting_plugin("1.2.0", json!(["artwork.write", "artwork.read"]), &[HELLO]);
+    serve_another(&net, "1.2.0", &taking, false);
+    check_again(&registry);
+    let report = registry.update_all();
+    assert!(report.updated.is_empty() && report.failed.len() == 1, "{report:?}");
+    assert_eq!((version_of(HELLO).as_str(), version_of("jane.another").as_str()), ("1.1.0", "1.1.0"));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_plugin_turned_off_but_not_told_of_yet_is_turned_off_again_at_the_next_start() {
+    let (registry, plugins, net, folder) = registry("broken-untold");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    serve_broken_hello(&net);
+    registry.refresh(true);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // the app closed before it was told, so before its being off was kept: on again at the next start
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    let off = started.turn_off_broken();
+    assert_eq!(off.len(), 1);
+    assert_eq!((off[0].id.as_str(), off[0].on_key.as_str()), (HELLO, "jane.hello.on"));
+    assert_eq!(off[0].said, "Hello 1.0.0 was turned off: Loses work.");
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // told: done, for the starts after it too
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    assert!(started.turn_off_broken().is_empty());
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn an_update_to_a_version_broken_json_lists_is_not_offered_but_the_one_after_it_is() {
+    let (registry, plugins, net, folder) = registry("update-broken");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    let broken = json!({ "schema": 1, "broken": [
+        { "id": HELLO, "versions": ["1.1.0"], "date": "2026-12-02", "reason": "Loses work." },
+    ]});
+    net.answer(BROKEN, 200, &[], broken.to_string().as_bytes());
+    serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
+    assert_eq!(check_again(&registry), "No updates found.");
+    assert_eq!((registry.updates_known(), registry.updates().len()), (0, 0));
+    assert_eq!(registry.update_all().said, "No updates found.");
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    serve(&net, "1.2.0", &plugin_file(HELLO, "1.2.0"));
+    assert_eq!(check_again(&registry), "1 plugin has an update.");
+    assert_eq!(registry.update_all().updated, ["Hello"]);
+    assert_eq!(hello_on(&plugins), ("1.2.0".to_owned(), true));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// The newest release of `sam/hello`, a repository the list doesn't have: Hello at `version`.
+fn serve_sams(net: &Net, version: &str) {
+    let file = plugin_file_with(HELLO, version, json!({ "author": "Sam" }));
+    let asset = format!("https://github.com/sam/hello/releases/download/v{version}/hello.craft-plugin");
+    let release = json!({
+        "tag_name": format!("v{version}"), "published_at": "2026-12-01T10:00:00Z", "body": "",
+        "assets": [{ "name": "hello.craft-plugin", "browser_download_url": asset, "size": file.len(),
+            "digest": format!("sha256:{}", craft_plugin_host::digest::sha256(&file)) }]
+    });
+    net.answer("https://api.github.com/repos/sam/hello/releases/latest", 200, &[], release.to_string().as_bytes());
+    net.answer(&asset, 200, &[], &file);
+}
+
+#[test]
+fn a_plugin_from_another_repository_is_never_updated_from_the_lists_entry_of_its_id() {
+    let (registry, plugins, net, folder) = registry("update-origin");
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    registry.refresh(true);
+    // Sam's Hello, from its address: the list has a Hello of its own, Jane's
+    serve_sams(&net, "1.0.0");
+    assert_eq!(registry.offer_url("https://github.com/sam/hello".to_owned()).offer.refused, None);
+    assert_eq!(registry.install(), None);
+    let author = || plugins.plugins().into_iter().find(|p| p.id == HELLO).unwrap().publisher;
+    assert_eq!(author(), "Sam");
+    // both have something newer, Jane's the newest
+    serve_sams(&net, "1.1.0");
+    serve(&net, "1.5.0", &plugin_file(HELLO, "1.5.0"));
+    check_again(&registry);
+    let offered = registry.offer_update(HELLO.to_owned());
+    assert!(offered.offer.message.contains("Version 1.1.0"), "{}", offered.offer.message);
+    assert!(offered.offer.message.ends_with("From github.com/sam/hello (not on the plugin list)."));
+    registry.decline();
+    assert_eq!(registry.update_all().updated, ["Hello"]);
+    assert_eq!((hello_on(&plugins).0.as_str(), author().as_str()), ("1.1.0", "Sam"));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn update_all_leaves_what_waits_on_the_import_screen_as_it_is() {
+    let (registry, plugins, net, folder) = registry("update-all-waiting");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
+    serve_another(&net, "1.0.0", &plugin_file_with("jane.another", "1.0.0", json!({ "name": "Another" })), false);
+    check_again(&registry);
+    // Another's download is being asked about while Update all is done
+    assert_eq!(registry.offer("jane.another".to_owned()).offer.refused, None);
+    assert_eq!(registry.update_all().updated, ["Hello"]);
+    assert!(plugins.plugins().iter().all(|p| p.id != "jane.another"), "not without its answer");
+    // the answer is about what was asked
+    assert_eq!(registry.install(), None);
+    assert!(plugins.plugins().iter().any(|p| p.id == "jane.another"));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn update_all_never_installs_an_older_version_or_a_broken_one_whatever_the_release_is_called() {
+    let (registry, plugins, net, folder) = registry("update-not-newer");
+    install_hello(&registry, &plugins, &net, "1.1.0");
+    let broken = json!({ "schema": 1, "broken": [
+        { "id": HELLO, "versions": ["1.1.5"], "date": "2026-12-02", "reason": "Loses work." },
+    ]});
+    net.answer(BROKEN, 200, &[], broken.to_string().as_bytes());
+    // the release says 1.2.0; the file in it is 1.0.0, then the broken 1.1.5
+    for inside in ["1.0.0", "1.1.5"] {
+        serve(&net, "1.2.0", &plugin_file(HELLO, inside));
+        check_again(&registry);
+        assert_eq!(registry.updates().len(), 1);
+        let report = registry.update_all();
+        assert!(report.updated.is_empty() && report.failed.len() == 1, "{inside}: {report:?}");
+        assert_eq!(hello_on(&plugins), ("1.1.0".to_owned(), true));
+    }
     let _ = std::fs::remove_dir_all(folder);
 }

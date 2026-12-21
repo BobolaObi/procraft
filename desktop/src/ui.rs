@@ -2785,6 +2785,11 @@ impl Interface {
         if !std::mem::replace(&mut self.plugins_platform, true) {
             self.prefs.plugins.use_platform(Arc::new(crate::plugin_platform::DesktopPlatform(ctx.clone())));
             self.prefs.plugins.set_foreground(true);
+            // what the plugin list kept says is broken is turned off before it runs (no network)
+            let plugins = Arc::clone(&self.prefs.plugins);
+            if self.actions_panel.store.start(&plugins) {
+                self.prefs.keep();
+            }
         }
         self.safe_mode_alert(ctx);
         // (a test's frames show no dialog of the system's, nor take the asks of another test)
@@ -2797,6 +2802,9 @@ impl Interface {
         }
         // the plugin store's: what to tell, and a download to ask about as a file is asked about
         self.actions_panel.store.poll();
+        if self.actions_panel.store.take_kept() {
+            self.prefs.keep();
+        }
         if let Some(said) = self.actions_panel.store.take_told() {
             self.plugin_alert.tell(tr("Plugin store"), &said, None);
         }

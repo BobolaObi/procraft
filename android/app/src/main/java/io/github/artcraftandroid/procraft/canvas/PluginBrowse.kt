@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.artcraftandroid.procraft.core.PluginOffer
 import io.github.artcraftandroid.procraft.core.PluginRegistryInterface
+import io.github.artcraftandroid.procraft.core.PluginTurnedOff
+import io.github.artcraftandroid.procraft.core.PluginUpdate
 import io.github.artcraftandroid.procraft.core.RegistryList
 import io.github.artcraftandroid.procraft.core.RegistryOffer
 import io.github.artcraftandroid.procraft.core.RegistryPage
@@ -21,7 +23,8 @@ import kotlinx.coroutines.withContext
  * sorted, read again off the main thread; a plugin's page; a download offered on the import screen
  * ([offered]) and installed once it is accepted ([accept]). The core does the work ([registry]); this
  * holds what the screens show, and runs the calls that wait for the network on [io]. What can't be
- * done is [tell]ed; [installed] hears every install, so the plugins' list is read again.
+ * done is [tell]ed; [installed] hears every install, so the plugins' list is read again; [keepOff]
+ * (called on [io]) keeps a plugin turned off as broken as off, under the key given, for the next start.
  */
 class PluginBrowse(
     private val registry: PluginRegistryInterface,
@@ -29,6 +32,7 @@ class PluginBrowse(
     private val tell: (String) -> Unit,
     private val offered: (PluginOffer) -> Unit,
     private val installed: () -> Unit,
+    private val keepOff: (String) -> Unit,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The pictures on Browse's cards and on the page open. */
@@ -61,6 +65,18 @@ class PluginBrowse(
     var updates by mutableStateOf(0)
         private set
 
+    /** The installed plugins with an update, for their rows and Update all. */
+    var updateList by mutableStateOf<List<PluginUpdate>>(emptyList())
+        private set
+
+    /** Update all is under way. */
+    var updatingAll by mutableStateOf(false)
+        private set
+
+    /** What the Plugins page says on an installed plugin's row of its own: taken off the plugin list (by id). */
+    var notes by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
     /** Install from URL's question shows, with what is typed in it. */
     var askingUrl by mutableStateOf(false)
         private set
@@ -82,9 +98,10 @@ class PluginBrowse(
         if (reading) return
         reading = true
         scope.launch {
-            val read = withContext(io) { runCatching { registry.refresh(force) }.getOrNull() }
+            val (read, off) = withContext(io) { runCatching { registry.refresh(force) }.getOrNull() to turnedOff { registry.takeTurnedOff() } }
             reading = false
             if (read != null) shown(read)
+            words(off)?.let(tell)
         }
     }
 
@@ -92,6 +109,36 @@ class PluginBrowse(
         list = read
         query = read.query
         updates = read.updates.toInt()
+        readUpdates()
+    }
+
+    /** The updates and the rows' notes as kept, read off the main thread (files). */
+    private fun readUpdates() {
+        scope.launch {
+            val (found, removed) = withContext(io) { runCatching { registry.updates() }.getOrNull() to runCatching { registry.removedNotes() }.getOrNull() }
+            updateList = found ?: emptyList()
+            if (found != null) updates = found.size
+            notes = (removed ?: emptyList()).associate { it.id to it.text }
+        }
+    }
+
+    /** What the core turned off as broken ([ask]), each kept as off at once: on [io], so it is kept even if this screen goes meanwhile. */
+    private fun turnedOff(ask: () -> List<PluginTurnedOff>): List<PluginTurnedOff> =
+        (runCatching(ask).getOrNull() ?: emptyList()).onEach { keepOff(it.onKey) }
+
+    /** The plugins turned [off] as one message (the plugins are read again); none if none were. */
+    private fun words(off: List<PluginTurnedOff>): String? {
+        if (off.isEmpty()) return null
+        installed()
+        return off.joinToString("\n") { it.said }
+    }
+
+    /** The app has started: what the list kept says is broken is turned off (no network), and told once. */
+    fun start() {
+        scope.launch {
+            words(withContext(io) { turnedOff { registry.turnOffBroken() } })?.let(tell)
+            readUpdates()
+        }
     }
 
     fun search(text: String) {
@@ -113,10 +160,10 @@ class PluginBrowse(
         if (reading) return
         reading = true
         scope.launch {
-            val said = withContext(io) { runCatching { registry.checkUpdates() }.getOrNull() }
+            val (said, off) = withContext(io) { runCatching { registry.checkUpdates() }.getOrNull() to turnedOff { registry.takeTurnedOff() } }
             reading = false
             runCatching { registry.list() }.getOrNull()?.let(::shown)
-            tell(said ?: tr("Couldn't check for updates."))
+            tell(listOfNotNull(said ?: tr("Couldn't check for updates."), words(off)).joinToString("\n"))
         }
     }
 
@@ -137,6 +184,23 @@ class PluginBrowse(
 
     /** Listed plugin [id]'s newest release downloaded and offered on the import screen. */
     fun install(id: String) = download { it.offer(id) }
+
+    /** Installed plugin [id]'s update downloaded and offered on the import screen (from the list, or where it came from). */
+    fun update(id: String) {
+        if (!updatingAll) download { it.offerUpdate(id) }
+    }
+
+    /** Update all: each update installed, one failing doesn't stop the rest; what was done and which failed is told. */
+    fun updateAll() {
+        if (updatingAll || fetching) return
+        updatingAll = true
+        scope.launch {
+            val report = withContext(io) { runCatching { registry.updateAll() }.getOrNull() }
+            updatingAll = false
+            installed()
+            tell(report?.said ?: tr("The plugins couldn't be updated."))
+        }
+    }
 
     fun askUrl() {
         urlText = ""
@@ -195,7 +259,7 @@ class PluginBrowse(
 
     /** A plugin turned on or off, installed or removed: what Browse and the page show read again. */
     fun changed() {
-        if (list != null) runCatching { registry.list() }.getOrNull()?.let(::shown)
+        if (list != null) runCatching { registry.list() }.getOrNull()?.let(::shown) else readUpdates()
         page?.card?.id?.let { id -> page = runCatching { registry.page(id) }.getOrNull() ?: page }
     }
 
@@ -203,6 +267,7 @@ class PluginBrowse(
     fun countUpdates() {
         scope.launch {
             withContext(io) { runCatching { registry.updatesKnown() }.getOrNull() }?.let { updates = it.toInt() }
+            readUpdates()
         }
     }
 }
