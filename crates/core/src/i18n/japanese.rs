@@ -1319,6 +1319,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "9月"),
     ("Set Action", "アクションを設定"),
     ("Set as active", "使用する"),
+    ("Set to current color", "現在のカラーに変更"),
     ("Settings", "設定"),
     ("Several layers are chosen", "複数のレイヤーを選択中"),
     ("Shade", "陰影"),

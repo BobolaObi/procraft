@@ -1241,6 +1241,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "9 月"),
     ("Set Action", "設定操作"),
     ("Set as active", "設為目前調色盤"),
+    ("Set to current color", "設為目前顏色"),
     ("Settings", "設定"),
     ("Several layers are chosen", "已選取多個圖層"),
     ("Shade", "陰影"),

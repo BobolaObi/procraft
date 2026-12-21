@@ -1310,6 +1310,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "tháng 9"),
     ("Set Action", "Gán thao tác"),
     ("Set as active", "Đặt làm mục đang dùng"),
+    ("Set to current color", "Đặt thành màu hiện tại"),
     ("Settings", "Cài đặt"),
     ("Several layers are chosen", "Đang chọn nhiều lớp"),
     ("Shade", "Sắc tối"),

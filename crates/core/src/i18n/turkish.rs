@@ -1313,6 +1313,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "Eylül"),
     ("Set Action", "Eylem Ata"),
     ("Set as active", "Etkin yap"),
+    ("Set to current color", "Geçerli renge ayarla"),
     ("Settings", "Ayarlar"),
     ("Several layers are chosen", "Birden çok katman seçili"),
     ("Shade", "Koyu ton"),

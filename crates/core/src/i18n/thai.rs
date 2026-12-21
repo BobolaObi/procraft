@@ -1235,6 +1235,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "กันยายน"),
     ("Set Action", "กำหนดคำสั่ง"),
     ("Set as active", "ตั้งเป็นรายการที่ใช้อยู่"),
+    ("Set to current color", "ตั้งเป็นสีปัจจุบัน"),
     ("Settings", "การตั้งค่า"),
     ("Several layers are chosen", "เลือกหลายเลเยอร์อยู่"),
     ("Shade", "เฉดเข้ม"),

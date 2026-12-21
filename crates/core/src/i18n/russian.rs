@@ -1331,6 +1331,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "сентября"),
     ("Set Action", "Назначить действие"),
     ("Set as active", "Сделать активной"),
+    ("Set to current color", "Заменить текущим цветом"),
     ("Settings", "Настройки"),
     ("Several layers are chosen", "Выбрано несколько слоёв"),
     ("Shade", "Тень"),

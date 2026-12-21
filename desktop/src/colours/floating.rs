@@ -15,7 +15,7 @@ use super::{
 };
 use crate::compact_colours::{tabs_row, value_view};
 use crate::icons;
-use crate::look::{Look, Weight, argb, pc, text};
+use crate::look::{Look, Press, Weight, argb, pc, tap_or_hold, text};
 use crate::panel::{self, PANEL_TITLE};
 
 pub(super) const WIDTH: f32 = 260.0;
@@ -276,6 +276,7 @@ impl Colours {
         }
         if self.mode == Mode::Palettes && !alone {
             self.palette_menu(ctx, look, backdrops);
+            self.swatch_menu(ctx, look, backdrops);
         }
         if let Some(rgb) = hex_pad(ctx, look, &mut self.hex, hex_row) {
             take_rgb(&mut self.hsv, rgb);
@@ -320,6 +321,7 @@ impl Colours {
         let default = self.palettes.default_palette() as usize;
         let mut taken = None;
         let mut menu = None;
+        let mut held = None;
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical().id_salt("floating palettes").show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
@@ -354,8 +356,10 @@ impl Colours {
                     }
                     if self.palette_cards {
                         let tiles = Rect::from_min_size(pos2(card.left(), card.top() + 44.0), vec2(card.width(), body));
-                        if let Some(c) = floating_tiles(ui, n, &filled, tiles) {
-                            taken = Some(c);
+                        match floating_tiles(ui, n, &filled, tiles) {
+                            Some((slot, tile, Press::Hold)) => held = Some((n as u32, slot as u32, tile)),
+                            Some((slot, _, Press::Tap)) => taken = p.colors.get(slot).copied().flatten(),
+                            None => {}
                         }
                         continue;
                     }
@@ -381,12 +385,12 @@ impl Colours {
                             ])
                         });
                         ui.painter().rect_filled(cell, corners, fill);
-                        if let Some(c) = *rgb
-                            && ui
-                                .interact(cell, ui.scope_id().with(("floating swatch", n, slot)), Sense::click())
-                                .clicked()
-                        {
-                            taken = Some(c);
+                        if let Some(c) = *rgb {
+                            match tap_or_hold(ui, cell, ui.scope_id().with(("floating swatch", n, slot))) {
+                                Some(Press::Tap) => taken = Some(c),
+                                Some(Press::Hold) => held = Some((n as u32, slot as u32, cell)),
+                                None => {}
+                            }
                         }
                     }
                 }
@@ -396,6 +400,9 @@ impl Colours {
             // where its button shows
             self.palette_menu_for = Some((n, self.floating_transform * button));
             self.palette_menu.open();
+        }
+        if let Some((palette, slot, swatch)) = held {
+            self.hold_swatch(palette, slot, self.floating_transform * swatch);
         }
         if let Some(c) = taken {
             take_rgb(&mut self.hsv, c);
@@ -415,9 +422,10 @@ fn close_button(ui: &Ui, rect: Rect) {
 }
 
 /// A palette's colours as named tiles two to a row at `at`, 120 square, the block's corners
-/// rounded (as measured); dark lettering on bright colours. The colour tapped, if one was.
-fn floating_tiles(ui: &Ui, n: usize, filled: &[(usize, u32)], at: Rect) -> Option<u32> {
-    let mut taken = None;
+/// rounded (as measured); dark lettering on bright colours. The slot tapped or held, if one was,
+/// and where its tile is.
+fn floating_tiles(ui: &Ui, n: usize, filled: &[(usize, u32)], at: Rect) -> Option<(usize, Rect, Press)> {
+    let mut touched = None;
     let rows = filled.len().div_ceil(TILES_ACROSS);
     for (k, &(slot, rgb)) in filled.iter().enumerate() {
         let (row, col) = (k / TILES_ACROSS, k % TILES_ACROSS);
@@ -455,11 +463,11 @@ fn floating_tiles(ui: &Ui, n: usize, filled: &[(usize, u32)], at: Rect) -> Optio
             galley,
             lettering,
         );
-        if ui.interact(tile, ui.scope_id().with(("floating tile", n, slot)), Sense::click()).clicked() {
-            taken = Some(rgb);
+        if let Some(press) = tap_or_hold(ui, tile, ui.scope_id().with(("floating tile", n, slot))) {
+            touched = Some((slot, tile, press));
         }
     }
-    taken
+    touched
 }
 
 /// `rect` in the floating window as it shows on the window (none stays none).

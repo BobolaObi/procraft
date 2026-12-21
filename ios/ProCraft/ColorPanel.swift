@@ -92,6 +92,8 @@ private final class ColorUi {
     /// The palette whose menu is open, and where its button is.
     var paletteMenu: Int?
     var paletteButton = CGRect.zero
+    /// The swatch whose menu is open.
+    var swatchMenu: HeldSwatch?
     var shortMenu = false
     var shortButton = CGRect.zero
     /// The digits typed on the hex keypad since it opened, none while it is shut; where its row is,
@@ -116,9 +118,25 @@ private final class ColorUi {
             modelMenu = false
             paletteMenu = nil
             shortMenu = false
+            swatchMenu = nil
         }
         hexTyped = nil
     }
+
+    /// A swatch was held: its menu opens.
+    func hold(_ swatch: HeldSwatch) {
+        withAnimation(Motion.menuOpen) { swatchMenu = swatch }
+    }
+}
+
+/// A palette's swatch held: which, where it is, the colour in use then, and how wide the panel it
+/// is on is.
+private struct HeldSwatch {
+    let palette: Int
+    let slot: Int
+    let frame: CGRect
+    let rgb: UInt32
+    let panel: CGFloat
 }
 
 /// The colour as a canvas colour.
@@ -297,7 +315,7 @@ struct ColorPanel: View {
                             .padding(.leading, 21)
                             .padding(.top, 13)
                             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44, alignment: .topLeading)
-                        SwatchGrid(model: model, c: c, index: model.defaultPalette, palette: p)
+                        SwatchGrid(model: model, c: c, ui: ui, index: model.defaultPalette, palette: p)
                             .padding(.horizontal, 8)
                     }
                 }
@@ -1360,17 +1378,18 @@ private struct ShortBottom: View {
         if history {
             HistoryStrip(model: model, c: c)
         } else if let palette {
-            SwatchGrid(model: model, c: c, index: model.defaultPalette, palette: palette)
+            SwatchGrid(model: model, c: c, ui: ui, index: model.defaultPalette, palette: palette)
                 .padding(.horizontal, 8)
         }
     }
 }
 
 /// A palette's swatches, ten by three, 36 each. Tap a colour to paint with it, tap an empty slot to
-/// keep the current colour there, hold a colour to take it out.
+/// keep the current colour there, hold a colour for its menu.
 private struct SwatchGrid: View {
     let model: CanvasModel
     let c: any ColorPick
+    let ui: ColorUi
     let index: Int
     let palette: PaletteInfo
     /// A colour dragged out onto the canvas fills there.
@@ -1383,17 +1402,22 @@ private struct SwatchGrid: View {
                     ForEach(0 ..< 10, id: \.self) { col in
                         let slot = row * 10 + col
                         let rgb = palette.colors.indices.contains(slot) ? palette.colors[slot] : nil
-                        if let rgb, droppable, c is BrushColor {
-                            DropSwatch(model: model, rgb: rgb, onHold: { model.setSwatch(index, slot, nil) }) { c.setRgb(rgb) }
-                        } else {
-                            PressCell(onHold: rgb == nil ? nil : { model.setSwatch(index, slot, nil) }) {
-                                if let rgb {
-                                    c.setRgb(rgb)
-                                } else {
-                                    model.setSwatch(index, slot, c.rgb())
+                        GeometryReader { g in
+                            let hold = {
+                                ui.hold(HeldSwatch(palette: index, slot: slot, frame: g.frame(in: .named(colorsSpace)), rgb: c.rgb(), panel: panelWidth))
+                            }
+                            if let rgb, droppable, c is BrushColor {
+                                DropSwatch(model: model, rgb: rgb, onHold: hold) { c.setRgb(rgb) }
+                            } else {
+                                PressCell(onHold: rgb == nil ? nil : hold) {
+                                    if let rgb {
+                                        c.setRgb(rgb)
+                                    } else {
+                                        model.setSwatch(index, slot, c.rgb())
+                                    }
+                                } content: {
+                                    Rectangle().fill(rgb.map(canvasColor) ?? Pc.emptySlot)
                                 }
-                            } content: {
-                                Rectangle().fill(rgb.map(canvasColor) ?? Pc.emptySlot)
                             }
                         }
                     }
@@ -1406,10 +1430,11 @@ private struct SwatchGrid: View {
 }
 
 /// A palette's colours as named tiles, three to a row, 120 square: a tap takes the colour, a hold
-/// takes it out of the palette.
+/// opens its menu.
 private struct PaletteTiles: View {
     let model: CanvasModel
     let c: any ColorPick
+    let ui: ColorUi
     let index: Int
     let palette: PaletteInfo
     var across = 3
@@ -1421,19 +1446,25 @@ private struct PaletteTiles: View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(120), spacing: 0), count: across), spacing: 0) {
             ForEach(filled, id: \.slot) { tile in
                 let bright = max((tile.rgb >> 16) & 0xFF, (tile.rgb >> 8) & 0xFF, tile.rgb & 0xFF) >= 217
-                PressCell(onHold: { model.setSwatch(index, tile.slot, nil) }) {
-                    c.setRgb(tile.rgb)
-                } content: {
-                    ZStack(alignment: .bottomLeading) {
-                        canvasColor(tile.rgb)
-                        // dark lettering on bright colours
-                        Text(verbatim: colourName(rgb: tile.rgb & 0xFFFFFF))
-                            .font(.system(size: 15))
-                            .foregroundStyle(bright ? Color.black : Color.white)
-                            .padding(8)
+                GeometryReader { g in
+                    PressCell(onHold: {
+                        let panel = across == 2 ? compactWidth : panelWidth
+                        ui.hold(HeldSwatch(palette: index, slot: tile.slot, frame: g.frame(in: .named(colorsSpace)), rgb: c.rgb(), panel: panel))
+                    }) {
+                        c.setRgb(tile.rgb)
+                    } content: {
+                        ZStack(alignment: .bottomLeading) {
+                            canvasColor(tile.rgb)
+                            // dark lettering on bright colours
+                            Text(verbatim: colourName(rgb: tile.rgb & 0xFFFFFF))
+                                .font(.system(size: 15))
+                                .foregroundStyle(bright ? Color.black : Color.white)
+                                .padding(8)
+                        }
+                        .frame(width: 120, height: 120)
                     }
-                    .frame(width: 120, height: 120)
                 }
+                .frame(width: 120, height: 120)
             }
         }
     }
@@ -1504,9 +1535,9 @@ private struct PalettesList: View {
             }
             .frame(height: 44)
             if cards {
-                PaletteTiles(model: model, c: c, index: i, palette: p)
+                PaletteTiles(model: model, c: c, ui: ui, index: i, palette: p)
             } else {
-                SwatchGrid(model: model, c: c, index: i, palette: p, droppable: false)
+                SwatchGrid(model: model, c: c, ui: ui, index: i, palette: p, droppable: false)
             }
         }
         .background(Pc.setCell)
@@ -1583,6 +1614,10 @@ private struct ColorMenus: View {
             if let i = ui.paletteMenu {
                 MenuDismissal { close() }
                 paletteMenu(i)
+            }
+            if let swatch = ui.swatchMenu {
+                MenuDismissal { close() }
+                swatchMenu(swatch)
             }
             if ui.shortMenu {
                 MenuDismissal { close() }
@@ -1691,6 +1726,23 @@ private struct ColorMenus: View {
         }
         .offset(x: panelWidth - 17 - 40 - glassMenuWidth, y: 53 + Pc.arrowHeight)
         .menuTransition(.topTrailing)
+    }
+
+    /// A held swatch's menu, over it: the colour in use put in its place, or the swatch cleared.
+    private func swatchMenu(_ held: HeldSwatch) -> some View {
+        GlassMenu(overPanel: true) {
+            MenuRow(icon: PcIcons.menuCheckCircle, label: tr("Set to current color")) {
+                close()
+                model.setSwatch(held.palette, held.slot, held.rgb)
+            }
+            MenuRow(icon: PcIcons.menuTrash, label: tr("Clear"), ink: Pc.menuDanger) {
+                close()
+                model.setSwatch(held.palette, held.slot, nil)
+            }
+        }
+        // two rows of 40 and 7 at either end
+        .offset(x: max(0, min(held.frame.midX - glassMenuWidth / 2, held.panel - glassMenuWidth)), y: held.frame.minY - 94)
+        .menuTransition(.bottom)
     }
 
     /// A palette's "..." menu: Set as active (unless it is), Duplicate, Share; Delete. Its right edge
@@ -2513,21 +2565,28 @@ private struct FloatingPalettes: View {
             .onTapGesture { AppSettings.shared.paletteCards = cards }
     }
 
-    private func swatches(_ palette: PaletteInfo) -> some View {
+    private func swatches(_ index: Int, _ palette: PaletteInfo) -> some View {
         VStack(spacing: 0) {
             ForEach(0 ..< (palette.colors.count + 5) / 6, id: \.self) { row in
                 HStack(spacing: 0) {
                     ForEach(0 ..< 6, id: \.self) { col in
                         let slot = row * 6 + col
                         let rgb = palette.colors.indices.contains(slot) ? palette.colors[slot] : nil
-                        Rectangle()
-                            .fill(rgb.map(canvasColor) ?? Pc.emptySlot)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if let rgb {
-                                    c.setRgb(rgb)
+                        GeometryReader { g in
+                            Rectangle()
+                                .fill(rgb.map(canvasColor) ?? Pc.emptySlot)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if let rgb {
+                                        c.setRgb(rgb)
+                                    }
                                 }
-                            }
+                                .onLongPressGesture {
+                                    if rgb != nil {
+                                        ui.hold(HeldSwatch(palette: index, slot: slot, frame: g.frame(in: .named(colorsSpace)), rgb: c.rgb(), panel: compactWidth))
+                                    }
+                                }
+                        }
                     }
                 }
                 .frame(height: 40)
@@ -2569,10 +2628,10 @@ private struct FloatingPalettes: View {
             .frame(height: 44)
             if AppSettings.shared.paletteCards {
                 // as measured: the tiles' block with its top corners rounded
-                PaletteTiles(model: model, c: c, index: i, palette: palette, across: 2)
+                PaletteTiles(model: model, c: c, ui: ui, index: i, palette: palette, across: 2)
                     .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10, style: .circular))
             } else {
-                swatches(palette)
+                swatches(i, palette)
             }
         }
         .background(shape.fill(floatingGroup))

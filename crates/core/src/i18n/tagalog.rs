@@ -1367,6 +1367,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "Setyembre"),
     ("Set Action", "Magtakda ng aksiyon"),
     ("Set as active", "Gawing aktibo"),
+    ("Set to current color", "Itakda sa kasalukuyang kulay"),
     ("Settings", "Mga setting"),
     ("Several layers are chosen", "Maraming layer ang napili"),
     ("Shade", "Lilim"),

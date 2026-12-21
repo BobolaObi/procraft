@@ -1355,6 +1355,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "Septemba"),
     ("Set Action", "Weka kitendo"),
     ("Set as active", "Weka itumike"),
+    ("Set to current color", "Weka rangi inayotumika"),
     ("Settings", "Mipangilio"),
     ("Several layers are chosen", "Matabaka kadhaa yamechaguliwa"),
     ("Shade", "Kivuli"),

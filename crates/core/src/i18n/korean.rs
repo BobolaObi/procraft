@@ -1298,6 +1298,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "9월"),
     ("Set Action", "동작 설정"),
     ("Set as active", "사용으로 설정"),
+    ("Set to current color", "현재 색상으로 설정"),
     ("Settings", "설정"),
     ("Several layers are chosen", "여러 레이어가 선택됨"),
     ("Shade", "음영"),

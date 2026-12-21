@@ -1313,6 +1313,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "செப்டம்பர்"),
     ("Set Action", "செயலை அமை"),
     ("Set as active", "பயன்பாட்டுக்கு அமை"),
+    ("Set to current color", "தற்போதைய நிறத்திற்கு அமை"),
     ("Settings", "அமைப்புகள்"),
     ("Several layers are chosen", "பல அடுக்குகள் தேர்ந்தெடுக்கப்பட்டுள்ளன"),
     ("Shade", "நிழலிடு"),

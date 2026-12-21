@@ -602,6 +602,7 @@ internal fun FloatingClose(modifier: Modifier, onClose: () -> Unit) {
 }
 
 /** Palettes floating: Compact or Cards, then each palette as a card of swatches six to a row, or as named tiles two to a row. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FloatingPalettes(vm: CanvasViewModel, c: ColorPick) {
     var renaming by remember { mutableStateOf<Int?>(null) }
@@ -624,6 +625,7 @@ private fun FloatingPalettes(vm: CanvasViewModel, c: ColorPick) {
         overscrollEffect = rememberScrollEdges(),
     ) {
         itemsIndexed(vm.palettes) { i, p ->
+            val held = remember { HeldSwatch() }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(FloatingGroup)) {
                 PaletteHeader(p.name, i == vm.defaultPalette, floating = true, renaming == i, { renaming = i }, { vm.renamePalette(i, it); renaming = null }) { PaletteMenu(vm, i) }
                 if (vm.paletteCards) {
@@ -632,11 +634,14 @@ private fun FloatingPalettes(vm: CanvasViewModel, c: ColorPick) {
                 } else for (row in 0 until (p.colors.size + 5) / 6) {
                     Row {
                         for (col in 0 until 6) {
-                            val rgb = p.colors.getOrNull(row * 6 + col)
+                            val slot = row * 6 + col
+                            val rgb = p.colors.getOrNull(slot)
                             Box(
                                 Modifier.weight(1f).height(40.dp).background(if (rgb != null) rgbColor(rgb) else Pc.EmptySlot)
-                                    .then(if (rgb != null) Modifier.clickable { c.setRgb(rgb) } else Modifier),
-                            )
+                                    .then(if (rgb != null) Modifier.combinedClickable(onClick = { c.setRgb(rgb) }, onLongClick = { held.hold(slot) }) else Modifier),
+                            ) {
+                                SwatchMenu(held, slot, onSet = { vm.setSwatch(i, slot, c.rgb()) }, onClear = { vm.setSwatch(i, slot, null) })
+                            }
                         }
                     }
                 }
@@ -1657,12 +1662,13 @@ private fun NewPaletteButton(vm: CanvasViewModel) {
 
 /**
  * A palette's swatches, ten by three, 36 dp each. Tap a colour to paint with it, tap an empty
- * slot to keep the current colour there, hold a colour to take it out. Where it doesn't scroll
- * ([droppable]), a colour dragged out onto the canvas fills there (SwatchDrop).
+ * slot to keep the current colour there, hold a colour for its menu ([SwatchMenu]). Where it
+ * doesn't scroll ([droppable]), a colour dragged out onto the canvas fills there (SwatchDrop).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwatchGrid(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palette, modifier: Modifier, droppable: Boolean = true) {
+    val held = remember { HeldSwatch() }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))) {
         for (row in 0 until 3) {
             Row {
@@ -1670,14 +1676,16 @@ private fun SwatchGrid(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palette
                     val slot = row * 10 + col
                     val rgb = p.colors[slot]
                     val touch = if (rgb != null && droppable && c is BrushColor) {
-                        Modifier.dropSource(vm, swatch = { rgb }, onHold = { vm.setSwatch(index, slot, null) }) { c.setRgb(rgb) }
+                        Modifier.dropSource(vm, swatch = { rgb }, onHold = { held.hold(slot) }) { c.setRgb(rgb) }
                     } else {
                         Modifier.combinedClickable(
                             onClick = { if (rgb != null) c.setRgb(rgb) else vm.setSwatch(index, slot, c.rgb()) },
-                            onLongClick = { if (rgb != null) vm.setSwatch(index, slot, null) },
+                            onLongClick = { if (rgb != null) held.hold(slot) },
                         )
                     }
-                    Box(Modifier.weight(1f).height(36.dp).pressScale().background(if (rgb != null) rgbColor(rgb) else Pc.EmptySlot).then(touch))
+                    Box(Modifier.weight(1f).height(36.dp).pressScale().background(if (rgb != null) rgbColor(rgb) else Pc.EmptySlot).then(touch)) {
+                        SwatchMenu(held, slot, onSet = { vm.setSwatch(index, slot, c.rgb()) }, onClear = { vm.setSwatch(index, slot, null) })
+                    }
                 }
             }
         }
@@ -1686,12 +1694,13 @@ private fun SwatchGrid(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palette
 
 /**
  * A palette's colours as named tiles, [across] to a row (three docked, two floating), 120 square:
- * a tap takes the colour, a hold takes it out of the palette.
+ * a tap takes the colour, a hold opens its menu ([SwatchMenu]).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PaletteTiles(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palette, across: Int = 3, modifier: Modifier = Modifier) {
     val filled = p.colors.withIndex().mapNotNull { (slot, rgb) -> rgb?.let { slot to it } }
+    val held = remember { HeldSwatch() }
     Column(modifier) {
         for (row in filled.chunked(across)) {
             Row {
@@ -1700,7 +1709,7 @@ private fun PaletteTiles(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palet
                     Box(
                         Modifier.size(120.dp).pressScale().background(rgbColor(rgb)).combinedClickable(
                             onClick = { c.setRgb(rgb) },
-                            onLongClick = { vm.setSwatch(index, slot, null) },
+                            onLongClick = { held.hold(slot) },
                         ),
                         contentAlignment = Alignment.BottomStart,
                     ) {
@@ -1712,6 +1721,7 @@ private fun PaletteTiles(vm: CanvasViewModel, c: ColorPick, index: Int, p: Palet
                             lineHeight = 17.sp,
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                         )
+                        SwatchMenu(held, slot, onSet = { vm.setSwatch(index, slot, c.rgb()) }, onClear = { vm.setSwatch(index, slot, null) })
                     }
                 }
             }

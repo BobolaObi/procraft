@@ -1261,6 +1261,36 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     curve(y1, y2, s)
 }
 
+/// What a press on something that can be held turned out to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    Tap,
+    Hold,
+}
+
+/// How long a button is pressed to be held, seconds.
+const HOLD_S: f64 = 0.5;
+
+/// A press on `rect`: tapped as it is let go, or held as soon as it has been down long enough (let
+/// go then, it is no tap). `id` tells it from the others shown.
+pub(crate) fn tap_or_hold(ui: &egui::Ui, rect: egui::Rect, id: egui::Id) -> Option<Press> {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let since = id.with("pressed");
+    let now = ui.input(|i| i.time);
+    // when it went down, and whether the hold has been told
+    let (down, held) = ui.data(|d| d.get_temp::<(f64, bool)>(since)).unwrap_or((now, false));
+    if response.is_pointer_button_down_on() {
+        let holds = !held && now - down >= HOLD_S;
+        ui.data_mut(|d| d.insert_temp(since, (down, held || holds)));
+        if !held && !holds {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(HOLD_S - (now - down)));
+        }
+        return holds.then_some(Press::Hold);
+    }
+    ui.data_mut(|d| d.remove_temp::<(f64, bool)>(since));
+    (response.clicked() && !held).then_some(Press::Tap)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -1687,5 +1717,39 @@ mod tests {
         assert!((0..100).any(|i| spring(0.3, 0.75, 0.0, i as f32 / 100.0) > 1.0));
         // damped enough, it doesn't
         assert!((0..100).all(|i| spring(0.3, 1.2, 0.0, i as f32 / 100.0) <= 1.0));
+    }
+
+    /// A press let go early is a tap; one kept down is held once, told while it is down, and no tap
+    /// as it lifts; the next press starts over.
+    #[test]
+    fn a_press_is_a_tap_or_a_hold() {
+        use crate::look::{Press, tap_or_hold};
+        use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+        let ctx = egui::Context::default();
+        let button = Rect::from_min_size(pos2(10.0, 10.0), vec2(40.0, 40.0));
+        let mut told = Vec::new();
+        for step in 0..160 {
+            let press = |pressed| Event::PointerButton {
+                pos: button.center(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let events = match step {
+                1 => vec![Event::PointerMoved(button.center())],
+                10 | 40 | 120 => vec![press(true)],
+                20 | 90 | 130 => vec![press(false)],
+                _ => Vec::new(),
+            };
+            let time = Some(f64::from(step) / 60.0);
+            let raw = RawInput { screen_rect: Some(Rect::EVERYTHING), time, events, ..RawInput::default() };
+            let mut output = ctx.run_ui(raw, |ui| {
+                if let Some(p) = tap_or_hold(ui, button, egui::Id::unique("button under test")) {
+                    told.push((step, p));
+                }
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(told, [(20, Press::Tap), (70, Press::Hold), (130, Press::Tap)]);
     }
 }

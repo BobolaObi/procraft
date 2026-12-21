@@ -1376,6 +1376,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "Settembre"),
     ("Set Action", "Imposta azione"),
     ("Set as active", "Imposta come attivo"),
+    ("Set to current color", "Imposta sul colore attuale"),
     ("Settings", "Impostazioni"),
     ("Several layers are chosen", "Più livelli selezionati"),
     ("Shade", "Ombreggiatura"),

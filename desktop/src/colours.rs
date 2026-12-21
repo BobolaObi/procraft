@@ -278,6 +278,9 @@ pub struct Colours {
     new_palette_menu: crate::menu::Menu,
     new_palette_button: Rect,
     swatch_press: Option<(u32, usize, std::time::Instant, bool)>,
+    /// The menu of a swatch held (which palette and slot, and where the swatch is).
+    swatch_menu: crate::menu::Menu,
+    swatch_menu_for: Option<(u32, u32, Rect)>,
     /// The short panel's "•••" (where it is) and its menu.
     short_dots: Rect,
     /// How far the picker is scrolled, in a window too short for all of it.
@@ -362,6 +365,8 @@ impl Default for Colours {
             palette_menu: crate::menu::Menu::default(),
             palette_menu_for: None,
             new_palette_menu: crate::menu::Menu::default(),
+            swatch_menu: crate::menu::Menu::default(),
+            swatch_menu_for: None,
             new_palette_button: Rect::NOTHING,
             swatch_press: None,
             short_dots: Rect::NOTHING,
@@ -955,6 +960,7 @@ impl Colours {
         } else if short {
             self.short_menu(ctx, look, history, history_shown, backdrops);
         }
+        self.swatch_menu(ctx, look, backdrops);
         rect
     }
 
@@ -975,7 +981,7 @@ impl Colours {
     }
 
     /// The active palette's three rows of ten from `y`, in the panel at `panel`: a filled swatch
-    /// tapped gives its colour, held is taken out, and dragged out fills where it is let go (off
+    /// tapped gives its colour, held opens its menu, and dragged out fills where it is let go (off
     /// this panel); an empty one tapped keeps the current colour there.
     fn palette_rows(
         &mut self,
@@ -1002,11 +1008,11 @@ impl Colours {
                 match rgb {
                     Some(c) => match drop.source(ui, session, id, cell, c, true, Some(panel)) {
                         Some(Touch::Tap) => self.set_rgb(session, c),
-                        Some(Touch::Hold) => self.palettes.set_swatch(index, slot, None),
+                        Some(Touch::Hold) => self.hold_swatch(index, slot, cell),
                         Some(Touch::Dragged) | None => {}
                     },
-                    // not the swatch's id: a hold that took a colour out doesn't tap the slot it
-                    // leaves when let go
+                    // not the swatch's id: a press on a colour cleared meanwhile doesn't tap the slot
+                    // it leaves when let go
                     None => {
                         let id = ui.scope_id().with(("palette slot", slot));
                         if ui.interact(cell, id, Sense::click()).clicked() {
@@ -1885,6 +1891,7 @@ impl Colours {
     pub fn modal(&self) -> bool {
         self.palette_menu.is_open()
             || self.new_palette_menu.is_open()
+            || self.swatch_menu.is_open()
             || self.short_menu.is_open()
             || self.harmony_menu.is_open()
             || self.model_menu.is_open()
@@ -2073,7 +2080,7 @@ impl Colours {
     }
 
     /// A palette's swatch at `rect`: tapped, its colour is painted with (an empty one keeps the
-    /// current colour); held, it is taken out.
+    /// current colour); held, its menu opens.
     fn swatch_touch(
         &mut self,
         ui: &Ui,
@@ -2092,7 +2099,7 @@ impl Colours {
                 let t = since.elapsed();
                 if t >= SWATCH_HOLD {
                     *done = true;
-                    self.palettes.set_swatch(palette, slot as u32, None);
+                    self.hold_swatch(palette, slot as u32, rect);
                 } else {
                     ui.ctx().request_repaint_after(SWATCH_HOLD - t);
                 }
@@ -2161,6 +2168,45 @@ impl Colours {
             }
             _ => self.palettes.delete(i),
         }
+    }
+
+    /// The swatch at `rect` was held: its menu opens.
+    fn hold_swatch(&mut self, palette: u32, slot: u32, rect: Rect) {
+        self.swatch_menu_for = Some((palette, slot, rect));
+        self.swatch_menu.open();
+    }
+
+    /// A held swatch's menu, over it and kept to the window: the colour in use put there in its
+    /// place, or the swatch cleared.
+    fn swatch_menu(&mut self, ctx: &egui::Context, look: &mut Look, backdrops: &mut Vec<f32>) {
+        let Some((palette, slot, swatch)) = self.swatch_menu_for else { return };
+        let entries = [
+            crate::menu::Entry::Item(
+                &icons::MENU_CHECK_CIRCLE,
+                procraft_core::message!("Set to current color"),
+                crate::menu::INK,
+            ),
+            crate::menu::Entry::Item(&icons::MENU_TRASH, procraft_core::message!("Clear"), crate::menu::DANGER),
+        ];
+        let size = vec2(crate::menu::LIBRARY_WIDTH, crate::menu::entries_height(&entries));
+        let window = panel::to_window(ctx).inverse().mul_rect(ctx.content_rect());
+        let left = (swatch.center().x - size.x / 2.0).min(window.right() - size.x).max(window.left());
+        let rect = Rect::from_min_size(pos2(left, (swatch.top() - size.y).max(window.top())), size);
+        let mut tapped = None;
+        self.swatch_menu.show(
+            ctx,
+            "swatch menu", // i18n: literal
+            rect,
+            pos2(swatch.center().x, rect.bottom()),
+            crate::menu::OVER_A_PANEL,
+            backdrops,
+            |ui| {
+                tapped = crate::menu::entries(ui, look, rect, &entries);
+            },
+        );
+        let Some(i) = tapped else { return };
+        self.swatch_menu.close();
+        self.palettes.set_swatch(palette, slot, (i == 0).then(|| to_hex(self.rgb())));
     }
 
     /// The palettes' plus menu, hanging below it, their right edges in line: a new palette, one from
@@ -2722,5 +2768,67 @@ mod tests {
         colours.background = false;
         colours.set_rgb(&session, 0xCC3366);
         assert_ne!(session.color(), brush);
+    }
+
+    /// A palette's swatch held under the pickers keeps its colour and opens its menu, which puts the
+    /// colour in use in its place or clears it (the hold cleared it at once, with no way back).
+    #[test]
+    fn a_held_swatch_opens_its_menu_and_only_that_changes_it() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+        let session = CanvasSession::new(64, 64);
+        let panel = Rect::from_min_size(pos2(400.0, 400.0), vec2(PANEL_WIDTH, 200.0));
+        // the first swatch, and the menu's two rows over it
+        let swatch = pos2(panel.left() + 8.0 + 18.0, panel.top() + 18.0);
+        let row = |i: f32| pos2(swatch.x, panel.top() - 7.0 - 40.0 * (1.5 - i));
+        for (choice, left) in [(None, Some(0x3366CC)), (Some(row(0.0)), Some(0xFF0000)), (Some(row(1.0)), None)] {
+            let (ctx, mut look, mut drop) = (egui::Context::default(), Look::default(), ColourDrop::default());
+            crate::look::install_fonts(&ctx);
+            let file = std::env::temp_dir().join(format!("held-swatch-{}.json", std::process::id()));
+            let _ = std::fs::remove_file(&file);
+            // (never the palettes kept on this computer)
+            let palettes = Palettes::open(file.to_string_lossy().into_owned());
+            let mut colours = Colours { palettes, ..Colours::default() };
+            colours.palettes.set_swatch(0, 0, Some(0x3366CC));
+            colours.palettes.choose_default(0);
+            colours.set_rgb(&session, 0xFF0000);
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            // held for a second, let go, then the choice tapped
+            for step in 0..100 {
+                let events = match (step, choice) {
+                    (2, _) => vec![Event::PointerMoved(swatch), press(swatch, true)],
+                    (62, _) => vec![press(swatch, false)],
+                    (80, Some(at)) => vec![Event::PointerMoved(at)],
+                    (82, Some(at)) => vec![press(at, true)],
+                    (84, Some(at)) => vec![press(at, false)],
+                    _ => Vec::new(),
+                };
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1100.0))),
+                    time: Some(f64::from(step) / 60.0),
+                    events,
+                    ..RawInput::default()
+                };
+                let mut output = ctx.clone().run_ui(raw, |ui| {
+                    egui::Area::new(egui::Id::unique("palette under test")).fixed_pos(panel.min).show(ui.ctx(), |ui| {
+                        colours.palette_rows(ui, &session, &mut drop, panel, panel, panel.top());
+                    });
+                    colours.swatch_menu(ui.ctx(), &mut look, &mut Vec::new());
+                });
+                output.textures_delta.clear();
+                if step == 70 {
+                    assert!(colours.modal(), "its menu is up");
+                    // (it opens by the clock, not the frames)
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+            }
+            assert_eq!(colours.palettes.list()[0].colors[0], left, "{choice:?}");
+            assert_eq!(to_hex(colours.rgb()), 0xFF0000, "the hold is no tap");
+            let _ = std::fs::remove_file(&file);
+        }
     }
 }

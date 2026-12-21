@@ -1361,6 +1361,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "September"),
     ("Set Action", "Tetapkan tindakan"),
     ("Set as active", "Jadikan aktif"),
+    ("Set to current color", "Tetapkan kepada warna semasa"),
     ("Settings", "Tetapan"),
     ("Several layers are chosen", "Beberapa lapisan dipilih"),
     ("Shade", "Bayang"),

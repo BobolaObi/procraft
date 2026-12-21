@@ -1268,6 +1268,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("September", "सप्टेंबर"),
     ("Set Action", "कृती ठरवा"),
     ("Set as active", "सध्याचे म्हणून निवडा"),
+    ("Set to current color", "सध्याचा रंग द्या"),
     ("Settings", "सेटिंग्ज"),
     ("Several layers are chosen", "अनेक थर निवडले आहेत"),
     ("Shade", "छटा"),
