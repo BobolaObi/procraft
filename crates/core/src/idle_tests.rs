@@ -40,22 +40,21 @@ fn a_window_asked_to_stop_isnt_waited_for_until_its_canvas_is_let_go() {
     let s = CanvasSession::new(64, 64);
     // a render thread busy until told (or for 20 s)
     let (done, busy) = std::sync::mpsc::channel::<()>();
-    let render = std::thread::spawn(move || _ = busy.recv_timeout(Duration::from_secs(20)));
-    *s.shared.thread.lock().unwrap() = Some(render);
+    s.shared.begin_window_thread(move |_| _ = busy.recv_timeout(Duration::from_secs(20))).unwrap();
     let asked = Instant::now();
     s.stop_window();
     assert!(asked.elapsed() < Duration::from_secs(5), "back at once: {:?}", asked.elapsed());
     assert!(s.shared.lock().stop, "the thread is told to stop");
-    assert!(s.shared.thread.lock().unwrap().is_some(), "and is still to be waited for");
+    assert!(s.shared.has_window_thread(), "and is still to be waited for");
     let letting_go = {
         let s = std::sync::Arc::clone(&s);
         std::thread::spawn(move || s.release_canvas())
     };
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(800));
     assert!(!letting_go.is_finished(), "the canvas isn't let go under a render thread still at work");
     done.send(()).unwrap();
     letting_go.join().unwrap();
-    assert!(s.shared.thread.lock().unwrap().is_none());
+    assert!(!s.shared.has_window_thread());
     assert!(!s.shared.lock().stop, "another window can be attached");
     println!("asked to stop in {:?}", asked.elapsed());
 }

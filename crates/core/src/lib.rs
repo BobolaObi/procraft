@@ -278,6 +278,7 @@ mod view_look;
 mod watch_notes;
 #[cfg(target_os = "android")]
 mod window;
+mod window_thread;
 mod worst;
 // the iPad app's window is its layer: taken and drawn into as Android's is
 #[cfg(target_os = "ios")]
@@ -2300,7 +2301,7 @@ pub(crate) struct Shared {
     /// Fair when it matters: the render thread hands it on to whoever waits.
     state: parking_lot::Mutex<State>,
     pub(crate) wake: parking_lot::Condvar,
-    thread: Mutex<Option<JoinHandle<()>>>,
+    thread: window_thread::WindowThread,
     /// The screen's refreshes as the app tells them (the iPad's display link), for the frames'
     /// timing.
     pub(crate) refreshes: Arc<told_refreshes::ToldRefreshes>,
@@ -3850,7 +3851,7 @@ impl CanvasSession {
             shared: Arc::new(Shared {
                 state: parking_lot::Mutex::new(state),
                 wake: parking_lot::Condvar::new(),
-                thread: Mutex::new(None),
+                thread: window_thread::WindowThread::default(),
                 refreshes: Arc::new(told_refreshes::ToldRefreshes::default()),
                 projection: Mutex::new(None),
                 saving: Mutex::new(project::Saved::default()),
@@ -3929,7 +3930,6 @@ impl CanvasSession {
                 st.place_view();
                 // the brush studio's pad given another window, of another size: its canvas as big
                 let told = self.pad_follows_window(&mut st);
-                st.stop = false;
                 st.reconfigure = true;
                 self.shared.frame(&mut st);
                 told
@@ -3937,15 +3937,13 @@ impl CanvasSession {
             if told {
                 self.tell_plugins(plugin_run::Hook::StrokeKept);
             }
-            let shared = Arc::clone(&self.shared);
             // the open stroke's pen input waits for its frames from now on, until the thread ends
             self.shared.set_frames_take_pen(true);
-            let handle = std::thread::Builder::new()
-                .name("procraft-render".to_owned())
-                .spawn(move || {
+            self.shared
+                .begin_window_thread(move |shared| {
                     // a panic (in a driver's wrapper, say) leaves the canvas saying it can't draw
                     // rather than waiting on a thread that is gone
-                    let run = Arc::clone(&shared);
+                    let run = Arc::clone(shared);
                     if let Err(panic) =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || render::run(run, native)))
                     {
@@ -3960,7 +3958,6 @@ impl CanvasSession {
                     self.shared.set_frames_take_pen(false);
                     MobileError::Window { reason: e.to_string() }
                 })?;
-            *self.shared.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
             Ok(())
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3987,20 +3984,12 @@ impl CanvasSession {
     }
 
     /// Stops drawing and lets go of the window (call before the platform destroys it). Returns
-    /// once the render thread has finished.
+    /// once the render thread has finished, or, still making the device or the canvas, is left to
+    /// end by itself (see `window_thread.rs`).
     pub fn detach_window(&self) {
         // (no frames to take the pen's input: taken as it comes again, with whatever waits)
         self.shared.set_frames_take_pen(false);
-        let handle = self.shared.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(handle) = handle {
-            {
-                let mut st = self.shared.lock();
-                st.stop = true;
-                self.shared.wake.notify_all();
-            }
-            let _ = handle.join();
-            self.shared.lock().stop = false;
-        }
+        self.shared.let_window_go();
     }
 
     /// Asks the render thread to stop drawing, and returns at once: for a window that is the
@@ -4012,10 +4001,7 @@ impl CanvasSession {
     /// start) held the iPad's interface 3.5 s as an artwork was left (#633).
     pub fn stop_window(&self) {
         self.shared.set_frames_take_pen(false);
-        if self.shared.thread.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-            self.shared.lock().stop = true;
-            self.shared.wake.notify_all();
-        }
+        self.shared.ask_window_to_go();
     }
 
     /// The screen's refresh was told by the app's display link (the iPad's `CADisplayLink`): the
@@ -5132,7 +5118,7 @@ impl CanvasSession {
     pub fn release_canvas(&self) {
         // (a render thread only asked to stop, see `stop_window`, is waited for first: it may
         // still be making the canvas let go here)
-        self.detach_window();
+        self.shared.wait_for_window_asked_to_go();
         self.shared.left.store(true, std::sync::atomic::Ordering::Release);
         {
             let mut st = self.shared.lock();

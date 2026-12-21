@@ -80,6 +80,10 @@ fn told(shared: &Shared, e: &procraft_gpu::GpuError) -> bool {
 /// one made for the window (`reopening`: after the session's was lost or refused its canvas, the
 /// artwork then opened again on it).
 fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
+    // (the window gone already: nothing more is made for it)
+    if shared.lock().stop {
+        return Ended::Stopped;
+    }
     // the session's own device lost (perhaps while the app was away): a new one first
     if shared.lock().gpu.as_ref().is_some_and(Gpu::is_lost) {
         return Ended::Lost;
@@ -163,6 +167,10 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
         }
     };
     drop(kept);
+    // the window gone as the device was made: the canvas is made with the next one
+    if shared.lock().stop {
+        return Ended::Stopped;
+    }
     // (reopening on one made meanwhile for the session, as an export's)
     let device = device.or_else(|| reopening.then(|| shared.lock().gpu.clone()).flatten());
     match device {
