@@ -2389,6 +2389,22 @@ fn plugin_fit(
     PluginFit { reach, lacking, made_for }
 }
 
+// (not for the other languages: a pair has no form there)
+impl Plugins {
+    /// The plugin `id` kept here: its author's page and where to support its author, as its manifest
+    /// says (each a web address, checked as the manifest was read); none if it isn't here.
+    pub(crate) fn links_of(&self, id: &str) -> (Option<String>, Option<String>) {
+        let Some(version) = self.listed().files.iter().find(|p| p.id == id).map(|p| p.version.clone()) else {
+            return (None, None);
+        };
+        let Some(store) = self.store.as_deref() else { return (None, None) };
+        match crate::plugin_file::read_folder(&store.join(id).join(&version), id, &version) {
+            Some(manifest) => (manifest.author_url, manifest.funding_url),
+            None => (None, None),
+        }
+    }
+}
+
 #[uniffi::export]
 impl Plugins {
     /// Nothing, and nowhere to keep a file.

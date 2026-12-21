@@ -118,7 +118,7 @@ private fun StoreHead(title: String, onBack: () -> Unit, action: String? = null,
     }
 }
 
-/** Browse's search field: a magnifier, the words typed, and what it says while empty. */
+/** Browse's search field: a magnifier, the words typed, what it says while empty, and a mark that clears it once there are words. */
 @Composable
 private fun StoreSearch(query: String, onQuery: (String) -> Unit) {
     val focus = LocalFocusManager.current
@@ -143,6 +143,24 @@ private fun StoreSearch(query: String, onQuery: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        if (query.isNotEmpty()) {
+            Box(Modifier.size(40.dp).clickable { onQuery("") }, contentAlignment = Alignment.Center) {
+                ClearMark()
+            }
+        }
+    }
+}
+
+/** Clears a field: a round mark with a cross cut out of it, our own. */
+@Composable
+private fun ClearMark() {
+    Canvas(Modifier.size(17.dp)) {
+        drawCircle(SearchHint)
+        val d = size.width * 0.2f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val ink = if (Pc.light) Color.White else Color.Black.copy(alpha = 0.75f)
+        drawLine(ink, c + Offset(-d, -d), c + Offset(d, d), 1.6.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(ink, c + Offset(d, -d), c + Offset(-d, d), 1.6.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 
@@ -272,6 +290,14 @@ private fun StoreButton(label: String, red: Boolean = false, enabled: Boolean = 
     }
 }
 
+/** A line of a plugin's page that opens [url] in the system's browser when it has one (blue then), else plain. */
+@Composable
+private fun LinkLine(text: String, url: String?) {
+    val context = LocalContext.current
+    val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
+    Text(text, color = if (url != null) Pc.Accent else Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp).then(tap))
+}
+
 @Composable
 private fun StoreSeparator() = Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
 
@@ -304,12 +330,12 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                     Text(card.downloadsCount, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
                 }
                 page.versionLine?.let { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
-                Text(card.authorLine, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                LinkLine(card.authorLine, page.authorUrl)
                 Row(Modifier.padding(top = 4.dp)) {
                     Text(tr("Repository: "), color = Pc.ActionsRow, fontSize = 14.sp)
                     Text(page.repoLine, color = Pc.Accent, fontSize = 14.sp, modifier = Modifier.clickable { openWebPage(context, page.repoUrl) })
                 }
-                page.updatedLine?.let { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
+                page.updatedLine?.let { LinkLine(it, page.updatedUrl) }
                 Text(card.description, color = Pc.PanelTitle, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
                 page.restrictedNote?.let { Text(it, color = Pc.SlideValue, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
                 page.note?.let { Text(it, color = Pc.SlideValue, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
@@ -328,6 +354,17 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                 StoreButton(if (on) tr("Turn off") else tr("Turn on")) { onTurn(card.id, !on) }
                 StoreSeparator()
                 StoreButton(tr("Remove"), red = true) { onRemove(card.id) }
+            }
+            // the address Install from URL takes, to pass on
+            var copied by remember(card.id) { mutableStateOf(false) }
+            StoreSeparator()
+            StoreButton(if (copied) tr("Link copied") else tr("Copy link")) {
+                val board = context.getSystemService(android.content.ClipboardManager::class.java)
+                copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, page.repoUrl)) }.isSuccess
+            }
+            page.fundingUrl?.let { url ->
+                StoreSeparator()
+                StoreButton(tr("Support the author")) { openWebPage(context, url) }
             }
         }
         page.canDo?.let {

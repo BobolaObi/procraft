@@ -31,7 +31,7 @@ class PluginBrowseTest {
 
     private fun page(id: String) = RegistryPage(
         card = card(id), versionLine = "Version 1.0.0", repoLine = "github.com/jane/$id", repoUrl = "https://github.com/jane/$id",
-        updatedLine = null, on = null, canDo = null, restrictedNote = null, readme = emptyList(), noReadme = null, notes = emptyList(), note = null,
+        updatedLine = null, updatedUrl = null, authorUrl = null, fundingUrl = null, on = null, canDo = null, restrictedNote = null, readme = emptyList(), noReadme = null, notes = emptyList(), note = null,
     )
 
     /** A store answering as [answer] says by method name, noting each call. */

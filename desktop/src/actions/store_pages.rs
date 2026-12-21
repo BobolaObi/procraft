@@ -54,6 +54,8 @@ pub(crate) struct StoreUi {
     pub url: String,
     pub updates: u32,
     pub choosing_sort: bool,
+    /// The plugin whose link was copied from its page, which then says so.
+    pub copied: Option<String>,
     /// The pictures on the cards and on the page open.
     pub pictures: Pictures,
     /// The updates known have been counted, once the Plugins page first showed.
@@ -449,6 +451,15 @@ fn installed_flair(painter: &egui::Painter, at: Pos2) -> f32 {
     w
 }
 
+/// Clears Browse's search: a round mark with a cross cut out of it, our own, centred on `at`.
+fn clear_mark(painter: &egui::Painter, at: Pos2) {
+    painter.circle_filled(at, 8.5, Color32::from_rgba_unmultiplied(0xEB, 0xEB, 0xF5, 0x4D));
+    let d = 3.4;
+    let cut = egui::Stroke::new(1.6, Color32::from_black_alpha(190));
+    painter.line_segment([at + vec2(-d, -d), at + vec2(d, d)], cut);
+    painter.line_segment([at + vec2(d, -d), at + vec2(-d, d)], cut);
+}
+
 /// The room a card gives its picture, at its right.
 const CARD_PICTURE: egui::Vec2 = vec2(112.0, 70.0);
 
@@ -712,6 +723,8 @@ impl Actions {
                     // the search field
                     let (field, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
                     ui.painter().rect_filled(field, 10, Color32::from_rgba_unmultiplied(0x76, 0x76, 0x80, 0x1F));
+                    // (room for the mark that clears it, once there are words)
+                    let room = if self.store.query.is_empty() { 0.0 } else { 28.0 };
                     let typed = egui::TextEdit::singleline(&mut self.store.query)
                         .font(Weight::Regular.font(17.0))
                         .text_color(argb(PANEL_TITLE))
@@ -721,11 +734,21 @@ impl Actions {
                         )
                         .frame(egui::Frame::NONE)
                         .margin(vec2(0.0, 0.0))
-                        .desired_width(width - 32.0)
+                        .desired_width(width - 32.0 - room)
                         .char_limit(200)
                         .show(&mut ui.new_child(UiBuilder::new().max_rect(field.shrink2(vec2(16.0, 9.0)))));
                     if typed.response.changed() {
                         self.store.search(plugins);
+                    }
+                    // once there are words, a mark at the right clears them
+                    if !self.store.query.is_empty() {
+                        let at = pos2(field.right() - 20.0, field.center().y);
+                        let tap = Rect::from_center_size(at, vec2(40.0, 40.0));
+                        clear_mark(ui.painter(), at);
+                        if ui.interact(tap, ui.scope_id().with("store-search-clear"), Sense::click()).clicked() {
+                            self.store.query.clear();
+                            self.store.search(plugins);
+                        }
                     }
                     ui.add_space(12.0);
                     // the order, and Show installed only
@@ -876,20 +899,24 @@ impl Actions {
                     let inside = width - 2.0 * PLUGIN_INSET;
                     // what it is
                     let mut lines: Vec<(String, f32, Weight, Color32)> = Vec::new();
-                    lines.push((card.downloads_count.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                    // the lines that open a page in the browser: blue, with where they lead
+                    let mut links: Vec<(usize, String)> = Vec::new();
+                    let mut line =
+                        |lines: &mut Vec<(String, f32, Weight, Color32)>, words: String, url: Option<&String>| {
+                            if let Some(url) = url {
+                                links.push((lines.len(), url.clone()));
+                            }
+                            let ink = if url.is_some() { argb(pc::ACCENT) } else { argb(ACTIONS_ROW) };
+                            lines.push((words, 14.0, Weight::Regular, ink));
+                        };
+                    line(&mut lines, card.downloads_count.clone(), None);
                     if let Some(v) = &page.version_line {
-                        lines.push((v.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                        line(&mut lines, v.clone(), None);
                     }
-                    lines.push((card.author_line.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
-                    let repo_at = lines.len();
-                    lines.push((
-                        format!("{}{}", tr("Repository: "), page.repo_line),
-                        14.0,
-                        Weight::Regular,
-                        argb(pc::ACCENT),
-                    ));
+                    line(&mut lines, card.author_line.clone(), page.author_url.as_ref());
+                    line(&mut lines, format!("{}{}", tr("Repository: "), page.repo_line), Some(&page.repo_url));
                     if let Some(u) = &page.updated_line {
-                        lines.push((u.clone(), 14.0, Weight::Regular, argb(ACTIONS_ROW)));
+                        line(&mut lines, u.clone(), page.updated_url.as_ref());
                     }
                     lines.push((card.description.clone(), 15.0, Weight::Regular, argb(PANEL_TITLE)));
                     for note in [&page.restricted_note, &page.note].into_iter().flatten() {
@@ -923,10 +950,10 @@ impl Actions {
                         } else {
                             crate::look::draw_layout(&painter, pos2(left, y), l, *ink);
                         }
-                        if i == repo_at {
+                        if let Some((_, url)) = links.iter().find(|(at, _)| *at == i) {
                             let link = Rect::from_min_size(pos2(left, y), vec2(inside, h));
-                            if ui.interact(link, ui.scope_id().with("repository"), Sense::click()).clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(page.repo_url.clone()));
+                            if ui.interact(link, ui.scope_id().with(("page-link", i)), Sense::click()).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
                             }
                         }
                         y += h + 4.0;
@@ -945,7 +972,21 @@ impl Actions {
                             rows.push((tr("Remove"), true, true));
                         }
                     }
+                    // the address Install from URL takes, to pass on; where to support its author
+                    let copied = self.store.copied.as_deref() == Some(card.id.as_str());
+                    rows.push((if copied { tr("Link copied") } else { tr("Copy link") }, false, true));
+                    if page.funding_url.is_some() {
+                        rows.push((tr("Support the author"), false, true));
+                    }
                     let clicked = button_rows(ui, &rows, "store-buttons").and_then(|i| rows.get(i).map(|r| r.0));
+                    if clicked == Some(tr("Copy link")) || clicked == Some(tr("Link copied")) {
+                        ui.ctx().copy_text(page.repo_url.clone());
+                        self.store.copied = Some(card.id.clone());
+                    } else if let Some(url) =
+                        page.funding_url.as_ref().filter(|_| clicked == Some(tr("Support the author")))
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+                    }
                     if clicked == Some(tr("Install")) || clicked == Some(tr("Update")) {
                         self.store.install(&ctx, plugins, card.id.clone());
                     } else if clicked == Some(tr("Turn on")) || clicked == Some(tr("Turn off")) {

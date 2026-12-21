@@ -64,10 +64,18 @@ fn dir(name: &str) -> String {
 
 /// A version 2 plugin file of `id` at `version`, doing nothing.
 fn plugin_file(id: &str, version: &str) -> Vec<u8> {
-    let manifest = json!({
+    plugin_file_with(id, version, json!({}))
+}
+
+/// [plugin_file]'s, its manifest given the fields of `more` as well.
+fn plugin_file_with(id: &str, version: &str, more: serde_json::Value) -> Vec<u8> {
+    let mut manifest = json!({
         "id": id, "name": "Hello", "version": version, "minAppVersion": "0.0.1", "api": 1,
         "author": "Jane Doe", "description": "Says hello.", "apps": { "procraft": "0.0.1" }
     });
+    for (key, value) in more.as_object().into_iter().flatten() {
+        manifest[key] = value.clone();
+    }
     let module = crate::plugin_host::tests::module(
         r#"(func (export "procraft_start") (result i32) i32.const 0)
         (func (export "procraft_message") (param i32 i32) (result i32) i32.const 0)"#,
@@ -267,6 +275,36 @@ fn an_update_is_known_shown_and_installed_keeping_the_plugin_on() {
 }
 
 #[test]
+fn a_page_links_its_releases_and_once_installed_its_author_and_where_to_support_them() {
+    let (registry, _plugins, net, folder) = registry("links");
+    let links = json!({ "authorUrl": "https://example.com/jane", "fundingUrl": "https://example.com/support" });
+    serve(&net, "1.0.0", &plugin_file_with(HELLO, "1.0.0", links));
+    registry.refresh(true);
+    let page = registry.load_page(HELLO.to_owned()).unwrap();
+    assert!(page.updated_line.is_some());
+    assert_eq!(page.updated_url.as_deref(), Some("https://github.com/jane/hello/releases/latest"));
+    // its manifest isn't read until it's downloaded
+    assert_eq!((page.author_url, page.funding_url), (None, None));
+    // the address copied from the page is one Install from URL takes
+    assert_eq!(page.repo_url, "https://github.com/jane/hello");
+    registry.offer(HELLO.to_owned());
+    assert_eq!(registry.install(), None);
+    let page = registry.load_page(HELLO.to_owned()).unwrap();
+    assert_eq!(page.author_url.as_deref(), Some("https://example.com/jane"));
+    assert_eq!(page.funding_url.as_deref(), Some("https://example.com/support"));
+    // a manifest without them: none
+    let (registry, _plugins, net, folder2) = self::registry("links-none");
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    registry.refresh(true);
+    registry.offer(HELLO.to_owned());
+    assert_eq!(registry.install(), None);
+    let page = registry.load_page(HELLO.to_owned()).unwrap();
+    assert_eq!((page.author_url, page.funding_url), (None, None));
+    let _ = std::fs::remove_dir_all(folder);
+    let _ = std::fs::remove_dir_all(folder2);
+}
+
+#[test]
 fn offline_browse_shows_the_list_kept_and_says_how_old_it_is() {
     let (registry, _plugins, net, folder) = registry("offline");
     serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
@@ -382,6 +420,9 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     assert_eq!(page.version_line.as_deref(), Some("Version 1.0.0"));
     assert_eq!(page.repo_line, format!("github.com/{LIST_REPO}"));
     assert_eq!(page.repo_url, format!("https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools"));
+    // a folder's releases are the list repository's
+    let releases = format!("https://github.com/{LIST_REPO}/releases");
+    assert_eq!(page.updated_url.as_deref(), page.updated_line.as_ref().map(|_| releases.as_str()));
     assert_eq!(
         page.readme,
         [

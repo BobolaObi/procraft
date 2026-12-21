@@ -264,7 +264,7 @@ Plugins › Browse plugins (a page of its own on the Full interface and the desk
 Pocket):
 
 - **A search field**: what is typed is split into words, and each must be in the plugin's name,
-  author, description, id or tags (any case).
+  author, description, id or tags (any case). Once there are words, a mark at its right clears them.
 - **Sort by**, four orders, the one last used kept between runs (in the store's `state.json`):
   - **Most downloaded** (as it first comes);
   - **Recently updated**: its newest release first; plugins never released last;
@@ -298,12 +298,17 @@ found without opening each plugin.
 A card tapped opens its page, in the app (never the browser):
 
 - its **name**, with **Installed**; its **downloads**; **Version** of its newest release, with the
-  version installed when another ("Version 1.2.0 (installed: 1.0.0)"); **By** its author;
+  version installed when another ("Version 1.2.0 (installed: 1.0.0)"); **By** its author (once
+  it's installed and its manifest names its author's page, `authorUrl`, the line opens that page);
   **Repository**: `github.com/owner/name`, which opens in the system's browser (at the plugin's
-  folder, if it is in one); **Last update**
-  and how long ago; its description; while Restricted mode keeps it from running, why;
+  folder, if it is in one); **Last update** and how long ago, which opens its releases on GitHub
+  (the newest, or for a plugin in a folder the list repository's releases); its description; while
+  Restricted mode keeps it from running, why. The lines that open a page are in the accent colour;
 - the buttons: **Install** (not installed), **Update** (a newer release), **Turn on** or **Turn
-  off** and **Remove** (installed);
+  off** and **Remove** (installed); then **Copy link**, which copies the plugin's address on GitHub
+  (its repository, or its folder of the list's), the address Install from URL takes, to pass on
+  (it then says "Link copied"); and **Support the author** while it's installed and its manifest
+  names where (`fundingUrl`), which opens that page in the system's browser;
 - **What it can do**: the same words the import screen shows (for a version 2 plugin, that it can
   do anything the app can do, and use the internet once you let it), while it's installed (and on
   the import screen before);

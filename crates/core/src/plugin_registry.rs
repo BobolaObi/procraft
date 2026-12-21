@@ -184,8 +184,14 @@ pub struct RegistryPage {
     /// Where it lives: "github.com/owner/name", and its address, for the system's browser.
     pub repo_line: String,
     pub repo_url: String,
-    /// When it was last updated: "Last update: 3 days ago".
+    /// When it was last updated: "Last update: 3 days ago", and its releases' page on GitHub, which
+    /// the line opens in the system's browser.
     pub updated_line: Option<String>,
+    pub updated_url: Option<String>,
+    /// While it's installed, as its manifest says: its author's page (the By line opens it) and
+    /// where to support its author.
+    pub author_url: Option<String>,
+    pub funding_url: Option<String>,
     /// While it's installed: whether it's on. None: not installed.
     pub on: Option<bool>,
     /// What it can do, as the import screen says, while it's installed.
@@ -499,12 +505,23 @@ impl PluginRegistry {
         // (said once its README was asked for: not before, from what is kept)
         let no_readme = (asked && readme_blocks_read.is_empty() && note.is_none())
             .then(|| crate::tr("This plugin has no README.").to_owned());
+        let updated_line =
+            updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Last update: {0}", &[("0", &ago)]));
+        // a folder's releases are the list repository's, many plugins' among them
+        let updated_url = updated_line.as_ref().map(|_| match &listing.entry.folder {
+            Some(_) => format!("https://github.com/{}/releases", listing.entry.repo),
+            None => format!("https://github.com/{}/releases/latest", listing.entry.repo),
+        });
+        let (author_url, funding_url) = info.as_ref().map(|p| self.plugins.links_of(&p.id)).unwrap_or_default();
         RegistryPage {
             card: card(listing),
             version_line,
             repo_line: format!("github.com/{}", listing.entry.repo),
             repo_url: home.web(),
-            updated_line: updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Last update: {0}", &[("0", &ago)])),
+            updated_line,
+            updated_url,
+            author_url,
+            funding_url,
             on: info.as_ref().map(|p| p.on),
             can_do: info.as_ref().and_then(|p| self.plugins.can_do_of(&p.id)),
             restricted_note,
