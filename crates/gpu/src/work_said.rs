@@ -101,6 +101,8 @@ impl WorkSaid {
 
 thread_local! {
     /// The render passes begun on this thread (see [`pass_begun`]).
+    // (already const: clippy 1.99 asks for it again when built for Android)
+    #[allow(clippy::missing_const_for_thread_local)]
     static PASSES: Cell<u64> = const { Cell::new(0) };
 }
 
