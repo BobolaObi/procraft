@@ -1813,6 +1813,13 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         }
         stage(document, doc, &mut staged)
     })();
+    // on the disk before any takes its place: the machine stopping just after (the battery, a power
+    // cut) could otherwise leave the new names on files never written, the last save gone with them
+    let written = written.and_then(|()| {
+        staged
+            .iter()
+            .try_for_each(|(tmp, _)| crate::storage::flush(tmp).map_err(|e| file_error(crate::message!("saving"), e)))
+    });
     // in place, in the order written (the document last), or, short of that, none of it
     let placed = written.and_then(|()| {
         staged.iter().try_for_each(|(tmp, to)| {
@@ -2353,13 +2360,6 @@ impl CanvasSession {
         self.keep_time_lapse();
         let mut saved = self.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
         let known = saved.known(dir);
-        // a stroke still open ends with the save: ended now, its end laid a share at a time before
-        // the snapshot rather than at once in its hold
-        self.shared.lock().finish_stroke();
-        self.shared.finish_caches();
-        // the layers that changed read ahead first, the canvas held only a moment at a time (as
-        // the autosave reads them); after a few rounds, whatever is still left is read in the
-        // snapshot's hold
         // a GPU that refuses work (the iPad's, once the app is in the background) would lose what
         // strokes have left as the save lays it, and give back nothing true: told before any of it
         let gpu = {
@@ -2369,6 +2369,13 @@ impl CanvasSession {
         if let Some(gpu) = gpu {
             gpu.takes_work().map_err(|e| file_error(crate::message!("reading the layers"), e))?;
         }
+        // a stroke still open ends with the save: ended now, its end laid a share at a time before
+        // the snapshot rather than at once in its hold
+        self.shared.lock().finish_stroke();
+        self.shared.finish_caches();
+        // the layers that changed read ahead first, the canvas held only a moment at a time (as
+        // the autosave reads them); after a few rounds, whatever is still left is read in the
+        // snapshot's hold
         let mut ahead = LayersAhead::new(dir, &saved);
         let mut round = 0;
         let (snapshot, edits) = loop {

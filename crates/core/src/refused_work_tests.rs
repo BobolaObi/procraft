@@ -1,7 +1,8 @@
 //! A GPU that refuses the work it is sent and says nothing of it, as the iPad's does once the app is
 //! in the background: a save then keeps the last save's files and says that it failed, and once the
 //! GPU works again the next one keeps all of it. (It wrote what the buffers read back happened to
-//! hold, clear or another layer's pixels, over the layers' files.)
+//! hold, clear or another layer's pixels, over the layers' files.) And a save's files are on the
+//! disk before they take the last one's place.
 
 use crate::tests::settled;
 use crate::{CanvasSession, PenSample, PointerKind};
@@ -126,5 +127,22 @@ fn an_autosave_on_a_gpu_that_refuses_work_keeps_the_last_save() {
     assert!(after == kept, "the last save's files stay as they were");
     assert!(s.save_if_idle(to).unwrap());
     assert!(reopened(&gpu, &dir) == painted(&s));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_saves_files_are_flushed_before_they_take_their_place() {
+    let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+    let s = session(&gpu);
+    let dir = folder("flush");
+    stroke(&s, 100.0);
+    settled(&s);
+    crate::storage::FLUSHED.take();
+    s.save(dir.to_string_lossy().into_owned()).unwrap();
+    let flushed = crate::storage::FLUSHED.take();
+    // (each under the name it is written beside its place with, none of which is left)
+    let named = |what: &str| flushed.iter().any(|p| p.file_name().unwrap().to_string_lossy().starts_with(what));
+    assert!(named("artwork.json.") && flushed.iter().any(|p| p.starts_with(dir.join("layers"))), "{flushed:?}");
+    assert!(flushed.iter().all(|p| p.starts_with(&dir) && !p.exists()), "{flushed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
