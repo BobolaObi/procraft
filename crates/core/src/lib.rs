@@ -1126,8 +1126,9 @@ pub(crate) struct State {
     /// The Reference windows opened besides the artwork's own, kept with it as its own is.
     pub(crate) more_references: Vec<crate::reference_window::MoreReference>,
     /// The pictures laid in the canvas's space: their files, what shows of them and how they are
-    /// arranged (where each lies is in the document).
-    pub(crate) board: board::Board,
+    /// arranged (where each lies is in the document). Boxed: by value it took 584 bytes of the
+    /// state, which is kept small (see `stack_tests.rs`).
+    pub(crate) board: Box<board::Board>,
     /// The picture the Reference windows showed of the canvas last: the edits, the composites
     /// drawn and the size it was read at, and it ([`CanvasSession::reference_canvas`]).
     pub(crate) reference_canvas: Option<(u64, u64, u32, Arc<crate::ThumbnailImage>)>,
@@ -3726,7 +3727,7 @@ impl CanvasSession {
             surround_picture: None,
             plugin_values: std::collections::BTreeMap::new(),
             more_references: Vec::new(),
-            board: board::Board::default(),
+            board: Box::default(),
             reference_canvas: None,
             grid_origin: None,
             light: false,
