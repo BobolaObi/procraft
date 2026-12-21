@@ -1,7 +1,7 @@
 {
   "id": "io.github.artcraftandroid.ibis-brushes",
   "name": "ibisPaint brushes",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "minAppVersion": "0.0.8",
   "api": 1,
   "apps": {
@@ -136,8 +136,10 @@
       "{0}: a picture attached": "{0}: صورة مرفقة",
       "{0}: attach (the code names one)": "{0}: يرفق (الرمز يسمي واحد)",
       "{0}: attach a picture": "{0}: أرفق صورة",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: ليس في رمز QR الذي يذكره فقط: {1}. ترسم الفرشاة بدونه. لاستخدام الصورة، أرفقها في استوديو الفرشاة ضمن {2}.",
       "{0}: not the code's picture": "{0}: ليست صورة الشفرة",
-      "{0}: the code's own picture": "{0}: صورة الشفرة الخاصة"
+      "{0}: the code's own picture": "{0}: صورة الشفرة الخاصة",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: صورة الرأس ليست في رمز QR الذي يذكرها فقط، لذلك يحل محلها رأس دائري بسيط. لاستخدام الصورة، أرفقها في استوديو الفرشاة ضمن {1}."
     },
     "bn": {
       "Add": "যোগ করুন",
@@ -242,8 +244,10 @@
       "{0}: a picture attached": "{0}: একটি ছবি সংযুক্ত করা হয়েছে",
       "{0}: attach (the code names one)": "{0}: সংযুক্ত করুন (কোডের নাম একটি)",
       "{0}: attach a picture": "{0}: একটি ছবি সংযুক্ত করুন",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR কোডে নেই, কোডটি শুধু নাম বলে: {1}। ব্রাশটি এটি ছাড়াই আঁকে। ছবিটি ব্যবহার করতে ব্রাশ স্টুডিওতে {2}-এর নিচে এটি যোগ করুন।",
       "{0}: not the code's picture": "{0}: কোডের ছবি নয়",
-      "{0}: the code's own picture": "{0}: কোডের নিজস্ব ছবি"
+      "{0}: the code's own picture": "{0}: কোডের নিজস্ব ছবি",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: ডগার ছবিটি QR কোডে নেই, কোডটি শুধু তার নাম বলে, তাই তার জায়গায় একটি সাধারণ গোল ডগা ব্যবহার হচ্ছে। ছবিটি ব্যবহার করতে ব্রাশ স্টুডিওতে {1}-এর নিচে এটি যোগ করুন।"
     },
     "de": {
       "Add": "Hinzufügen",
@@ -348,8 +352,10 @@
       "{0}: a picture attached": "{0}: ein Bild angehängt",
       "{0}: attach (the code names one)": "{0}: Anhängen (der Code nennt eins)",
       "{0}: attach a picture": "{0}: ein Bild anhängen",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: nicht im QR-Code, der es nur benennt: {1}. Der Pinsel malt ohne. Um das Bild zu verwenden, füge es im Pinselstudio unter {2} hinzu.",
       "{0}: not the code's picture": "{0}: nicht das Bild des Codes",
-      "{0}: the code's own picture": "{0}: das eigene Bild des Codes"
+      "{0}: the code's own picture": "{0}: das eigene Bild des Codes",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: Das Bild der Spitze ist nicht im QR-Code, der es nur benennt. Deshalb wird eine einfache runde Spitze verwendet. Um das Bild zu verwenden, füge es im Pinselstudio unter {1} hinzu."
     },
     "es": {
       "Add": "Añadir",
@@ -454,8 +460,10 @@
       "{0}: a picture attached": "{0}: una imagen adjunta",
       "{0}: attach (the code names one)": "{0}: adjuntar (el código nombra uno)",
       "{0}: attach a picture": "{0}: adjuntar una imagen",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: no está en el código QR, que solo lo nombra: {1}. El pincel dibuja sin ello. Para usar la imagen, adjúntala en el estudio de pinceles, en {2}.",
       "{0}: not the code's picture": "{0}: no es la imagen del código",
-      "{0}: the code's own picture": "{0}: la imagen propia del código"
+      "{0}: the code's own picture": "{0}: la imagen propia del código",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: la imagen de la punta no está en el código QR, que solo la nombra, así que se usa una punta redonda simple. Para usar la imagen, adjúntala en el estudio de pinceles, en {1}."
     },
     "fil": {
       "Add": "Idagdag",
@@ -560,8 +568,10 @@
       "{0}: a picture attached": "{0}: isang larawan na nakalakip",
       "{0}: attach (the code names one)": "{0}: mag-attach (ang mga pangalan ng code isa)",
       "{0}: attach a picture": "{0}: mag-attach ng larawan",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: wala sa QR code, pangalan lang ang naroon: {1}. Gumuguhit ang brush nang wala ito. Para magamit ang larawan, ilakip ito sa studio ng brush sa ilalim ng {2}.",
       "{0}: not the code's picture": "{0}: hindi ang larawan ng code",
-      "{0}: the code's own picture": "{0}: ang sariling larawan ng code"
+      "{0}: the code's own picture": "{0}: ang sariling larawan ng code",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: wala sa QR code ang larawan ng dulo, pangalan lang nito ang naroon, kaya simpleng bilog na dulo ang ginagamit. Para magamit ang larawan, ilakip ito sa studio ng brush sa ilalim ng {1}."
     },
     "fr": {
       "Add": "Ajouter",
@@ -666,8 +676,10 @@
       "{0}: a picture attached": "{0}: une image jointe",
       "{0}: attach (the code names one)": "{0}: attacher (le code en nomme un)",
       "{0}: attach a picture": "{0}: joindre une image",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0} : absent du code QR, qui ne fait que le nommer : {1}. Le pinceau dessine sans. Pour utiliser l'image, joignez-la dans le studio de pinceaux, sous {2}.",
       "{0}: not the code's picture": "{0}: pas l'image du code",
-      "{0}: the code's own picture": "{0}: la propre image du code"
+      "{0}: the code's own picture": "{0}: la propre image du code",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0} : l'image de la pointe n'est pas dans le code QR, qui ne fait que la nommer ; une simple pointe ronde la remplace. Pour utiliser l'image, joignez-la dans le studio de pinceaux, sous {1}."
     },
     "hi": {
       "Add": "जोड़ें",
@@ -772,8 +784,10 @@
       "{0}: a picture attached": "{0}: एक छवि संलग्न है",
       "{0}: attach (the code names one)": "{0}: संलग्न करें (कोड नाम एक)",
       "{0}: attach a picture": "{0}: छवि संलग्न करें",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR कोड में नहीं है, कोड केवल नाम बताता है: {1}। ब्रश इसके बिना बनाता है। चित्र इस्तेमाल करने के लिए उसे ब्रश स्टूडियो में {2} के अंतर्गत जोड़ें।",
       "{0}: not the code's picture": "{0}: कोड की छवि नहीं",
-      "{0}: the code's own picture": "{0}: कोड की अपनी छवि"
+      "{0}: the code's own picture": "{0}: कोड की अपनी छवि",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: नोक का चित्र QR कोड में नहीं है, कोड केवल उसका नाम बताता है, इसलिए उसकी जगह एक सादी गोल नोक है। चित्र इस्तेमाल करने के लिए उसे ब्रश स्टूडियो में {1} के अंतर्गत जोड़ें।"
     },
     "id": {
       "Add": "Tambah",
@@ -878,8 +892,10 @@
       "{0}: a picture attached": "{0}: gambar yang dilampirkan",
       "{0}: attach (the code names one)": "{0}: lampirkan (kode nama satu)",
       "{0}: attach a picture": "{0}: lampirkan gambar",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: tidak ada di kode QR, yang hanya menyebut namanya: {1}. Kuas menggambar tanpanya. Untuk memakai gambarnya, lampirkan di studio kuas di bawah {2}.",
       "{0}: not the code's picture": "{0}: bukan gambar kode",
-      "{0}: the code's own picture": "{0}: gambar kode sendiri"
+      "{0}: the code's own picture": "{0}: gambar kode sendiri",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: gambar ujungnya tidak ada di kode QR, yang hanya menyebut namanya, jadi ujung bulat polos menggantikannya. Untuk memakai gambarnya, lampirkan di studio kuas di bawah {1}."
     },
     "it": {
       "Add": "Aggiungi",
@@ -984,8 +1000,10 @@
       "{0}: a picture attached": "{0}: un'immagine allegata",
       "{0}: attach (the code names one)": "{0}: allegare (il codice ne nomina uno)",
       "{0}: attach a picture": "{0}: allega un'immagine",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: non è nel codice QR, che lo nomina soltanto: {1}. Il pennello disegna senza. Per usare l'immagine, allegala nello studio dei pennelli, in {2}.",
       "{0}: not the code's picture": "{0}: non è l'immagine del codice",
-      "{0}: the code's own picture": "{0}: l'immagine del codice"
+      "{0}: the code's own picture": "{0}: l'immagine del codice",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: l'immagine della punta non è nel codice QR, che la nomina soltanto, quindi al suo posto c'è una semplice punta rotonda. Per usare l'immagine, allegala nello studio dei pennelli, in {1}."
     },
     "ja": {
       "Add": "追加",
@@ -1090,8 +1108,10 @@
       "{0}: a picture attached": "{0}: 画像を添付",
       "{0}: attach (the code names one)": "{0}: 添付 (コード名は 1 つ)",
       "{0}: attach a picture": "{0}: 画像を添付",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QRコードに含まれておらず、名前だけが記録されています: {1}。ブラシはこれなしで描きます。画像を使うには、ブラシスタジオの「{2}」で追加してください。",
       "{0}: not the code's picture": "{0}: コードの画像ではありません",
-      "{0}: the code's own picture": "{0}: コード自身の画像"
+      "{0}: the code's own picture": "{0}: コード自身の画像",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: ペン先の画像はQRコードに含まれておらず、名前だけが記録されているため、代わりにシンプルな丸いペン先を使います。画像を使うには、ブラシスタジオの「{1}」で追加してください。"
     },
     "ko": {
       "Add": "추가",
@@ -1196,8 +1216,10 @@
       "{0}: a picture attached": "{0}: 첨부된 그림",
       "{0}: attach (the code names one)": "{0}: 첨부 (코드 이름 하나)",
       "{0}: attach a picture": "{0}: 사진 첨부",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR 코드에 들어 있지 않고 이름만 적혀 있습니다: {1}. 브러시는 이것 없이 그립니다. 이미지를 사용하려면 브러시 스튜디오의 {2}에서 첨부하세요.",
       "{0}: not the code's picture": "{0}: 코드의 그림이 아닙니다",
-      "{0}: the code's own picture": "{0}: 코드의 자체 그림"
+      "{0}: the code's own picture": "{0}: 코드의 자체 그림",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: 브러시 끝 이미지가 QR 코드에 들어 있지 않고 이름만 적혀 있어 단순한 둥근 끝으로 대신합니다. 이미지를 사용하려면 브러시 스튜디오의 {1}에서 첨부하세요."
     },
     "mr": {
       "Add": "जोडा",
@@ -1302,8 +1324,10 @@
       "{0}: a picture attached": "{0}: एक प्रतिमा जोडले आहे",
       "{0}: attach (the code names one)": "{0}: जोडा (कोड नाव एक)",
       "{0}: attach a picture": "{0}: प्रतिमा जोडा",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR कोडमध्ये नाही, कोड फक्त नाव सांगतो: {1}. ब्रश त्याशिवाय रेखाटतो. चित्र वापरण्यासाठी ते ब्रश स्टुडिओमध्ये {2} अंतर्गत जोडा.",
       "{0}: not the code's picture": "{0}: कोडचे चित्र नाही",
-      "{0}: the code's own picture": "{0}: कोडचे स्वतःचे चित्र"
+      "{0}: the code's own picture": "{0}: कोडचे स्वतःचे चित्र",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: टोकाचे चित्र QR कोडमध्ये नाही, कोड फक्त त्याचे नाव सांगतो, म्हणून त्याऐवजी साधे गोल टोक वापरले आहे. चित्र वापरण्यासाठी ते ब्रश स्टुडिओमध्ये {1} अंतर्गत जोडा."
     },
     "ms": {
       "Add": "Tambah",
@@ -1408,8 +1432,10 @@
       "{0}: a picture attached": "{0}: imej dilampirkan",
       "{0}: attach (the code names one)": "{0}: lampirkan (kod nama satu)",
       "{0}: attach a picture": "{0}: lampirkan gambar",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: tiada dalam kod QR, yang hanya menyebut namanya: {1}. Berus melukis tanpanya. Untuk menggunakan gambar itu, lampirkan di studio berus di bawah {2}.",
       "{0}: not the code's picture": "{0}: bukan imej kod",
-      "{0}: the code's own picture": "{0}: imej kod sendiri"
+      "{0}: the code's own picture": "{0}: imej kod sendiri",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: gambar hujungnya tiada dalam kod QR, yang hanya menyebut namanya, jadi hujung bulat biasa menggantikannya. Untuk menggunakan gambar itu, lampirkan di studio berus di bawah {1}."
     },
     "pa-Guru": {
       "Add": "ਜੋੜੋ",
@@ -1514,8 +1540,10 @@
       "{0}: a picture attached": "{0}: ਇੱਕ ਚਿੱਤਰ ਅਟੈਚ ਕੀਤਾ",
       "{0}: attach (the code names one)": "{0}: ਅਟੈਚਮੈਂਟ (ਕੋਡ ਨਾਂ ਇੱਕ)",
       "{0}: attach a picture": "{0}: ਤਸਵੀਰ ਅਟੈਚ ਕਰੋ",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR ਕੋਡ ਵਿੱਚ ਨਹੀਂ ਹੈ, ਕੋਡ ਸਿਰਫ਼ ਨਾਂ ਦੱਸਦਾ ਹੈ: {1}। ਬੁਰਸ਼ ਇਸ ਤੋਂ ਬਿਨਾਂ ਵਾਹੁੰਦਾ ਹੈ। ਤਸਵੀਰ ਵਰਤਣ ਲਈ ਇਸਨੂੰ ਬੁਰਸ਼ ਸਟੂਡੀਓ ਵਿੱਚ {2} ਹੇਠ ਜੋੜੋ।",
       "{0}: not the code's picture": "{0}: ਕੋਡ ਦਾ ਚਿੱਤਰ ਨਹੀਂ",
-      "{0}: the code's own picture": "{0}: ਕੋਡ ਦਾ ਆਪਣਾ ਚਿੱਤਰ"
+      "{0}: the code's own picture": "{0}: ਕੋਡ ਦਾ ਆਪਣਾ ਚਿੱਤਰ",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: ਨੋਕ ਦੀ ਤਸਵੀਰ QR ਕੋਡ ਵਿੱਚ ਨਹੀਂ ਹੈ, ਕੋਡ ਸਿਰਫ਼ ਉਸਦਾ ਨਾਂ ਦੱਸਦਾ ਹੈ, ਇਸ ਲਈ ਉਸਦੀ ਥਾਂ ਇੱਕ ਸਾਦੀ ਗੋਲ ਨੋਕ ਹੈ। ਤਸਵੀਰ ਵਰਤਣ ਲਈ ਇਸਨੂੰ ਬੁਰਸ਼ ਸਟੂਡੀਓ ਵਿੱਚ {1} ਹੇਠ ਜੋੜੋ।"
     },
     "pl": {
       "Add": "Dodaj",
@@ -1620,8 +1648,10 @@
       "{0}: a picture attached": "{0}: dołączone zdjęcie",
       "{0}: attach (the code names one)": "{0}: dołącz (kod nazywa jeden)",
       "{0}: attach a picture": "{0}: dołącz zdjęcie",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: brak w kodzie QR, który tylko to wskazuje: {1}. Pędzel rysuje bez tego. Aby użyć obrazu, dołącz go w studiu pędzli w sekcji {2}.",
       "{0}: not the code's picture": "{0}: nie obraz kodu",
-      "{0}: the code's own picture": "{0}: obrazek własny kodu"
+      "{0}: the code's own picture": "{0}: obrazek własny kodu",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: obrazu końcówki nie ma w kodzie QR, który tylko go wskazuje, więc zastępuje go zwykła okrągła końcówka. Aby użyć obrazu, dołącz go w studiu pędzli w sekcji {1}."
     },
     "pt-BR": {
       "Add": "Adicionar",
@@ -1726,8 +1756,10 @@
       "{0}: a picture attached": "{0}: uma imagem anexada",
       "{0}: attach (the code names one)": "{0}: anexar (o código nomeia um)",
       "{0}: attach a picture": "{0}: anexar uma imagem",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: não está no código QR, que só o nomeia: {1}. O pincel desenha sem isso. Para usar a imagem, anexe-a no estúdio de pincéis, em {2}.",
       "{0}: not the code's picture": "{0}: não é a imagem do código",
-      "{0}: the code's own picture": "{0}: a própria imagem do código"
+      "{0}: the code's own picture": "{0}: a própria imagem do código",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: a imagem da ponta não está no código QR, que só a nomeia, então uma ponta redonda simples fica no lugar. Para usar a imagem, anexe-a no estúdio de pincéis, em {1}."
     },
     "ru": {
       "Add": "Добавить",
@@ -1832,8 +1864,10 @@
       "{0}: a picture attached": "{0}: приложена фотография",
       "{0}: attach (the code names one)": "{0}: прикрепить (код называет один)",
       "{0}: attach a picture": "{0}: приложить фотографию",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: нет в QR-коде, он только называет это: {1}. Кисть рисует без этого. Чтобы использовать изображение, добавьте его в студии кистей в разделе «{2}».",
       "{0}: not the code's picture": "{0}: не изображение кода",
-      "{0}: the code's own picture": "{0}: собственное изображение кода"
+      "{0}: the code's own picture": "{0}: собственное изображение кода",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: изображения кончика нет в QR-коде, он только называет его, поэтому вместо него используется простой круглый кончик. Чтобы использовать изображение, добавьте его в студии кистей в разделе «{1}»."
     },
     "sw": {
       "Add": "Ongeza",
@@ -1938,8 +1972,10 @@
       "{0}: a picture attached": "{0}: picha imeunganishwa",
       "{0}: attach (the code names one)": "{0}: kuunganishwa (code majina moja)",
       "{0}: attach a picture": "{0}: funga picha",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: haimo kwenye msimbo wa QR, ambao unaitaja tu: {1}. Brashi huchora bila hiyo. Ili kutumia picha hiyo, iambatishe kwenye studio ya brashi chini ya {2}.",
       "{0}: not the code's picture": "{0}: si picha ya kanuni",
-      "{0}: the code's own picture": "{0}: picha ya code mwenyewe"
+      "{0}: the code's own picture": "{0}: picha ya code mwenyewe",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: picha ya ncha haimo kwenye msimbo wa QR, ambao unaitaja tu, kwa hivyo ncha ya mviringo ya kawaida inatumika badala yake. Ili kutumia picha hiyo, iambatishe kwenye studio ya brashi chini ya {1}."
     },
     "ta": {
       "Add": "சேர்",
@@ -2044,8 +2080,10 @@
       "{0}: a picture attached": "{0}: ஒரு பிம்பம் இணைக்கப்பட்டுள்ளது",
       "{0}: attach (the code names one)": "{0}: இணை (குறிப்பு பெயர் ஒன்று)",
       "{0}: attach a picture": "{0}: ஒரு படத்தை இணை",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR குறியீட்டில் இல்லை, அது பெயரை மட்டுமே குறிப்பிடுகிறது: {1}. தூரிகை இது இல்லாமல் வரைகிறது. படத்தைப் பயன்படுத்த, அதை தூரிகை ஸ்டுடியோவில் {2} என்பதன் கீழ் இணைக்கவும்.",
       "{0}: not the code's picture": "{0}: குறியீட்டின் படமல்ல",
-      "{0}: the code's own picture": "{0}: குறியீட்டின் சொந்த பிம்பம்"
+      "{0}: the code's own picture": "{0}: குறியீட்டின் சொந்த பிம்பம்",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: முனையின் படம் QR குறியீட்டில் இல்லை, அது பெயரை மட்டுமே குறிப்பிடுகிறது, எனவே அதற்குப் பதிலாக எளிய வட்ட முனை பயன்படுகிறது. படத்தைப் பயன்படுத்த, அதை தூரிகை ஸ்டுடியோவில் {1} என்பதன் கீழ் இணைக்கவும்."
     },
     "te": {
       "Add": "చేర్చు",
@@ -2150,8 +2188,10 @@
       "{0}: a picture attached": "{0}: ఒక చిత్రము జతచేయబడింది",
       "{0}: attach (the code names one)": "{0}: జతచేయుము (కోడ్ పేరు ఒకటి)",
       "{0}: attach a picture": "{0}: ఒక చిత్రాన్ని జతచేయుము",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR కోడ్‌లో లేదు, కోడ్ పేరు మాత్రమే చెబుతుంది: {1}. బ్రష్ అది లేకుండా గీస్తుంది. చిత్రాన్ని ఉపయోగించడానికి, దాన్ని బ్రష్ స్టూడియోలో {2} కింద జోడించండి.",
       "{0}: not the code's picture": "{0}: కోడ్ యొక్క చిత్రము కాదు",
-      "{0}: the code's own picture": "{0}: కోడ్ యొక్క స్వంత చిత్రము"
+      "{0}: the code's own picture": "{0}: కోడ్ యొక్క స్వంత చిత్రము",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: కొన చిత్రం QR కోడ్‌లో లేదు, కోడ్ దాని పేరు మాత్రమే చెబుతుంది, కాబట్టి దాని స్థానంలో సాధారణ గుండ్రని కొన ఉంది. చిత్రాన్ని ఉపయోగించడానికి, దాన్ని బ్రష్ స్టూడియోలో {1} కింద జోడించండి."
     },
     "th": {
       "Add": "เพิ่ม",
@@ -2256,8 +2296,10 @@
       "{0}: a picture attached": "{0}: ได้แนบภาพไว้แล้ว",
       "{0}: attach (the code names one)": "{0}: ติดตั้ง (รหัสชื่อหนึ่ง)",
       "{0}: attach a picture": "{0}: แนบภาพ",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: ไม่ได้อยู่ในคิวอาร์โค้ด ซึ่งระบุเพียงชื่อ: {1} แปรงจะวาดโดยไม่มีสิ่งนี้ หากต้องการใช้รูปนั้น ให้แนบในสตูดิโอแปรงใต้ {2}",
       "{0}: not the code's picture": "{0}: ไม่ใช่ภาพของรหัส",
-      "{0}: the code's own picture": "{0}: รูปภาพของโค้ด"
+      "{0}: the code's own picture": "{0}: รูปภาพของโค้ด",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: รูปหัวแปรงไม่ได้อยู่ในคิวอาร์โค้ด ซึ่งระบุเพียงชื่อ จึงใช้หัวกลมธรรมดาแทน หากต้องการใช้รูปนั้น ให้แนบในสตูดิโอแปรงใต้ {1}"
     },
     "tr": {
       "Add": "Ekle",
@@ -2362,8 +2404,10 @@
       "{0}: a picture attached": "{0}: bir resim bağlandı",
       "{0}: attach (the code names one)": "{0}: ekle (kodun adı bir)",
       "{0}: attach a picture": "{0}: bir resim ekle",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR kodunda yok, kod yalnızca adını veriyor: {1}. Fırça onsuz çiziyor. Resmi kullanmak için fırça stüdyosunda {2} altında ekleyin.",
       "{0}: not the code's picture": "{0}: kodun resmi değil",
-      "{0}: the code's own picture": "{0}: kodun kendi resmi"
+      "{0}: the code's own picture": "{0}: kodun kendi resmi",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: ucun resmi QR kodunda yok, kod yalnızca adını veriyor, bu yüzden yerine düz yuvarlak bir uç kullanılıyor. Resmi kullanmak için fırça stüdyosunda {1} altında ekleyin."
     },
     "uk": {
       "Add": "Додати",
@@ -2468,8 +2512,10 @@
       "{0}: a picture attached": "{0}: долучено зображення",
       "{0}: attach (the code names one)": "{0}: долучити (код називає один)",
       "{0}: attach a picture": "{0}: долучити зображення",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: немає в QR-коді, він лише називає це: {1}. Пензель малює без цього. Щоб використати зображення, додайте його в студії пензлів у розділі «{2}».",
       "{0}: not the code's picture": "{0}: не зображення коду",
-      "{0}: the code's own picture": "{0}: власне зображення коду"
+      "{0}: the code's own picture": "{0}: власне зображення коду",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: зображення кінчика немає в QR-коді, він лише називає його, тому замість нього використано простий круглий кінчик. Щоб використати зображення, додайте його в студії пензлів у розділі «{1}»."
     },
     "ur": {
       "Add": "شامل کریں",
@@ -2574,8 +2620,10 @@
       "{0}: a picture attached": "{0}: ایک تصویر متصل کی گئی",
       "{0}: attach (the code names one)": "{0}: متصل کریں (کوڈ نام ایک)",
       "{0}: attach a picture": "{0}: ایک تصویر متصل کریں",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: QR کوڈ میں نہیں ہے، کوڈ صرف نام بتاتا ہے: {1}۔ برش اس کے بغیر بناتا ہے۔ تصویر استعمال کرنے کے لیے اسے برش اسٹوڈیو میں {2} کے تحت منسلک کریں۔",
       "{0}: not the code's picture": "{0}: کوڈ کی تصویر نہیں",
-      "{0}: the code's own picture": "{0}: کوڈ کی خود تصویر"
+      "{0}: the code's own picture": "{0}: کوڈ کی خود تصویر",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: نوک کی تصویر QR کوڈ میں نہیں ہے، کوڈ صرف اس کا نام بتاتا ہے، اس لیے اس کی جگہ ایک سادہ گول نوک ہے۔ تصویر استعمال کرنے کے لیے اسے برش اسٹوڈیو میں {1} کے تحت منسلک کریں۔"
     },
     "vi": {
       "Add": "Thêm",
@@ -2680,8 +2728,10 @@
       "{0}: a picture attached": "{0}: một bức ảnh gắn liền",
       "{0}: attach (the code names one)": "{0}: gắn (mật mã đặt tên một)",
       "{0}: attach a picture": "{0}: gắn ảnh",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}: không có trong mã QR, mã chỉ nêu tên: {1}. Cọ vẽ mà không có nó. Để dùng hình đó, hãy đính kèm nó trong xưởng cọ ở mục {2}.",
       "{0}: not the code's picture": "{0}: không phải là hình ảnh của mã",
-      "{0}: the code's own picture": "{0}: hình ảnh của mã"
+      "{0}: the code's own picture": "{0}: hình ảnh của mã",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}: hình của đầu cọ không có trong mã QR, mã chỉ nêu tên nó, nên một đầu tròn đơn giản được dùng thay. Để dùng hình đó, hãy đính kèm nó trong xưởng cọ ở mục {1}."
     },
     "zh-Hans": {
       "Add": "添加",
@@ -2786,8 +2836,10 @@
       "{0}: a picture attached": "{0} : 附有图片",
       "{0}: attach (the code names one)": "{0} : 附加(代码命名一个)",
       "{0}: attach a picture": "{0} : 附上图片",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}：二维码中没有以下内容，只记录了名称：{1}。笔刷绘制时不使用它。要使用该图片，请在笔刷工作室的“{2}”中添加。",
       "{0}: not the code's picture": "{0} : 不是代码的图片",
-      "{0}: the code's own picture": "{0} : 代码本身的图片"
+      "{0}: the code's own picture": "{0} : 代码本身的图片",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}：二维码中没有笔尖图片，只记录了它的名称，因此用普通圆形笔尖代替。要使用该图片，请在笔刷工作室的“{1}”中添加。"
     },
     "zh-Hant": {
       "Add": "新增",
@@ -2892,8 +2944,10 @@
       "{0}: a picture attached": "{0}: 附上一張圖片",
       "{0}: attach (the code names one)": "{0}: 附件 (代碼名稱之一)",
       "{0}: attach a picture": "{0}: 附加圖片",
+      "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}.": "{0}：QR 碼中沒有以下內容，只記錄了名稱：{1}。筆刷繪製時不使用它。要使用該圖片，請在筆刷工作室的「{2}」中加入。",
       "{0}: not the code's picture": "{0}: 不是代碼的圖片",
-      "{0}: the code's own picture": "{0}: 代碼本身的圖片"
+      "{0}: the code's own picture": "{0}: 代碼本身的圖片",
+      "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}.": "{0}：QR 碼中沒有筆尖圖片，只記錄了它的名稱，因此以普通圓形筆尖代替。要使用該圖片，請在筆刷工作室的「{1}」中加入。"
     }
   }
 }

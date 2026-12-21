@@ -2045,7 +2045,9 @@ procraft_brush_under(stroke: i32, len: i32) -> i32   // optional: the colours un
 
 - `procraft_brush_import` is handed the file's name (field 1, UTF-8) and its bytes (field 2). It
   answers with a field 1 for each brush it makes: its name (field 1), its data (field 2) and, if it
-  has one, its preview as a PNG (field 3). See [Importing](#importing) for what it may take.
+  has one, its preview as a PNG (field 3). It may say something of the file too (field 2, UTF-8, at
+  most 4 of them), such as a picture a brush names that the file doesn't hold: told once the
+  brushes are in, under the engine's name. See [Importing](#importing) for what it may take.
 - `procraft_brush_load` is handed the app's id for a brush (field 1, u64), its data (field 2) and,
   if the app holds how the brush looks already, field 3 (u8 1): the engine reads the brush to draw
   it and answers nothing. Otherwise it answers how the brush looks, which the app keeps on the

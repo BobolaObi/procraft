@@ -404,7 +404,14 @@ impl BrushEngines {
                     } else {
                         let (title, said) = match trouble {
                             Some((label, why)) => trouble_notice(&label, why, made.pack),
-                            None => (None, brushes_notice(brushes.len(), built_in)),
+                            // (with more to say than passes by: an alert, under the engine's name)
+                            None => match made.said {
+                                Some((label, words)) => {
+                                    let came = brushes_notice(brushes.len(), built_in);
+                                    (Some(label), format!("{came}\n\n{words}"))
+                                }
+                                None => (None, brushes_notice(brushes.len(), built_in)),
+                            },
                         };
                         (title, and_missed(Some(said), missed).unwrap_or_default())
                     }));

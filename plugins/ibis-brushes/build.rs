@@ -29,7 +29,20 @@ fn main() {
         );
     }
     out += "]\n";
-    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("recipes.rs"), out).unwrap();
+    let made = env::var("OUT_DIR").unwrap();
+    fs::write(Path::new(&made).join("recipes.rs"), out).unwrap();
+    // the digests and uses alone of the pictures in the asset: an import, run on a copy of the code
+    // that reads no assets, says which pictures a code names that the plugin doesn't have
+    println!("cargo:rerun-if-changed=pictures/map.tsv");
+    let map = fs::read_to_string(dir.join("map.tsv")).unwrap_or_default();
+    let mut out = String::from("&[\n");
+    for line in map.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        assert!(f.len() == 4 && f[0].len() == 32, "a row of map.tsv: {line}");
+        out += &format!("    ([{}], {}),\n", bytes_of(f[0], line).join(", "), use_of(f[2]));
+    }
+    out += "]\n";
+    fs::write(Path::new(&made).join("carried.rs"), out).unwrap();
 }
 
 fn use_of(kind: &str) -> &'static str {

@@ -1712,6 +1712,11 @@ impl Running {
         host.messages = messages;
     }
 
+    /// Its translations of its own words.
+    pub(crate) fn messages(&self) -> crate::i18n::PluginMessages {
+        self.store.data().messages.clone()
+    }
+
     /// The marks it keeps with layers go by `id`: a plugin's it took the place of (interface 16).
     pub(crate) fn own_marks(&mut self, id: &str) {
         self.store.data_mut().marks = id.to_owned();

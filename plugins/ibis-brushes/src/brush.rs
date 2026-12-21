@@ -15,6 +15,7 @@
 
 use crate::format::{Ibis, Kind, switch};
 use crate::rec::{Record, fields, u32_of};
+use procraft_plugin::serde_json::json;
 
 /// What a brush is called that keeps its base brush's name (which isn't in its code).
 pub const UNNAMED: &str = "Untitled Brush";
@@ -130,14 +131,67 @@ pub fn load(data: &[u8]) -> Option<Brush> {
 /// and data (field 2).
 pub fn import(_name: &str, bytes: &[u8]) -> Vec<u8> {
     let mut out = Record::new();
-    for b in brushes_in(bytes) {
-        let name = if b.name.trim().is_empty() { UNNAMED.to_owned() } else { b.name.trim().to_owned() };
+    let brushes = brushes_in(bytes);
+    for b in &brushes {
+        let name = shown_name(b);
         let mut r = Record::new();
-        r.field(1, name.as_bytes()).field(2, &data_of(&b, &[None, None, None]));
+        r.field(1, name.as_bytes()).field(2, &data_of(b, &[None, None, None]));
         out.field(1, &r.bytes());
+    }
+    for said in not_held(&brushes) {
+        out.field(2, said.as_bytes());
     }
     out.bytes()
 }
+
+fn shown_name(b: &Ibis) -> &str {
+    if b.name.trim().is_empty() { UNNAMED } else { b.name.trim() }
+}
+
+/// Marks a text for translation: the app puts it in its language.
+macro_rules! message {
+    ($source:literal) => {
+        $source
+    };
+}
+
+/// What an import says of the brushes that name pictures no code holds and the plugin doesn't have
+/// (their makers' own): which brushes, which pictures, and what they draw with in their place. Each
+/// a text for the app to translate.
+fn not_held(brushes: &[Ibis]) -> Vec<String> {
+    let lacks = |b: &Ibis, slot: usize| b.pictures()[slot].is_some_and(|d| !crate::pictures::carried(&d, slot));
+    let named = |lacking: &dyn Fn(&Ibis) -> bool| {
+        let names: Vec<&str> = brushes.iter().filter(|b| lacking(b)).map(shown_name).collect();
+        let more = if names.len() > NAMES_SAID { ", \u{2026}" } else { "" };
+        let said = names.iter().take(NAMES_SAID).map(|n| n.chars().take(40).collect()).collect::<Vec<String>>();
+        (!said.is_empty()).then(|| said.join(", ") + more)
+    };
+    let page = json!({ "message": message!("Pictures and sharing") });
+    let mut out = Vec::new();
+    if let Some(names) = named(&|b| lacks(b, 0)) {
+        let text = message!(
+            "{0}: the tip's picture isn't in the QR code, which only names it, so a plain round tip stands in. To use the picture, attach it in the brush studio under {1}."
+        );
+        out.push(json!([text, [names, page]]));
+    }
+    if let Some(names) = named(&|b| lacks(b, 1) || lacks(b, 2)) {
+        let mut which = Vec::new();
+        if brushes.iter().any(|b| lacks(b, 1)) {
+            which.push(message!("Texture"));
+        }
+        if brushes.iter().any(|b| lacks(b, 2)) {
+            which.push(message!("Blur shape"));
+        }
+        let text = message!(
+            "{0}: not in the QR code, which only names it: {1}. The brush draws without it. To use the picture, attach it in the brush studio under {2}."
+        );
+        out.push(json!([text, [names, { "messages": which }, page]]));
+    }
+    out.iter().map(|m| format!("@procraft:i18n:{m}")).collect()
+}
+
+/// The most brushes [`not_held`] names.
+const NAMES_SAID: usize = 8;
 
 /// The brushes of the codes in a picture file, in the order they are read.
 pub fn brushes_in(bytes: &[u8]) -> Vec<Ibis> {
@@ -504,6 +558,37 @@ pub mod tests {
         // a picture without codes, or no picture, brings none
         assert!(import("white.png", &grey_png(8, 8, &[255; 64])).is_empty());
         assert!(import("x.png", b"not a picture").is_empty());
+    }
+
+    /// A picture a brush's maker drew is in no code, only its digest: the import names the brushes it
+    /// is missing from and what stands in (#622: "it just imports a default brush"). Pictures the
+    /// plugin has, and one white pixel (none), say nothing.
+    #[test]
+    fn an_import_says_whose_pictures_a_code_only_names() {
+        use crate::format::tests::{PEN, naming};
+        let of = |name: &str, pattern: [u8; 16], texture: Option<[u8; 16]>| {
+            let mut d = naming(chunk(0, name, &[], FRESH_A, FRESH_B), pattern);
+            if let Some(t) = texture {
+                d[0xb4..0xc4].copy_from_slice(&t);
+            }
+            code_of(&d)
+        };
+        let said = |codes: &[Vec<u8>]| -> Vec<String> {
+            let codes: Vec<&[u8]> = codes.iter().map(Vec::as_slice).collect();
+            let (w, h, px) = picture_of(&codes, 3);
+            let made = import("brushes.png", &grey_png(w, h, &px));
+            assert_eq!(fields(&made).filter(|(id, _)| *id == 1).count(), codes.len(), "every brush still comes in");
+            fields(&made).filter(|(id, _)| *id == 2).map(|(_, v)| String::from_utf8(v.to_vec()).unwrap()).collect()
+        };
+        assert!(said(&[of("Pen A", PEN, None)]).is_empty(), "a picture the plugin has");
+        assert!(said(&[of("Square", crate::format::NO_PICTURE, None)]).is_empty(), "one white pixel");
+        let paws = said(&[of("Paws", [0x5a; 16], None), of("Pen A", PEN, None), of("", [0x5b; 16], None)]);
+        assert_eq!(paws.len(), 1, "once for them all: {paws:?}");
+        assert!(paws[0].starts_with("@procraft:i18n:[") && paws[0].contains("a plain round tip stands in"), "{paws:?}");
+        assert!(paws[0].contains(&format!("\"Paws, {UNNAMED}\"")) && !paws[0].contains("Pen A"), "{paws:?}");
+        let rough = said(&[of("Rough", PEN, Some([0xa5; 16]))]);
+        assert_eq!(rough.len(), 1);
+        assert!(rough[0].contains("draws without it") && rough[0].contains("[\"Texture\"]"), "{rough:?}");
     }
 
     /// The engine takes pictures by every ending the app reads codes in: PNG and JPEG, and WebP,

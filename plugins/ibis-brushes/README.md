@@ -73,7 +73,9 @@ the photo's own size.
   so the pictures themselves don't come with it. For the pictures the app has built in, the plugin
   carries drawings of its own (drawn by `tools/brush_pictures`), and a brush naming one draws with
   it: so far the tiny paper tiles, the round tips, the rainbow and prism tips, a hard pastel stick
-  and a paper grain. Attach any other in the studio ("Pictures and sharing"); the studio says
+  and a paper grain. Any other (one its maker drew) can't come with the code: the import says which
+  brushes lack theirs and what stands in (a plain round tip; no texture or blur shape). Attach it in
+  the studio ("Pictures and sharing"); the studio says
   whether the picture is the one the code names. A picture with any clear pixel is read by its
   alpha, else by its red: dark is paint.
 

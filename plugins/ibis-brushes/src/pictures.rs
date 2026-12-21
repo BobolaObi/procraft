@@ -99,6 +99,14 @@ pub struct Grown {
 /// Every picture drawn from numbers, from `pictures/recipes.tsv` (see `build.rs`).
 pub static GROWN: &[Grown] = include!(concat!(env!("OUT_DIR"), "/recipes.rs"));
 
+/// The digest and use of every picture in the asset, from `pictures/map.tsv` (see `build.rs`).
+static IN_ASSET: &[([u8; 16], Use)] = include!(concat!(env!("OUT_DIR"), "/carried.rs"));
+
+/// Whether the plugin has a picture for `digest` in slot `slot`, told without reading the asset.
+pub fn carried(digest: &[u8; 16], slot: usize) -> bool {
+    IN_ASSET.iter().any(|(d, used)| d == digest && fits(*used, slot)) || grown(digest, slot).is_some()
+}
+
 /// Whether a picture used as `used` goes in slot `slot` (0 pattern, 1 texture, 2 blur shape).
 fn fits(used: Use, slot: usize) -> bool {
     match slot {
@@ -192,6 +200,7 @@ mod tests {
             .collect();
         let packed = "packed by `python -I tools/brush_pictures/run.py`";
         assert_eq!(built().len(), rows.len(), "one picture a row of map.tsv: {packed}");
+        assert!(built().iter().map(|b| (b.digest, b.used)).eq(IN_ASSET.iter().copied()), "{packed}");
         for (b, row) in built().iter().zip(&rows) {
             assert_eq!(hex(b.digest), row[0], "{}: {packed}", row[1]);
             let used = match row[2] {
