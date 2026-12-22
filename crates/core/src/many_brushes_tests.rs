@@ -29,7 +29,7 @@ fn picture_of(seed: usize, side: usize) -> Vec<u8> {
 /// A set file of `count` brushes, each one of the stock brushes in turn (dry, wet, dual and laid in
 /// place among them) with a shape and a grain of its own, `side` square, and its second's own
 /// where it has one; none with a preview of its own, so the library draws each.
-fn set_of_own_brushes(s: &CanvasSession, count: usize, side: usize) -> Vec<u8> {
+pub(crate) fn set_of_own_brushes(s: &CanvasSession, count: usize, side: usize) -> Vec<u8> {
     use procraft_engine::brushfile::{Pictures, write_set};
     let stock: Vec<Brush> = {
         let st = s.shared.lock();

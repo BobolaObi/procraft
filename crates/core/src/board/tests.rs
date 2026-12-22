@@ -751,3 +751,25 @@ fn a_lost_device_s_artwork_opened_again_keeps_what_the_plugin_holds() {
     new.take_files(&mut old);
     assert_eq!(new.files.len(), 1);
 }
+
+/// #564: a board picture only the undo history opened with an artwork names (one taken off the board
+/// before it was saved) is kept by a save made while that history is still being read: the board
+/// was told the files as the artwork opened, its history not waited for, so those only that names
+/// are held from the folder it was opened from once a save wants them. Must fail with only the
+/// files told as it opened held.
+#[test]
+fn a_save_keeps_a_picture_only_the_history_still_being_read_names() {
+    let dir = std::env::temp_dir().join(format!("procraft-board-history-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("layers")).unwrap();
+    for file in [1u64, 2] {
+        std::fs::write(picture_path(&dir, file), b"picture").unwrap();
+    }
+    let mut board = Board::default();
+    // as it opened: the document names 1
+    board.opened(&dir, [1]);
+    // saved once the history is read: it names 2 as well, and 3, which isn't there
+    let kept: BTreeSet<u64> = board.for_save(&BTreeSet::from([1, 2, 3])).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(kept, BTreeSet::from([1, 2]));
+    let _ = std::fs::remove_dir_all(&dir);
+}

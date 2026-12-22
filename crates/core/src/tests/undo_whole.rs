@@ -18,7 +18,7 @@ use crate::project::history_file::tests_only::{OFF, Off, undo_files};
 use crate::{CanvasSession, Plugins, TransformHandle};
 
 /// `s` shown in a window as large as its canvas, `side` square.
-fn show(s: &CanvasSession, gpu: &Gpu, side: u32) {
+pub(super) fn show(s: &CanvasSession, gpu: &Gpu, side: u32) {
     let mut st = s.shared.lock();
     st.window_size = (side, side);
     st.view = Some(View::fit((side, side), (side, side)));
@@ -36,12 +36,12 @@ fn opened(folder: &Path, plugins: Option<&Arc<Plugins>>, gpu: &Gpu, side: u32) -
     s
 }
 
-fn text(path: &Path) -> String {
+pub(super) fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
 /// A copy of the artwork in `from`, beside it.
-fn copied(from: &Path, name: &str) -> PathBuf {
+pub(super) fn copied(from: &Path, name: &str) -> PathBuf {
     fn walk(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap().flatten() {
@@ -59,7 +59,7 @@ fn copied(from: &Path, name: &str) -> PathBuf {
 }
 
 /// `s` saved into `folder` with `off` turned off.
-fn saved_without(s: &CanvasSession, folder: &Path, off: Off) {
+pub(super) fn saved_without(s: &CanvasSession, folder: &Path, off: Off) {
     OFF.set(Some(off));
     let saved = s.save(text(folder));
     OFF.set(None);
@@ -67,7 +67,7 @@ fn saved_without(s: &CanvasSession, folder: &Path, off: Off) {
 }
 
 /// How many steps `s` undoes, all there are.
-fn undo_all(s: &CanvasSession) -> usize {
+pub(super) fn undo_all(s: &CanvasSession) -> usize {
     std::iter::from_fn(|| s.undo()).count()
 }
 
@@ -219,7 +219,7 @@ fn a_step_that_would_drop_paint_kept_off_the_canvas_is_neither_kept_nor_opened()
 
 /// What a session shows: each layer's pixels, a vector layer's items, and the paint it keeps off the
 /// canvas (by its hash).
-type Look = Vec<(u64, Vec<u8>, Option<Vec<crate::plugin_layers::Item>>, Option<u64>)>;
+pub(super) type Look = Vec<(u64, Vec<u8>, Option<Vec<crate::plugin_layers::Item>>, Option<u64>)>;
 
 fn look(s: &CanvasSession) -> Look {
     let layers: Vec<(u64, bool, Option<u64>)> = {
@@ -236,7 +236,7 @@ fn look(s: &CanvasSession) -> Look {
 }
 
 /// `s` as it is, then after each step undone, all there are, and after each redone.
-fn trail(s: &CanvasSession) -> Vec<Look> {
+pub(super) fn trail(s: &CanvasSession) -> Vec<Look> {
     let mut out = vec![look(s)];
     while s.undo().is_some() {
         out.push(look(s));
@@ -248,7 +248,7 @@ fn trail(s: &CanvasSession) -> Vec<Look> {
 }
 
 /// The bytes of the files in `folder`'s history.
-fn history_bytes(folder: &Path) -> u64 {
+pub(super) fn history_bytes(folder: &Path) -> u64 {
     let files = std::fs::read_dir(folder.join("history")).into_iter().flatten().flatten();
     files.filter_map(|f| Some(f.metadata().ok()?.len())).sum()
 }

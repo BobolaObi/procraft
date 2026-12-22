@@ -278,10 +278,14 @@ pub(crate) fn made_on(backend: usize) {
 }
 
 /// A canvas is about to show on the app's device: until it has ([`Showing::shown`]), a crash
-/// counts against the device's backend. The try ends when this is dropped (unless panicking,
-/// which counts against it too).
+/// counts against the device's backend. The try ends when the last of those begun is dropped
+/// (unless panicking, which counts against it too): a canvas made ahead of its window, on a thread
+/// of its own (see `canvas_ahead.rs`), is tried as the window's render thread begins its own.
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 pub(crate) struct Showing(Option<usize>);
+
+/// How many [`Showing`]s are under way: the try ends with the last.
+static SHOWING: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 impl Showing {
@@ -290,29 +294,44 @@ impl Showing {
         if SHOWN.load(Ordering::Relaxed) || backend == usize::MAX {
             return Showing(None);
         }
+        tries_begin(&SHOWING);
         note(backend, Stage::Trying);
         Showing(Some(backend))
     }
 
     /// The canvas has shown (a frame presented): its backend draws.
     pub(crate) fn shown(&mut self) {
-        if let Some(backend) = self.0.take()
-            && !SHOWN.swap(true, Ordering::Relaxed)
-        {
-            note(backend, Stage::Drew);
+        if let Some(backend) = self.0.take() {
+            tries_end(&SHOWING);
+            if !SHOWN.swap(true, Ordering::Relaxed) {
+                note(backend, Stage::Drew);
+            }
         }
     }
 }
 
 impl Drop for Showing {
     fn drop(&mut self) {
-        // stopped before it showed (the app away), or failed with an error: back as it was
+        // stopped before it showed (the app away), or failed with an error: back as it was, once no
+        // other is still being shown (its try goes on)
         if let Some(backend) = self.0
+            && tries_end(&SHOWING)
             && !std::thread::panicking()
+            && !SHOWN.load(Ordering::Relaxed)
         {
             note(backend, Stage::Made);
         }
     }
+}
+
+/// A try counted in `count` begins.
+fn tries_begin(count: &AtomicUsize) {
+    count.fetch_add(1, Ordering::SeqCst);
+}
+
+/// A try counted in `count` ends: whether it was the last under way.
+fn tries_end(count: &AtomicUsize) -> bool {
+    count.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1))) == Ok(1)
 }
 
 /// How far a backend got.
@@ -610,6 +629,23 @@ mod tests {
         let s = crate::CanvasSession::new(64, 64);
         assert!(s.prepare_offscreen());
         assert!(s.shared.lock().gpu.as_ref().is_some_and(|gpu| gpu.device == app.device));
+    }
+
+    /// Two tries under way at once (a canvas made ahead of its window, and the window's first
+    /// frame): the first to end leaves the try going on (the record still says it is being tried),
+    /// the last ends it.
+    #[test]
+    fn a_try_ends_with_the_last_of_those_under_way() {
+        let count = AtomicUsize::new(0);
+        tries_begin(&count);
+        tries_begin(&count);
+        assert!(!tries_end(&count), "the window's try still under way");
+        assert!(tries_end(&count), "the last ends it");
+        // (never below none)
+        assert!(!tries_end(&count));
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        tries_begin(&count);
+        assert!(tries_end(&count), "one alone ends as it did");
     }
 
     #[test]

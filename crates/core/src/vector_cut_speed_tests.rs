@@ -81,14 +81,25 @@ fn lays(s: &CanvasSession) -> (u64, u64) {
     (st.lays[0], st.lays[1])
 }
 
+/// How an opened artwork's canvas is made.
+#[derive(Clone, Copy)]
+enum Made {
+    /// All at once under the state's hold ([`crate::State::ensure_canvas`]).
+    Held,
+    /// As the window's thread (and the desktop app) make it, the hold let go between layers
+    /// ([`crate::Shared::make_canvas`]).
+    ForWindow,
+}
+
 /// `path` opened in a new session on the GPU of `s`, with `plugins` on, as the app opens it on a
-/// `side` x `side` window; its eraser cutting, on `layer`.
+/// `side` x `side` window, its canvas `made` so; its eraser cutting, on `layer`.
 fn opened_beside(
     s: &CanvasSession,
     path: &str,
     plugins: &Arc<crate::Plugins>,
     side: u32,
     layer: u64,
+    made: Made,
 ) -> Arc<CanvasSession> {
     let opened = CanvasSession::open(path.to_owned()).unwrap();
     let gpu = s.shared.lock().gpu.clone().unwrap();
@@ -98,8 +109,14 @@ fn opened_beside(
         st.window_size = (side, side);
         st.view = Some(procraft_engine::view::View::fit((side, side), (side, side)));
         st.gpu = Some(gpu);
-        st.ensure_canvas();
+        if let Made::Held = made {
+            st.ensure_canvas();
+        }
     }
+    if let Made::ForWindow = made {
+        opened.shared.make_canvas();
+    }
+    assert!(opened.shared.lock().canvas.is_some(), "a canvas made");
     assert!(opened.select_layer(layer));
     opened.set_tool(ToolKind::Erase);
     opened.set_brush_size(0.05);
@@ -130,7 +147,7 @@ fn a_cut_on_a_full_vector_layer_lays_only_what_it_reached_and_takes_little_time(
     // saved and opened again: the layer's pixels from its file, its items from its data
     let path = std::path::Path::new(&dir).join("artwork").to_string_lossy().into_owned();
     s.save(path.clone()).unwrap();
-    let opened = opened_beside(&s, &path, &plugins, SIDE, vector);
+    let opened = opened_beside(&s, &path, &plugins, SIDE, vector, Made::Held);
     let uncut = frame_of(&opened, SIDE);
     let first_opened = timed_cut(&opened, side * 0.35, side);
     let (whole2, part2) = lays(&opened);
@@ -149,7 +166,7 @@ fn a_cut_on_a_full_vector_layer_lays_only_what_it_reached_and_takes_little_time(
     let relaid = opened.draw_plugin_layer_again(vector);
     let cut_whole = layer_rgba(&opened, vector);
     // as it was before: opened, nothing known of where its items reached, laid again whole
-    let before = opened_beside(&s, &path, &plugins, SIDE, vector);
+    let before = opened_beside(&s, &path, &plugins, SIDE, vector, Made::Held);
     before.shared.lock().opened_laid.clear();
     let whole_opened = timed_cut(&before, side * 0.35, side);
     let laid_whole = lays(&before);
@@ -179,5 +196,48 @@ fn a_cut_on_a_full_vector_layer_lays_only_what_it_reached_and_takes_little_time(
         here * 3.0 < whole_opened && again_opened * 3.0 < whole_opened && first_opened < whole_opened,
         "{here:.0} / {first_opened:.0} / {again_opened:.0} ms, laid whole {whole_opened:.0} ms"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A vector layer of 160 strokes opened as the tablets and the desktop app open it, its canvas made
+/// as the window's thread makes it (the hold let go between layers), is known as its items laid it
+/// too: its first cut lays it again only where it reached, as laying it whole would (in about half
+/// the time on a quiet PC: 24 against 43 ms). Before, only a canvas made all at once under the hold
+/// knew it: in the apps every opened plugin layer was laid again whole at its first such edit (timed
+/// here as before too).
+#[test]
+fn a_vector_layer_opened_as_the_window_makes_its_canvas_is_laid_in_part_at_its_first_cut() {
+    const SIDE: u32 = 1024;
+    let side = SIDE as f32;
+    let Some((s, plugins, dir)) = cutting(SIDE, "for-window") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.15);
+    drawing(&s, side, 160);
+    let path = std::path::Path::new(&dir).join("artwork").to_string_lossy().into_owned();
+    s.save(path.clone()).unwrap();
+    let opened = opened_beside(&s, &path, &plugins, SIDE, vector, Made::ForWindow);
+    let known = opened.shared.lock().as_opened(LayerId(vector));
+    let first = timed_cut(&opened, side * 0.35, side);
+    let laid = lays(&opened);
+    let cut = layer_rgba(&opened, vector);
+    let cut_items = items(&opened, vector);
+    // as before: opened so, nothing known of where its items reached
+    let before = opened_beside(&s, &path, &plugins, SIDE, vector, Made::ForWindow);
+    before.shared.lock().opened_laid.clear();
+    let whole = timed_cut(&before, side * 0.35, side);
+    let laid_whole = lays(&before);
+    let cut_whole = layer_rgba(&before, vector);
+    println!(
+        "first cut on 160 strokes opened as the window makes the canvas: {first:.0} ms (whole, in part: {laid:?}); \
+         laid whole as before {whole:.0} ms ({laid_whole:?}); known as opened {known}; items after the cut {cut_items}"
+    );
+    assert!(known, "its layer known as its items laid it");
+    assert!(cut_items > 160, "the cut cuts strokes in two");
+    assert_eq!(laid_whole, (1, 0), "as before: laid whole");
+    assert_eq!(laid, (0, 1), "laid in part where it reached");
+    assert_eq!(cut, cut_whole, "laid in part as laying it whole would");
+    // (measuring where every item reaches is the CPU's, laying them the GPU's: a PC loaded by
+    // other builds took 83 against 77 ms, so only never much slower is held here)
+    assert!(first < whole * 1.5, "{first:.0} ms, laid whole {whole:.0} ms");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -136,7 +136,7 @@ const val PICTURE_MOST_SIDE = 8192
 
 /** Artwork [dir] written as [format] at [out]: false if it couldn't be. */
 fun writeArtwork(dir: String, format: String, out: File): Boolean = runCatching {
-    CanvasSession.open(dir).use { s ->
+    CanvasSession.openToRead(dir).use { s ->
         s.resetExportProgress()
         if (!s.prepareOffscreen()) return@use false
         when (format) {

@@ -140,11 +140,11 @@ class PocketTimeLapse(private val scope: CoroutineScope) {
     var recording by mutableStateOf(true)
         private set
 
-    /** The artwork [s] in folder [dir] opened: its time-lapse. */
-    fun open(s: CanvasSession, dir: String) {
+    /** The artwork [s] in folder [dir] opened: its time-lapse ([made], if it was opened off the app's thread). */
+    fun open(s: CanvasSession, dir: String, made: CoreTimeLapse? = null) {
         close()
         session = s
-        core = runCatching { CoreTimeLapse(dir) }.onFailure { Log.e(TAG, "opening the time-lapse", it) }.getOrNull()
+        core = made ?: runCatching { CoreTimeLapse(dir) }.onFailure { Log.e(TAG, "opening the time-lapse", it) }.getOrNull()
         recording = core?.recording() ?: false
     }
 

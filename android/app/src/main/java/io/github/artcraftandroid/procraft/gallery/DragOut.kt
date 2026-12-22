@@ -105,7 +105,7 @@ fun exportArtwork(
     val started = android.os.SystemClock.uptimeMillis()
     var step = "opening it"
     val why: String? = try {
-        CanvasSession.open(dir.path).use { s ->
+        CanvasSession.openToRead(dir.path).use { s ->
             // (made ready first: a Cancel from here stops it)
             s.resetExportProgress()
             opened(s)

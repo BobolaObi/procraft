@@ -320,7 +320,7 @@ pub(crate) struct CropHistory {
 }
 
 impl ProjectHistory {
-    pub(super) fn steps_made(&self) -> u64 {
+    pub(crate) fn steps_made(&self) -> u64 {
         self.canvas.steps_made
     }
 
@@ -474,7 +474,7 @@ impl HistoryFiles {
 /// The undo history saved in `dir` with the artwork file naming `save`, and the files it is in. None
 /// if its index is missing, damaged or of a later version, which leaves one line in the log: the
 /// artwork opens without it. A step whose file is missing or damaged goes, with those beyond it.
-pub(super) fn read(dir: &Path, save: &str) -> Option<(ProjectHistory, HistoryFiles)> {
+pub(crate) fn read(dir: &Path, save: &str) -> Option<(ProjectHistory, HistoryFiles)> {
     let at = dir.join(FOLDER);
     let index = fs::read(at.join(index_name(save)))
         .ok()
@@ -650,6 +650,157 @@ pub(super) fn read_old(dir: &Path, save: &str) -> Option<ProjectHistory> {
         waiting: Vec::new(),
         unlisted: HashSet::new(),
     })
+}
+
+/// The undo history saved in `dir` with the artwork file naming `save` (`old`: as a version up to
+/// 0.0.9 saved it, see [`read_old`]), and the files it is in (none of an earlier version's, which
+/// the first save writes anew).
+fn read_either(dir: &Path, save: &str, old: bool) -> (Option<ProjectHistory>, Option<HistoryFiles>) {
+    if old {
+        return (read_old(dir, save), None);
+    }
+    read(dir, save).map_or((None, None), |(history, files)| (Some(history), Some(files)))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// A test's hold on the next undo history read begun on this thread: it waits for a word on
+    /// this (5 s at most) before it reads.
+    pub(crate) static READ_HELD: std::cell::RefCell<Option<std::sync::mpsc::Receiver<()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The undo history of an artwork being opened, read on a thread of its own: 15 MB of it took 150
+/// to 270 ms to read, which the artwork's opening (and so the making of its canvas, and the
+/// reading of the brushes) waited for before anything else (#564). Whatever wants it (its canvas
+/// made, a save before then, the session's count of edits) waits for it, never under a lock the
+/// reading takes: it takes none but its own. Only the steps that give back all they changed are in
+/// it, however late it comes ([`HistoryBegun`]).
+pub(crate) struct HistoryReading {
+    read: std::sync::Mutex<Option<HistoryRead>>,
+    done: std::sync::Condvar,
+}
+
+/// What [`HistoryReading`] read.
+struct HistoryRead {
+    /// The history (none if it can't be, as [`read`] says), until taken.
+    history: Option<Arc<ProjectHistory>>,
+    /// The steps it made.
+    steps: u64,
+    /// The files it is in, until taken.
+    files: Option<HistoryFiles>,
+}
+
+/// A [`HistoryReading`] begun, that nothing can wait for or have before it is told the artwork's
+/// document as it opens ([`HistoryBegun::whole_for`]): which steps give back all they changed is
+/// known only with that ([`ProjectHistory::keep_whole`]).
+pub(super) struct HistoryBegun {
+    reading: Arc<HistoryReading>,
+    /// Where the thread reading it waits for the document (dropped, it ends: nothing wants it).
+    document: std::sync::mpsc::Sender<Document>,
+    /// What to read, where no thread could be had for it.
+    unread: Option<(PathBuf, String, bool)>,
+}
+
+impl HistoryBegun {
+    /// The reading, of the steps that give back all they changed: `doc` is the artwork's document
+    /// as it opens, with its plugins' layers' data and the paint kept off the canvas.
+    pub(super) fn whole_for(self, doc: &Document) -> Arc<HistoryReading> {
+        match self.unread {
+            Some((dir, save, old)) => self.reading.put_whole(read_either(&dir, &save, old), doc),
+            // (its thread waits for this once it has read it, and ends only after)
+            None => {
+                let _ = self.document.send(doc.clone());
+            }
+        }
+        self.reading
+    }
+}
+
+impl HistoryReading {
+    /// Begins reading the undo history saved in `dir` with the artwork file naming `save` (`old`:
+    /// as a version up to 0.0.9 saved it).
+    pub(super) fn begin(dir: &Path, save: String, old: bool) -> HistoryBegun {
+        let reading = Arc::new(HistoryReading { read: std::sync::Mutex::new(None), done: std::sync::Condvar::new() });
+        let (document, opened) = std::sync::mpsc::channel::<Document>();
+        let (on, at, named) = (Arc::clone(&reading), dir.to_path_buf(), save.clone());
+        // (what a test has turned off is its thread's own)
+        #[cfg(test)]
+        let (off, held) = (tests_only::OFF.get(), READ_HELD.with(|h| h.borrow_mut().take()));
+        let spawned = std::thread::Builder::new().name("procraft-history-read".to_owned()).spawn(move || {
+            #[cfg(test)]
+            tests_only::OFF.set(off);
+            #[cfg(test)]
+            if let Some(held) = held {
+                let _ = held.recv_timeout(std::time::Duration::from_secs(5));
+            }
+            // (a panic reading it is a history that can't be read: the artwork opens without it)
+            let read = std::panic::catch_unwind(|| read_either(&at, &named, old)).unwrap_or((None, None));
+            if let Ok(doc) = opened.recv() {
+                on.put_whole(read, &doc);
+            }
+        });
+        HistoryBegun { reading, document, unread: spawned.is_err().then(|| (dir.to_path_buf(), save, old)) }
+    }
+
+    /// What was read put here, only the steps of it that give back all they changed (`doc`: see
+    /// [`HistoryBegun::whole_for`]); none of them if that can't be told.
+    fn put_whole(&self, (history, files): (Option<ProjectHistory>, Option<HistoryFiles>), doc: &Document) {
+        let whole = std::panic::AssertUnwindSafe(|| {
+            history.map(|mut history| {
+                history.keep_whole(doc);
+                history
+            })
+        });
+        self.put((std::panic::catch_unwind(whole).unwrap_or(None), files));
+    }
+
+    fn put(&self, (history, files): (Option<ProjectHistory>, Option<HistoryFiles>)) {
+        let steps = history.as_ref().map_or(0, ProjectHistory::steps_made);
+        *self.lock() = Some(HistoryRead { history: history.map(Arc::new), steps, files });
+        self.done.notify_all();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<HistoryRead>> {
+        self.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Waits until it is read; then `f` of it.
+    fn when_read<T>(&self, f: impl FnOnce(&mut HistoryRead) -> T) -> T {
+        let mut read = self.lock();
+        loop {
+            if let Some(read) = read.as_mut() {
+                return f(read);
+            }
+            read = self.done.wait(read).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    /// The history, once read (none if it couldn't be, or was taken).
+    pub(crate) fn history(&self) -> Option<Arc<ProjectHistory>> {
+        self.when_read(|read| read.history.clone())
+    }
+
+    /// The history, once read, taken (none after).
+    pub(crate) fn take(&self) -> Option<Arc<ProjectHistory>> {
+        self.when_read(|read| read.history.take())
+    }
+
+    /// The steps the history made, once read (none: 0).
+    pub(crate) fn steps(&self) -> u64 {
+        self.when_read(|read| read.steps)
+    }
+
+    /// The files the history is in, once read, taken (none after, and none of an earlier version's).
+    pub(super) fn take_files(&self) -> Option<HistoryFiles> {
+        self.when_read(|read| read.files.take())
+    }
+
+    /// Whether it is read.
+    #[cfg(test)]
+    pub(crate) fn is_read(&self) -> bool {
+        self.lock().is_some()
+    }
 }
 
 /// The whole history as it is now, its pixels left out.
@@ -1124,6 +1275,7 @@ impl State {
             CropNow { document: c.document.clone(), canvas, redo_after: c.redo_after, whole: Some(whole), gives }
         };
         if self.canvas.is_none() || self.gpu.is_none() {
+            self.opened_history_read();
             let none = HistoryKept::default();
             let opened = self.opened_history.as_deref();
             let kept = opened.map_or(&none, |h| &h.canvas);
@@ -1173,7 +1325,7 @@ impl State {
         } else if let Some((canvas, doc, after)) = self.crop_redo.as_mut().filter(|(.., after)| steps_made == *after) {
             Some(made(canvas, doc, Some(*after)))
         } else {
-            let opened = self.opened_crop.as_ref();
+            let opened = self.opened_crop.as_deref();
             opened.filter(|c| c.redo_after.is_none_or(|after| steps_made == after)).map(across)
         };
         Some(Now::new(size, now, crop, whole, gives))
@@ -1259,14 +1411,45 @@ impl State {
         Ok(Captured::Kept(Box::new(Capture { now, files, pieces, selections, hashes })))
     }
 
+    /// The undo history opened with the artwork waited for, if it is still being read, and kept
+    /// as one read with it is (the canvas not made yet, a save wants it).
+    fn opened_history_read(&mut self) {
+        if let Some(reading) = self.history_reading.take() {
+            self.opened_history = reading.take();
+        }
+    }
+
+    /// The undo history opened with the artwork, waited for while it is being read; none once it
+    /// is put on the canvas.
+    pub(crate) fn opened_history(&self) -> Option<Arc<ProjectHistory>> {
+        match &self.history_reading {
+            Some(reading) => reading.history(),
+            None => self.opened_history.clone(),
+        }
+    }
+
+    /// The steps [`State::opened_history`] made (waited for while it is being read).
+    pub(crate) fn opened_history_steps(&self) -> u64 {
+        match &self.history_reading {
+            Some(reading) => reading.steps(),
+            None => self.opened_history.as_deref().map_or(0, ProjectHistory::steps_made),
+        }
+    }
+
     pub(crate) fn restore_opened_history(&mut self, hashes: &HashMap<LayerId, u64>) -> bool {
-        let Some(history) = self.opened_history.take() else { return false };
+        let opened = match self.history_reading.take() {
+            Some(reading) => reading.take(),
+            None => self.opened_history.take(),
+        };
+        let Some(history) = opened else { return false };
         if history.hashes.iter().any(|(id, hash)| hashes.get(id) != Some(hash)) {
             log::warn!("undo history does not match the saved layers");
             return false;
         }
         let size = (self.doc.width(), self.doc.height());
         let (Some(canvas), Some(gpu)) = (self.canvas.as_deref_mut(), self.gpu.as_ref()) else { return false };
+        // (the board's pictures it names: the board was told the artwork's as it opened, this not waited for)
+        let pictures: Vec<u64> = history.documents().flat_map(|d| d.board.iter().map(|p| p.file)).collect();
         let ProjectHistory { canvas: mut history, crop, waiting, unlisted, .. } = Arc::unwrap_or_clone(history);
         let (undo, redo) = (history.undo.len(), history.redo.len());
         planes_from_stores(&mut history, &self.doc, &self.pending_stores, hashes, size);
@@ -1287,7 +1470,8 @@ impl State {
         canvas.hold_steps(waiting.iter().map(|w| (w.made, w.undo)));
         self.restored_steps = Some(Box::new(restored)).filter(|r| !r.undo.is_empty() || !r.redo.is_empty());
         self.take_waiting_steps(id, waiting);
-        self.opened_crop = crop;
+        self.board.history_opened(pictures);
+        self.opened_crop = crop.map(Box::new);
         self.pending_stores.clear();
         self.sync_selection();
         true

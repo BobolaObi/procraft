@@ -284,6 +284,9 @@ struct Run {
 #[derive(Default)]
 pub(crate) struct Board {
     files: HashMap<u64, Held>,
+    /// The folder the artwork was opened from: a file only its undo history names, read after it
+    /// opened, is there.
+    opened_from: Option<std::path::PathBuf>,
     /// The GPU's copy of each file's picture, and how many times it is halved.
     textures: HashMap<u64, (Arc<BoardTexture>, u32)>,
     /// Each file's picture's size, once it has been read.
@@ -318,6 +321,16 @@ impl Board {
         for file in files {
             self.files.insert(file, Held::File(picture_path(dir, file)));
         }
+        self.opened_from = Some(dir.to_path_buf());
+    }
+
+    /// The files the undo history opened with the artwork names (read after it opened, see
+    /// [`Board::opened`]): held from its folder, those not held already.
+    pub(crate) fn history_opened(&mut self, files: impl IntoIterator<Item = u64>) {
+        let Some(dir) = self.opened_from.clone() else { return };
+        for file in files {
+            self.files.entry(file).or_insert_with(|| Held::File(picture_path(&dir, file)));
+        }
     }
 
     fn keep(&mut self, file: u64, bytes: Arc<Vec<u8>>) {
@@ -336,6 +349,16 @@ impl Board {
     /// The files of `wanted`, for a save to write; any other is let go.
     pub(crate) fn for_save(&mut self, wanted: &BTreeSet<u64>) -> Vec<(u64, Held)> {
         self.files.retain(|file, _| wanted.contains(file));
+        // (one only the undo history opened with the artwork names: that is read after the artwork
+        // opens, the files it names held from its folder once a save wants them)
+        if let Some(dir) = self.opened_from.as_deref() {
+            for &file in wanted {
+                let path = picture_path(dir, file);
+                if !self.files.contains_key(&file) && path.is_file() {
+                    self.files.insert(file, Held::File(path));
+                }
+            }
+        }
         self.files.iter().map(|(file, held)| (*file, held.clone())).collect()
     }
 
@@ -495,7 +518,8 @@ impl State {
         if let Some(canvas) = self.canvas.as_deref() {
             canvas.history_documents().for_each(&mut add);
         }
-        if let Some(history) = self.opened_history.as_deref() {
+        // (the one opened with the artwork waited for while it is still being read)
+        if let Some(history) = self.opened_history() {
             history.documents().for_each(&mut add);
         }
         if let Some(crop) = self.opened_crop.as_ref() {

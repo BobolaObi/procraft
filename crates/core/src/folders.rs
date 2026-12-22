@@ -378,7 +378,7 @@ impl MakesPackages for SharePackages {
         if let Some(s) = session.filter(|s| s.shows_canvas()) {
             return s.export_package_when(path, seed, time_lapse, true).map_err(|e| e.to_string());
         }
-        let s = CanvasSession::open(dir.to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
+        let s = CanvasSession::open_to_read(dir.to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
         // (not beside another canvas that isn't shown, nor as an artwork opens: called off then, for
         // another time)
         let called_off = || s.shared.exports.called_off();

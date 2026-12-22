@@ -84,15 +84,24 @@ impl GrainStore {
         if unused.is_empty() {
             return;
         }
-        let Ok(kept) = libraries.iter().map(fs::read_to_string).collect::<Result<Vec<String>, _>>() else { return };
-        for (id, path) in unused {
-            let id_text = id.to_string();
-            if !kept.iter().any(|text| text.contains(&id_text))
-                && let Err(e) = fs::remove_file(&path)
-            {
+        // (the libraries read again only if they changed, or there is an old file they didn't name)
+        use crate::brush_pictures::{SWEPT, read_libraries, stamps};
+        let Some(folder) = self.folder.as_deref() else { return };
+        let now = stamps(libraries);
+        let names: Vec<String> = unused.iter().map(|(id, _)| id.to_string()).collect();
+        if SWEPT.all_named(folder, libraries, &now, names.iter().map(String::as_str)) {
+            return;
+        }
+        let Some(kept) = read_libraries(libraries) else { return };
+        let mut stayed = HashSet::new();
+        for ((_, path), id_text) in unused.into_iter().zip(names) {
+            if kept.iter().any(|text| text.contains(&id_text)) {
+                stayed.insert(id_text);
+            } else if let Err(e) = fs::remove_file(&path) {
                 log::warn!("a brush's grain file stays: {e}");
             }
         }
+        SWEPT.note(folder, libraries, now, stayed);
     }
 
     /// The folder the grains' files are in.

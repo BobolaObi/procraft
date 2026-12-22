@@ -2276,7 +2276,17 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         newCanvasOpen = false
         viewModelScope.launch {
             val made = withContext(Dispatchers.IO) {
-                runCatching { make().also { it.first.openBrushes(brushesDir) } }.onFailure { Log.e(TAG, "opening an artwork", it) }.getOrNull()
+                runCatching {
+                    make().let {
+                        // its canvas made from here on a thread of its own, its layers read while the
+                        // brushes are and the canvas's screen comes up (not a plugin's own artwork,
+                        // which its plugin may change)
+                        if (it.first.pluginKind() == null) it.first.beginCanvas()
+                        it.first.openBrushes(brushesDir)
+                        // its time-lapse's frames counted here too, not on the app's thread (thousands of files)
+                        Triple(it.first, it.second, runCatching { io.github.artcraftandroid.procraft.core.TimeLapse(it.second) }.getOrNull())
+                    }
+                }.onFailure { Log.e(TAG, "opening an artwork", it) }.getOrNull()
             }
             busy = false
             if (made == null) {
@@ -2304,7 +2314,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             reference.open(made.first)
             readMoreReferences(made.first)
             referenceWindowsAllowed = referenceWindowsLet(plugins.plugins)
-            timeLapse.open(made.first, made.second)
+            timeLapse.open(made.first, made.second, made.third)
             panel = null
             screen = PocketScreen.Canvas(made.second)
             followStrokeSound()

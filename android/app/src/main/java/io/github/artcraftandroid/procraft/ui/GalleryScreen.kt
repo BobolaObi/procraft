@@ -1741,7 +1741,7 @@ private const val PLAYED_MOST = 256e6
 /** The frames of the artwork in [dir] if it is animated, at no more than [side] pixels. Slow. */
 private fun readFrames(dir: String, side: Int): PlayedFrames? {
     if (!io.github.artcraftandroid.procraft.core.artworkPlays(dir)) return null
-    val s = runCatching { io.github.artcraftandroid.procraft.core.CanvasSession.open(dir) }.getOrNull() ?: return null
+    val s = runCatching { io.github.artcraftandroid.procraft.core.CanvasSession.openToRead(dir) }.getOrNull() ?: return null
     try {
         if (s.modelInfo() != null) return readTurntable(s, side)
         val settings = s.animationSettings()?.takeIf { !it.pages } ?: return null

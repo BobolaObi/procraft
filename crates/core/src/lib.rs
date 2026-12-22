@@ -53,6 +53,7 @@ mod brush_quality_tests;
 mod brushes;
 mod bundled;
 mod button_repeat;
+mod canvas_ahead;
 mod canvas_turns;
 mod clipboard;
 mod colour;
@@ -905,10 +906,16 @@ pub(crate) struct State {
     /// the steps the canvas then put back had made (redo only while that hasn't changed).
     crop_undo: Option<(Box<Canvas>, Document)>,
     crop_redo: Option<(Box<Canvas>, Document, u64)>,
-    opened_crop: Option<project::history_file::CropHistory>,
+    opened_crop: Option<Box<project::history_file::CropHistory>>,
     opened_history: Option<Arc<project::history_file::ProjectHistory>>,
     /// The steps the canvas has from the history the artwork opened with.
     restored_steps: Option<Box<project::history_file::RestoredSteps>>,
+    /// The undo history opened with the artwork, being read on a thread of its own (see
+    /// [`project::history_file::HistoryReading`]): [`State::opened_history`] once read.
+    pub(crate) history_reading: Option<Arc<project::history_file::HistoryReading>>,
+    /// Opened only to be read (see [`CanvasSession::open_to_read`]): its undo history unread, it is
+    /// never saved.
+    pub(crate) opened_to_read: bool,
     /// The text layer being edited, the document as the edit began, and the width changes made
     /// inside it.
     text_edit: Option<text::TextEdit>,
@@ -1191,6 +1198,8 @@ pub(crate) struct State {
     /// layers on the GPU twice over (a save as the artwork was left while it opened did, and a
     /// tablet of 6 GB closed the app).
     pub(crate) canvas_making: bool,
+    /// The canvas made ahead of the window as the artwork opens (see `canvas_ahead.rs`).
+    pub(crate) canvas_ahead: Box<canvas_ahead::Ahead>,
     /// A model open to paint on, in place of the flat canvas (the document is its current
     /// texture set's).
     pub(crate) scene: Option<Box<scene3d::Scene>>,
@@ -1950,28 +1959,15 @@ impl State {
             return;
         }
         let Some(gpu) = self.gpu.clone() else { return };
+        #[cfg(test)]
+        canvas_ahead::begun(self);
         let pending = std::mem::take(&mut self.pending_pixels);
         let ids: Vec<_> = pending.iter().map(|(id, _)| *id).collect();
         let how = Making { stop, picture: self.picture_only };
         let made = canvas_of_opened(&gpu, &self.doc, &ids, how, |i| pending.get(i).map(|(_, p)| p.clone()), |_, _| {});
         match made {
             Err(_) if stop() => self.pending_pixels = pending,
-            Ok((c, hashes, unread)) => {
-                // its plugins' layers as they were saved, those whose pixels were read
-                self.opened_laid = if ids.is_empty() {
-                    std::collections::HashMap::new()
-                } else {
-                    let opened = |l: &&procraft_engine::document::Layer| l.plugin.is_some() && !unread.contains(&l.id);
-                    self.doc.layers().iter().filter(opened).map(|l| (l.id, (c.id(), c.layer_version(l.id)))).collect()
-                };
-                self.layers_unread(unread);
-                self.canvas = Some(c);
-                if !self.restore_opened_history(&hashes) {
-                    self.put_opened_stores(&hashes);
-                }
-                // what its filter layers run, as the plugins on offer them
-                self.give_layer_filters();
-            }
+            Ok((c, hashes, unread)) => self.put_canvas_made(c, &ids, &hashes, unread),
             Err(e) => {
                 log::error!("canvas: {e}");
                 self.error = Some(e.to_string());
@@ -1981,6 +1977,33 @@ impl State {
                 self.pending_pixels = pending;
             }
         }
+    }
+
+    /// `c`, the canvas just made with the opened layers `ids` put on it (`hashes`: each one's hash
+    /// as read; `unread`: those that couldn't be read), in place, however it was made: its plugins'
+    /// layers whose pixels were read known as their items laid them when it was saved (so an edit
+    /// lays them again only where it reaches), its undo history or its layers' stores put on it,
+    /// and what its filter layers run given.
+    fn put_canvas_made(
+        &mut self,
+        c: Box<Canvas>,
+        ids: &[procraft_engine::document::LayerId],
+        hashes: &std::collections::HashMap<procraft_engine::document::LayerId, u64>,
+        unread: Vec<procraft_engine::document::LayerId>,
+    ) {
+        self.opened_laid = if ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            let opened = |l: &&procraft_engine::document::Layer| l.plugin.is_some() && !unread.contains(&l.id);
+            self.doc.layers().iter().filter(opened).map(|l| (l.id, (c.id(), c.layer_version(l.id)))).collect()
+        };
+        self.layers_unread(unread);
+        self.canvas = Some(c);
+        if !self.restore_opened_history(hashes) {
+            self.put_opened_stores(hashes);
+        }
+        // what its filter layers run, as the plugins on offer them
+        self.give_layer_filters();
     }
 
     /// The layers' stores as they were opened put on the canvas just made, each that was saved
@@ -3205,8 +3228,17 @@ impl Shared {
     /// opened stays.
     #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
     pub(crate) fn make_canvas_untold(&self) -> Result<(), procraft_gpu::GpuError> {
+        self.make_canvas_untold_on(None)
+    }
+
+    /// [`Shared::make_canvas_untold`], on `gpu` if the session has no device yet (given it in the
+    /// same hold, so that nothing makes the canvas under the hold meanwhile).
+    pub(crate) fn make_canvas_untold_on(&self, gpu: Option<Gpu>) -> Result<(), procraft_gpu::GpuError> {
         let (gpu, doc, ids) = {
             let mut st = self.lock();
+            if let Some(gpu) = gpu.filter(|_| st.canvas.is_none() && !st.closed && !st.pixels_lost) {
+                st.gpu.get_or_insert(gpu);
+            }
             let Some(gpu) =
                 st.gpu.as_ref().filter(|_| st.canvas.is_none() && !st.closed && !st.pixels_lost && !st.canvas_making)
             else {
@@ -3214,6 +3246,8 @@ impl Shared {
             };
             let made = (gpu.clone(), st.doc.clone(), st.pending_pixels.iter().map(|(id, _)| *id).collect::<Vec<_>>());
             st.canvas_making = true;
+            #[cfg(test)]
+            canvas_ahead::begun(&mut st);
             made
         };
         // what isn't shown, or was left as it opened, makes way first (a new canvas, with no layers to bring, needs none to)
@@ -3268,6 +3302,11 @@ impl Shared {
             self.left.load(std::sync::atomic::Ordering::Acquire)
         };
         let made = canvas_of_opened(gpu, doc, ids, Making { stop: &stop, picture: false }, opened, read);
+        // the undo history opened with it waited for, if it is still being read, before the hold
+        let reading = self.lock().history_reading.clone();
+        if let Some(reading) = reading {
+            reading.steps();
+        }
         let mut st = self.lock();
         // (made: one may be made here again below, if this one is stale)
         st.canvas_making = false;
@@ -3277,17 +3316,16 @@ impl Shared {
         let same = st.doc == *doc && st.pending_pixels.iter().map(|(id, _)| *id).eq(ids.iter().copied());
         match made {
             Ok((c, hashes, unread)) if same => {
-                st.layers_unread(unread);
                 st.pending_pixels.clear();
-                st.canvas = Some(c);
-                if !st.restore_opened_history(&hashes) {
-                    st.put_opened_stores(&hashes);
-                }
+                st.put_canvas_made(c, ids, &hashes, unread);
             }
             Ok((stale, _, unread)) => {
                 // let go of before the next is made: two canvases at once took a 4 GB phone's GPU
                 // past what it had, and its device was lost
                 drop(stale);
+                if !st.closed {
+                    log::warn!("the canvas is made again: the artwork changed as it was made");
+                }
                 st.layers_unread(unread);
                 st.ensure_canvas();
             }
@@ -3328,6 +3366,9 @@ std::thread_local! {
     /// How many layers the last canvas made on this thread from opened layers read at once, at the
     /// most (see [`canvas_of_opened`]).
     pub(crate) static MOST_READ_AT_ONCE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many of the layers going up that the last canvas made on this thread from opened layers
+    /// looked through for where they are painted, apart from their compressed copies.
+    pub(crate) static PAINTED_LOOKED_FOR: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Runs its closure as it is dropped: a reader's count let go however its reading ends.
@@ -3394,6 +3435,8 @@ fn canvas_of_opened(
         // (how many are read at once, at the most: for tests)
         #[cfg(test)]
         let reading = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(test)]
+        let looked_for = std::sync::atomic::AtomicUsize::new(0);
         let decode = |i: usize| {
             #[cfg(test)]
             {
@@ -3408,11 +3451,19 @@ fn canvas_of_opened(
                 layer.pixels(w, h).map(|px| {
                     let hash = project::pixels_hash(&px);
                     if i >= first_resident {
+                        let copy = copying.then(|| procraft_gpu::ReadyToPark::of(&px, w, h));
+                        // where it is painted, as its copy found it (the layer not looked
+                        // through again for it)
+                        let painted = match &copy {
+                            Some(copy) => copy.painted(),
+                            None => {
+                                #[cfg(test)]
+                                looked_for.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                crate::layer_ops::painted_rect(&px, w)
+                            }
+                        };
                         // (kept only if it packs to a quarter or less: let go of here if not)
-                        let copy = copying
-                            .then(|| procraft_gpu::ReadyToPark::of(&px, w, h))
-                            .filter(|copy| copy.bytes() * 4 <= px.len());
-                        let painted = crate::layer_ops::painted_rect(&px, w);
+                        let copy = copy.filter(|copy| copy.bytes() * 4 <= px.len());
                         (Read::Upload(px, painted, copy), hash)
                     } else {
                         (Read::Park(procraft_gpu::ReadyToPark::of(&px, w, h)), hash)
@@ -3491,6 +3542,8 @@ fn canvas_of_opened(
         });
         #[cfg(test)]
         MOST_READ_AT_ONCE.set(reading.1.load(std::sync::atomic::Ordering::SeqCst));
+        #[cfg(test)]
+        PAINTED_LOOKED_FOR.set(looked_for.load(std::sync::atomic::Ordering::SeqCst));
         if let Some(e) = failed {
             return Err(e);
         }
@@ -3674,6 +3727,8 @@ impl CanvasSession {
             opened_crop: None,
             opened_history: None,
             restored_steps: None,
+            history_reading: None,
+            opened_to_read: false,
             library: shelf,
             libraries: brush_libraries::Libraries::default(),
             shipped,
@@ -3843,6 +3898,7 @@ impl CanvasSession {
             unreadable_untold: Vec::new(),
             closed: false,
             canvas_making: false,
+            canvas_ahead: Box::default(),
             fit_insets: [0.0; 4],
             room_insets: [0.0; 4],
             backdrops: Vec::new(),

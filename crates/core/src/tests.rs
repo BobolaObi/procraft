@@ -5,6 +5,7 @@ use procraft_gpu::Gpu;
 
 use crate::{CanvasSession, PenSample, PointerKind, ToolKind};
 
+mod undo_late;
 mod undo_whole;
 
 pub(crate) fn sample(x: f32, y: f32, t: f64) -> PenSample {

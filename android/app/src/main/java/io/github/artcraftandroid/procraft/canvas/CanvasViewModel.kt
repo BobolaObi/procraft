@@ -4174,18 +4174,24 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             }
             val s = withContext(Dispatchers.IO) {
                 runCatching {
-                    CanvasSession.open(a.dir.path).also {
+                    CanvasSession.open(a.dir.path).let {
+                        // its canvas made from here on a thread of its own, its layers read while the
+                        // brushes are and the canvas's screen comes up (a plugin's own artwork goes to
+                        // its plugin first, which may change it)
+                        if (it.pluginKind() == null) it.beginCanvas()
                         loadBrushes(it)
                         // a plugin's own artwork goes to its plugin (on); else it shows what it last drew
                         if (it.pluginKind() != null) it.openPluginArtwork(plugins)
+                        // its time-lapse's frames counted here too, not on the app's thread (thousands of files)
+                        it to TimeLapse(a.dir)
                     }
                 }
             }
             opening = false
-            s.onSuccess {
-                val m = it.openingViewMatrix(windowPx.width.toUInt(), windowPx.height.toUInt())
-                galleryZoom = cell?.let { c -> GalleryZoom(c, canvasPlace(it, m), opening = true, turns = a.turns) }
-                start(it, a.dir, brushesLoaded = true)
+            s.onSuccess { (opened, lapse) ->
+                val m = opened.openingViewMatrix(windowPx.width.toUInt(), windowPx.height.toUInt())
+                galleryZoom = cell?.let { c -> GalleryZoom(c, canvasPlace(opened, m), opening = true, turns = a.turns) }
+                start(opened, a.dir, brushesLoaded = true, lapse = lapse)
                 then?.invoke()
             }.onFailure { message = tr("This artwork can't be opened.") }
         }
@@ -4331,7 +4337,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                     if (exportCancelled) return@runCatching emptyList<File>()
                     exportStage = "page ${i + 1} of ${list.size}"
                     val added = runCatching {
-                        CanvasSession.open(a.dir.path).use { s ->
+                        CanvasSession.openToRead(a.dir.path).use { s ->
                             s.resetExportProgress()
                             openedToExport(s)
                             try {
@@ -4911,7 +4917,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (!s.openBrushes(brushesDir.path)) brushPrefs.getString(BRUSH_CHANGES, null)?.let { s.applyBrushChanges(it) }
     }
 
-    private fun start(s: CanvasSession, dir: File, brushesLoaded: Boolean = false) {
+    /** [lapse]: the artwork's time-lapse, if it was opened off the app's thread (else opened here). */
+    private fun start(s: CanvasSession, dir: File, brushesLoaded: Boolean = false, lapse: TimeLapse? = null) {
         // Gradient Map maps by the library
         s.useGradients(gradientLibrary)
         // the canvas's colours are P3 or sRGB numbers: the colour panel and swatches follow
@@ -4927,7 +4934,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         readPlugins()
         s.setInputSettings(inputStabilization, inputMotionFiltering, inputMotionExpression, inputPressureSmoothing, inputTipAttached, inputCurve.flatMap { listOf(it.x, it.y) })
         applyAppSettings(s)
-        timeLapse = TimeLapse(dir).also {
+        timeLapse = (lapse ?: TimeLapse(dir)).also {
             timeLapseRecording = it.recording
             timeLapseRecorded = it.count > 0
         }
@@ -4984,8 +4991,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         applyColor()
         readSliders()
         refresh()
-        brushSets = s.brushLibrary()
+        // the library in use is among the libraries as read: walked once, not again on its own
         readLibraries()
+        brushSets = brushLibraries.firstOrNull { it.current }?.sets ?: s.brushLibrary()
         currentBrush = s.currentBrush()
         screen = Screen.CANVAS
         // with the canvas shown (before, the sound had no canvas to follow and stayed off until

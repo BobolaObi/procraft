@@ -193,8 +193,9 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
     if !reopening {
         // a canvas that can't be made isn't told yet: a device lost making it is made anew (the
         // artwork opened on the next as it was), and one Vulkan refuses is made on OpenGL ES, before
-        // the app says the device can't draw it
-        match shared.make_canvas_untold() {
+        // the app says the device can't draw it; one being made ahead as the artwork opened is
+        // waited for, and what went wrong there taken as if it went wrong here
+        match shared.canvas_for_window() {
             Ok(()) => {}
             Err(procraft_gpu::GpuError::Lost) => return Ended::Lost,
             Err(e) => {
@@ -208,6 +209,10 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
     }
     let queue = {
         let mut st = shared.lock();
+        // the window gone as its canvas was made or waited for: nothing is drawn into it
+        if st.stop {
+            return Ended::Stopped;
+        }
         st.reconfigure = true;
         st.needs_frame = true;
         st.gpu.as_ref().map(|g| (g.queue.clone(), g.clone()))

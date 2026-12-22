@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -293,9 +293,9 @@ pub(crate) fn spill(pictures: &Path, grains: &Path, brush: &mut procraft_engine:
 /// crash cut short; one kept lately stays, and all do if one of the libraries can't be read. Files
 /// that aren't pictures' stay. Call it holding the libraries' own lock, so that a library being kept
 /// meanwhile can't name one it takes.
-pub(crate) fn forget_unnamed(folder: &Path, libraries: &[std::path::PathBuf]) {
+pub(crate) fn forget_unnamed(folder: &Path, libraries: &[PathBuf]) {
     let Ok(entries) = fs::read_dir(folder) else { return };
-    let old: Vec<(String, std::path::PathBuf)> = entries
+    let old: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok().filter(|n| is_name(n) || is_leftover(n))?;
@@ -306,14 +306,80 @@ pub(crate) fn forget_unnamed(folder: &Path, libraries: &[std::path::PathBuf]) {
     if old.is_empty() {
         return;
     }
-    let Ok(kept) = libraries.iter().map(fs::read_to_string).collect::<Result<Vec<String>, _>>() else { return };
+    let now = stamps(libraries);
+    if SWEPT.all_named(folder, libraries, &now, old.iter().map(|(name, _)| name.as_str())) {
+        return;
+    }
+    let Some(kept) = read_libraries(libraries) else { return };
     let named: HashSet<&str> = kept.iter().flat_map(|text| named(text)).collect();
+    let mut stayed = HashSet::new();
     for (name, path) in old {
-        if !named.contains(name.as_str())
-            && let Err(e) = fs::remove_file(&path)
-        {
+        if named.contains(name.as_str()) {
+            stayed.insert(name);
+        } else if let Err(e) = fs::remove_file(&path) {
             log::warn!("a brush's picture file stays: {e}");
         }
+    }
+    SWEPT.note(folder, libraries, now, stayed);
+}
+
+/// The libraries' files `libraries` read whole; none if one can't be.
+pub(crate) fn read_libraries(libraries: &[PathBuf]) -> Option<Vec<String>> {
+    #[cfg(test)]
+    LIBRARIES_READ.set(LIBRARIES_READ.get() + 1);
+    libraries.iter().map(fs::read_to_string).collect::<Result<Vec<String>, _>>().ok()
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// How many times this thread read the libraries' files whole to look for files nothing names.
+    pub(crate) static LIBRARIES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A library's file as it is: its length and when it was last written (none if it can't be told).
+type Stamp = Option<(u64, SystemTime)>;
+
+/// The libraries' files `libraries` as they are now.
+pub(crate) fn stamps(libraries: &[PathBuf]) -> Vec<Stamp> {
+    libraries.iter().map(|p| fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))).collect()
+}
+
+/// The folders of the brushes' files looked through for files nothing names (pictures here,
+/// grains in `grain_store`): with the libraries' files as they were then, the old files they named.
+/// An artwork's opening looks again each time: while the libraries are as they were and every old
+/// file is one they named, they aren't read again. With a few hundred brushes brought in, reading
+/// them whole at every opening was most of what opening the brushes took (#564).
+pub(crate) static SWEPT: Swept = Swept(std::sync::Mutex::new(Vec::new()));
+
+/// See [`SWEPT`]: by folder, the libraries' files and their stamps, and the old files they named.
+pub(crate) struct Swept(std::sync::Mutex<Vec<SweptFolder>>);
+
+/// A folder looked through (see [`Swept`]): the folder, the libraries' files and their stamps then,
+/// and the old files they named.
+type SweptFolder = (PathBuf, Vec<PathBuf>, Vec<Stamp>, HashSet<String>);
+
+impl Swept {
+    /// Whether the libraries `libraries`, as they are now (`now`), are as they were when `folder` was
+    /// last looked through, and named every one of `old` then.
+    pub(crate) fn all_named<'a>(
+        &self,
+        folder: &Path,
+        libraries: &[PathBuf],
+        now: &[Stamp],
+        mut old: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let swept = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        swept.iter().find(|(f, ..)| f == folder).is_some_and(|(_, files, then, named)| {
+            files == libraries && then == now && now.iter().all(Option::is_some) && old.all(|n| named.contains(n))
+        })
+    }
+
+    /// `folder` looked through with the libraries `libraries` as they were before they were read
+    /// (`then`): the old files they named, `named`.
+    pub(crate) fn note(&self, folder: &Path, libraries: &[PathBuf], then: Vec<Stamp>, named: HashSet<String>) {
+        let mut swept = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        swept.retain(|(f, ..)| f != folder);
+        swept.push((folder.to_path_buf(), libraries.to_vec(), then, named));
     }
 }
 

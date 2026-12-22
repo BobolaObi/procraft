@@ -24,7 +24,7 @@ use procraft_engine::formats::{self, PsdKind, PsdLayer};
 use crate::{CanvasSession, MobileError};
 
 pub(crate) mod history_file;
-use history_file::{Captured, HistoryAhead, HistoryFiles, ProjectHistory};
+use history_file::{Captured, HistoryAhead, HistoryFiles};
 
 /// The gallery thumbnail's longest side, pixels.
 pub const THUMBNAIL_SIDE: u32 = 512;
@@ -116,7 +116,7 @@ pub fn preview_side(width: u32, height: u32, box_width: u32, box_height: u32) ->
 /// (see `canvas_turns.rs`).
 #[uniffi::export]
 pub fn artwork_preview_png(dir: String, max_side: u32) -> Option<Vec<u8>> {
-    let session = CanvasSession::open(dir).ok()?;
+    let session = CanvasSession::open_to_read(dir).ok()?;
     let made = session.preview_png(max_side);
     session.release_canvas();
     made
@@ -497,7 +497,8 @@ struct ReadLayer {
 
 impl LayersAhead {
     /// For a save into `dir`, with what the saves before it `saved` there.
-    fn new(dir: &Path, saved: &Saved) -> LayersAhead {
+    fn new(dir: &Path, saved: &mut Saved) -> LayersAhead {
+        saved.history_read();
         let none = HistoryFiles::default();
         let history = HistoryAhead::new(dir, if saved.dir == dir { &saved.history } else { &none });
         LayersAhead { layers: std::collections::HashMap::new(), history }
@@ -546,6 +547,11 @@ pub(crate) struct Saved {
     /// The folder it was opened from or last saved into, the count of saves that changed it there
     /// ([`ArtworkFile::changes`]) and the session's edits as of then.
     changed: Option<(PathBuf, u64, u64)>,
+    /// The undo history opened with it, being read: the edits in [`Saved::changed`] are without
+    /// its steps, which come once it is read.
+    plus_opened: Option<Arc<history_file::HistoryReading>>,
+    /// The same: the files it is in come into [`Saved::history`] once it is read.
+    files_opened: Option<Arc<history_file::HistoryReading>>,
 }
 
 impl Saved {
@@ -556,13 +562,18 @@ impl Saved {
     fn changes_for(&self, dir: &Path, edits: u64) -> u64 {
         match &self.changed {
             Some((at, count, then)) if at == dir => {
-                if *then == edits {
-                    *count
-                } else {
-                    count.saturating_add(1)
-                }
+                let then = then.wrapping_add(self.plus_opened.as_ref().map_or(0, |reading| reading.steps()));
+                if then == edits { *count } else { count.saturating_add(1) }
             }
             _ => changes_in(dir).map_or(0, |n| n.saturating_add(1)),
+        }
+    }
+
+    /// [`Saved::history`] with the files of the undo history opened with it, waited for while that
+    /// is being read (the first save's to do).
+    fn history_read(&mut self) {
+        if let Some(files) = self.files_opened.take().and_then(|reading| reading.take_files()) {
+            self.history = files;
         }
     }
 
@@ -580,6 +591,7 @@ impl Saved {
         self.more_pictures.clear();
         self.layer_data.clear();
         self.history = HistoryFiles::default();
+        self.files_opened = None;
     }
 
     /// Layer `id` read from its file, its pixels' [`pixels_hash`]: a save that finds it unchanged
@@ -631,10 +643,8 @@ impl crate::State {
     /// its step) at the next frame.
     pub(crate) fn edits(&self) -> u64 {
         let canvas = self.canvas.as_ref();
-        let steps = canvas.map_or_else(
-            || self.opened_history.as_deref().map_or(0, ProjectHistory::steps_made),
-            |c| c.steps_made().wrapping_add(c.strokes_ended()),
-        );
+        let steps =
+            canvas.map_or_else(|| self.opened_history_steps(), |c| c.steps_made().wrapping_add(c.strokes_ended()));
         self.revision.wrapping_add(steps)
     }
 
@@ -681,6 +691,10 @@ impl crate::State {
             let there = known.get(&id) == Some(&hash) && layer_path(dir, id).exists();
             (!there).then_some((id, hash, rgba))
         };
+        // one opened only to be read never read its undo history: saved, it would be left out
+        if self.opened_to_read {
+            return Err(file_error(crate::message!("saving"), crate::tr("the artwork was opened only to be read")));
+        }
         // a device lost read back nothing true, and a canvas that went with one held the pixels:
         // nothing is saved, and the folder keeps the last save as it is
         if self.lost_device() {
@@ -986,6 +1000,7 @@ fn write_or_keep_changed(
         if !pictures.is_empty() {
             session.shared.lock().board.saved(dir, &pictures);
         }
+        saved.plus_opened = None;
     }
     if result.is_err()
         && let Some(canvas) = session.shared.lock().canvas.as_mut()
@@ -1564,6 +1579,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
         saved.more_pictures.clear();
         saved.layer_data.clear();
         saved.history = HistoryFiles::default();
+        saved.files_opened = None;
     }
     let (w, h) = (file.document.width(), file.document.height());
     // (what it writes beside isn't taken for a save cut short meanwhile)
@@ -1976,6 +1992,24 @@ impl CanvasSession {
     /// Opens an artwork saved with [`CanvasSession::save`].
     #[uniffi::constructor]
     pub fn open(dir: String) -> Result<Arc<CanvasSession>, MobileError> {
+        CanvasSession::open_for(dir, true)
+    }
+
+    /// Opens an artwork saved with [`CanvasSession::save`] only to read it: to export or share it,
+    /// or draw its frames or its picture for a preview. As [`CanvasSession::open`], but its undo
+    /// history is never read (a long session's is many megabytes, read and put on the canvas for
+    /// nothing), and it can't be saved, which would leave that history out: a save fails, the
+    /// folder as it was.
+    #[uniffi::constructor]
+    pub fn open_to_read(dir: String) -> Result<Arc<CanvasSession>, MobileError> {
+        CanvasSession::open_for(dir, false)
+    }
+}
+
+impl CanvasSession {
+    /// [`CanvasSession::open`], its undo history read only `with_history` (else
+    /// [`CanvasSession::open_to_read`]).
+    fn open_for(dir: String, with_history: bool) -> Result<Arc<CanvasSession>, MobileError> {
         let asked = crate::canvas_turns::asked_now();
         let dir = PathBuf::from(dir);
         // noted as being opened before anything is read, until it shows (see `open_marks.rs`): an
@@ -1991,12 +2025,13 @@ impl CanvasSession {
                 reason: format!("not an artwork this version can open ({} {})", file.format, file.version),
             });
         }
-        // its undo history, and the files it is in there (none of an earlier version's, which the
-        // first save writes anew)
-        let (history, history_files) = match (&file.undo_history, &file.history) {
-            (Some(save), _) => history_file::read(&dir, save).map_or((None, None), |(h, files)| (Some(h), Some(files))),
-            (None, Some(save)) => (history_file::read_old(&dir, save), None),
-            (None, None) => (None, None),
+        // its undo history read beside the rest, and beside its canvas being made, and the files it
+        // is in there (see `HistoryReading`); none opened only to be read
+        let history = match (&file.undo_history, &file.history) {
+            _ if !with_history => None,
+            (Some(save), _) => Some(history_file::HistoryReading::begin(&dir, save.clone(), false)),
+            (None, Some(save)) => Some(history_file::HistoryReading::begin(&dir, save.clone(), true)),
+            (None, None) => None,
         };
         // the quarter turn it is kept at (before its parts are taken)
         let turns = file.kept_turns();
@@ -2033,11 +2068,8 @@ impl CanvasSession {
             }
         }
         // of its history, only the steps that give back all they changed, now that the document has
-        // what its files leave out of theirs
-        let mut history = history;
-        if let Some(history) = &mut history {
-            history.keep_whole(&doc);
-        }
+        // what its files leave out of theirs: held back as it is read, before anything has it
+        let history = history.map(|begun| begun.whole_for(&doc));
         // each layer's file, read and decoded only as it goes to the GPU (an artwork of many
         // layers isn't all in memory as it opens), and its store's, if it has one
         let mut pngs = Vec::new();
@@ -2075,23 +2107,29 @@ impl CanvasSession {
             })
             .collect();
         {
-            let steps = history.as_ref().map_or(0, ProjectHistory::steps_made);
-            let edits = session.edits().wrapping_add(steps);
+            // (its history's steps added once it is read)
+            let edits = session.shared.lock().edits();
             let mut saving = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
             saving.opened(&dir);
             saving.changed = Some((dir.clone(), changes, edits));
+            saving.plus_opened.clone_from(&history);
             saving.reference_picture = reference_picture.as_deref().map(pixels_hash);
             saving.more_pictures =
                 more_references.iter().map(|m| m.picture.as_deref().map(|png| pixels_hash(png))).collect();
             saving.layer_data.extend(data_hashes);
-            saving.history = history_files.unwrap_or_default();
+            saving.files_opened.clone_from(&history);
         }
         {
             let mut st = session.shared.lock();
             st.open_mark = open_mark;
             st.pending_pixels = pngs;
             st.pending_stores = stores;
-            st.opened_history = history.map(Arc::new);
+            // (the board's files as the artwork names them, its undo history not waited for: those
+            // only that names are held once a save wants them, see `Board::for_save`)
+            let pictures = st.board_files();
+            st.board.opened(&dir, pictures);
+            st.history_reading = history;
+            st.opened_to_read = !with_history;
             st.opened_thumbnails = thumbnails;
             st.layer_data_unread.extend(data_unread);
             st.info = file.info;
@@ -2100,8 +2138,6 @@ impl CanvasSession {
             st.reference_window = file.reference.unwrap_or_default();
             st.reference_picture = reference_picture.map(Arc::new);
             st.more_references = more_references;
-            let pictures = st.board_files();
-            st.board.opened(&dir, pictures);
             st.plugin_values = file.plugin_values.into_iter().filter(|(_, v)| v.is_finite()).collect();
             // a plugin's artwork: its kind and data, for the app to open it with its plugin
             st.plugin_opened = file.plugin.map(|kind| crate::plugin_artwork::PluginOpened {
@@ -2112,7 +2148,10 @@ impl CanvasSession {
         }
         Ok(session)
     }
+}
 
+#[uniffi::export]
+impl CanvasSession {
     /// Saves the artwork into `dir` (made if missing): its document, every layer and a thumbnail.
     /// Saves started together run one after the other. An adjustment or transform still open (the
     /// app going into the background) stays open: its layers are saved as they show, and again
@@ -2135,6 +2174,11 @@ impl CanvasSession {
     /// A number that changes whenever the artwork does (new steps, undo and redo, layer
     /// settings): unchanged, there is nothing new to save.
     pub fn edits(&self) -> u64 {
+        // (the undo history opened with it waited for while it is being read, not under the hold)
+        let reading = self.shared.lock().history_reading.clone();
+        if let Some(reading) = reading {
+            reading.steps();
+        }
         self.shared.lock().edits()
     }
 
@@ -2159,6 +2203,8 @@ impl CanvasSession {
                 && at.as_path() == Path::new(&dir)
             {
                 *then = edits;
+                // (with the opened history's steps)
+                saved.plus_opened = None;
             }
         }
         self.keep_saved(dir, AUTOSAVE_EVERY, AUTOSAVE_AGAIN);
@@ -2376,7 +2422,7 @@ impl CanvasSession {
         // the layers that changed read ahead first, the canvas held only a moment at a time (as
         // the autosave reads them); after a few rounds, whatever is still left is read in the
         // snapshot's hold
-        let mut ahead = LayersAhead::new(dir, &saved);
+        let mut ahead = LayersAhead::new(dir, &mut saved);
         let mut round = 0;
         let (snapshot, edits) = loop {
             // (a model's layers are its colour's only while the snapshot is taken: read in its hold)
