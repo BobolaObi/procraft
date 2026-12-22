@@ -301,6 +301,11 @@ impl HistoryKept {
         [&self.undo, &self.redo].map(|stack| stack.iter().map(|(_, s)| s.doc.as_deref()).collect())
     }
 
+    /// The number of each of its steps, as [`Canvas::step_numbers`] tells a canvas's.
+    pub fn step_numbers(&self) -> [Vec<u64>; 2] {
+        [&self.undo, &self.redo].map(|stack| stack.iter().map(|(_, s)| s.made).collect())
+    }
+
     /// Only the `undo` and `redo` steps nearest to now, where there are more.
     pub fn keep_nearest(&mut self, undo: usize, redo: usize) {
         let over = |len: usize, kept: usize| ..len.saturating_sub(kept);
@@ -421,6 +426,12 @@ impl Canvas {
     /// the order [`Canvas::history_now`] tells the steps in.
     pub fn step_documents(&self) -> [Vec<Option<&Document>>; 2] {
         [&self.undo, &self.redo].map(|stack| stack.iter().map(|s| s.doc.as_deref()).collect())
+    }
+
+    /// The number of each step to undo, and of each to redo (see [`Canvas::steps_made`]), in the
+    /// order [`Canvas::history_now`] tells the steps in.
+    pub fn step_numbers(&self) -> [Vec<u64>; 2] {
+        [&self.undo, &self.redo].map(|stack| stack.iter().map(|s| s.made).collect())
     }
 
     /// Starts reading the piece `key` back, if the history (as [`Canvas::history_now`] told it) still

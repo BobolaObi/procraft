@@ -1094,6 +1094,9 @@ impl Recording {
 /// A change to a plugin's layer's data, made by a canvas step: put back as the step is undone, and
 /// again as it's redone.
 pub(crate) struct LayerStep {
+    /// The canvas the step is one of ([`procraft_gpu::Canvas::id`]): the canvases either side of a
+    /// crop number theirs alike.
+    canvas: u64,
     made: u64,
     layer: LayerId,
     before: Option<Pieces>,
@@ -1102,11 +1105,16 @@ pub(crate) struct LayerStep {
     laid: Option<LaidPair>,
 }
 
-#[cfg(test)]
 impl LayerStep {
     /// The canvas step it goes with.
+    #[cfg(test)]
     pub(crate) fn made(&self) -> u64 {
         self.made
+    }
+
+    /// Its canvas and step, the layer, and the layer's data before the step and after it.
+    pub(crate) fn change(&self) -> (u64, u64, LayerId, Option<&Pieces>, Option<&Pieces>) {
+        (self.canvas, self.made, self.layer, self.before.as_ref(), self.after.as_ref())
     }
 }
 
@@ -1150,7 +1158,7 @@ fn gear(byte: u8) -> u64 {
 
 impl Pieces {
     /// `data` in pieces, those `like` has too shared with it.
-    fn cut(data: &[u8], like: Option<&Pieces>) -> Pieces {
+    pub(crate) fn cut(data: &[u8], like: Option<&Pieces>) -> Pieces {
         let known: std::collections::HashMap<u64, &Arc<[u8]>> =
             like.map(|l| l.0.iter().map(|(hash, piece)| (*hash, piece)).collect()).unwrap_or_default();
         let mut pieces = Vec::new();
@@ -1176,8 +1184,18 @@ impl Pieces {
         Pieces(pieces)
     }
 
+    /// Each piece with its hash, which holds only while the app runs.
+    pub(crate) fn pieces(&self) -> &[(u64, Arc<[u8]>)] {
+        &self.0
+    }
+
+    /// Whether it is `other`'s pieces, all of them, in their order.
+    pub(crate) fn shares_all(&self, other: &Pieces) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| Arc::ptr_eq(&a.1, &b.1))
+    }
+
     /// The data whole again.
-    fn whole(&self) -> Vec<u8> {
+    pub(crate) fn whole(&self) -> Vec<u8> {
         let mut whole = Vec::with_capacity(self.0.iter().map(|(_, piece)| piece.len()).sum());
         for (_, piece) in &self.0 {
             whole.extend_from_slice(piece);
@@ -1849,12 +1867,13 @@ impl State {
         let Some((step, undone)) = self.canvas.as_ref().and_then(|c| crate::scene3d::stepped(before, c)) else {
             return;
         };
+        let canvas = self.canvas.as_ref().map(|c| c.id());
         // (one step may change several layers' data: flipping the canvas)
         type Back = (LayerId, Option<Pieces>, Option<Arc<Vec<LaidItem>>>);
         let changes: Vec<Back> = self
             .layer_steps
             .iter()
-            .filter(|s| s.made == step)
+            .filter(|s| s.made == step && Some(s.canvas) == canvas)
             .map(|s| {
                 let laid = s.laid.as_ref().map(|(before, after)| Arc::clone(if undone { before } else { after }));
                 (s.layer, if undone { s.before.clone() } else { s.after.clone() }, laid)
@@ -1889,14 +1908,45 @@ impl State {
     ) {
         let before = before.map(|data| self.pieces_of(layer, &data));
         let after = after.map(|data| self.pieces_of(layer, &data));
-        self.layer_steps.push(LayerStep { made, layer, before, after, laid });
-        // those of steps no canvas can undo or redo any more go, and the data they held with them
+        let Some(canvas) = self.canvas.as_ref().map(|c| c.id()) else { return };
+        self.layer_steps.push(LayerStep { canvas, made, layer, before, after, laid });
+        self.forget_layer_steps();
+    }
+
+    /// The changes to layers' data the steps of `canvas` make, as an artwork's history read back
+    /// has them (see `history_file.rs`): followed as those are undone and redone, the layers laid
+    /// again whole.
+    pub(crate) fn take_layer_steps(&mut self, canvas: u64, steps: Vec<crate::project::history_file::KeptLayerStep>) {
+        // (a step's data before is the one before's after: cut once, and alike)
+        let mut cut: Vec<(Arc<Vec<u8>>, Pieces)> = Vec::new();
+        let mut pieces = |data: Option<Arc<Vec<u8>>>| {
+            let data = data?;
+            if let Some((_, pieces)) = cut.iter().find(|(known, _)| Arc::ptr_eq(known, &data)) {
+                return Some(pieces.clone());
+            }
+            let pieces = Pieces::cut(&data, cut.last().map(|(_, pieces)| pieces));
+            cut.push((data, pieces.clone()));
+            Some(pieces)
+        };
+        for step in steps {
+            let (before, after) = (pieces(step.before), pieces(step.after));
+            self.layer_steps.push(LayerStep { canvas, made: step.made, layer: step.layer, before, after, laid: None });
+        }
+        self.forget_layer_steps();
+    }
+
+    /// The changes to layers' data of steps no canvas can undo or redo any more go, and the data
+    /// they held with them.
+    fn forget_layer_steps(&mut self) {
         let canvases = [
             self.canvas.as_ref(),
             self.crop_undo.as_ref().map(|(canvas, _)| canvas),
             self.crop_redo.as_ref().map(|(canvas, ..)| canvas),
         ];
-        self.layer_steps.retain(|s| canvases.iter().flatten().any(|canvas| canvas.keeps_step(s.made)));
+        let keeps = |s: &LayerStep| {
+            canvases.iter().flatten().any(|canvas| canvas.id() == s.canvas && canvas.keeps_step(s.made))
+        };
+        self.layer_steps.retain(keeps);
         let over = self.layer_steps.len().saturating_sub(STEPS_KEPT);
         self.layer_steps.drain(..over);
     }

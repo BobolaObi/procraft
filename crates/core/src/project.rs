@@ -1840,7 +1840,7 @@ fn write_artwork(saved: &mut Saved, dir: &Path, snapshot: SaveSnapshot) -> Resul
     }
     // the undo history's files no longer part of it go once the document that names it is in place
     let placed = match kept {
-        Some(written) => history_file::Placed::Written(written),
+        Some(written) => history_file::Placed::Written(Box::new(written)),
         None if busy => history_file::Placed::Busy,
         None => history_file::Placed::None,
     };
