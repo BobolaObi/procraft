@@ -4318,3 +4318,7 @@ pub(crate) mod tests {
 #[cfg(test)]
 #[path = "plugins/brush_engine_tests.rs"]
 mod brush_engine_tests;
+
+#[cfg(test)]
+#[path = "plugins/ibis_blend_tests.rs"]
+mod ibis_blend_tests;
