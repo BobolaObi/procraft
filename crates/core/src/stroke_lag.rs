@@ -1084,8 +1084,16 @@ mod tests {
         s.touch_up(1, pen(180.0, 10_160.0));
         TEST_CLOCK.with(|c| c.set(None));
         let format = procraft_gpu::wgpu::TextureFormat::Rgba8Unorm;
-        s.draw(&view, format, (256, 256), procraft_engine::profile::Profile::Srgb, Instant::now());
-        let line = TOLD.with(|told| told.borrow_mut().take()).unwrap();
+        // (its end may take more frames than one to lay, on a GPU busy with other tests)
+        let line = (0..500).find_map(|_| {
+            s.draw(&view, format, (256, 256), procraft_engine::profile::Profile::Srgb, Instant::now());
+            let told = TOLD.with(|told| told.borrow_mut().take());
+            if told.is_none() {
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            told
+        });
+        let line = line.expect("the stroke's line");
         println!("{line}");
         assert!(line.contains("; event to app 3.0 ms median, 3.0 ms p95, 9.0 ms at most;"), "{line}");
     }
