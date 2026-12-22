@@ -49,7 +49,21 @@ pub struct MousePen {
 }
 
 /// The pen moving the mouse pointer now, while a tablet's pen is what moves it.
+#[cfg(not(test))]
 static MOUSE_PEN: Mutex<Option<MousePen>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    /// (a test's own: the pen of a test beside it made its mouse a pen's)
+    static MOUSE_PEN: Mutex<Option<MousePen>> = const { Mutex::new(None) };
+}
+
+/// Does `what` with [`MOUSE_PEN`].
+fn with_mouse_pen<R>(what: impl FnOnce(&Mutex<Option<MousePen>>) -> R) -> R {
+    #[cfg(not(test))]
+    return what(&MOUSE_PEN);
+    #[cfg(test)]
+    MOUSE_PEN.with(what)
+}
 
 /// The pen's latest readings under X11 and through WinTab, newest last: the mouse's moves come
 /// apart from them (winit's own, on another connection or as other messages), and each takes the
@@ -228,7 +242,7 @@ pub fn take_button_presses() -> [usize; 2] {
 /// The tablet pen moving the mouse pointer, if one is (none: a mouse, or a system that gives the
 /// pen as a pen).
 pub fn mouse_pen() -> Option<MousePen> {
-    MOUSE_PEN.lock().ok().and_then(|p| *p)
+    with_mouse_pen(|pen| pen.lock().ok().and_then(|p| *p))
 }
 
 /// The tablet pen moving the mouse pointer, as it was read with the pointer at `at` (window
@@ -279,9 +293,11 @@ fn keep_reading(reading: Reading) {
 /// or (none) something else.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn set_mouse_pen(pen: Option<(MousePen, Option<(f32, f32)>)>) {
-    if let Ok(mut p) = MOUSE_PEN.lock() {
-        *p = pen.map(|(p, _)| p);
-    }
+    with_mouse_pen(|now| {
+        if let Ok(mut now) = now.lock() {
+            *now = pen.map(|(p, _)| p);
+        }
+    });
     // another pointer moving it: the pen's readings are past
     if pen.is_none()
         && let Ok(mut trail) = MOUSE_PEN_TRAIL.lock()
