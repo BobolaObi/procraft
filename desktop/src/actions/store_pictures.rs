@@ -87,7 +87,11 @@ impl Pictures {
         self.left = false;
         let (registry, came, ctx) = (registry(), Arc::clone(&self.came), ctx.clone());
         std::thread::spawn(move || {
-            let read = registry.load_picture(key.0.clone()).and_then(|p| decoded(&p.bytes, key.1.side()));
+            // (a picture its reader panics on is one that can't be had: the rest still come)
+            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                registry.load_picture(key.0.clone()).and_then(|p| decoded(&p.bytes, key.1.side()))
+            }))
+            .unwrap_or(None);
             let name = "store picture"; // i18n: literal (a texture's name)
             let picture = read.map(|p| ctx.load_texture(name, p, egui::TextureOptions::LINEAR));
             came.lock().unwrap_or_else(|e| e.into_inner()).push((key, picture));

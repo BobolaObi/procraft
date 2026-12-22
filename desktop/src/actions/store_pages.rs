@@ -65,6 +65,23 @@ enum Done {
     Updates(u32),
     /// Update all is done: what to tell.
     Updated(String),
+    /// The job broke off (a panic, or no thread to run it on).
+    Failed(Job),
+}
+
+/// A thread's job, as the page shows it while it is under way: what ends if it breaks off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Job {
+    /// The list read again.
+    Read,
+    /// Check for updates.
+    Check,
+    /// A download for the import screen.
+    Fetch,
+    /// Update all.
+    UpdateAll,
+    /// A plugin's page read again, or the updates counted: nothing says it is under way.
+    Quiet,
 }
 
 /// The plugin store's state on the desktop: the core's store (made the first time it is needed),
@@ -104,6 +121,8 @@ pub(crate) struct StoreUi {
     done: Arc<Mutex<Vec<Done>>>,
     offered: Option<PluginOffer>,
     told: Option<String>,
+    /// The plugins turned off as broken and told, their being off not yet kept.
+    unkept: Vec<String>,
 }
 
 impl StoreUi {
@@ -121,23 +140,54 @@ impl StoreUi {
         self.registry = Some(Arc::clone(&registry));
         registry
     }
-    /// The plugins turned off as broken and told, their being off not yet kept.
-    unkept: Vec<String>,
 
-    /// `job` run on a thread of its own; the window drawn again once it is done.
+    /// `job`, a `kind` of job, run on a thread of its own; the window drawn again once it is done.
+    /// It always comes back with something, so nothing waits for it for good.
     fn spawn(
         &mut self,
         ctx: &egui::Context,
         plugins: &Arc<Plugins>,
+        kind: Job,
         job: impl FnOnce(&PluginRegistry) -> Done + Send + 'static,
     ) {
         let registry = self.registry(plugins);
         let (done, ctx) = (Arc::clone(&self.done), ctx.clone());
-        std::thread::spawn(move || {
-            let came = job(&registry);
-            done.lock().unwrap_or_else(|e| e.into_inner()).push(came);
+        let started = std::thread::Builder::new().name("plugin-store".to_owned()).spawn(move || {
+            // (the store's own locks are taken up again after a panic: see the core's `locked`)
+            let came = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&registry)));
+            done.lock().unwrap_or_else(|e| e.into_inner()).push(came.unwrap_or(Done::Failed(kind)));
             ctx.request_repaint();
         });
+        if let Err(e) = started {
+            log::warn!("the plugin store couldn't start a thread: {e}");
+            self.done.lock().unwrap_or_else(|e| e.into_inner()).push(Done::Failed(kind));
+        }
+    }
+
+    /// A job of `kind` broke off: what showed it as under way ends, and it is told if someone asked
+    /// for it.
+    fn failed(&mut self, kind: Job) {
+        match kind {
+            Job::Read | Job::Check => {
+                self.reading = false;
+                if kind == Job::Check {
+                    self.tell(tr("Couldn't check for updates.").to_owned());
+                }
+                // (what it did before it broke off stands)
+                self.turned_off();
+            }
+            Job::Fetch => {
+                self.fetching = false;
+                self.tell(tr("This plugin couldn't be downloaded.").to_owned());
+            }
+            Job::UpdateAll => {
+                self.updating = false;
+                self.kept = true;
+                self.read_extras();
+                self.tell(tr("The plugins couldn't be updated.").to_owned());
+            }
+            Job::Quiet => {}
+        }
     }
 
     fn shown(&mut self, list: RegistryList) {
@@ -217,8 +267,17 @@ impl StoreUi {
     }
 
     fn tell_off(&mut self, off: Vec<PluginTurnedOff>) {
+        self.unkept.extend(off.iter().map(|p| p.id.clone()));
         let said: Vec<String> = off.into_iter().map(|p| p.said).collect();
         self.tell(said.join("\n"));
+    }
+
+    /// The settings were kept: the plugins turned off as broken are off on the disk too, and done.
+    pub fn off_kept(&mut self) {
+        let ids = std::mem::take(&mut self.unkept);
+        if let Some(registry) = self.registry.as_ref().filter(|_| !ids.is_empty()) {
+            registry.off_kept(ids);
+        }
     }
 
     /// The updates and notes read again once the plugins `installed` aren't those they were read
@@ -267,25 +326,17 @@ impl StoreUi {
                 Done::Updates(n) => {
                     self.updates = n;
                     self.read_extras();
-        self.unkept.extend(off.iter().map(|p| p.id.clone()));
                 }
                 Done::Updated(said) => {
                     self.updating = false;
                     self.kept = true;
-    /// The settings were kept: the plugins turned off as broken are off on the disk too, and done.
-    pub fn off_kept(&mut self) {
-        let ids = std::mem::take(&mut self.unkept);
-        if let Some(registry) = self.registry.as_ref().filter(|_| !ids.is_empty()) {
-            registry.off_kept(ids);
-        }
-    }
-
                     self.read_extras();
                     if let Some(list) = self.registry.as_ref().filter(|_| self.list.is_some()).map(|r| r.list()) {
                         self.shown(list);
                     }
                     self.tell(said);
                 }
+                Done::Failed(kind) => self.failed(kind),
             }
         }
     }
@@ -301,7 +352,7 @@ impl StoreUi {
     pub fn refresh(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, force: bool) {
         if !self.reading {
             self.reading = true;
-            self.spawn(ctx, plugins, move |r| Done::List(r.refresh(force)));
+            self.spawn(ctx, plugins, Job::Read, move |r| Done::List(r.refresh(force)));
         }
     }
 
@@ -310,7 +361,7 @@ impl StoreUi {
     pub fn check_updates(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
         if !self.reading {
             self.reading = true;
-            self.spawn(ctx, plugins, |r| {
+            self.spawn(ctx, plugins, Job::Check, |r| {
                 let said = r.check_updates();
                 Done::Checked(said, r.list())
             });
@@ -324,7 +375,7 @@ impl StoreUi {
             return;
         }
         self.read_extras_of(plugins);
-        self.spawn(ctx, plugins, |r| Done::Updates(r.updates_known()));
+        self.spawn(ctx, plugins, Job::Quiet, |r| Done::Updates(r.updates_known()));
     }
 
     /// The updates and notes read, the store made first if need be.
@@ -337,7 +388,7 @@ impl StoreUi {
     pub fn update(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
         if !self.fetching && !self.updating {
             self.fetching = true;
-            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer_update(id)));
+            self.spawn(ctx, plugins, Job::Fetch, move |r| Done::Offer(r.offer_update(id)));
         }
     }
 
@@ -346,7 +397,7 @@ impl StoreUi {
     pub fn update_all(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
         if !self.fetching && !self.updating {
             self.updating = true;
-            self.spawn(ctx, plugins, |r| Done::Updated(r.update_all().said));
+            self.spawn(ctx, plugins, Job::UpdateAll, |r| Done::Updated(r.update_all().said));
         }
     }
 
@@ -370,7 +421,7 @@ impl StoreUi {
     pub fn open_page(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
         self.pictures.leave_page();
         self.page = self.registry(plugins).page(id.clone());
-        self.spawn(ctx, plugins, move |r| {
+        self.spawn(ctx, plugins, Job::Quiet, move |r| {
             let page = r.load_page(id.clone()).map(Box::new);
             Done::Page(id, page)
         });
@@ -380,7 +431,7 @@ impl StoreUi {
     pub fn install(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
         if !self.fetching {
             self.fetching = true;
-            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer(id)));
+            self.spawn(ctx, plugins, Job::Fetch, move |r| Done::Offer(r.offer(id)));
         }
     }
 
@@ -389,7 +440,7 @@ impl StoreUi {
         if !self.fetching && !self.url.trim().is_empty() {
             self.fetching = true;
             let url = self.url.clone();
-            self.spawn(ctx, plugins, move |r| Done::Offer(r.offer_url(url)));
+            self.spawn(ctx, plugins, Job::Fetch, move |r| Done::Offer(r.offer_url(url)));
         }
     }
 
@@ -1259,5 +1310,74 @@ impl Actions {
             return Some(Tapped::Act(Act::Prefs));
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use procraft_core::{PluginRequest, PluginResponse, RegistryNetwork};
+
+    use super::*;
+
+    /// A network that panics at every ask.
+    struct Panics;
+
+    impl RegistryNetwork for Panics {
+        fn fetch(&self, request: PluginRequest) -> PluginResponse {
+            panic!("asked for {}", request.url)
+        }
+    }
+
+    /// The store over no plugins, its every ask of the network a panic.
+    fn panicking(name: &str) -> (StoreUi, Arc<Plugins>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("procraft-store-panics-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = Plugins::with_store(dir.join("plugins").to_string_lossy().into_owned());
+        let at = dir.join("plugin-store").to_string_lossy().into_owned();
+        let registry = PluginRegistry::new(Arc::clone(&plugins), at, Arc::new(Panics));
+        (StoreUi { registry: Some(registry), ..StoreUi::default() }, plugins, dir)
+    }
+
+    /// Polled until nothing is under way; false if something still is after ten seconds.
+    fn ends(store: &mut StoreUi) -> bool {
+        for _ in 0..1000 {
+            store.poll();
+            if !(store.reading || store.fetching || store.updating) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_store_thread_that_panics_ends_what_it_showed_as_under_way_and_says_so() {
+        let (mut store, plugins, dir) = panicking("jobs");
+        let ctx = egui::Context::default();
+        // Check for updates: "Checking…" ends, told
+        store.check_updates(&ctx, &plugins);
+        assert!(store.reading);
+        assert!(ends(&mut store), "Checking… for good");
+        assert_eq!(store.take_told().as_deref(), Some("Couldn't check for updates."));
+        // Browse's read of the list, which nobody asked for: ended, nothing told
+        store.refresh(&ctx, &plugins, true);
+        assert!(ends(&mut store), "Reading… for good");
+        assert_eq!(store.take_told(), None);
+        // a download: "Downloading…"
+        store.url = "jane/hello".to_owned();
+        store.install_url(&ctx, &plugins);
+        assert!(store.fetching);
+        assert!(ends(&mut store), "Downloading… for good");
+        assert_eq!(store.take_told().as_deref(), Some("This plugin couldn't be downloaded."));
+        // Update all: "Updating…"; those it did before it broke off are kept
+        store.updating = true;
+        store.spawn(&ctx, &plugins, Job::UpdateAll, |_| panic!("an update"));
+        assert!(ends(&mut store), "Updating… for good");
+        assert_eq!(store.take_told().as_deref(), Some("The plugins couldn't be updated."));
+        assert!(store.take_kept());
+        // and each can be asked for again
+        store.check_updates(&ctx, &plugins);
+        assert!(store.reading && ends(&mut store));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
