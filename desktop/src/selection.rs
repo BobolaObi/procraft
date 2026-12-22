@@ -350,7 +350,7 @@ impl Selection {
         let width = if self.popup == Popup::Feather { FEATHER_WIDTH } else { MENU_WIDTH };
         let height = if self.popup == Popup::Feather { 40.0 + 4.0 + 59.0 + 16.0 } else { 40.0 + 8.0 + 172.0 } + 20.0;
         let screen = ctx.content_rect();
-        let left = (tip_x - width / 2.0).clamp(screen.left(), screen.right() - width);
+        let left = crate::panel::within(tip_x - width / 2.0, screen.left(), screen.right() - width);
         let rect = Rect::from_min_size(pos2(left, tip_y - MENU_ARROW - height), vec2(width, height));
         egui::Area::new(Id::unique("selection popover")).fixed_pos(rect.min).order(Order::Tooltip).show(ctx, |ui| {
             popover_frame(ui, rect, tip_x, tip_y);

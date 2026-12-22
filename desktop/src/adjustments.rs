@@ -642,7 +642,8 @@ fn hsb_row(ui: &Ui, row: Rect, label: &str, value: f32, track: Track) -> Option<
         ui.painter().line_segment([a, b], Stroke::new(3.0, track.at((t0 + t1) / 2.0)));
     }
     let knob = vec2(24.0, 14.0);
-    let x = (bar.left() + bar.width() * value).clamp(bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
+    let x =
+        crate::panel::within(bar.left() + bar.width() * value, bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
     let k = Rect::from_center_size(pos2(x, y), knob);
     ui.painter().rect_filled(k.translate(vec2(0.0, 0.5)), 7, Color32::from_black_alpha(0x55));
     ui.painter().rect_filled(k, 7, track.at(value));

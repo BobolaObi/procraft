@@ -1967,7 +1967,7 @@ impl Studio {
             ui.painter()
                 .line_segment([pos2(bar.left(), cy), pos2(bar.right(), cy)], Stroke::new(3.0, argb(0xFFA9A9A9)));
             ui.painter().line_segment([pos2(bar.left(), cy), pos2(x, cy)], Stroke::new(3.0, argb(pc::ACCENT)));
-            let kx = x.clamp(bar.left() + 14.0, bar.right() - 14.0);
+            let kx = crate::panel::within(x, bar.left() + 14.0, bar.right() - 14.0);
             let knob = Rect::from_center_size(pos2(kx, cy), vec2(28.0, 17.0));
             ui.painter().rect_filled(knob.translate(vec2(0.0, 1.0)), 8.5, Color32::from_black_alpha(0x33));
             ui.painter().rect_filled(knob, 8.5, Color32::WHITE);

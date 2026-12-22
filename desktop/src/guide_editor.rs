@@ -562,7 +562,8 @@ fn colour_bar(ui: &egui::Ui, rect: Rect, hue: f32) {
         }
     }
     ui.painter().add(egui::Shape::mesh(mesh));
-    let x = (rect.left() + rect.width() * hue.clamp(0.0, 1.0)).clamp(rect.left() + 7.0, rect.right() - 7.0);
+    let x =
+        crate::panel::within(rect.left() + rect.width() * hue.clamp(0.0, 1.0), rect.left() + 7.0, rect.right() - 7.0);
     let stop = BAR.get((hue.clamp(0.0, 1.0) * n as f32).round() as usize).copied().unwrap_or(0xFFFFFFFF);
     ui.painter().circle_filled(pos2(x, y), 7.0, Color32::WHITE);
     ui.painter().circle_filled(pos2(x, y), 5.5, argb(stop));

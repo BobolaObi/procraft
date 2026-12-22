@@ -912,7 +912,7 @@ impl Gallery {
         };
         let width = 250.0;
         let more_x = self.more_button.center().x;
-        let left = (more_x - width / 2.0).clamp(screen.left() + 4.0, screen.right() - 4.0 - width);
+        let left = crate::panel::within(more_x - width / 2.0, screen.left() + 4.0, screen.right() - 4.0 - width);
         let n = rows.len() as f32;
         let height = panel::ARROW_HEIGHT + 14.0 + 29.0 + 12.0 + 44.0 * n + (n - 1.0) + 12.0;
         let rect = Rect::from_min_size(pos2(left, screen.top() + 57.0), vec2(width, height));
@@ -1904,7 +1904,8 @@ impl Gallery {
             }
             None => {
                 let centre = self.share_button.center().x;
-                let left = (centre - width / 2.0).clamp(screen.left() + 4.0, screen.right() - 4.0 - width);
+                let left =
+                    crate::panel::within(centre - width / 2.0, screen.left() + 4.0, screen.right() - 4.0 - width);
                 (Rect::from_min_size(pos2(left, screen.top() + 69.0), vec2(width, height)), None)
             }
         };

@@ -313,7 +313,7 @@ impl Liquify {
 /// A popover `height` tall over a button, its arrow's tip at (`tip_x`, `tip_y`), kept on the window.
 fn popover_rect(ctx: &egui::Context, tip_x: f32, tip_y: f32, height: f32) -> Rect {
     let screen = ctx.content_rect();
-    let left = (tip_x - MENU_WIDTH / 2.0).clamp(screen.left(), screen.right() - MENU_WIDTH);
+    let left = crate::panel::within(tip_x - MENU_WIDTH / 2.0, screen.left(), screen.right() - MENU_WIDTH);
     Rect::from_min_size(pos2(left, tip_y - MENU_ARROW - height), vec2(MENU_WIDTH, height))
 }
 

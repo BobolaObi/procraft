@@ -408,7 +408,7 @@ impl Transform {
             Popup::Interpolation => 40.0 + 10.0 + 40.0 * 3.0 + 2.0,
             _ => 40.0 + 4.0 + 49.0 * 2.0 + 1.0 + 10.0 + 59.0 * 2.0 + 1.0,
         } + 20.0;
-        let left = (tip_x - MENU_WIDTH / 2.0).clamp(screen.left(), screen.right() - MENU_WIDTH);
+        let left = crate::panel::within(tip_x - MENU_WIDTH / 2.0, screen.left(), screen.right() - MENU_WIDTH);
         let rect = Rect::from_min_size(pos2(left, tip_y - MENU_ARROW - body_height), vec2(MENU_WIDTH, body_height));
         egui::Area::new(Id::unique("transform popover")).fixed_pos(rect.min).order(Order::Tooltip).show(ctx, |ui| {
             popover_frame(ui, rect, tip_x, tip_y);

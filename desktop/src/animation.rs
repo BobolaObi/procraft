@@ -236,7 +236,7 @@ impl AnimationBar {
             self.options_open = false;
         }
         if self.settings_open && !pages {
-            let left = (settings_at - 145.0).clamp(0.0, width - 290.0);
+            let left = crate::panel::within(settings_at - 145.0, 0.0, width - 290.0);
             self.settings_popover(ctx, look, session, &settings, bar, left, settings_at - left, palettes, harmony);
         } else if self.options_open
             && let Some(index) = current
@@ -898,7 +898,7 @@ fn value_slider(ui: &Ui, row: Rect, label: &str, value: &str, fraction: f32, id:
     let x = left + fraction.clamp(0.0, 1.0) * bar.width();
     ui.painter().rect_filled(Rect::from_min_max(pos2(left, y - 1.5), pos2(right, y + 1.5)), 0, argb(SLIDE_TRACK));
     ui.painter().rect_filled(Rect::from_min_max(pos2(left, y - 1.5), pos2(x, y + 1.5)), 0, argb(pc::ACCENT));
-    let knob_x = (x - 8.0).clamp(left, right - 16.0);
+    let knob_x = crate::panel::within(x - 8.0, left, right - 16.0);
     ui.painter().rect_filled(Rect::from_min_size(pos2(knob_x, y - 5.0), vec2(16.0, 10.0)), 5, Color32::WHITE);
     (response.is_pointer_button_down_on() || response.clicked())
         .then(|| response.interact_pointer_pos())

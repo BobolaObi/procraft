@@ -2259,7 +2259,11 @@ pub(crate) fn slider_row_stepped(
     let track = Rect::from_min_max(pos2(rect.left(), y - 2.0), pos2(rect.right(), y + 2.0));
     gradient(ui.painter(), track, colours);
     let pill = vec2(16.0, 10.0);
-    let x = (rect.left() + value * rect.width()).clamp(rect.left() + pill.x / 2.0, rect.right() - pill.x / 2.0);
+    let x = crate::panel::within(
+        rect.left() + value * rect.width(),
+        rect.left() + pill.x / 2.0,
+        rect.right() - pill.x / 2.0,
+    );
     ui.painter().rect_filled(Rect::from_center_size(pos2(x, y), pill), pill.y / 2.0, colour_along(colours, value));
     let p = response.interact_pointer_pos()?;
     if let Some(unit) = step {

@@ -1730,8 +1730,11 @@ impl Layers {
             argb(pc::ACCENT),
         );
         let knob = vec2(26.0, 15.0);
-        let x = (slider.left() + slider.width() * l.opacity)
-            .clamp(slider.left() + knob.x / 2.0, slider.right() - knob.x / 2.0);
+        let x = crate::panel::within(
+            slider.left() + slider.width() * l.opacity,
+            slider.left() + knob.x / 2.0,
+            slider.right() - knob.x / 2.0,
+        );
         ui.painter().rect_filled(Rect::from_center_size(pos2(x, cy), knob), knob.y / 2.0, Color32::WHITE);
 
         // the modes: a picker scrolled to put one in the middle

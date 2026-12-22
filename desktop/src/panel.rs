@@ -526,6 +526,12 @@ pub fn to_window(ctx: &egui::Context) -> TSTransform {
     panel_space(ctx).map_or(TSTransform::IDENTITY, |s| s.to_window)
 }
 
+/// `v` from `least` to `most`, or `least` where there is no room between them (a window smaller than
+/// what is on it, a bar narrower than its knob): a plain clamp ends the app there.
+pub fn within(v: f32, least: f32, most: f32) -> f32 {
+    v.clamp(least, most.max(least))
+}
+
 /// The window as what is drawn now measures it: as a panel does while one is drawn.
 pub fn screen(ctx: &egui::Context) -> Rect {
     panel_space(ctx).map_or_else(|| ctx.content_rect(), |s| s.screen)
@@ -1014,6 +1020,13 @@ mod tests {
         ARROW_SHIFT, POPOVER_GAP, PanelSpace, drawing_panel, place, put_part_scales, side_bar_at, solid_if, tab_cells,
     };
     use crate::look::pc;
+
+    #[test]
+    fn what_has_no_room_stays_at_its_first_edge() {
+        assert_eq!([-5.0, 5.0, 50.0].map(|v| super::within(v, 0.0, 10.0)), [0.0, 5.0, 10.0]);
+        // a window of 200 with a popover of 290
+        assert_eq!([-500.0, 0.0, 500.0].map(|v| super::within(v, 4.0, 200.0 - 290.0)), [4.0; 3]);
+    }
 
     /// While a plugin lays the panels out, a panel over a floating window (or a window over another)
     /// hides it whole: the dark frost (0xDE1E1E1E) let 13% of it through, its text readable, as only

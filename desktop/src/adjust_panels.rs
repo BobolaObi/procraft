@@ -179,7 +179,7 @@ fn option_slider_let_go(
         ui.painter().line_segment([pos2(from, y - 6.0), pos2(from, y + 6.0)], Stroke::new(1.0, argb(TICK)));
     }
     let knob = vec2(17.0, 11.0);
-    let kx = x.clamp(bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
+    let kx = crate::panel::within(x, bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
     let k = Rect::from_center_size(pos2(kx, y), knob);
     ui.painter().rect_filled(k.translate(vec2(0.0, 0.5)), 5.5, Color32::from_black_alpha(0x33));
     ui.painter().rect_filled(k, 5.5, Color32::WHITE);
@@ -710,7 +710,8 @@ fn balance_row(ui: &Ui, row: Rect, left: &str, right: &str, value: f32, colours:
         ui.painter().line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0, colour));
     }
     let knob = vec2(24.0, 14.0);
-    let x = (bar.left() + bar.width() * value).clamp(bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
+    let x =
+        crate::panel::within(bar.left() + bar.width() * value, bar.left() + knob.x / 2.0, bar.right() - knob.x / 2.0);
     let k = Rect::from_center_size(pos2(x, y), knob);
     ui.painter().rect_filled(k.translate(vec2(0.0, 0.5)), 7, Color32::from_black_alpha(0x55));
     ui.painter().rect_filled(k, 7, argb(BALANCE_KNOB));
