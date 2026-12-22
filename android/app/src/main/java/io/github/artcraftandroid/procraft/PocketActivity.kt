@@ -40,6 +40,8 @@ class PocketActivity : ComponentActivity() {
         language.made()
         // the log's file first, as the full interface starts it
         AppLog.start(this)
+        // the graphics backend chosen by how the last runs ended, before the model is made
+        AppStart.begin(this)
         // the interface reaches under the system bars and keeps clear of them by their insets
         enableEdgeToEdge()
         val model = vm
@@ -63,6 +65,18 @@ class PocketActivity : ComponentActivity() {
     override fun onRestart() {
         super.onRestart()
         language.backInSight()
+    }
+
+    /** The system short of memory, or the app out of sight: the canvas lets go of what it keeps only to be quicker. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppStart.trim(this, level, vm.session)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        AppStart.lowMemory(this)
     }
 
     override fun onDestroy() {

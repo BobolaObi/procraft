@@ -103,16 +103,7 @@ class MainActivity : ComponentActivity() {
         language.made()
         // the log's file first, so that what follows is in it
         AppLog.start(this)
-        // what Share and the exports left in the cache a day ago and more goes (#543)
-        val exports = java.io.File(cacheDir, "exports")
-        Thread({ io.github.artcraftandroid.procraft.canvas.pruneExports(exports, System.currentTimeMillis()) }, "exports prune").start()
-        // which graphics backend the app is trying, kept before the model (made at its first use
-        // below) makes the GPU device: a driver that crashes the app then sends the next start to
-        // the next backend (one that drew is trusted until the app or the system is updated); and
-        // how the last runs ended, so that a driver that crashed them while drawing sends this one
-        // to the other backend
-        io.github.artcraftandroid.procraft.core.setGpuRecordFolder(filesDir.path, installedBuild())
-        AppLog.toGpuStart(this)
+        AppStart.begin(this)
         // text's fonts given to the core, off the main thread
         io.github.artcraftandroid.procraft.canvas.TextRenderer.prepare(assets, java.io.File(filesDir, "fonts"))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
@@ -154,12 +145,6 @@ class MainActivity : ComponentActivity() {
         val dir = intent?.getStringExtra(InterfaceSwitch.OPEN_ARTWORK) ?: return
         intent.removeExtra(InterfaceSwitch.OPEN_ARTWORK)
         vm.openFolder(java.io.File(dir))
-    }
-
-    /** The app as installed and the system it runs on, as one text: it differs once either is updated. */
-    private fun installedBuild(): String {
-        val installed = runCatching { packageManager.getPackageInfo(packageName, 0).lastUpdateTime }.getOrDefault(0L)
-        return "$installed ${Build.FINGERPRINT}"
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -248,28 +233,14 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // it goes in the log with what the app holds (not the interface merely hidden): a log shared after the
-        // system closed the app says why
-        if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) AppLog.memoryWarning(trimLevelSaid(level), availableMb())
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            vm.session?.trimMemory()
-            // the library's sample strokes too: the rows showing draw theirs again from the core's copy
-            vm.letGoOfPreviews()
-        }
+        // the library's sample strokes too: the rows showing draw theirs again from the core's copy
+        if (AppStart.trim(this, level, vm.session)) vm.letGoOfPreviews()
     }
 
-    /** The system all but out of memory (before Android 14 told as such): in the log, as a trim is. */
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
-        AppLog.memoryWarning("low memory", availableMb())
-    }
-
-    /** The memory the system says is available, MB. */
-    private fun availableMb(): Long {
-        val memory = android.app.ActivityManager.MemoryInfo()
-        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
-        return memory.availMem shr 20
+        AppStart.lowMemory(this)
     }
 
     /** Project canvas: while it is on, the canvas shows on the first second display there is. */
