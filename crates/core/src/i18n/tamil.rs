@@ -378,6 +378,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "வரைதளத்தை நகலெடு"),
     ("Copy the canvas", "வரைதளத்தை நகலெடு"),
     ("Copy the layer", "அடுக்கை நகலெடு"),
+    ("Couldn't be deleted", "நீக்க முடியவில்லை"),
     ("Couldn't import the file", "கோப்பை இறக்குமதி செய்ய முடியவில்லை"),
     ("Couldn't save the file", "கோப்பைச் சேமிக்க முடியவில்லை"),
     ("Couldn't save to Gallery", "காட்சியகத்தில் சேமிக்க முடியவில்லை"),
@@ -435,6 +436,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "நீக்கு"),
     ("Delete 1 artwork?", "1 படைப்பை நீக்கவா?"),
     ("Delete Palette", "களஞ்சியத்தை நீக்கு"),
+    ("Delete for good?", "நிரந்தரமாக நீக்கவா?"),
     ("Delete layer", "அடுக்கை நீக்கு"),
     ("Delete picture", "படத்தை நீக்கு"),
     ("Delete shared layer?", "பகிர்ந்த அடுக்கை நீக்கவா?"),
@@ -1382,6 +1384,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "மென்மையான"),
     ("Soft Light", "மென் ஒளி"),
     ("Solo visibility", "தனி அடுக்கைக் காட்டு"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "சில கோப்புகள் இன்னும் பயன்பாட்டில் உள்ளன. சிறிது நேரம் கழித்து மீண்டும் முயலுங்கள்.",
+    ),
     ("Sounds", "ஒலிகள்"),
     ("Source Library", "மூல நூலகம்"),
     ("Space", "Space"),
@@ -2277,6 +2283,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} கோப்புப் பெயர் அல்ல"),
     ("{0} isn't a folder", "{0} கோப்புறை அல்ல"),
     ("{0} isn't there", "{0} இல்லை"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} உருப்படிகளை மீட்டெடுக்கக்கூடிய இடத்திற்கு நகர்த்த முடியவில்லை, எனவே அவை அப்படியே வைக்கப்பட்டன. நிரந்தரமாக நீக்கினால் செயல்தவிர்க்க முடியாது.",
+    ),
     ("{0} minutes ago", "{0} நிமிடங்களுக்கு முன்"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2331,6 +2341,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "\"{0}\" மறைந்திருக்கும்போது அதன் மீது வண்ணமிட முடியாது."),
     ("“{0}” can't be painted while it is locked.", "\"{0}\" பூட்டப்பட்டிருக்கும்போது அதன் மீது வண்ணமிட முடியாது."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” ஐ மீட்டெடுக்கக்கூடிய இடத்திற்கு நகர்த்த முடியவில்லை, எனவே அது அப்படியே வைக்கப்பட்டது. நிரந்தரமாக நீக்கினால் செயல்தவிர்க்க முடியாது.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" அதன் அமைப்புகளுடன் அகற்றப்படும்."),
     ("“{0}” holds no layers to change.", "\"{0}\" இல் மாற்றுவதற்கு அடுக்குகள் இல்லை."),
     (

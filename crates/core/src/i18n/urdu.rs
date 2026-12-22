@@ -372,6 +372,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "کینوس کی نقل کریں"),
     ("Copy the canvas", "کینوس کی نقل کریں"),
     ("Copy the layer", "تہہ کی نقل کریں"),
+    ("Couldn't be deleted", "حذف نہیں ہو سکا"),
     ("Couldn't import the file", "فائل درآمد نہیں ہو سکی"),
     ("Couldn't save the file", "فائل محفوظ نہیں ہو سکی"),
     ("Couldn't save to Gallery", "گیلری میں محفوظ نہیں ہو سکا"),
@@ -429,6 +430,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "حذف کریں"),
     ("Delete 1 artwork?", "1 فن پارہ حذف کریں؟"),
     ("Delete Palette", "پالیٹ حذف کریں"),
+    ("Delete for good?", "ہمیشہ کے لیے حذف کریں؟"),
     ("Delete layer", "تہہ حذف کریں"),
     ("Delete picture", "تصویر حذف کریں"),
     ("Delete shared layer?", "مشترک تہہ حذف کریں؟"),
@@ -1370,6 +1372,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "نرم"),
     ("Soft Light", "سافٹ لائٹ"),
     ("Solo visibility", "صرف یہ تہہ دکھائیں"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "کچھ فائلیں ابھی استعمال میں ہیں۔ ذرا دیر بعد دوبارہ آزمائیں۔",
+    ),
     ("Sounds", "آوازیں"),
     ("Source Library", "ماخذ لائبریری"),
     ("Space", "Space"),
@@ -2268,6 +2274,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} فائل کا نام نہیں"),
     ("{0} isn't a folder", "{0} فولڈر نہیں"),
     ("{0} isn't there", "{0} نہیں ملا"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} آئٹمز کو ایسی جگہ منتقل نہیں کیا جا سکا جہاں سے انہیں واپس لیا جا سکے، اس لیے انہیں رکھ لیا گیا۔ ہمیشہ کے لیے حذف کرنا واپس نہیں ہو سکتا۔",
+    ),
     ("{0} minutes ago", "{0} منٹ پہلے"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2319,6 +2329,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("“{0}” can't be liquified while its alpha is locked.", "الفا لاک چالو ہو تو \"{0}\" کو لیکویفائی نہیں کر سکتے۔"),
     ("“{0}” can't be painted while it is hidden.", "مخفی ہونے پر \"{0}\" پر رنگ نہیں لگا سکتے۔"),
     ("“{0}” can't be painted while it is locked.", "مقفل ہونے پر \"{0}\" پر رنگ نہیں لگا سکتے۔"),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” کو ایسی جگہ منتقل نہیں کیا جا سکا جہاں سے اسے واپس لیا جا سکے، اس لیے اسے رکھ لیا گیا۔ ہمیشہ کے لیے حذف کرنا واپس نہیں ہو سکتا۔",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" اور اس کی ترتیبات حذف ہو جائیں گی۔"),
     ("“{0}” holds no layers to change.", "\"{0}\" میں بدلنے کے لیے کوئی تہہ نہیں۔"),
     (

@@ -390,6 +390,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Kopiuj płótno"),
     ("Copy the canvas", "Kopiuj płótno"),
     ("Copy the layer", "Kopiuj warstwę"),
+    ("Couldn't be deleted", "Nie udało się usunąć"),
     ("Couldn't import the file", "Nie można zaimportować pliku"),
     ("Couldn't save the file", "Nie można zapisać pliku"),
     ("Couldn't save to Gallery", "Nie można zapisać w galerii"),
@@ -450,6 +451,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Usuń"),
     ("Delete 1 artwork?", "Usunąć jedną pracę?"),
     ("Delete Palette", "Usuń paletę"),
+    ("Delete for good?", "Usunąć trwale?"),
     ("Delete layer", "Usuń warstwę"),
     ("Delete picture", "Usuń obraz"),
     ("Delete shared layer?", "Usunąć współdzieloną warstwę?"),
@@ -1427,6 +1429,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Miękkie"),
     ("Soft Light", "Miękkie światło"),
     ("Solo visibility", "Widoczność w trybie jednej warstwy"),
+    ("Some files are still in use. Try again in a moment.", "Niektóre pliki są nadal używane. Spróbuj za chwilę."),
     ("Sounds", "Dźwięki"),
     ("Source Library", "Biblioteka obrazów źródłowych"),
     ("Space", "Spacja"),
@@ -2337,6 +2340,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} to nieprawidłowa nazwa pliku"),
     ("{0} isn't a folder", "{0} nie jest folderem"),
     ("{0} isn't there", "nie znaleziono: {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Nie udało się przenieść elementów w miejsce, z którego można je odzyskać (liczba: {0}), więc zostały zachowane. Trwałego usunięcia nie można cofnąć.",
+    ),
     ("{0} minutes ago", "{0} min temu"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2394,6 +2401,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Nie można malować na \"{0}\", gdy warstwa jest ukryta."),
     ("“{0}” can't be painted while it is locked.", "Nie można malować na \"{0}\", gdy warstwa jest zablokowana."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Nie udało się przenieść „{0}” w miejsce, z którego można to odzyskać, więc nic nie usunięto. Trwałego usunięcia nie można cofnąć.",
+    ),
     ("“{0}” goes, and its settings with it.", "Wtyczka \"{0}\" i jej ustawienia zostaną usunięte."),
     ("“{0}” holds no layers to change.", "\"{0}\" nie zawiera warstw, które można zmienić."),
     (

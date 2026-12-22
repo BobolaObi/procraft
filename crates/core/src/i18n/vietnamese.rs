@@ -372,6 +372,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Sao chép khung vẽ"),
     ("Copy the canvas", "Sao chép khung vẽ"),
     ("Copy the layer", "Sao chép lớp"),
+    ("Couldn't be deleted", "Không thể xóa"),
     ("Couldn't import the file", "Không nhập được tệp"),
     ("Couldn't save the file", "Không lưu được tệp"),
     ("Couldn't save to Gallery", "Không lưu được vào thư viện tranh"),
@@ -429,6 +430,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Xóa"),
     ("Delete 1 artwork?", "Xóa 1 tác phẩm?"),
     ("Delete Palette", "Xoá bảng màu"),
+    ("Delete for good?", "Xóa vĩnh viễn?"),
     ("Delete layer", "Xóa lớp"),
     ("Delete picture", "Xóa ảnh"),
     ("Delete shared layer?", "Xóa lớp dùng chung?"),
@@ -1379,6 +1381,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Mềm"),
     ("Soft Light", "Ánh sáng dịu"),
     ("Solo visibility", "Chỉ hiện lớp này"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Một số tệp vẫn đang được sử dụng. Hãy thử lại sau giây lát.",
+    ),
     ("Sounds", "Âm thanh"),
     ("Source Library", "Thư viện nguồn"),
     ("Space", "Space"),
@@ -2280,6 +2286,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} không phải là tên tệp"),
     ("{0} isn't a folder", "{0} không phải là thư mục"),
     ("{0} isn't there", "Không tìm thấy {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Không thể chuyển {0} mục đến nơi bạn có thể lấy lại, nên chúng được giữ nguyên. Không thể hoàn tác việc xóa vĩnh viễn.",
+    ),
     ("{0} minutes ago", "{0} phút trước"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2328,6 +2338,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("“{0}” can't be liquified while its alpha is locked.", "Không thể hóa lỏng \"{0}\" khi độ trong suốt đang khóa."),
     ("“{0}” can't be painted while it is hidden.", "Không thể vẽ trên \"{0}\" khi mục này đang ẩn."),
     ("“{0}” can't be painted while it is locked.", "Không thể vẽ trên \"{0}\" khi mục này đang khóa."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Không thể chuyển “{0}” đến nơi bạn có thể lấy lại, nên mục này được giữ nguyên. Không thể hoàn tác việc xóa vĩnh viễn.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" và cài đặt của mục này sẽ bị xóa."),
     ("“{0}” holds no layers to change.", "\"{0}\" không có lớp nào để sửa."),
     (

@@ -402,6 +402,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Salin kanvas"),
     ("Copy the canvas", "Salin kanvas"),
     ("Copy the layer", "Salin lapisan"),
+    ("Couldn't be deleted", "Tidak dapat dipadam"),
     ("Couldn't import the file", "Fail tidak dapat diimport"),
     ("Couldn't save the file", "Fail tidak dapat disimpan"),
     ("Couldn't save to Gallery", "Tidak dapat menyimpan ke Galeri"),
@@ -459,6 +460,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Padam"),
     ("Delete 1 artwork?", "Padam 1 karya?"),
     ("Delete Palette", "Hapuskan Palet"),
+    ("Delete for good?", "Padam selama-lamanya?"),
     ("Delete layer", "Padam lapisan"),
     ("Delete picture", "Padam imej"),
     ("Delete shared layer?", "Padam lapisan yang dikongsi?"),
@@ -1430,6 +1432,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Lembut"),
     ("Soft Light", "Cahaya lembut"),
     ("Solo visibility", "Keterlihatan satu lapisan"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Sesetengah fail masih digunakan. Cuba lagi sebentar lagi.",
+    ),
     ("Sounds", "Bunyi"),
     ("Source Library", "Pustaka sumber"),
     ("Space", "Bar ruang"),
@@ -2373,6 +2379,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} bukan nama fail yang sah"),
     ("{0} isn't a folder", "{0} bukan folder"),
     ("{0} isn't there", "{0} tiada"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} item tidak dapat dialihkan ke tempat yang membolehkan anda mendapatkannya semula, jadi semuanya disimpan. Pemadaman kekal tidak boleh dibuat asal.",
+    ),
     ("{0} minutes ago", "{0} minit lalu"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2430,6 +2440,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "\"{0}\" tidak boleh dilukis semasa lapisan tersembunyi."),
     ("“{0}” can't be painted while it is locked.", "\"{0}\" tidak boleh dilukis semasa lapisan dikunci."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” tidak dapat dialihkan ke tempat yang membolehkan anda mendapatkannya semula, jadi ia disimpan. Pemadaman kekal tidak boleh dibuat asal.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" akan dialih keluar bersama tetapannya."),
     ("“{0}” holds no layers to change.", "\"{0}\" tidak mengandungi lapisan yang boleh diubah."),
     (

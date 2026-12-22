@@ -399,6 +399,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Kopyahin ang canvas"),
     ("Copy the canvas", "Kopyahin ang canvas"),
     ("Copy the layer", "Kopyahin ang layer"),
+    ("Couldn't be deleted", "Hindi nabura"),
     ("Couldn't import the file", "Hindi na-import ang file"),
     ("Couldn't save the file", "Hindi na-save ang file"),
     ("Couldn't save to Gallery", "Hindi na-save sa galerya"),
@@ -456,6 +457,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Burahin"),
     ("Delete 1 artwork?", "Buburahin ang 1 gawa?"),
     ("Delete Palette", "I-clear ang Palette"),
+    ("Delete for good?", "Burahin nang tuluyan?"),
     ("Delete layer", "Burahin ang layer"),
     ("Delete picture", "Burahin ang larawan"),
     ("Delete shared layer?", "Buburahin ang nakabahaging layer?"),
@@ -1436,6 +1438,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Malambot"),
     ("Soft Light", "Soft Light"),
     ("Solo visibility", "Ipakita ang kasalukuyang layer lang"),
+    ("Some files are still in use. Try again in a moment.", "May mga file na ginagamit pa. Subukan ulit mamaya."),
     ("Sounds", "Mga tunog"),
     ("Source Library", "Library ng mga pinagmulan"),
     ("Space", "Space"),
@@ -2370,6 +2373,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "Hindi pangalan ng file ang \"{0}\""),
     ("{0} isn't a folder", "Hindi folder ang \"{0}\""),
     ("{0} isn't there", "Wala roon ang {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Hindi nailipat ang {0} item sa lugar kung saan mo mababawi ang mga ito, kaya itinabi ang mga ito. Hindi na maa-undo ang tuluyang pagbura.",
+    ),
     ("{0} minutes ago", "{0} minuto ang nakalipas"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2427,6 +2434,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Hindi mapintahan ang \"{0}\" habang nakatago ito."),
     ("“{0}” can't be painted while it is locked.", "Hindi mapintahan ang \"{0}\" habang naka-lock ito."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Hindi nailipat ang “{0}” sa lugar kung saan mo ito mababawi, kaya itinabi ito. Hindi na maa-undo ang tuluyang pagbura.",
+    ),
     ("“{0}” goes, and its settings with it.", "Mabubura ang \"{0}\" kasama ng mga setting nito."),
     ("“{0}” holds no layers to change.", "Walang layer na mababago sa \"{0}\"."),
     (

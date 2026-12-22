@@ -2,11 +2,15 @@
 //! Windows, the Trash on a Mac, the desktop's trash on Linux), not erased: one deleted by mistake,
 //! or deleted because it looked lost (Discord, 12-02: an artwork whose layers a GPU had filled with
 //! garbage, deleted, gone for good though an earlier version of it was still on the disk), comes
-//! back from there. Where the trash won't take it, it is erased, as before, and the log says so; where
-//! the system asked whether to erase it for good and was told no, it stays.
-//! The gallery looks as before; its Delete asks saying where they go ([`DELETED_GO`]).
+//! back from there. The gallery's Delete asks saying where they go ([`DELETED_GO`]).
+//! Nothing is erased unasked: what the trash doesn't take is tried again while something still uses
+//! its files ([`Deletes`]), then stays, and the gallery asks whether to erase it for good
+//! ([`for_good`], [`erase`]). Where the system asked that itself and was told no, it stays too.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use procraft_core::{tr, trf};
 
 /// How the gallery's Delete question ends: where deleted artworks go, by the name the system's
 /// trash goes by (in place of the tablets' "This can't be undone.").
@@ -20,7 +24,7 @@ pub const DELETED_GO: &str = procraft_core::message!("Deleted artworks go to the
 
 /// Why something didn't go to the trash.
 #[derive(Debug, PartialEq, Eq)]
-enum Refused {
+pub enum Refused {
     /// The user, asked whether to erase it for good, said no (or it was left for want of an answer).
     #[cfg_attr(not(windows), allow(dead_code))]
     Kept,
@@ -34,26 +38,132 @@ impl From<&str> for Refused {
     }
 }
 
-/// Deletes the artwork or stack in `dir` from `store`: into the system's trash, or erased where the
-/// trash won't take it; left where it is if the user said no to erasing it.
-pub fn delete(store: &procraft_core::ArtworkStore, dir: String) {
-    delete_by(store, dir, to_trash);
+/// How something is put in the trash: [`to_trash`], or a test's.
+pub type ToTrash = Box<dyn FnMut(&Path) -> Result<(), Refused>>;
+
+/// What the trash didn't take is tried again this often, for this long after the app itself last had
+/// its files in hand. Only Windows holds on to a folder whose files are open; elsewhere a no is a no.
+const AGAIN: Duration = Duration::from_millis(150);
+const TRY_FOR: Duration = Duration::from_millis(if cfg!(windows) { 1500 } else { 0 });
+/// The longest the app's own work with the files is waited for.
+const HELD_AT_MOST: Duration = Duration::from_secs(20);
+
+/// An artwork or stack being deleted: its folder, and its name as the gallery shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doomed {
+    pub dir: String,
+    pub name: String,
 }
 
-/// [`delete`], put in the trash by `to_trash`.
-fn delete_by(store: &procraft_core::ArtworkStore, dir: String, to_trash: impl FnOnce(&Path) -> Result<(), Refused>) {
-    match to_trash(Path::new(&dir)) {
-        Ok(()) => log::info!("an artwork's folder put in the system's trash"),
-        Err(Refused::Kept) => log::info!("an artwork's folder kept: it wasn't to be erased for good"),
-        Err(Refused::CantTake(e)) => {
-            log::warn!("the system's trash didn't take an artwork's folder ({e}): it is erased");
-            store.delete(dir);
+/// Artworks and stacks on their way into the system's trash.
+pub struct Deletes {
+    to_trash: ToTrash,
+    /// Those it hasn't taken yet, since when, when the app last had their files in hand, and when
+    /// they were last tried.
+    waiting: Vec<Doomed>,
+    began: Instant,
+    held: Instant,
+    tried: Instant,
+}
+
+impl Deletes {
+    pub fn new(to_trash: ToTrash) -> Deletes {
+        let now = Instant::now();
+        Deletes { to_trash, waiting: Vec::new(), began: now, held: now, tried: now }
+    }
+
+    /// Puts `doomed` in the trash; what it doesn't take at once waits ([`Self::go_on`]).
+    pub fn start(&mut self, doomed: Vec<Doomed>, now: Instant) {
+        self.waiting.extend(doomed);
+        (self.began, self.held) = (now, now);
+        self.try_again(now);
+    }
+
+    /// Whether some are still waiting to be taken.
+    pub fn under_way(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Tries those waiting again when it is time, `held` while the app itself still works with
+    /// artworks' files. Those the trash won't take, once it is given up: still where they were.
+    pub fn go_on(&mut self, now: Instant, held: bool) -> Vec<Doomed> {
+        if self.waiting.is_empty() {
+            return Vec::new();
         }
+        if held {
+            self.held = now;
+        }
+        let over =
+            now.duration_since(self.began) >= HELD_AT_MOST || (!held && now.duration_since(self.held) >= TRY_FOR);
+        if over || now.duration_since(self.tried) >= AGAIN {
+            self.try_again(now);
+        }
+        if over { std::mem::take(&mut self.waiting) } else { Vec::new() }
+    }
+
+    fn try_again(&mut self, now: Instant) {
+        self.tried = now;
+        let Deletes { to_trash, waiting, .. } = self;
+        waiting.retain(|d| {
+            let path = Path::new(&d.dir);
+            // gone already
+            if matches!(path.try_exists(), Ok(false)) {
+                return false;
+            }
+            match to_trash(path) {
+                Ok(()) => log::info!("an artwork's folder put in the system's trash"),
+                Err(Refused::Kept) => log::info!("an artwork's folder kept: it wasn't to be erased for good"),
+                Err(Refused::CantTake(e)) => {
+                    log::warn!("the system's trash didn't take an artwork's folder: {e}");
+                    return true;
+                }
+            }
+            false
+        });
     }
 }
 
+/// What is asked about `kept`, which the trash didn't take: the title and what it says.
+pub fn for_good(kept: &[Doomed]) -> (String, String) {
+    let message = match kept {
+        [one] => trf(
+            "\u{201c}{0}\u{201d} couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+            &[("0", &one.name)],
+        ),
+        _ => trf(
+            "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+            &[("0", &kept.len())],
+        ),
+    };
+    (tr("Delete for good?").to_owned(), message)
+}
+
+/// Erases the artwork or stack in `dir` for good, as the person chose; false if it is still there.
+/// It takes another name first, which nothing with a file of it open allows (on Windows): it goes
+/// whole or stays whole, never half erased.
+pub fn erase(store: &procraft_core::ArtworkStore, dir: &str) -> bool {
+    let path = Path::new(dir);
+    if matches!(path.try_exists(), Ok(false)) {
+        return true;
+    }
+    let aside = (0..100).map(|n| PathBuf::from(format!("{dir}.erased{n}"))).find(|p| !p.exists());
+    let Some(aside) = aside else { return false };
+    if let Err(e) = std::fs::rename(path, &aside) {
+        log::warn!("an artwork's folder couldn't be erased: {e}");
+        return false;
+    }
+    store.delete(aside.to_string_lossy().into_owned());
+    if aside.exists() {
+        log::warn!("an artwork's folder couldn't be erased whole");
+        let _ = std::fs::rename(&aside, path);
+        return false;
+    }
+    log::info!("an artwork's folder erased for good, as chosen");
+    true
+}
+
 /// What the shell's delete came to, by the code it gave, whether anything of it was called off, and
-/// whether what was deleted is still `there`. Only a failure of the shell's own lets the app erase:
+/// whether what was deleted is still `there`. Only a failure of the shell's own has the app ask:
 /// a no comes back as a success called off, or as one of two codes.
 #[cfg(any(test, windows))]
 fn shell_said(code: i32, called_off: bool, there: bool) -> Result<(), Refused> {
@@ -72,7 +182,7 @@ fn shell_said(code: i32, called_off: bool, there: bool) -> Result<(), Refused> {
 /// good without saying so (one too big for the bin is asked about, over the app's window).
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn to_trash(path: &Path) -> Result<(), Refused> {
+pub fn to_trash(path: &Path) -> Result<(), Refused> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::Shell::{
         FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW,
@@ -100,7 +210,7 @@ fn to_trash(path: &Path) -> Result<(), Refused> {
 
 /// Moves the file or folder at `path` into the Trash.
 #[cfg(target_os = "macos")]
-fn to_trash(path: &Path) -> Result<(), Refused> {
+pub fn to_trash(path: &Path) -> Result<(), Refused> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSFileManager::defaultManager()
@@ -112,7 +222,7 @@ fn to_trash(path: &Path) -> Result<(), Refused> {
 /// specification lays it out: its note in `info` (written first, a name of its own), then it into
 /// `files` under the same name. Only within one file system (a move, never a copy).
 #[cfg(all(unix, not(target_os = "macos")))]
-fn to_trash(path: &Path) -> Result<(), Refused> {
+pub fn to_trash(path: &Path) -> Result<(), Refused> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|d| !d.is_empty())
         .map(std::path::PathBuf::from)
@@ -224,30 +334,128 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// "No" to erasing an artwork for good leaves it whole; one the trash can't take is erased. (Neither
-    /// goes near the system's own trash.)
-    #[test]
-    fn an_artwork_the_user_said_no_to_erasing_stays() {
-        let root = std::env::temp_dir().join(format!("procraft-trash-no-{}", std::process::id()));
+    /// A gallery of its own on a temporary folder holding artworks named `names`.
+    fn with_artworks(
+        test: &str,
+        names: &[&str],
+    ) -> (PathBuf, std::sync::Arc<procraft_core::ArtworkStore>, Vec<Doomed>) {
+        let root = std::env::temp_dir().join(format!("procraft-trash-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = procraft_core::ArtworkStore::open(root.join("gallery").to_string_lossy().into_owned());
-        let dir = root.join("gallery").join("1f2e");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("artwork.json"), "doc").unwrap();
-        let named = || dir.to_string_lossy().into_owned();
+        let doomed = names.iter().map(|name| {
+            let dir = root.join("gallery").join(name);
+            std::fs::create_dir_all(dir.join("layers")).unwrap();
+            std::fs::write(dir.join("artwork.json"), "doc").unwrap();
+            std::fs::write(dir.join("layers/1"), "paint").unwrap();
+            Doomed { dir: dir.to_string_lossy().into_owned(), name: (*name).to_owned() }
+        });
+        let doomed = doomed.collect();
+        (root, store, doomed)
+    }
+
+    fn whole(d: &Doomed) -> bool {
+        let read = |f: &str| std::fs::read_to_string(Path::new(&d.dir).join(f)).unwrap_or_default();
+        read("artwork.json") == "doc" && read("layers/1") == "paint"
+    }
+
+    /// "No" to erasing an artwork for good, asked by the system, leaves it whole and isn't asked again.
+    /// (None of these goes near the system's own trash.)
+    #[test]
+    fn an_artwork_the_user_said_no_to_erasing_stays() {
+        let (root, _, art) = with_artworks("no", &["a"]);
         // each way the shell tells of a no: called off, or a code of its own
         for (code, called_off) in [(0, true), (0, false), (0x75, false), (1223, false), (1223, true)] {
-            delete_by(&store, named(), |path| shell_said(code, called_off, path.exists()));
-            assert_eq!(std::fs::read_to_string(dir.join("artwork.json")).unwrap(), "doc", "{code:#x} {called_off}");
+            let mut deletes = Deletes::new(Box::new(move |path| shell_said(code, called_off, path.exists())));
+            deletes.start(art.clone(), Instant::now());
+            assert!(!deletes.under_way(), "{code:#x} {called_off}");
+            assert!(whole(&art[0]), "{code:#x} {called_off}");
         }
-        delete_by(&store, named(), |path| shell_said(0x78, false, path.exists()));
-        assert!(!dir.exists(), "what the trash can't take is erased, as before");
         assert_eq!(shell_said(0, false, false), Ok(()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// On this computer, a folder deleted goes to the system's trash, not erased (nothing left where
-    /// it was); one that isn't there is refused, so the gallery's erasing takes over.
+    /// What the trash can't take stays whole and is handed back to be asked about, all at once; what
+    /// it took, and what was gone already, isn't.
+    #[test]
+    fn what_the_trash_can_not_take_stays_and_is_asked_about_together() {
+        let (root, _, art) = with_artworks("refused", &["a", "b", "c", "d"]);
+        std::fs::remove_dir_all(&art[3].dir).unwrap();
+        let mut deletes = Deletes::new(Box::new(|path| {
+            if path.ends_with("b") {
+                std::fs::remove_dir_all(path).unwrap();
+            }
+            shell_said(0x78, false, path.exists())
+        }));
+        let start = Instant::now();
+        deletes.start(art.clone(), start);
+        assert!(deletes.under_way());
+        let kept = deletes.go_on(start + TRY_FOR, false);
+        assert_eq!(kept, [art[0].clone(), art[2].clone()]);
+        assert!(!deletes.under_way());
+        assert!(whole(&art[0]) && whole(&art[2]));
+        let (title, said) = for_good(&kept);
+        assert_eq!(title, "Delete for good?");
+        assert!(said.starts_with("2 items couldn't"), "{said}");
+        assert!(for_good(&kept[..1]).1.starts_with("\u{201c}a\u{201d} couldn't"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// One the app itself still has files of open is tried again, for as long as it does (but not for
+    /// ever) and once more after, and goes without a question.
+    #[test]
+    fn an_artwork_in_use_is_tried_again_until_it_is_let_go_of() {
+        let (root, _, art) = with_artworks("in-use", &["a"]);
+        let in_use = std::rc::Rc::new(std::cell::Cell::new(true));
+        let shell = std::rc::Rc::clone(&in_use);
+        let mut deletes = Deletes::new(Box::new(move |path| {
+            if !shell.get() {
+                std::fs::remove_dir_all(path).unwrap();
+            }
+            shell_said(0x20, false, path.exists())
+        }));
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        deletes.start(art.clone(), start);
+        for ms in (0..10_000).step_by(50) {
+            assert!(deletes.go_on(at(ms), true).is_empty());
+        }
+        assert!(deletes.under_way() && whole(&art[0]));
+        in_use.set(false);
+        assert!(deletes.go_on(at(10_150), false).is_empty());
+        assert!(!deletes.under_way() && !Path::new(&art[0].dir).exists());
+        // never let go of: asked about in the end
+        let (_, _, art) = with_artworks("in-use", &["a"]);
+        in_use.set(true);
+        deletes.start(art.clone(), start);
+        assert_eq!(deletes.go_on(start + HELD_AT_MOST, true), art);
+        assert!(whole(&art[0]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Erased for good when chosen; with a file of it open on Windows it stays whole, not half erased.
+    #[test]
+    fn erasing_for_good_takes_all_of_an_artwork_or_nothing() {
+        let (root, store, art) = with_artworks("erase", &["a"]);
+        #[cfg(windows)]
+        {
+            let open = std::fs::File::open(Path::new(&art[0].dir).join("layers/1")).unwrap();
+            assert!(!erase(&store, &art[0].dir));
+            assert!(whole(&art[0]));
+            drop(open);
+        }
+        assert!(erase(&store, &art[0].dir));
+        assert_eq!(
+            std::fs::read_dir(root.join("gallery"))
+                .unwrap()
+                .filter(|e| { e.as_ref().unwrap().file_name().to_string_lossy().starts_with('a') })
+                .count(),
+            0
+        );
+        assert!(erase(&store, &art[0].dir), "gone already");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder that isn't there is refused before the shell is asked.
     #[cfg(windows)]
     #[test]
     fn a_missing_folder_is_refused_by_the_trash() {

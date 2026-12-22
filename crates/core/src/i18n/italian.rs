@@ -402,6 +402,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Copia tela"),
     ("Copy the canvas", "Copia la tela"),
     ("Copy the layer", "Copia il livello"),
+    ("Couldn't be deleted", "Impossibile eliminare"),
     ("Couldn't import the file", "Impossibile importare il file"),
     ("Couldn't save the file", "Impossibile salvare il file"),
     ("Couldn't save to Gallery", "Impossibile salvare in Galleria"),
@@ -462,6 +463,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Elimina"),
     ("Delete 1 artwork?", "Eliminare 1 opera?"),
     ("Delete Palette", "Elimina tavolozza"),
+    ("Delete for good?", "Eliminare definitivamente?"),
     ("Delete layer", "Elimina livello"),
     ("Delete picture", "Elimina immagine"),
     ("Delete shared layer?", "Eliminare il livello condiviso?"),
@@ -1445,6 +1447,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Morbido"),
     ("Soft Light", "Luce soffusa"),
     ("Solo visibility", "Visibilità in modalità Isola"),
+    ("Some files are still in use. Try again in a moment.", "Alcuni file sono ancora in uso. Riprova tra poco."),
     ("Sounds", "Suoni"),
     ("Source Library", "Libreria sorgenti"),
     ("Space", "Spazio"),
@@ -2394,6 +2397,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} non è il nome di un file"),
     ("{0} isn't a folder", "{0} non è una cartella"),
     ("{0} isn't there", "{0} non c'è"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Non è stato possibile spostare {0} elementi dove potresti recuperarli, quindi sono stati conservati. L'eliminazione definitiva non può essere annullata.",
+    ),
     ("{0} minutes ago", "{0} minuti fa"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2457,6 +2464,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Impossibile dipingere su \"{0}\" mentre è nascosto."),
     ("“{0}” can't be painted while it is locked.", "Impossibile dipingere su \"{0}\" mentre è bloccato."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Non è stato possibile spostare “{0}” dove potresti recuperarlo, quindi è stato conservato. L'eliminazione definitiva non può essere annullata.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" verrà rimosso insieme alle sue impostazioni."),
     ("“{0}” holds no layers to change.", "\"{0}\" non contiene livelli da modificare."),
     (

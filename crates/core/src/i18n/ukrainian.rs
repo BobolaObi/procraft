@@ -381,6 +381,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Копіювати полотно"),
     ("Copy the canvas", "Копіювати полотно"),
     ("Copy the layer", "Копіювати шар"),
+    ("Couldn't be deleted", "Не вдалося видалити"),
     ("Couldn't import the file", "Не вдалося імпортувати файл"),
     ("Couldn't save the file", "Не вдалося зберегти файл"),
     ("Couldn't save to Gallery", "Не вдалося зберегти в галерею"),
@@ -438,6 +439,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Видалити"),
     ("Delete 1 artwork?", "Видалити одну роботу?"),
     ("Delete Palette", "Вилучити палітру"),
+    ("Delete for good?", "Видалити назавжди?"),
     ("Delete layer", "Видалити шар"),
     ("Delete picture", "Видалити зображення"),
     ("Delete shared layer?", "Видалити спільний шар?"),
@@ -1397,6 +1399,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "М'який"),
     ("Soft Light", "М'яке світло"),
     ("Solo visibility", "Показ окремого шару"),
+    ("Some files are still in use. Try again in a moment.", "Деякі файли ще використовуються. Спробуйте за мить."),
     ("Sounds", "Звуки"),
     ("Source Library", "Бібліотека джерела"),
     ("Space", "Пробіл"),
@@ -2307,6 +2310,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} не є назвою файлу"),
     ("{0} isn't a folder", "{0} не є текою"),
     ("{0} isn't there", "Не знайдено {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Не вдалося перемістити об'єкти ({0}) туди, звідки їх можна повернути, тому їх збережено. Видалення назавжди скасувати неможливо.",
+    ),
     ("{0} minutes ago", "{0} хв тому"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2364,6 +2371,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Щоб малювати на \"{0}\", спершу покажіть цей елемент."),
     ("“{0}” can't be painted while it is locked.", "Щоб малювати на \"{0}\", спершу розблокуйте цей елемент."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Не вдалося перемістити «{0}» туди, звідки це можна повернути, тому нічого не видалено. Видалення назавжди скасувати неможливо.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" і його налаштування буде видалено."),
     ("“{0}” holds no layers to change.", "У \"{0}\" немає шарів для зміни."),
     (

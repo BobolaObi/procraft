@@ -381,6 +381,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "キャンバスをコピー"),
     ("Copy the canvas", "キャンバスをコピー"),
     ("Copy the layer", "レイヤーをコピー"),
+    ("Couldn't be deleted", "削除できませんでした"),
     ("Couldn't import the file", "ファイルを読み込めませんでした"),
     ("Couldn't save the file", "ファイルを保存できませんでした"),
     ("Couldn't save to Gallery", "ギャラリーに保存できませんでした"),
@@ -438,6 +439,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "削除"),
     ("Delete 1 artwork?", "作品1点を削除しますか？"),
     ("Delete Palette", "パレットを削除"),
+    ("Delete for good?", "完全に削除しますか？"),
     ("Delete layer", "レイヤーを削除"),
     ("Delete picture", "画像を削除"),
     ("Delete shared layer?", "共有レイヤーを削除しますか？"),
@@ -1388,6 +1390,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "柔らかい"),
     ("Soft Light", "ソフトライト"),
     ("Solo visibility", "単独表示の切り替え"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "一部のファイルがまだ使用中です。少し待ってからもう一度お試しください。",
+    ),
     ("Sounds", "サウンド"),
     ("Source Library", "ソースライブラリ"),
     ("Space", "スペースキー"),
@@ -2286,6 +2292,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0}はファイル名ではありません"),
     ("{0} isn't a folder", "{0}はフォルダーではありません"),
     ("{0} isn't there", "{0}が見つかりません"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0}項目を復元できる場所に移動できなかったため、残してあります。完全に削除すると元に戻せません。",
+    ),
     ("{0} minutes ago", "{0}分前"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2343,6 +2353,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "「{0}」は非表示のため、描画できません。"),
     ("“{0}” can't be painted while it is locked.", "「{0}」はロック中のため、描画できません。"),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "「{0}」を復元できる場所に移動できなかったため、残してあります。完全に削除すると元に戻せません。",
+    ),
     ("“{0}” goes, and its settings with it.", "「{0}」とその設定が削除されます。"),
     ("“{0}” holds no layers to change.", "「{0}」に変更できるレイヤーがありません。"),
     (

@@ -420,6 +420,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Leinwand kopieren"),
     ("Copy the canvas", "Leinwand kopieren"),
     ("Copy the layer", "Ebene kopieren"),
+    ("Couldn't be deleted", "Löschen nicht möglich"),
     ("Couldn't import the file", "Datei konnte nicht importiert werden"),
     ("Couldn't save the file", "Datei konnte nicht gespeichert werden"),
     ("Couldn't save to Gallery", "Bild konnte nicht in Fotos gespeichert werden"),
@@ -477,6 +478,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Löschen"),
     ("Delete 1 artwork?", "1 Bild löschen?"),
     ("Delete Palette", "Palette löschen"),
+    ("Delete for good?", "Endgültig löschen?"),
     ("Delete layer", "Ebene löschen"),
     ("Delete picture", "Bild löschen"),
     ("Delete shared layer?", "Freigegebene Ebene löschen?"),
@@ -1475,6 +1477,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Weich"),
     ("Soft Light", "Weiches Licht"),
     ("Solo visibility", "Solo-Ansicht"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Einige Dateien werden noch verwendet. Versuche es gleich erneut.",
+    ),
     ("Sounds", "Töne"),
     ("Source Library", "Quellenbibliothek"),
     ("Space", "Leertaste"),
@@ -2421,6 +2427,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} ist kein Dateiname"),
     ("{0} isn't a folder", "{0} ist kein Ordner"),
     ("{0} isn't there", "{0} wurde nicht gefunden"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} Objekte konnten nicht so gelöscht werden, dass sie sich wiederherstellen lassen, und wurden deshalb behalten. Endgültiges Löschen kann nicht rückgängig gemacht werden.",
+    ),
     ("{0} minutes ago", "Vor {0} Minuten"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2489,6 +2499,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "“{0}” can't be painted while it is locked.",
         "Auf \"{0}\" kannst du nicht zeichnen, solange die Ebene gesperrt ist.",
+    ),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "„{0}“ konnte nicht so gelöscht werden, dass es sich wiederherstellen lässt, und wurde deshalb behalten. Endgültiges Löschen kann nicht rückgängig gemacht werden.",
     ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" und seine Einstellungen werden gelöscht."),
     ("“{0}” holds no layers to change.", "\"{0}\" enthält keine Ebenen zum Ändern."),

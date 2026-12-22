@@ -393,6 +393,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Nakili turubai"),
     ("Copy the canvas", "Nakili turubai"),
     ("Copy the layer", "Nakili tabaka"),
+    ("Couldn't be deleted", "Imeshindwa kufuta"),
     ("Couldn't import the file", "Faili haikuweza kuletwa"),
     ("Couldn't save the file", "Faili haikuhifadhiwa"),
     ("Couldn't save to Gallery", "Haikuhifadhiwa kwenye Matunzio"),
@@ -450,6 +451,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Futa"),
     ("Delete 1 artwork?", "Ufute mchoro 1?"),
     ("Delete Palette", "Chagua Rangi"),
+    ("Delete for good?", "Ufute kabisa?"),
     ("Delete layer", "Futa tabaka"),
     ("Delete picture", "Futa picha"),
     ("Delete shared layer?", "Ufute tabaka la pamoja?"),
@@ -1424,6 +1426,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Laini"),
     ("Soft Light", "Mwanga laini"),
     ("Solo visibility", "Onyesha tabaka pekee"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Baadhi ya faili bado zinatumika. Jaribu tena baada ya muda mfupi.",
+    ),
     ("Sounds", "Sauti"),
     ("Source Library", "Maktaba ya vyanzo"),
     ("Space", "Space"),
@@ -2367,6 +2373,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} si jina la faili"),
     ("{0} isn't a folder", "{0} si folda"),
     ("{0} isn't there", "{0} haipo"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Vipengee {0} havikuweza kuhamishiwa mahali unapoweza kuvirejesha, kwa hivyo vimehifadhiwa. Ukivifuta kabisa huwezi kutendua.",
+    ),
     ("{0} minutes ago", "dakika {0} zilizopita"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2424,6 +2434,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Huwezi kupaka rangi kwenye \"{0}\" wakati imefichwa."),
     ("“{0}” can't be painted while it is locked.", "Huwezi kupaka rangi kwenye \"{0}\" wakati imefungwa."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” haikuweza kuhamishiwa mahali unapoweza kuirejesha, kwa hivyo imehifadhiwa. Ukiifuta kabisa huwezi kutendua.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" itaondolewa pamoja na mipangilio yake."),
     ("“{0}” holds no layers to change.", "\"{0}\" haina matabaka ya kubadili."),
     (

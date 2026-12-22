@@ -405,6 +405,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Copier la toile"),
     ("Copy the canvas", "Copier la toile"),
     ("Copy the layer", "Copier le calque"),
+    ("Couldn't be deleted", "Suppression impossible"),
     ("Couldn't import the file", "Impossible d'importer le fichier"),
     ("Couldn't save the file", "Impossible d'enregistrer le fichier"),
     ("Couldn't save to Gallery", "Impossible d'enregistrer dans les photos"),
@@ -465,6 +466,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Supprimer"),
     ("Delete 1 artwork?", "Supprimer une création ?"),
     ("Delete Palette", "Supprimer la palette"),
+    ("Delete for good?", "Supprimer définitivement ?"),
     ("Delete layer", "Supprimer le calque"),
     ("Delete picture", "Supprimer l'image"),
     ("Delete shared layer?", "Supprimer le calque partagé ?"),
@@ -1457,6 +1459,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Doux"),
     ("Soft Light", "Lumière tamisée"),
     ("Solo visibility", "Affichage en solo"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Certains fichiers sont encore utilisés. Réessayez dans un instant.",
+    ),
     ("Sounds", "Sons"),
     ("Source Library", "Bibliothèque de sources"),
     ("Space", "Espace"),
@@ -2418,6 +2424,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} n'est pas un nom de fichier"),
     ("{0} isn't a folder", "{0} n'est pas un dossier"),
     ("{0} isn't there", "{0} est introuvable"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Impossible de placer {0} éléments là où vous pourriez les récupérer : ils ont donc été conservés. La suppression définitive est irréversible.",
+    ),
     ("{0} minutes ago", "il y a {0} minutes"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2486,6 +2496,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "“{0}” can't be painted while it is locked.",
         "Impossible de peindre sur \"{0}\" tant que ce calque est verrouillé.",
+    ),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Impossible de placer « {0} » là où vous pourriez le récupérer : l'élément a donc été conservé. La suppression définitive est irréversible.",
     ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" et ses réglages seront supprimés."),
     ("“{0}” holds no layers to change.", "\"{0}\" ne contient aucun calque à modifier."),

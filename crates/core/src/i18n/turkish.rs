@@ -381,6 +381,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Tuvali kopyala"),
     ("Copy the canvas", "Tuvali kopyala"),
     ("Copy the layer", "Katmanı kopyala"),
+    ("Couldn't be deleted", "Silinemedi"),
     ("Couldn't import the file", "Dosya içe aktarılamadı"),
     ("Couldn't save the file", "Dosya kaydedilemedi"),
     ("Couldn't save to Gallery", "Galeriye kaydedilemedi"),
@@ -438,6 +439,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Sil"),
     ("Delete 1 artwork?", "1 çalışma silinsin mi?"),
     ("Delete Palette", "Paleti Sil"),
+    ("Delete for good?", "Kalıcı olarak silinsin mi?"),
     ("Delete layer", "Katmanı sil"),
     ("Delete picture", "Görseli sil"),
     ("Delete shared layer?", "Ortak katman silinsin mi?"),
@@ -1382,6 +1384,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Yumuşak"),
     ("Soft Light", "Yumuşak Işık"),
     ("Solo visibility", "Tek Katman görünürlüğü"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Bazı dosyalar hâlâ kullanılıyor. Biraz sonra tekrar deneyin.",
+    ),
     ("Sounds", "Sesler"),
     ("Source Library", "Kaynak Kitaplık"),
     ("Space", "Boşluk"),
@@ -2292,6 +2298,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} dosya adı değil"),
     ("{0} isn't a folder", "{0} klasör değil"),
     ("{0} isn't there", "{0} bulunamadı"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} öğe geri alabileceğiniz bir yere taşınamadı, bu yüzden saklandı. Kalıcı silme işlemi geri alınamaz.",
+    ),
     ("{0} minutes ago", "{0} dakika önce"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2343,6 +2353,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("“{0}” can't be liquified while its alpha is locked.", "Alfa kilidi açıkken \"{0}\" sıvılaştırılamaz."),
     ("“{0}” can't be painted while it is hidden.", "\"{0}\" gizliyken üzerine çizilemez."),
     ("“{0}” can't be painted while it is locked.", "\"{0}\" kilitliyken üzerine çizilemez."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” geri alabileceğiniz bir yere taşınamadı, bu yüzden saklandı. Kalıcı silme işlemi geri alınamaz.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" ayarlarıyla birlikte kaldırılır."),
     ("“{0}” holds no layers to change.", "\"{0}\" içinde değiştirilecek katman yok."),
     (

@@ -393,6 +393,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Salin kanvas"),
     ("Copy the canvas", "Salin kanvas"),
     ("Copy the layer", "Salin lapisan"),
+    ("Couldn't be deleted", "Tidak dapat dihapus"),
     ("Couldn't import the file", "Tidak dapat mengimpor berkas"),
     ("Couldn't save the file", "Tidak dapat menyimpan berkas"),
     ("Couldn't save to Gallery", "Tidak dapat menyimpan ke Galeri"),
@@ -450,6 +451,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Hapus"),
     ("Delete 1 artwork?", "Hapus 1 karya?"),
     ("Delete Palette", "Hapus Palet"),
+    ("Delete for good?", "Hapus permanen?"),
     ("Delete layer", "Hapus lapisan"),
     ("Delete picture", "Hapus gambar"),
     ("Delete shared layer?", "Hapus lapisan bersama?"),
@@ -1421,6 +1423,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Lembut"),
     ("Soft Light", "Cahaya Lembut"),
     ("Solo visibility", "Visibilitas mode Solo"),
+    ("Some files are still in use. Try again in a moment.", "Beberapa file masih digunakan. Coba lagi sebentar lagi."),
     ("Sounds", "Suara"),
     ("Source Library", "Pustaka Sumber"),
     ("Space", "Spasi"),
@@ -2364,6 +2367,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} bukan nama berkas"),
     ("{0} isn't a folder", "{0} bukan folder"),
     ("{0} isn't there", "{0} tidak ada"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "{0} item tidak dapat dipindahkan ke tempat yang memungkinkan Anda memulihkannya, jadi tetap disimpan. Penghapusan permanen tidak dapat diurungkan.",
+    ),
     ("{0} minutes ago", "{0} menit yang lalu"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2418,6 +2425,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "\"{0}\" tidak dapat dilukis saat tersembunyi."),
     ("“{0}” can't be painted while it is locked.", "\"{0}\" tidak dapat dilukis saat terkunci."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” tidak dapat dipindahkan ke tempat yang memungkinkan Anda memulihkannya, jadi tetap disimpan. Penghapusan permanen tidak dapat diurungkan.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" beserta pengaturannya akan dihapus."),
     ("“{0}” holds no layers to change.", "\"{0}\" tidak memiliki lapisan untuk diubah."),
     (

@@ -372,6 +372,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "캔버스 복사"),
     ("Copy the canvas", "캔버스 복사"),
     ("Copy the layer", "레이어 복사"),
+    ("Couldn't be deleted", "삭제할 수 없음"),
     ("Couldn't import the file", "파일을 가져올 수 없습니다"),
     ("Couldn't save the file", "파일을 저장할 수 없습니다"),
     ("Couldn't save to Gallery", "갤러리에 저장할 수 없습니다"),
@@ -429,6 +430,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "삭제"),
     ("Delete 1 artwork?", "작품 1개를 삭제하시겠습니까?"),
     ("Delete Palette", "팔레트 삭제"),
+    ("Delete for good?", "완전히 삭제하시겠습니까?"),
     ("Delete layer", "레이어 삭제"),
     ("Delete picture", "이미지 삭제"),
     ("Delete shared layer?", "공유 레이어를 삭제하시겠습니까?"),
@@ -1367,6 +1369,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "부드러움"),
     ("Soft Light", "소프트 라이트"),
     ("Solo visibility", "단독 표시"),
+    ("Some files are still in use. Try again in a moment.", "일부 파일이 아직 사용 중입니다. 잠시 후 다시 시도하세요."),
     ("Sounds", "소리"),
     ("Source Library", "원본 라이브러리"),
     ("Space", "스페이스바"),
@@ -2241,6 +2244,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "{0} 항목은 파일 이름이 아닙니다"),
     ("{0} isn't a folder", "{0} 항목은 폴더가 아닙니다"),
     ("{0} isn't there", "{0} 항목을 찾을 수 없습니다"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "항목 {0}개를 복원할 수 있는 곳으로 옮기지 못해 그대로 두었습니다. 완전히 삭제하면 되돌릴 수 없습니다.",
+    ),
     ("{0} minutes ago", "{0}분 전"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2292,6 +2299,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("“{0}” can't be liquified while its alpha is locked.", "\"{0}\" 항목의 알파가 잠겨 있어 유동화할 수 없습니다."),
     ("“{0}” can't be painted while it is hidden.", "숨겨진 \"{0}\" 항목에 그릴 수 없습니다."),
     ("“{0}” can't be painted while it is locked.", "잠긴 \"{0}\" 항목에 그릴 수 없습니다."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "“{0}” 항목을 복원할 수 있는 곳으로 옮기지 못해 그대로 두었습니다. 완전히 삭제하면 되돌릴 수 없습니다.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" 항목과 해당 설정이 삭제됩니다."),
     ("“{0}” holds no layers to change.", "\"{0}\" 항목에 변경할 레이어가 없습니다."),
     (

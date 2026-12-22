@@ -378,6 +378,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Копировать холст"),
     ("Copy the canvas", "Копировать холст"),
     ("Copy the layer", "Копировать слой"),
+    ("Couldn't be deleted", "Не удалось удалить"),
     ("Couldn't import the file", "Не удалось импортировать файл"),
     ("Couldn't save the file", "Не удалось сохранить файл"),
     ("Couldn't save to Gallery", "Не удалось сохранить в галерею"),
@@ -435,6 +436,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Удалить"),
     ("Delete 1 artwork?", "Удалить одну работу?"),
     ("Delete Palette", "Удалить палитру"),
+    ("Delete for good?", "Удалить навсегда?"),
     ("Delete layer", "Удалить слой"),
     ("Delete picture", "Удалить изображение"),
     ("Delete shared layer?", "Удалить общий слой?"),
@@ -1400,6 +1402,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Мягкий"),
     ("Soft Light", "Мягкий свет"),
     ("Solo visibility", "Видимость в режиме соло"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Некоторые файлы ещё используются. Повторите попытку через несколько секунд.",
+    ),
     ("Sounds", "Звуки"),
     ("Source Library", "Библиотека источников"),
     ("Space", "Пробел"),
@@ -2313,6 +2319,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "\"{0}\" не является именем файла"),
     ("{0} isn't a folder", "\"{0}\" не является папкой"),
     ("{0} isn't there", "Не найдено: {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "Не удалось переместить объекты ({0}) туда, откуда их можно вернуть, поэтому они сохранены. Удаление навсегда нельзя отменить.",
+    ),
     ("{0} minutes ago", "Минут назад: {0}"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2370,6 +2380,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "Нельзя рисовать на \"{0}\", пока слой скрыт."),
     ("“{0}” can't be painted while it is locked.", "Нельзя рисовать на \"{0}\", пока слой заблокирован."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "Не удалось переместить «{0}» туда, откуда это можно вернуть, поэтому ничего не удалено. Удаление навсегда нельзя отменить.",
+    ),
     ("“{0}” goes, and its settings with it.", "\"{0}\" будет удалён вместе с настройками."),
     ("“{0}” holds no layers to change.", "В \"{0}\" нет слоёв для изменения."),
     (

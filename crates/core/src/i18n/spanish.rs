@@ -390,6 +390,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy canvas", "Copiar lienzo"),
     ("Copy the canvas", "Copiar el lienzo"),
     ("Copy the layer", "Copiar la capa"),
+    ("Couldn't be deleted", "No se pudo eliminar"),
     ("Couldn't import the file", "No se pudo importar el archivo"),
     ("Couldn't save the file", "No se pudo guardar el archivo"),
     ("Couldn't save to Gallery", "No se pudo guardar en la galería"),
@@ -450,6 +451,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Delete", "Eliminar"),
     ("Delete 1 artwork?", "¿Eliminar 1 obra?"),
     ("Delete Palette", "Eliminar paleta"),
+    ("Delete for good?", "¿Eliminar definitivamente?"),
     ("Delete layer", "Eliminar capa"),
     ("Delete picture", "Eliminar imagen"),
     ("Delete shared layer?", "¿Eliminar la capa compartida?"),
@@ -1424,6 +1426,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Soft", "Suave"),
     ("Soft Light", "Luz suave"),
     ("Solo visibility", "Visibilidad en modo Solo"),
+    (
+        "Some files are still in use. Try again in a moment.",
+        "Algunos archivos aún están en uso. Vuelve a intentarlo en unos instantes.",
+    ),
     ("Sounds", "Sonidos"),
     ("Source Library", "Biblioteca de recursos"),
     ("Space", "Espacio"),
@@ -2367,6 +2373,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("{0} isn't a file's name", "\"{0}\" no es un nombre de archivo"),
     ("{0} isn't a folder", "\"{0}\" no es una carpeta"),
     ("{0} isn't there", "No se encuentra {0}"),
+    (
+        "{0} items couldn't be put where you can get them back, so they were kept. Deleting them for good can't be undone.",
+        "No se pudieron mover {0} elementos a un lugar de donde puedas recuperarlos, así que se han conservado. La eliminación definitiva no se puede deshacer.",
+    ),
     ("{0} minutes ago", "hace {0} min"),
     (
         "{0} now comes as a plugin. Your setting is kept: import the plugin and it picks it up.",
@@ -2430,6 +2440,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("“{0}” can't be painted while it is hidden.", "No se puede pintar en \"{0}\" mientras esté oculto."),
     ("“{0}” can't be painted while it is locked.", "No se puede pintar en \"{0}\" mientras esté bloqueado."),
+    (
+        "“{0}” couldn't be put where you can get it back, so it was kept. Deleting it for good can't be undone.",
+        "No se pudo mover “{0}” a un lugar de donde puedas recuperarlo, así que se ha conservado. La eliminación definitiva no se puede deshacer.",
+    ),
     ("“{0}” goes, and its settings with it.", "Se eliminará \"{0}\" con sus ajustes."),
     ("“{0}” holds no layers to change.", "No hay capas que modificar en \"{0}\"."),
     (
