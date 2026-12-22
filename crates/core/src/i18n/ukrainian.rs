@@ -1571,6 +1571,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Не вдалося зберегти бібліотеку пензлів. Можливо, сховище заповнено.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Бібліотека пензлів відкрита в іншому вікні ProCraft. Пензлі, імпортовані або змінені тут, зникнуть, коли це вікно закриється.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Вбудований читач наближає ці параметри лише до 1 з цих {0} пензлів: {1}.",
     ),

@@ -1655,6 +1655,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Die Pinselbibliothek konnte nicht gespeichert werden. Möglicherweise ist der Speicher voll.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Die Pinselbibliothek ist in einem anderen ProCraft-Fenster geöffnet. Hier importierte oder geänderte Pinsel gehen verloren, sobald dieses Fenster geschlossen wird.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Der eingebaute Leser kann diese Einstellungen nur in 1 dieser {0} Pinsel annähern: {1}.",
     ),

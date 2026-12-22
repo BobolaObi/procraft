@@ -1580,6 +1580,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Не удалось сохранить библиотеку кистей. Возможно, хранилище заполнено.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Библиотека кистей открыта в другом окне ProCraft. Кисти, импортированные или изменённые здесь, пропадут, когда это окно закроется.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Встроенный считыватель приближает эти настройки только в 1 из этих {0} кистей: {1}.",
     ),

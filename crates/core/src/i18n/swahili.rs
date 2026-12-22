@@ -1610,6 +1610,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Maktaba ya brashi haikuhifadhiwa. Huenda hifadhi imejaa.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Maktaba ya brashi imefunguliwa katika dirisha lingine la ProCraft. Brashi zilizoletwa au kubadilishwa hapa zitapotea dirisha hili likifungwa.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Msomaji kujengwa-katika tu inakaribia mipangilio hii katika 1 ya hizi {0} brushes: {1}.",
     ),

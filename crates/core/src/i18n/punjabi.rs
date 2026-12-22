@@ -1511,6 +1511,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The brush library couldn't be kept. The storage may be full.", "ਬੁਰਸ਼ ਲਾਇਬ੍ਰੇਰੀ ਸੇਵ ਨਹੀਂ ਹੋ ਸਕੀ। ਸਟੋਰੇਜ ਭਰੀ ਹੋ ਸਕਦੀ ਹੈ।"),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "ਬੁਰਸ਼ ਲਾਇਬ੍ਰੇਰੀ ਕਿਸੇ ਹੋਰ ProCraft ਵਿੰਡੋ ਵਿੱਚ ਖੁੱਲ੍ਹੀ ਹੈ। ਇੱਥੇ ਲਿਆਂਦੇ ਜਾਂ ਬਦਲੇ ਬੁਰਸ਼ ਇਹ ਵਿੰਡੋ ਬੰਦ ਹੋਣ ਤੇ ਗੁੰਮ ਹੋ ਜਾਣਗੇ।",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "ਇੰਬੈੱਡ ਰੀਡਰ ਸਿਰਫ ਇਹਨਾਂ {0} ਬ੍ਰਾਊਜ਼ਾਂ ਵਿੱਚੋਂ ਇੱਕ ਵਿੱਚ ਹੀ ਇਹਨਾਂ ਸੈਟਿੰਗ ਦਾ ਅਨੁਮਾਨ ਲਗਾਉਂਦਾ ਹੈ: {1}।",
     ),

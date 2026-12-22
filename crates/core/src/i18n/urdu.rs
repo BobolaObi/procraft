@@ -1547,6 +1547,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "برش لائبریری محفوظ نہیں ہو سکی۔ اسٹوریج بھری ہو سکتی ہے۔",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "برش لائبریری کسی دوسری ProCraft ونڈو میں کھلی ہے۔ یہاں لائے یا بدلے گئے برش اس ونڈو کے بند ہوتے ہی ختم ہو جائیں گے۔",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "ان {0} برشوں میں سے 1 کی یہ ترتیبات اندرونی ریڈر صرف اندازاً دکھا سکتا ہے: {1}۔",
     ),

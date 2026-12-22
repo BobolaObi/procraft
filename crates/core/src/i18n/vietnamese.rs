@@ -1553,6 +1553,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Không lưu được thư viện cọ. Bộ nhớ có thể đã đầy.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Thư viện cọ đang mở trong một cửa sổ ProCraft khác. Cọ được nhập hoặc thay đổi ở đây sẽ mất khi cửa sổ này đóng.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Bộ đọc tích hợp chỉ xấp xỉ các thiết lập này trong 1 trong {0} cây cọ này: {1}.",
     ),

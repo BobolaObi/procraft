@@ -1529,6 +1529,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "تعذر حفظ مكتبة الفرش. قد تكون مساحة التخزين ممتلئة.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "مكتبة الفرش مفتوحة في نافذة أخرى من ProCraft. الفرش التي تُستورد أو تُغيَّر هنا تُفقد عند إغلاق هذه النافذة.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "يقوم القارئ الداخلي فقط بتقريب هذه الإعدادات في 1 من هذه الفرشاة {0}: {1}.",
     ),

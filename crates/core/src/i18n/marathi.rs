@@ -1502,6 +1502,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The brush library couldn't be kept. The storage may be full.", "ब्रश संग्रह जतन करता आला नाही. साठवणूक भरली असू शकते."),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "ब्रश लायब्ररी दुसऱ्या ProCraft विंडोमध्ये उघडी आहे. इथे आणलेले किंवा बदललेले ब्रश ही विंडो बंद होताच नाहीसे होतील.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "या {0} ब्रशपैकी 1 ब्रशसाठी अंगभूत रीडर ही सेटिंग्ज फक्त अंदाजे लागू करू शकतो: {1}.",
     ),

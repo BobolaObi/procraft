@@ -1607,6 +1607,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Pustaka berus tidak dapat disimpan. Storan mungkin penuh.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Pustaka berus terbuka dalam tetingkap ProCraft yang lain. Berus yang diimport atau diubah di sini hilang apabila tetingkap ini ditutup.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Pembaca terbenam hanya kira-kira seting ini dalam 1 daripada {0} berus ini: {1}.",
     ),

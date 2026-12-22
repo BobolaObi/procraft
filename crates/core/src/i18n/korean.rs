@@ -1541,6 +1541,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "브러시 라이브러리를 저장할 수 없습니다. 저장 공간이 부족할 수 있습니다.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "브러시 라이브러리가 다른 ProCraft 창에서 열려 있습니다. 여기서 가져오거나 변경한 브러시는 이 창을 닫으면 사라집니다.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "이 브러시 {0}개 중 1개는 기본 리더로 다음 설정을 비슷하게만 재현할 수 있습니다: {1}.",
     ),

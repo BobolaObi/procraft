@@ -1559,6 +1559,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "தூரிகை நூலகத்தைச் சேமிக்க முடியவில்லை. சேமிப்பிடம் நிரம்பியிருக்கலாம்.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "தூரிகை நூலகம் வேறொரு ProCraft சாளரத்தில் திறந்துள்ளது. இங்கே கொண்டுவந்த அல்லது மாற்றிய தூரிகைகள் இந்தச் சாளரம் மூடியதும் போய்விடும்.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "உட்பொதிந்த வாசிப்பவர் இந்த அமைப்புகளை {0} விரிப்புகளில் 1 ல் மட்டுமே சுமார் செய்கிறது: {1}.",
     ),

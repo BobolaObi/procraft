@@ -1559,6 +1559,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Fırça kitaplığı saklanamadı. Depolama alanı dolu olabilir.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Fırça kitaplığı başka bir ProCraft penceresinde açık. Burada içe aktarılan veya değiştirilen fırçalar bu pencere kapanınca kaybolur.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "İçe döşenmiş okuyucu bu ayarları sadece {0} fırçalardan birinde tahmin eder: {1}.",
     ),

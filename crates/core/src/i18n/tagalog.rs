@@ -1610,6 +1610,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Hindi na-save ang library ng brush. Baka puno ang storage.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Bukas ang library ng brush sa ibang window ng ProCraft. Mawawala ang mga brush na in-import o binago rito kapag isinara ang window na ito.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Ang built-in reader lamang approximates ang mga setting na ito sa 1 ng mga ito {0} brushes: {1}.",
     ),

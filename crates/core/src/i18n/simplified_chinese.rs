@@ -1463,6 +1463,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The brush library couldn't be kept. The storage may be full.", "无法保存笔刷库，存储空间可能已满。"),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "画笔库已在另一个 ProCraft 窗口中打开。在此处导入或更改的画笔会在此窗口关闭后丢失。",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "内置阅读器仅在 {0} 笔刷中的 1 个笔刷中近似这些设置 : {1}。",
     ),

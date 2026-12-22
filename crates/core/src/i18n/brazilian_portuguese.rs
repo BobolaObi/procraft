@@ -1616,6 +1616,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Não foi possível salvar a biblioteca de pincéis. O armazenamento pode estar cheio.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "A biblioteca de pincéis está aberta em outra janela do ProCraft. Os pincéis importados ou alterados aqui se perdem quando esta janela fechar.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "O leitor incorporado apenas aproxima essas configurações em 1 destes {0} pincéis: {1}.",
     ),

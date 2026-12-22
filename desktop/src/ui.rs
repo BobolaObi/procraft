@@ -2254,7 +2254,7 @@ impl Interface {
                 crate::files::say(tr("This file has no brushes in it."));
             }
         }
-        self.keep_brushes |= std::mem::take(&mut self.library.changed);
+        self.keep_changed_brushes();
         self.library.importing()
     }
 
@@ -2273,6 +2273,14 @@ impl Interface {
             }
         });
         self.inserting.push(inserting);
+    }
+
+    /// The brush library, changed since it was last looked at, is to be kept.
+    fn keep_changed_brushes(&mut self) {
+        if std::mem::take(&mut self.library.changed) {
+            self.keep_brushes = true;
+            crate::files::brushes_changed();
+        }
     }
 
     /// Whether a picture or a video is still being brought in: the artwork is left once it is in.
@@ -3392,7 +3400,7 @@ impl Interface {
                 let shown =
                     self.library.show(ctx, &mut self.look, session, crate::panel::Hang::Button(button), backdrops);
                 // what was done in the library is kept
-                self.keep_brushes |= std::mem::take(&mut self.library.changed);
+                self.keep_changed_brushes();
                 // its grabber dragged out: it floats instead
                 if let Some((from, to)) = self.library.undock.take()
                     && self.floating.undock(procraft_core::FloatingPanel::Brushes, from, to)
@@ -3587,7 +3595,7 @@ impl Interface {
                 }
                 Some(FloatingPanel::Brushes) => {
                     self.library.show(ctx, &mut self.look, session, hang, backdrops);
-                    self.keep_brushes |= std::mem::take(&mut self.library.changed);
+                    self.keep_changed_brushes();
                     std::mem::take(&mut self.library.chrome)
                 }
             };

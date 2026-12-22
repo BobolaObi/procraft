@@ -1511,6 +1511,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "ব্রাশ লাইব্রেরিটি সংরক্ষণ করা যায়নি। স্টোরেজ ভরে গিয়ে থাকতে পারে।",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "ব্রাশ লাইব্রেরি অন্য একটি ProCraft উইন্ডোতে খোলা আছে। এখানে আনা বা বদলানো ব্রাশ এই উইন্ডো বন্ধ হলে হারিয়ে যাবে।",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "অভ্যন্তরীণ রিডার শুধুমাত্র এই {0} ব্রাশের একটিতে এই বৈশিষ্ট্যগুলির আনুমানিক মান অনুমান করে: {1}।",
     ),

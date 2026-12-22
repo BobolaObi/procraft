@@ -1631,6 +1631,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Impossibile salvare la libreria pennelli. Lo spazio potrebbe essere esaurito.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "La libreria dei pennelli è aperta in un'altra finestra di ProCraft. I pennelli importati o modificati qui andranno persi alla chiusura di questa finestra.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Il lettore integrato approssima queste impostazioni solo in 1 di questi {0} pennelli: {1}.",
     ),

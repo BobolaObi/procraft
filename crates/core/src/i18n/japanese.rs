@@ -1571,6 +1571,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "ブラシライブラリを保存できませんでした。空き容量が不足している可能性があります。",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "ブラシライブラリは別のProCraftウインドウで開いています。ここで読み込んだり変更したりしたブラシは、このウインドウを閉じると失われます。",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "組み込みのリーダーはブラシ {0} のうち {1} の設定を近似します。",
     ),

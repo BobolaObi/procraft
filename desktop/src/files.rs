@@ -372,9 +372,31 @@ fn no_room_said(session: &CanvasSession) -> String {
     procraft_core::trf("This canvas holds at most {0} layers.", &[("0", &session.layer_stats().maximum)])
 }
 
+/// The brush library as this run has it: held for it, or a copy of another run's.
+fn brushes_held() -> &'static crate::held_artwork::Brushes {
+    static HELD: std::sync::OnceLock<crate::held_artwork::Brushes> = std::sync::OnceLock::new();
+    HELD.get_or_init(|| {
+        let (dir, locks) = (app_dir().join("brushes"), crate::held_artwork::locks());
+        crate::held_artwork::Brushes::take(dir, &locks, &std::env::temp_dir())
+    })
+}
+
 /// Where the brush library, the brushes' choices and their sliders are kept.
 pub fn brushes_dir() -> String {
-    app_dir().join("brushes").to_string_lossy().into_owned()
+    brushes_held().dir.to_string_lossy().into_owned()
+}
+
+/// Brushes were brought in or changed: said once that they won't stay, where another ProCraft has the
+/// brush library.
+pub fn brushes_changed() {
+    static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if brushes_held().copied && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tell_later(
+            tr("Can't keep the brushes"),
+            tr("The brush library is open in another ProCraft window. Brushes brought in or changed here are \
+                gone once this window closes."),
+        );
+    }
 }
 
 /// The gesture settings kept: a line for each switch (`EYEDROPPER.HOLD true`) and each page's

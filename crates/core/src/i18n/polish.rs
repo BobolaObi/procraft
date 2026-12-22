@@ -1601,6 +1601,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Nie można zapisać biblioteki pędzli. Być może brakuje miejsca.",
     ),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "Biblioteka pędzli jest otwarta w innym oknie ProCraft. Pędzle zaimportowane lub zmienione tutaj przepadną po zamknięciu tego okna.",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "Wbudowany czytnik tylko przybliża te ustawienia w 1 z tych {0} pędzli: {1}.",
     ),

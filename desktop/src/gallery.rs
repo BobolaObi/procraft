@@ -248,6 +248,8 @@ pub struct Gallery {
     /// Artworks and stacks on their way into the system's trash; those it didn't take, and the alert
     /// asking whether to delete them for good (see `trash.rs`).
     deletes: crate::trash::Deletes,
+    /// Where each ProCraft holds the artwork it has open (see `held_artwork.rs`).
+    locks: std::path::PathBuf,
     refused: Vec<crate::trash::Doomed>,
     refused_alert: crate::alert::Alert,
     /// Held by each thread reading an artwork's files for Preview: a delete waits for them.
@@ -435,6 +437,7 @@ impl Gallery {
             reader: None,
             duplicating: Vec::new(),
             // (no test goes near the system's own trash: each says what it answers)
+            locks: crate::held_artwork::locks(),
             deletes: crate::trash::Deletes::new(Box::new(|path| {
                 if cfg!(test) { Err(crate::trash::Refused::Kept) } else { crate::trash::to_trash(path) }
             })),
@@ -739,7 +742,8 @@ impl Gallery {
         match self.restore_alert.show(ctx, look) {
             Some(crate::alert::Answer::Action) => {
                 if let Some(dir) = self.restoring.take() {
-                    if !self.store.restore_previous_version(dir.clone()) {
+                    let free = !self.not_open_elsewhere(vec![dir.clone()], tr("ProCraft")).is_empty();
+                    if free && !self.store.restore_previous_version(dir.clone()) {
                         log::warn!("the artwork's earlier version couldn't be put back");
                     }
                     self.thumbs.remove(&dir);
@@ -806,7 +810,8 @@ impl Gallery {
         match action {
             // the first stack picked takes in the rest; with none, a new stack
             SelectAction::Stack => {
-                self.store.stack_picked(pick.dirs);
+                let dirs = self.not_open_elsewhere(pick.dirs, tr("ProCraft"));
+                self.store.stack_picked(dirs);
                 self.end_selecting();
             }
             SelectAction::Preview => {
@@ -1809,6 +1814,11 @@ impl Gallery {
         self.lifted = None;
         self.lifted_entry = None;
         self.rest = DragRest::default();
+        // (put elsewhere in the same folder, its folder stays as it is)
+        let moves = back || matches!((&target, here), (Some((Some(_), _)), _) | (Some((None, _)), None));
+        if moves && self.not_open_elsewhere(vec![dir.clone()], tr("ProCraft")).is_empty() {
+            return;
+        }
         if back {
             self.store.move_entry(dir, 0, Some(self.store.root()));
         } else {
@@ -2072,9 +2082,22 @@ impl Gallery {
         }
     }
 
+    /// Those of `dirs` that no other ProCraft has open (nor, of a stack, an artwork in it): that one
+    /// goes on saving into the folder. If any is, that is said under `title`.
+    fn not_open_elsewhere(&mut self, dirs: Vec<String>, title: &str) -> Vec<String> {
+        let (open, free): (Vec<_>, Vec<_>) =
+            dirs.into_iter().partition(|dir| crate::held_artwork::open_elsewhere(dir, &self.locks));
+        if !open.is_empty() {
+            let said = tr("It is open in another ProCraft window. Close it there first.");
+            self.refused_alert.tell(title, said, None);
+        }
+        free
+    }
+
     /// Deletes the artworks and stacks in `dirs` into the system's trash, letting go of what the app
     /// has of them first: Preview, and the thumbnails still to be read (asked again as they show).
     fn delete(&mut self, dirs: Vec<String>) {
+        let dirs = self.not_open_elsewhere(dirs, tr("Couldn't be deleted"));
         self.reader = None;
         self.reading.clear();
         if self.preview.is_none() {
@@ -3021,6 +3044,25 @@ mod tests {
         assert_eq!(asked.title, "Delete \u{201c}Pair\u{201d}?");
         assert_eq!(asked.message, format!("Its 2 artworks go with it. {}", crate::trash::DELETED_GO));
         assert!(std::path::Path::new(&stack).exists(), "nothing goes before the answer");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An artwork another ProCraft has open is neither deleted nor put into a stack, by itself or with
+    /// the stack it is in, and that is said; let go of there, it goes.
+    #[test]
+    fn an_artwork_open_in_another_procraft_is_not_deleted() {
+        let (mut shown, stack, root) = with_a_stack("held");
+        shown.gallery.locks = std::path::Path::new(&root).join("open");
+        let inside = shown.gallery.store.list(Some(stack.clone())).first().map(entry_dir).expect("an artwork");
+        let mut other = crate::held_artwork::Held::default();
+        assert!(other.take(&inside, &shown.gallery.locks));
+        shown.gallery.delete(vec![stack.clone()]);
+        assert!(!shown.gallery.deletes.under_way() && std::path::Path::new(&inside).exists());
+        assert!(shown.gallery.refused_alert.is_open(), "nothing is said");
+        shown.gallery.refused_answered(crate::alert::Answer::Action);
+        assert!(std::path::Path::new(&inside).exists());
+        other.keep_only(&[]);
+        assert_eq!(shown.gallery.not_open_elsewhere(vec![stack.clone()], "").len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

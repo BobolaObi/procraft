@@ -1469,6 +1469,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The brush library couldn't be kept. The storage may be full.", "เก็บคลังแปรงไม่ได้ พื้นที่จัดเก็บอาจเต็ม"),
     (
+        "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
+        "คลังแปรงเปิดอยู่ในหน้าต่าง ProCraft อื่น แปรงที่นำเข้าหรือเปลี่ยนที่นี่จะหายไปเมื่อปิดหน้าต่างนี้",
+    ),
+    (
         "The built-in reader only approximates these settings in 1 of these {0} brushes: {1}.",
         "เครื่องมืออ่านที่ติดตั้งไว้จะทำการปรับแต่งค่าเหล่านี้ในแปรงสีฟัน {0} ตัวเดียวเท่านั้น: {1}",
     ),
