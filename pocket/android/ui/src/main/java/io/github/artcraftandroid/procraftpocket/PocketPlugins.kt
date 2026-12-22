@@ -117,6 +117,7 @@ fun pocketBrushControls(list: List<PluginInfo>): List<PluginBrushControl> = list
 class PocketPlugins(
     val plugins: Plugins,
     private val prefs: SharedPreferences,
+    private val keepSlider: (SharedPreferences, PluginSlider, Float) -> Unit = PluginValues::keepSlider,
     private val log: (String) -> Unit,
 ) {
     var changed: () -> Unit = {}
@@ -241,8 +242,21 @@ class PocketPlugins(
 
     fun setSlider(slider: PluginSlider, value: Float) {
         val landed = plugins.setSlider(slider.key, value) ?: return
-        PluginValues.keepSlider(prefs, slider, landed)
-        after()
+        keepSlider(prefs, slider, landed)
+        // its new value put in the list, rather than every plugin read again at each step
+        if (!landedOn(slider.key, landed)) read()
+        changed()
+    }
+
+    /** Slider [key] shows [value] in the list; false if no plugin's card has it. */
+    private fun landedOn(key: String, value: Float): Boolean {
+        val has = { c: PluginControl -> c is PluginControl.Slider && c.control.key == key }
+        if (list.none { it.controls.any(has) }) return false
+        list = list.map { info ->
+            if (info.controls.none(has)) info
+            else info.copy(controls = info.controls.map { c -> if (c is PluginControl.Slider && c.control.key == key) PluginControl.Slider(c.control.copy(value = value)) else c })
+        }
+        return true
     }
 
     /** A picture's [bytes] (called [name]) kept for a plugin's file control [key]; false if it can't be used. A long call, not for the main thread. */

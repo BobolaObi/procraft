@@ -164,7 +164,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             followStrokeSound()
             referenceWindowsAllowed = referenceWindowsLet(plugins.plugins)
             // the plugin store's cards and page say whether each is installed, and on
-            pluginBrowse.changed()
+            pluginBrowse.follow(plugins.list, plugins.restricted)
         }
         plugins.plugins.usePlatform(
             io.github.artcraftandroid.procraft.canvas.AndroidPluginPlatform(

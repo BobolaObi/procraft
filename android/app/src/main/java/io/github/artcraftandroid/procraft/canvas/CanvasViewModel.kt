@@ -1447,7 +1447,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     private fun pluginsChanged() {
         readPlugins()
         // the plugin store's cards and page say whether each is installed, and on
-        pluginBrowse.changed()
+        pluginBrowse.follow(pluginList, plugins.restricted())
         session?.let { s ->
             applyPlugins(s)
             // what they show changes with them: the layers' rows (a label a plugin gives), and the

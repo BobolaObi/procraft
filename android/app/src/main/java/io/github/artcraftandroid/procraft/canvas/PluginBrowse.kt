@@ -3,6 +3,7 @@ package io.github.artcraftandroid.procraft.canvas
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.artcraftandroid.procraft.core.PluginInfo
 import io.github.artcraftandroid.procraft.core.PluginOffer
 import io.github.artcraftandroid.procraft.core.PluginRegistryInterface
 import io.github.artcraftandroid.procraft.core.PluginTurnedOff
@@ -145,8 +146,8 @@ class PluginBrowse(
      * files for it, and what is slow (keeping it as off) is done on [io].
      */
     fun start() {
-        scope.launch {
         val off = runCatching { registry.turnOffBroken() }.getOrNull() ?: emptyList()
+        scope.launch {
             if (off.isNotEmpty()) withContext(io) { keep(off) }
             words(off)?.let(tell)
             readUpdates()
@@ -266,6 +267,20 @@ class PluginBrowse(
     /** Plugin [id] removed on the Plugins page: the store forgets where it came from. */
     fun removed(id: String) {
         runCatching { registry.forget(id) }
+        changed()
+    }
+
+    /** The plugins as the store was last read for them: each one's id, version and whether it's on, and Restricted mode. */
+    private var followed: Pair<List<Triple<String, String, Boolean>>, Boolean>? = null
+
+    /**
+     * The plugins changed, and are [plugins] now: the store read again only if one was turned on or off, installed,
+     * updated or removed, or Restricted mode changed; not for a value set (a slider sets one at every step).
+     */
+    fun follow(plugins: List<PluginInfo>, restricted: Boolean) {
+        val now = plugins.map { Triple(it.id, it.version, it.on) } to restricted
+        if (now == followed) return
+        followed = now
         changed()
     }
 

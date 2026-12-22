@@ -5,6 +5,7 @@ import io.github.artcraftandroid.procraft.canvas.partWords
 import io.github.artcraftandroid.procraft.canvas.reachWords
 import android.content.SharedPreferences
 import io.github.artcraftandroid.procraft.canvas.Once
+import io.github.artcraftandroid.procraft.canvas.PluginBrowse
 import io.github.artcraftandroid.procraft.canvas.readKeptValues
 import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import io.github.artcraftandroid.procraft.core.NoHandle
@@ -18,6 +19,7 @@ import io.github.artcraftandroid.procraft.core.PluginBadge
 import io.github.artcraftandroid.procraft.core.BadgeLine
 import io.github.artcraftandroid.procraft.core.PluginLayerFilter
 import io.github.artcraftandroid.procraft.core.PluginControl
+import io.github.artcraftandroid.procraft.core.PluginRegistryInterface
 import io.github.artcraftandroid.procraft.core.PluginSlider
 import io.github.artcraftandroid.procraft.core.PluginSwitch
 import io.github.artcraftandroid.procraft.core.PluginPlace
@@ -43,6 +45,8 @@ import io.github.artcraftandroid.procraft.core.ThumbnailImage
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import io.github.artcraftandroid.procraft.ui.layerLabelColour
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -142,6 +146,48 @@ class PocketPluginsTest {
         readKeptValues(full, prefs.all)
         assertEquals(listOf("a.on" to "true"), full.kept)
         assertTrue(full.plugins().single().on)
+    }
+
+    @Test
+    fun aSliderStepReadsNeitherThePluginsNorTheStoreAgainButTurningOneOnDoes() {
+        val slider = PluginSlider("a.r", "Radius", 0f, 10f, 1f, 2f, 2f, 1f, "", null, emptyList(), true)
+        var reads = 0
+        val store = object : Store(listOf(info("a").copy(controls = listOf(PluginControl.Slider(slider))), info("b"))) {
+            override fun plugins() = cards.also { reads++ }
+            // lands on a whole step
+            override fun setSlider(key: String, value: Float): Float? = if (key == "a.r") value.roundToInt().toFloat() else null
+        }
+        val asked = mutableListOf<String>()
+        val registry = Proxy.newProxyInstance(PluginRegistryInterface::class.java.classLoader, arrayOf(PluginRegistryInterface::class.java)) { _, m, _ ->
+            asked += m.name
+            null
+        } as PluginRegistryInterface
+        val browse = PluginBrowse(registry, CoroutineScope(Dispatchers.Unconfined), tell = {}, offered = {}, installed = {}, keepOff = { true }, io = Dispatchers.Unconfined)
+        val kept = mutableListOf<Float>()
+        val pocket = PocketPlugins(store, Prefs(), keepSlider = { _, _, landed -> kept += landed }) {}
+        var canvas = 0
+        // as the view model has it
+        pocket.changed = {
+            canvas++
+            browse.follow(pocket.list, pocket.restricted)
+        }
+        pocket.setOn(pocket.list.first { it.id == "b" }, true)
+        assertTrue("turned on: the store is read again", asked.isNotEmpty())
+        reads = 0
+        asked.clear()
+        canvas = 0
+        for (step in 3..9) pocket.setSlider(slider, step + 0.2f)
+        assertEquals(0, reads)
+        assertEquals(emptyList<String>(), asked)
+        // its value shows, is kept, and the canvas goes by each
+        assertEquals(9f, (pocket.list.first { it.id == "a" }.controls.single() as PluginControl.Slider).control.value)
+        assertEquals(listOf(3f, 4f, 5f, 6f, 7f, 8f, 9f), kept)
+        assertEquals(7, canvas)
+        // the view model goes by the same call
+        val vm = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketViewModel.kt").readText()
+        assertTrue(vm.contains("pluginBrowse.follow(plugins.list, plugins.restricted)"))
+        pocket.setOn(pocket.list.first { it.id == "b" }, false)
+        assertTrue(reads > 0 && asked.isNotEmpty())
     }
 
     @Test
