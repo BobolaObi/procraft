@@ -67,6 +67,13 @@ const WORTH_LETTING_GO: u64 = 1 << 20;
 const RAW_HELD: usize = 64 << 20;
 /// How many times smaller than in memory a piece not packed yet is taken to be.
 const GUESSED_SMALLER: u64 = 8;
+/// The most a step's file holds of layers' data, and a file of a layer's data whole, bytes unpacked:
+/// what a few layers may hold.
+const HERE_MOST: usize = 4 * crate::plugin_layers::MOST_DATA;
+/// The most a file says of itself, bytes of JSON: a document and names, far below it.
+const SAYS_MOST: usize = 64 << 20;
+/// The most steps an index names: a canvas keeps far fewer.
+const STEPS_MOST: usize = 1024;
 
 /// An index some of whose steps give back what their documents and pixels leave out.
 const VERSION: u32 = 3;
@@ -179,7 +186,8 @@ fn decode<T: DeserializeOwned>(kind: u8, bytes: &[u8]) -> Option<(T, &[u8])> {
     let (packed, rest) = rest.split_first_chunk::<4>()?;
     let (json, rest) = rest.split_first_chunk::<4>()?;
     let (packed, parts) = rest.split_at_checked(u32::from_le_bytes(*packed) as usize)?;
-    let json = miniz_oxide::inflate::decompress_to_vec_with_limit(packed, u32::from_le_bytes(*json) as usize).ok()?;
+    let json = Some(u32::from_le_bytes(*json) as usize).filter(|json| *json <= SAYS_MOST)?;
+    let json = miniz_oxide::inflate::decompress_to_vec_with_limit(packed, json).ok()?;
     Some((serde_json::from_slice(&json).ok()?, parts))
 }
 
@@ -198,6 +206,21 @@ struct StepSays {
     stores: Vec<(LayerId, Option<kept::Store>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gives: Option<gives::Lists>,
+    /// How long the bytes those are built from are: the file's last part is them deflated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    here: Option<u64>,
+}
+
+/// `bytes` deflated, for a file's part that isn't pixels (a layer's data).
+fn deflated(bytes: &[u8]) -> Vec<u8> {
+    miniz_oxide::deflate::compress_to_vec(bytes, 6)
+}
+
+/// What [`deflated`] made `packed` from, `length` bytes; none if it isn't that.
+fn inflated(packed: &[u8], length: u64) -> Option<Vec<u8>> {
+    let length = usize::try_from(length).ok().filter(|length| *length <= HERE_MOST)?;
+    let bytes = miniz_oxide::inflate::decompress_to_vec_with_limit(packed, length).ok()?;
+    (bytes.len() == length).then_some(bytes)
 }
 
 fn step_file(step: &kept::Step, gives: Option<&gives::Read>) -> Result<Vec<u8>, String> {
@@ -218,12 +241,14 @@ fn step_file(step: &kept::Step, gives: Option<&gives::Read>) -> Result<Vec<u8>, 
         flip: step.flip.clone(),
         stores: step.stores.clone(),
         gives: gives.map(|g| g.lists.clone()),
+        here: gives.map(|g| g.here.len() as u64),
     };
     if let Some(kept::Selection::Mask(mask)) = &step.selection {
         parts.push(&mask.0);
     }
-    if let Some(gives) = gives {
-        parts.push(&gives.here);
+    let here = gives.map(|g| deflated(&g.here));
+    if let Some(here) = &here {
+        parts.push(here);
     }
     encode(STEP, &says, &parts)
 }
@@ -235,7 +260,7 @@ fn step_of(bytes: &[u8]) -> Option<(kept::Step, Option<gives::Read>)> {
         parts = rest;
         Some(Pixels(Arc::new(part.to_vec())))
     };
-    let StepSays { made, name, doc, pixels, selection, flip, stores, gives } = says;
+    let StepSays { made, name, doc, pixels, selection, flip, stores, gives, here } = says;
     let pixels = pixels
         .into_iter()
         .map(|r| Some(kept::Region { layer: r.layer, rect: r.rect, pixels: part(r.pixels)? }))
@@ -245,7 +270,10 @@ fn step_of(bytes: &[u8]) -> Option<(kept::Step, Option<gives::Read>)> {
         Some(kept::Selection::Clear) => Some(kept::Selection::Clear),
         None => None,
     };
-    let gives = gives.map(|lists| gives::Read { lists, here: parts.to_vec() });
+    let gives = match gives {
+        Some(lists) => Some(gives::Read { lists, here: inflated(parts, here?)? }),
+        None => None,
+    };
     Some((kept::Step { made, name, doc, pixels, selection, flip, stores }, gives))
 }
 
@@ -456,6 +484,14 @@ pub(super) fn read(dir: &Path, save: &str) -> Option<(ProjectHistory, HistoryFil
         log::warn!("opening without undo history: its index is missing or damaged");
         return None;
     };
+    // a save names each step's file once, and no more than a canvas keeps
+    let sides = || std::iter::once(&index.canvas).chain(index.crop.as_ref().map(|c| &c.canvas));
+    let steps = || sides().flat_map(|side| side.undo.iter().chain(&side.redo));
+    let mut once = HashSet::new();
+    if steps().count() > STEPS_MOST || !steps().all(|name| once.insert(name)) {
+        log::warn!("opening without undo history: its index names a step twice, or too many");
+        return None;
+    }
     // (their names are our own: none reaches out of the folder)
     let names: Vec<&String> = index.files().filter(|name| !name.contains(['/', '\\', ':'])).collect();
     let read = procraft_engine::par::side_by_side(&names, |name| fs::read(at.join(name.as_str())).ok());
@@ -479,9 +515,10 @@ pub(super) fn read(dir: &Path, save: &str) -> Option<(ProjectHistory, HistoryFil
     let mut held = HashMap::new();
     for (hash, name) in &index.held {
         let Some(bytes) = files.get(name) else { continue };
-        let part = decode::<()>(PAINT, bytes).or_else(|| decode::<()>(DATA, bytes)).map(|(_, part)| part);
-        if let Some(part) = part.filter(|part| super::pixels_hash(part) == *hash) {
-            held.insert(*hash, part.to_vec());
+        let paint = || decode::<()>(PAINT, bytes).map(|(_, part)| part.to_vec());
+        let data = || decode::<u64>(DATA, bytes).and_then(|(length, part)| inflated(part, length));
+        if let Some(part) = paint().or_else(data).filter(|part| super::pixels_hash(part) == *hash) {
+            held.insert(*hash, part);
             on_disk.held.insert(*hash, OnDisk { file: Some(name.clone()), bytes: bytes.len() as u64 });
         }
     }
@@ -534,7 +571,13 @@ fn side_of(
         }
     }
     let selection = match &side.selection {
-        Some(name) => Some(files.get(name).and_then(|bytes| pixels_of(COVERAGE, bytes))?),
+        Some(name) => {
+            let read = files.get(name).and_then(|bytes| pixels_of(COVERAGE, bytes));
+            if read.is_none() {
+                log::warn!("opening without undo history: its selection's file is missing or damaged");
+            }
+            Some(read?)
+        }
         None => None,
     };
     let (steps_made, next_plane, stores) = (side.steps_made, side.next_plane, side.stores.clone());
@@ -1610,7 +1653,7 @@ impl Written {
                 None => {
                     let bytes = match what {
                         Whole::Paint(paint) => encode(PAINT, &(), &[&paint.encode().map_err(writing_failed)?]),
-                        Whole::Data(data) => encode(DATA, &(), &[data.as_slice()]),
+                        Whole::Data(data) => encode(DATA, &(data.len() as u64), &[&deflated(&data)]),
                     };
                     self.put(at, save, "kept", &bytes.map_err(writing_failed)?)?
                 }
@@ -2183,6 +2226,11 @@ mod tests {
         let with = step_file(&step, Some(&gives)).unwrap();
         let (back_with, read) = step_of(&with).unwrap();
         assert!(read.as_ref() == Some(&gives) && back_with.made == 4);
+        // the bytes a layer's data is built from are kept deflated
+        let zeros = gives::Read { lists: gives::Lists::default(), here: vec![0; 100_000] };
+        let small = step_file(&step, Some(&zeros)).unwrap();
+        assert!(small.len() < file.len() + 2000, "{} B for 100 000 zeros", small.len());
+        assert!(step_of(&small).unwrap().1.unwrap() == zeros);
         assert!(back_with.pixels[0].pixels.0 == pixels.0);
         assert_eq!(decode::<kept::Step<usize>>(STEP, &with).unwrap().0.made, 4, "as the versions before read it");
         assert_eq!((back.made, back.name.as_deref(), back.doc.as_deref()), (4, Some("Stroke"), step.doc.as_deref()));
@@ -2302,6 +2350,26 @@ mod tests {
         assert!(history.waiting[0].built(|_| Some(Some(Arc::clone(&other)))).is_none());
         assert!(history.waiting[0].built(|_| Some(None)).is_none());
         assert!(history.waiting[0].built(|_| None).is_none());
+        // an index that names a step's file twice is no save's: the artwork opens without history
+        let twice = Side {
+            steps_made: 2,
+            next_plane: 0,
+            undo: vec!["s-1.step".to_owned(); 2],
+            redo: Vec::new(),
+            selection: None,
+            layers: Vec::new(),
+            stores: Vec::new(),
+        };
+        let index = Index {
+            version: VERSION,
+            hashes: Vec::new(),
+            data: Vec::new(),
+            canvas: twice,
+            crop: None,
+            held: Vec::new(),
+        };
+        fs::write(at.join(index_name("t")), encode(INDEX, &index, &[]).unwrap()).unwrap();
+        assert!(read(&dir, "t").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

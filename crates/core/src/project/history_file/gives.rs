@@ -45,8 +45,8 @@ pub(super) struct Lists {
 pub(super) enum DataKept {
     /// The layer has none.
     None,
-    /// As the data in effect nearer to now.
-    Same,
+    /// As the data in effect nearer to now, whose [`pixels_hash`] this is.
+    Same(u64),
     /// Its runs one after another, `hash` its [`pixels_hash`] whole.
     Built { hash: u64, from: Vec<Run> },
 }
@@ -71,15 +71,17 @@ pub(super) struct Read {
 pub(crate) struct Data {
     whole: Option<Arc<Vec<u8>>>,
     cut: Option<Pieces>,
+    /// Its [`pixels_hash`], once asked for.
+    hash: Option<u64>,
 }
 
 impl Data {
     pub(crate) fn whole(data: Arc<Vec<u8>>) -> Data {
-        Data { whole: Some(data), cut: None }
+        Data { whole: Some(data), cut: None, hash: None }
     }
 
     pub(crate) fn cut(pieces: Pieces) -> Data {
-        Data { whole: None, cut: Some(pieces) }
+        Data { whole: None, cut: Some(pieces), hash: None }
     }
 
     /// Whether both are known to be the same bytes without looking at them.
@@ -92,6 +94,15 @@ impl Data {
     fn pieces(&mut self, like: Option<&Pieces>) -> &Pieces {
         let whole = &self.whole;
         self.cut.get_or_insert_with(|| Pieces::cut(whole.as_deref().map_or(&[][..], Vec::as_slice), like))
+    }
+
+    fn hash(&mut self) -> u64 {
+        if let Some(hash) = self.hash {
+            return hash;
+        }
+        let hash = pixels_hash(&self.bytes());
+        self.hash = Some(hash);
+        hash
     }
 
     pub(super) fn bytes(&self) -> Arc<Vec<u8>> {
@@ -109,9 +120,10 @@ type Starts<'a> = HashMap<u64, Vec<(u64, &'a Arc<[u8]>)>>;
 /// the bytes of its own added to `here`.
 fn kept(data: Option<&mut Data>, in_effect: Option<&mut Option<Data>>, here: &mut Vec<u8>) -> DataKept {
     let Some(data) = data else { return DataKept::None };
-    let in_effect = in_effect.and_then(Option::as_mut);
-    if in_effect.as_deref().is_some_and(|there| there.same(data)) {
-        return DataKept::Same;
+    let mut in_effect = in_effect.and_then(Option::as_mut);
+    if let Some(there) = in_effect.as_deref_mut().filter(|there| there.same(data)) {
+        data.hash = Some(there.hash());
+        return DataKept::Same(there.hash());
     }
     let base = in_effect.map(|there| there.pieces(None).clone());
     // where each piece in effect starts, by its hash
@@ -140,10 +152,10 @@ fn kept(data: Option<&mut Data>, in_effect: Option<&mut Option<Data>>, here: &mu
         }
     }
     if base.is_some() && from == [Run::Same(0, length)] {
-        return DataKept::Same;
+        return DataKept::Same(data.hash());
     }
     here.extend_from_slice(&own);
-    DataKept::Built { hash: pixels_hash(&data.bytes()), from }
+    DataKept::Built { hash: data.hash(), from }
 }
 
 /// The data `kept` names, put together from the data `in_effect` nearer to now (none: not known)
@@ -155,7 +167,11 @@ fn rebuilt(
 ) -> Option<Option<Arc<Vec<u8>>>> {
     let (hash, from) = match kept {
         DataKept::None => return Some(None),
-        DataKept::Same => return in_effect.cloned(),
+        // (the one link with nothing built to check: checked as it is)
+        DataKept::Same(hash) => {
+            let there = in_effect?.as_ref()?;
+            return (pixels_hash(there) == *hash).then(|| Some(Arc::clone(there)));
+        }
         DataKept::Built { hash, from } => (hash, from),
     };
     let base = in_effect.and_then(Option::as_deref).map_or(&[][..], Vec::as_slice);
@@ -185,7 +201,7 @@ fn rebuilt(
 fn length(kept: &DataKept, in_effect: Option<&Option<u64>>, here: &mut u64) -> Option<Option<u64>> {
     let from = match kept {
         DataKept::None => return Some(None),
-        DataKept::Same => return in_effect.copied(),
+        DataKept::Same(_) => return Some(Some(in_effect.copied()??)),
         DataKept::Built { from, .. } => from,
     };
     let base = in_effect.copied().flatten().unwrap_or(0);
@@ -551,10 +567,16 @@ mod tests {
         assert!(rebuilt(&kept_changed, Some(&there), &mut wrong.as_slice()).is_none());
         // the same: nothing of its own
         let mut none = Vec::new();
-        assert_eq!(kept(whole(&base).as_mut(), Some(&mut whole(&base)), &mut none), DataKept::Same);
+        let same = kept(whole(&base).as_mut(), Some(&mut whole(&base)), &mut none);
+        assert_eq!(same, DataKept::Same(pixels_hash(&base)));
         assert!(none.is_empty());
-        assert!(rebuilt(&DataKept::Same, Some(&there), &mut &[][..]).unwrap().unwrap() == there.clone().unwrap());
-        assert!(rebuilt(&DataKept::Same, None, &mut &[][..]).is_none());
+        assert!(rebuilt(&same, Some(&there), &mut &[][..]).unwrap().unwrap() == there.clone().unwrap());
+        assert!(rebuilt(&same, None, &mut &[][..]).is_none());
+        // read against other data than was in effect as it was written, or none: it doesn't hold up
+        assert!(rebuilt(&same, Some(&Some(Arc::new(changed.clone()))), &mut &[][..]).is_none());
+        assert!(rebuilt(&same, Some(&None), &mut &[][..]).is_none());
+        assert_eq!(length(&same, Some(&Some(7)), &mut 0), Some(Some(7)));
+        assert_eq!(length(&same, Some(&None), &mut 0), None);
         // nothing in effect: all of it
         let mut all = Vec::new();
         let alone = kept(whole(&changed).as_mut(), None, &mut all);
