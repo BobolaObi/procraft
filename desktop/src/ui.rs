@@ -4128,12 +4128,32 @@ impl Interface {
             || self.settings)
     }
 
+    /// An editor that shows the canvas is open over it: Crop and Resize, the drawing guide's, the
+    /// Lighting Studio. Of the shortcuts only those in [`Self::editor_takes`] go through.
+    fn editor_open(&self) -> bool {
+        self.crop.open || self.guide_editor.open || self.lighting.open
+    }
+
+    /// Whether `shortcut` works with an editor open: the view's moves, and undo and redo where the
+    /// editor steps with them.
+    fn editor_takes(&self, shortcut: KeyShortcut) -> bool {
+        match shortcut {
+            KeyShortcut::ZoomView { .. }
+            | KeyShortcut::TurnView { .. }
+            | KeyShortcut::PanView { .. }
+            | KeyShortcut::FitView => true,
+            KeyShortcut::Undo | KeyShortcut::Redo => !self.lighting.open,
+            _ => false,
+        }
+    }
+
     /// A hardware keyboard's shortcuts: the core's (keys.rs), and the desktop's own: Ctrl (⌘) with
     /// N, O, S (and Shift) for its files, with +, - and 0 for its view. A plugin rebinding keys takes
     /// each press as it says first; a plugin's panel asking for a key press takes the next.
     fn shortcuts(&mut self, ctx: &egui::Context, session: &Arc<CanvasSession>, info: &CanvasInfo) {
-        // a text field, or the hex keypad, takes the keys; text being edited takes them all
-        if ctx.egui_wants_keyboard_input() || self.keys_taken() {
+        // a text field, or the hex keypad, takes the keys; text being edited takes them all; and a
+        // page over the canvas has none of the artwork's (they would change it unseen)
+        if ctx.egui_wants_keyboard_input() || self.keys_taken() || !(self.canvas_shown() || self.editor_open()) {
             return;
         }
         let keys: Vec<(Key, Modifiers, bool)> = ctx.input(|i| {
@@ -4193,6 +4213,10 @@ impl Interface {
     /// core's shortcut on it. True if it did something.
     fn press(&mut self, ctx: &egui::Context, session: &CanvasSession, info: &CanvasInfo, press: &KeyCombo) -> bool {
         if press.command {
+            // (an editor open is done or cancelled before another artwork)
+            if self.editor_open() && matches!(press.key.as_str(), "n" | "o") {
+                return true;
+            }
             // Ctrl (⌘) with + or = zooms in about the window's middle, with - out, with 0 fits the
             // canvas (the desktop's own, as the R key's turn)
             let middle = ctx.content_rect().center() * ctx.pixels_per_point();
@@ -4220,8 +4244,9 @@ impl Interface {
         info: &CanvasInfo,
         press: &KeyCombo,
     ) -> bool {
+        let editing = self.editor_open();
         // a plugin's press with Alt before the app's shortcut taking the key alone
-        if self.prefs.plugins.plugin_press_first(press.clone()) {
+        if !editing && self.prefs.plugins.plugin_press_first(press.clone()) {
             return self.plugin_press(ctx, session, press);
         }
         let shortcut = procraft_core::key_shortcut(
@@ -4231,6 +4256,9 @@ impl Interface {
             press.alt,
             self.transform.on || self.selection.nudges(),
         );
+        if editing && !shortcut.is_some_and(|s| self.editor_takes(s)) {
+            return shortcut.is_some();
+        }
         let Some(shortcut) = shortcut else { return self.plugin_press(ctx, session, press) };
         let command = procraft_core::AppCommand::Key { shortcut };
         if self.prefs.plugins.dispatch(command.clone()) {
@@ -4913,6 +4941,14 @@ mod tests {
                 self.events.push(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
             }
             self.frame();
+            self.frame();
+        }
+
+        /// `key` pressed and let go with `modifiers`, a frame after.
+        fn key_with(&mut self, key: Key, modifiers: Modifiers) {
+            for pressed in [true, false] {
+                self.events.push(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
+            }
             self.frame();
         }
 
@@ -5941,5 +5977,48 @@ mod tests {
         assert!(w.ui.text.asks_rasterize());
         assert!(!w.ui.text.editing());
         assert_eq!(current(&w), Some(upper));
+    }
+
+    /// The Brush Studio, the settings and the other pages over the canvas leave the artwork alone
+    /// whatever is pressed: Ctrl+Z, Ctrl+J, Ctrl+Backspace, V, Ctrl+N. With the page closed they work.
+    #[test]
+    fn shortcuts_leave_the_artwork_alone_under_a_page() {
+        for page in ["studio", "settings", "gestures", "crop", "guide"] {
+            let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            for _ in 0..3 {
+                w.stroke();
+            }
+            let steps = page != "crop" && page != "guide";
+            match page {
+                "studio" => {
+                    let ctx = w.ctx.clone();
+                    w.ui.studio.begin(&ctx, &w.session, None);
+                }
+                "settings" => w.ui.settings = true,
+                "gestures" => w.ui.gesture_controls.open = true,
+                "crop" => w.ui.crop.begin(&w.session),
+                _ => {
+                    w.session.set_guide_on(true);
+                    w.ui.guide_editor.begin(&w.session);
+                }
+            }
+            w.frame();
+            assert!(!w.ui.canvas_shown(), "{page}");
+            let (edits, layers) = (w.session.edits(), w.session.layers().len());
+            w.ui.actions.clear();
+            let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+            let keys =
+                [(Key::J, ctrl), (Key::Backspace, ctrl), (Key::X, ctrl), (Key::N, ctrl), (Key::V, Modifiers::NONE)];
+            for (key, modifiers) in keys.into_iter().chain(steps.then_some((Key::Z, ctrl))) {
+                w.key_with(key, modifiers);
+                assert_eq!((w.session.edits(), w.session.layers().len()), (edits, layers), "{page}: {key:?}");
+                assert!(!w.ui.transform.on && w.ui.actions.is_empty(), "{page}: {key:?}");
+            }
+        }
+        let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+        w.stroke();
+        let edits = w.session.edits();
+        w.ctrl_key(Key::Z, false);
+        assert_ne!(w.session.edits(), edits, "nothing over the canvas");
     }
 }
