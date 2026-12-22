@@ -775,7 +775,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             pluginOffer = offer
         },
         installed = { pluginsChanged() },
-        keepOff = { key -> PluginValues.keepOn(PluginStore.prefs(app), key, false) },
+        keepOff = { key -> PluginValues.keepOffNow(PluginStore.prefs(app), key) },
     ).also { it.start() }
 
     private val pluginReaches = HashMap<String, String?>()

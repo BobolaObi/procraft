@@ -2817,6 +2817,7 @@ impl Interface {
             let plugins = Arc::clone(&self.prefs.plugins);
             if self.actions_panel.store.start(&plugins) {
                 self.prefs.keep();
+                self.actions_panel.store.off_kept();
             }
         }
         self.safe_mode_alert(ctx);
@@ -2832,6 +2833,7 @@ impl Interface {
         self.actions_panel.store.poll();
         if self.actions_panel.store.take_kept() {
             self.prefs.keep();
+            self.actions_panel.store.off_kept();
         }
         if let Some(said) = self.actions_panel.store.take_told() {
             self.plugin_alert.tell(tr("Plugin store"), &said, None);

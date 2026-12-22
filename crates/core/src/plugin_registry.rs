@@ -299,8 +299,18 @@ pub struct PluginRegistry {
     pending: Mutex<Option<Pending>>,
     /// `removed.json` and `broken.json`, as kept beside the list.
     notices: Notices,
-    /// What was turned off as broken and not yet told, each with its version.
-    turned_off: Mutex<Vec<(PluginTurnedOff, String)>>,
+    /// What was turned off as broken, on its way to being told and kept.
+    turned_off: Mutex<TurnedOff>,
+}
+
+/// The plugins turned off as broken since the app started.
+#[derive(Default)]
+struct TurnedOff {
+    /// Not yet told, each with its version.
+    waiting: Vec<(PluginTurnedOff, String)>,
+    /// Given to be told and kept as off: `(id, version)`. Written down as done only once the
+    /// interface has kept them ([`PluginRegistry::off_kept`]); not turned off again meanwhile.
+    given: Vec<(String, String)>,
 }
 
 impl std::fmt::Debug for PluginRegistry {
@@ -607,15 +617,16 @@ impl PluginRegistry {
     /// (or, in Restricted mode, kept on though not running) is turned off now and noted, once for
     /// each id and version. One that is off when its version is listed isn't marked as done: turned
     /// on by hand later, it is turned off once at the next read, and then stays on. It is marked as
-    /// done only as it is told ([`PluginRegistry::take_turned_off`]): the app closed before that,
-    /// the next start does it again, rather than let it run with nothing said.
+    /// done only once its being off is kept ([`PluginRegistry::off_kept`]): the app closed before
+    /// that, the next start does it again, rather than let it run with nothing said.
     fn turn_off_kept(&self) {
         let broken = self.notices.broken();
         if broken.is_empty() {
             return;
         }
         // (held to the end: a start and a read of the list at once turn each off once)
-        let mut waiting = locked(&self.turned_off);
+        let mut turned_off = locked(&self.turned_off);
+        let TurnedOff { waiting, given } = &mut *turned_off;
         let applied = self.notices.applied();
         for p in self.plugins.plugins() {
             let Some(b) = broken.iter().find(|b| b.id == p.id).filter(|b| b.versions.contains(&p.version)) else {
@@ -624,7 +635,9 @@ impl PluginRegistry {
             if !(p.on || self.plugins.kept_on_while_restricted(&p.id)) {
                 continue;
             }
-            let done = applied.contains(&(p.id.clone(), p.version.clone()))
+            let this = (p.id.clone(), p.version.clone());
+            let done = applied.contains(&this)
+                || given.contains(&this)
                 || waiting.iter().any(|(off, version)| off.id == p.id && *version == p.version);
             if done || !self.plugins.set_on(p.id.clone(), false) {
                 continue;
@@ -976,23 +989,33 @@ impl PluginRegistry {
     /// The installed plugins whose version `broken.json` (as last kept: no network) lists turned
     /// off, once for each id and version, and what to tell. A plugin turned on by hand afterwards
     /// stays on; a newer version isn't listed. Call at the app's start, once the plugins are as they
-    /// were kept.
+    /// were kept and before any artwork takes them up (that starts them): so none listed runs. Quick
+    /// (two small files read, nothing written), so it can be waited for.
     pub fn turn_off_broken(&self) -> Vec<PluginTurnedOff> {
         self.turn_off_kept();
         self.take_turned_off()
     }
 
     /// What was turned off as broken since it was last asked, to tell once and to keep as off (a
-    /// read of the list does it too). What is given here is done: it isn't turned off again.
+    /// read of the list does it too). Say so once they are kept ([`PluginRegistry::off_kept`]):
+    /// until then they are turned off again at the next start.
     pub fn take_turned_off(&self) -> Vec<PluginTurnedOff> {
-        let mut waiting = locked(&self.turned_off);
-        let off = std::mem::take(&mut *waiting);
-        if !off.is_empty() {
+        let mut turned_off = locked(&self.turned_off);
+        let off = std::mem::take(&mut turned_off.waiting);
+        turned_off.given.extend(off.iter().map(|(p, version)| (p.id.clone(), version.clone())));
+        off.into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// The plugins `ids`, given to be told as turned off, are kept as off on the disk: done, so
+    /// turned on by hand they stay on, in the starts after this one too.
+    pub fn off_kept(&self, ids: Vec<String>) {
+        let turned_off = locked(&self.turned_off);
+        let kept: Vec<_> = turned_off.given.iter().filter(|(id, _)| ids.contains(id)).cloned().collect();
+        if !kept.is_empty() {
             let mut applied = self.notices.applied();
-            applied.extend(off.iter().map(|(p, version)| (p.id.clone(), version.clone())));
+            applied.extend(kept);
             self.notices.keep_applied(&applied);
         }
-        off.into_iter().map(|(p, _)| p).collect()
     }
 
     /// The installed plugins with an update known (quick), by name.
@@ -1095,7 +1118,7 @@ impl PluginRegistry {
             problem: Mutex::new(None),
             pending: Mutex::new(None),
             notices: Notices::new(folder),
-            turned_off: Mutex::new(Vec::new()),
+            turned_off: Mutex::default(),
         }
     }
 }

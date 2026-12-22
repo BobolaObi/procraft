@@ -58,6 +58,9 @@ class Once<T : Any> {
 object PluginValues {
     fun keepOn(prefs: SharedPreferences, onKey: String, on: Boolean) = prefs.edit().putBoolean(onKey, on).apply()
 
+    /** A plugin turned off as broken, kept as off on the disk before this returns (not for the main thread); false if it couldn't be. */
+    fun keepOffNow(prefs: SharedPreferences, onKey: String): Boolean = prefs.edit().putBoolean(onKey, false).commit()
+
     fun keepSwitch(prefs: SharedPreferences, key: String, on: Boolean) = prefs.edit().putBoolean(key, on).apply()
 
     /** A texture control's value as it landed. */

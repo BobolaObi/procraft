@@ -100,7 +100,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         tell = { tell(it) },
         offered = { o -> alert = AlertShown(o.name, o.message, tr("Install"), danger = false) { acceptStorePlugin() } },
         installed = { plugins.filesKept() },
-        keepOff = { key -> io.github.artcraftandroid.procraft.canvas.PluginValues.keepOn(io.github.artcraftandroid.procraft.canvas.PluginStore.prefs(app), key, false) },
+        keepOff = { key -> io.github.artcraftandroid.procraft.canvas.PluginValues.keepOffNow(io.github.artcraftandroid.procraft.canvas.PluginStore.prefs(app), key) },
     ).also { it.start() }
 
     /** Browse plugins is open over Actions › Plugins. */

@@ -616,6 +616,30 @@ fn broken_json_is_applied_at_start_from_the_copy_kept_with_no_network() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+#[test]
+fn a_broken_plugin_kept_on_is_off_before_anything_starts_it() {
+    let (registry, plugins, net, folder) = registry("broken-start");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    serve_broken_hello(&net);
+    // (the copy kept, the plugin turned off here, and the app gone before that was kept)
+    registry.refresh(true);
+    // the next start: read back on from the settings, which starts nothing yet
+    let plugins = Plugins::with_store(format!("{folder}/plugins"));
+    plugins.set_restricted(false);
+    plugins.read_kept("jane.hello.on".to_owned(), "true".to_owned());
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), true));
+    let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    let asked = net.asked.lock().unwrap().len();
+    assert_eq!(started.turn_off_broken().len(), 1);
+    assert_eq!(net.asked.lock().unwrap().len(), asked, "decided from the disk alone");
+    // nothing was written on the way: the interface waits for this call
+    assert!(!std::path::Path::new(&format!("{folder}/plugin-store/broken-applied.json")).exists());
+    // an artwork takes the plugins up: this one isn't among those started
+    let _ = plugins.hooks();
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// `broken.json` listing Hello at 1.0.0 is answered by the net.
 fn serve_broken_hello(net: &Net) {
     let broken = json!({ "schema": 1, "broken": [
@@ -830,7 +854,14 @@ fn a_plugin_turned_off_but_not_told_of_yet_is_turned_off_again_at_the_next_start
     assert_eq!((off[0].id.as_str(), off[0].on_key.as_str()), (HELLO, "jane.hello.on"));
     assert_eq!(off[0].said, "Hello 1.0.0 was turned off: Loses work.");
     assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
-    // told: done, for the starts after it too
+    // told, but the app killed before its being off was kept: it comes back on, so it is turned off
+    // and told again rather than run with nothing said
+    assert!(plugins.set_on(HELLO.to_owned(), true));
+    let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
+    assert_eq!(told(started.turn_off_broken()), ["Hello 1.0.0 was turned off: Loses work."]);
+    assert_eq!(hello_on(&plugins), ("1.0.0".to_owned(), false));
+    // told and kept: done, for the starts after it too
+    started.off_kept(vec![HELLO.to_owned()]);
     assert!(plugins.set_on(HELLO.to_owned(), true));
     let started = PluginRegistry::new(plugins.clone(), format!("{folder}/plugin-store"), net.clone());
     assert!(started.turn_off_broken().is_empty());

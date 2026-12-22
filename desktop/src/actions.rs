@@ -4451,6 +4451,11 @@ mod tests {
         let off = page.list().into_iter().find(|p| p.id == "org.example.plugin").unwrap();
         assert!(!off.on);
         assert!(!start.start(&plugins) && start.take_told().is_none());
+        // done only once the settings were kept: until then the next start turns it off again
+        let applied = start.folder.clone().unwrap().join("broken-applied.json");
+        assert!(!applied.exists());
+        start.off_kept();
+        assert!(applied.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

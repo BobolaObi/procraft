@@ -121,6 +121,8 @@ impl StoreUi {
         self.registry = Some(Arc::clone(&registry));
         registry
     }
+    /// The plugins turned off as broken and told, their being off not yet kept.
+    unkept: Vec<String>,
 
     /// `job` run on a thread of its own; the window drawn again once it is done.
     fn spawn(
@@ -204,8 +206,8 @@ impl StoreUi {
     }
 
     /// What a read of the list turned off as broken, told after what is waiting to be. Asked for
-    /// here, not on the read's thread: what is asked for counts as told, and the settings are kept
-    /// right after.
+    /// here, not on the read's thread: the settings are kept right after, and that is then said
+    /// ([`StoreUi::off_kept`]).
     fn turned_off(&mut self) {
         let off = self.registry.as_ref().map(|r| r.take_turned_off()).unwrap_or_default();
         if !off.is_empty() {
@@ -265,10 +267,19 @@ impl StoreUi {
                 Done::Updates(n) => {
                     self.updates = n;
                     self.read_extras();
+        self.unkept.extend(off.iter().map(|p| p.id.clone()));
                 }
                 Done::Updated(said) => {
                     self.updating = false;
                     self.kept = true;
+    /// The settings were kept: the plugins turned off as broken are off on the disk too, and done.
+    pub fn off_kept(&mut self) {
+        let ids = std::mem::take(&mut self.unkept);
+        if let Some(registry) = self.registry.as_ref().filter(|_| !ids.is_empty()) {
+            registry.off_kept(ids);
+        }
+    }
+
                     self.read_extras();
                     if let Some(list) = self.registry.as_ref().filter(|_| self.list.is_some()).map(|r| r.list()) {
                         self.shown(list);

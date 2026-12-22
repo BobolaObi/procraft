@@ -24,7 +24,8 @@ import kotlinx.coroutines.withContext
  * ([offered]) and installed once it is accepted ([accept]). The core does the work ([registry]); this
  * holds what the screens show, and runs the calls that wait for the network on [io]. What can't be
  * done is [tell]ed; [installed] hears every install, so the plugins' list is read again; [keepOff]
- * (called on [io]) keeps a plugin turned off as broken as off, under the key given, for the next start.
+ * (called on [io]) keeps a plugin turned off as broken as off, under the key given, for the next start:
+ * on the disk by the time it returns, or false.
  */
 class PluginBrowse(
     private val registry: PluginRegistryInterface,
@@ -32,7 +33,7 @@ class PluginBrowse(
     private val tell: (String) -> Unit,
     private val offered: (PluginOffer) -> Unit,
     private val installed: () -> Unit,
-    private val keepOff: (String) -> Unit,
+    private val keepOff: (String) -> Boolean,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The pictures on Browse's cards and on the page open. */
@@ -122,9 +123,14 @@ class PluginBrowse(
         }
     }
 
-    /** What the core turned off as broken ([ask]), each kept as off at once: on [io], so it is kept even if this screen goes meanwhile. */
-    private fun turnedOff(ask: () -> List<PluginTurnedOff>): List<PluginTurnedOff> =
-        (runCatching(ask).getOrNull() ?: emptyList()).onEach { keepOff(it.onKey) }
+    /** What the core turned off as broken ([ask]), kept as off at once: on [io], so it is kept even if this screen goes meanwhile. */
+    private fun turnedOff(ask: () -> List<PluginTurnedOff>): List<PluginTurnedOff> = (runCatching(ask).getOrNull() ?: emptyList()).also(::keep)
+
+    /** The plugins turned [off] kept as off, and only then the core told it is done with them: the app killed between, the next start turns them off and tells it again. */
+    private fun keep(off: List<PluginTurnedOff>) {
+        val kept = off.filter { keepOff(it.onKey) }.map { it.id }
+        if (kept.isNotEmpty()) runCatching { registry.offKept(kept) }
+    }
 
     /** The plugins turned [off] as one message (the plugins are read again); none if none were. */
     private fun words(off: List<PluginTurnedOff>): String? {
@@ -133,10 +139,16 @@ class PluginBrowse(
         return off.joinToString("\n") { it.said }
     }
 
-    /** The app has started: what the list kept says is broken is turned off (no network), and told once. */
+    /**
+     * The app has started: what the list kept says is broken is turned off (no network), and told once. It is off by
+     * the time this returns, so call it before an artwork opens (that starts the plugins): the core reads two small
+     * files for it, and what is slow (keeping it as off) is done on [io].
+     */
     fun start() {
         scope.launch {
-            words(withContext(io) { turnedOff { registry.turnOffBroken() } })?.let(tell)
+        val off = runCatching { registry.turnOffBroken() }.getOrNull() ?: emptyList()
+            if (off.isNotEmpty()) withContext(io) { keep(off) }
+            words(off)?.let(tell)
             readUpdates()
         }
     }

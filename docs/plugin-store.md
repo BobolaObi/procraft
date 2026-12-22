@@ -368,7 +368,8 @@ A card tapped opens its page, in the app (never the browser):
   A plugin installed and in `removed.json` says "Taken off the plugin list on <date>: <reason>" on
   its card, and stays installed and usable. A plugin installed at a version `broken.json` lists
   exactly is turned off, once for each id and version, with a notice naming it and why: at the
-  app's start from the copy kept, with no network, and after each read of the list. One that was off
+  app's start from the copy kept, with no network and before any plugin starts, and after each read
+  of the list. It counts as done once its being off is kept on the disk. One that was off
   when its version was listed isn't counted as done: turned on by hand later, it is turned off once
   more; after that, turned on by hand, it stays on. In Restricted mode a plugin kept on though not
   running is turned off too. A newer version isn't listed, so it runs as usual.
