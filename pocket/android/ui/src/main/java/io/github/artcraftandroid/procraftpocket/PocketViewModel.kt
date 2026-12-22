@@ -2034,12 +2034,12 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         s to dir
     }
 
-    fun open(item: GalleryItem) = start {
+    fun open(item: GalleryItem) = start(failed = { tell(tr("This artwork can't be opened.")) }) {
         CanvasSession.open(item.dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to item.dir
     }
 
     /** Photo: a picture from the phone's photos made a new artwork, and opened. */
-    fun importPhoto(uri: android.net.Uri) = start {
+    fun importPhoto(uri: android.net.Uri) = start(failed = { tell(tr("This picture can't be opened.")) }) {
         val image = readPicture(getApplication<Application>(), uri) ?: error(tr("the picture can't be read"))
         CanvasSession.fromImage(image, tr("Untitled Artwork")) to newFolder()
     }
@@ -2486,7 +2486,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the artwork saved in [dir] (one the other interface had open as it switched here); nothing if none is there or one is open. */
     fun openFolder(dir: String) {
         if (!File(dir, "artwork.json").isFile) return
-        start { CanvasSession.open(dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to dir }
+        start(failed = { tell(tr("This artwork can't be opened.")) }) { CanvasSession.open(dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to dir }
     }
 
     /** The open artwork is being saved to leave it: Back waits. */

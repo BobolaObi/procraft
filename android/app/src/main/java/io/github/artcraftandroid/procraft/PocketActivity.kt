@@ -79,6 +79,21 @@ class PocketActivity : ComponentActivity() {
         AppStart.lowMemory(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppStart.inFront(this)
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        DeviceWatch.tellWindow(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppStart.outOfSight(this)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (vm.openPluginFolderPicker === pluginFolderOpener) vm.openPluginFolderPicker = null

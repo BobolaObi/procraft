@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
@@ -23,6 +24,27 @@ internal object AppStart {
         setGpuRecordFolder(context.filesDir.path, installedBuild(context))
         AppLog.toGpuStart(context)
     }
+
+    /** The interface's activity in front, whose watches run (see [inFront]). */
+    private val front = Front<Activity>(
+        begin = { activity ->
+            MainThreadWatch.start()
+            // the device's states (thermal, battery saver, input devices, display, window, settings), told as they change
+            DeviceWatch.start(activity)
+        },
+        end = {
+            // what waits to be told, with the run's worst moments so far
+            runCatching { io.github.artcraftandroid.procraft.core.logAppInBackground() }
+            MainThreadWatch.stop()
+            DeviceWatch.stop()
+        },
+    )
+
+    /** [activity] came to the front: a freeze of its thread and the device's states go in the log, in both interfaces alike. */
+    fun inFront(activity: Activity) = front.came(activity)
+
+    /** [activity] went out of sight. */
+    fun outOfSight(activity: Activity) = front.went(activity)
 
     /** The app as installed and the system it runs on, as one text: it differs once either is updated. */
     private fun installedBuild(context: Context): String {
@@ -49,6 +71,27 @@ internal object AppStart {
         val memory = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(memory)
         return memory.availMem shr 20
+    }
+}
+
+/**
+ * What runs while one of the interfaces shows: [begin] as one comes to the front, [end] as it goes. A switch
+ * from one to the other brings the new one in before the old one goes, which ends nothing of the new one's.
+ */
+internal class Front<T : Any>(private val begin: (T) -> Unit, private val end: () -> Unit) {
+    private var shown: T? = null
+
+    fun came(one: T) {
+        if (shown === one) return
+        if (shown != null) end()
+        shown = one
+        begin(one)
+    }
+
+    fun went(one: T) {
+        if (shown !== one) return
+        shown = null
+        end()
     }
 }
 

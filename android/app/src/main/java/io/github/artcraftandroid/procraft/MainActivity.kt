@@ -196,14 +196,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        MainThreadWatch.start()
+        AppStart.inFront(this)
         vm.readAppSettings()
         vm.resumeTracking()
         vm.appInFront(true)
         displays.registerDisplayListener(displayListener, null)
         showProjection()
-        // the device's states (thermal, battery saver, input devices, display, window, settings), told as they change
-        DeviceWatch.start(this)
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: android.content.res.Configuration) {
@@ -213,10 +211,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // what waits to be told, with the run's worst moments so far
-        runCatching { io.github.artcraftandroid.procraft.core.logAppInBackground() }
-        MainThreadWatch.stop()
-        DeviceWatch.stop()
+        AppStart.outOfSight(this)
         vm.appInFront(false)
         vm.saveNow()
         displays.unregisterDisplayListener(displayListener)

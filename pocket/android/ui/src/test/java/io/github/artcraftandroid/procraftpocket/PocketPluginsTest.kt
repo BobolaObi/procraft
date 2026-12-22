@@ -1410,7 +1410,7 @@ class PocketPluginsTest {
         assertTrue(!openWithPlugin(failing, Store(emptyList()), false))
         val vm = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketViewModel.kt").readText()
         assertTrue(vm.contains("CanvasSession.open(item.dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to item.dir"))
-        assertTrue(vm.contains("start { CanvasSession.open(dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to dir }"))
+        assertTrue(vm.contains("{ CanvasSession.open(dir).also { openWithPlugin(it, plugins.plugins, plugins.safeModeOffer != null) } to dir }"))
     }
 
     @Test
