@@ -530,6 +530,7 @@ impl Interface {
             window.keep(session);
         }
         self.end_background_pick(session);
+        self.finish_inserting(session);
         self.library.finish_importing(session);
         self.end_recolor(session);
         session.set_touch_layer_opacity(None);
@@ -2272,6 +2273,34 @@ impl Interface {
             }
         });
         self.inserting.push(inserting);
+    }
+
+    /// Whether a picture or a video is still being brought in: the artwork is left once it is in.
+    pub fn inserting(&self) -> bool {
+        !self.inserting.is_empty()
+    }
+
+    /// Says what leaving the artwork waits for (see [`Interface::inserting`]).
+    pub fn tell_inserting(&mut self) {
+        self.overlays.notice(tr("Importing"), false);
+    }
+
+    /// The artwork is left: what is still being brought in waited for, so all of it is saved with the
+    /// artwork and nothing of it is left to act on the next.
+    fn finish_inserting(&mut self, session: &CanvasSession) {
+        for reading in std::mem::take(&mut self.inserting) {
+            for (inserted, _) in reading {
+                let full = matches!(inserted, Inserted::Picture(false) | Inserted::Frames { full: true, .. });
+                if full {
+                    crate::files::no_room_later(session);
+                }
+                match inserted {
+                    Inserted::Frames { assist: true, .. } => _ = session.set_animation_assist(true),
+                    Inserted::Failed(what) => crate::files::tell_later(tr("Can't insert it"), tr(what)),
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// What inserts read meanwhile came to: a picture alone transformed, frames told of (Animation
@@ -6075,6 +6104,41 @@ mod tests {
         assert!(layout.tabs_of(LayoutPiece::Brushes).is_empty());
         let torn = layout.shown(LayoutPiece::Brushes).expect("the brush library in a window of its own");
         assert!(torn.y > shown.y + 100.0, "{torn:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture still being read as its artwork is left comes in and is saved with it, and nothing of
+    /// it acts on the artwork opened next.
+    #[test]
+    fn a_picture_still_being_brought_in_is_kept_with_the_artwork_left() {
+        let Some(mut w) = Window::open(vec2(1180.0, 820.0), true) else { return };
+        let dir = std::env::temp_dir().join(format!("procraft-desktop-inserting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        // (big, so that it is still being read below)
+        let picture = dir.join("picture.png");
+        image::RgbaImage::from_pixel(3000, 3000, image::Rgba([200, 30, 30, 255])).save(&picture).expect("a picture");
+        // (painted on: an empty layer would take the picture itself)
+        w.stroke();
+        let layers = w.session.layers().len();
+        let session = Arc::clone(&w.session);
+        w.ui.insert_files(&session, vec![picture], false);
+        assert!(w.ui.inserting());
+        w.ui.closing(&session);
+        assert!(!w.ui.inserting());
+        let saved = dir.join("left").to_string_lossy().into_owned();
+        assert_eq!(Arc::clone(&session).save_to_leave(saved.clone()), procraft_core::Leaving::Left);
+        assert_eq!(CanvasSession::open(saved).expect("saved").layers().len(), layers + 1, "the picture is lost");
+        let next = CanvasSession::new(400, 300);
+        next.set_display_scale(1.0);
+        next.use_gpu(w.gpu.clone());
+        next.show_in(w.size.x as u32, w.size.y as u32);
+        w.ui.opened(&next, 1.0);
+        w.session = next;
+        w.stroke();
+        for _ in 0..10 {
+            w.frame();
+        }
+        assert!(!w.ui.transform.on, "the picture's transform opened on the next artwork");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

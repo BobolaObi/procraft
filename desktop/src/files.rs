@@ -360,8 +360,16 @@ pub fn pick_file(title: &str) -> Option<(Vec<u8>, String)> {
 
 /// Says the canvas holds no more layers, and how many it holds.
 pub fn no_room(session: &CanvasSession) {
-    let most = session.layer_stats().maximum;
-    tell(tr("No room"), &procraft_core::trf("This canvas holds at most {0} layers.", &[("0", &most)]));
+    tell(tr("No room"), &no_room_said(session));
+}
+
+/// [`no_room`], shown once the window's thread looks next.
+pub fn no_room_later(session: &CanvasSession) {
+    tell_later(tr("No room"), &no_room_said(session));
+}
+
+fn no_room_said(session: &CanvasSession) -> String {
+    procraft_core::trf("This canvas holds at most {0} layers.", &[("0", &session.layer_stats().maximum)])
 }
 
 /// Where the brush library, the brushes' choices and their sliders are kept.

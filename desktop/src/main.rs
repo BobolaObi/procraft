@@ -443,6 +443,7 @@ fn main() {
         closed: false,
         leave_question: questions::LeaveQuestion::default(),
         left_unsaved: None,
+        leave_after_insert: None,
         close_asked: false,
         open_anyway: questions::OpenAnyway::default(),
     };
@@ -541,6 +542,8 @@ struct App {
     /// alone saves nothing); and to close the window (at the loop's next turn).
     leave_question: questions::LeaveQuestion,
     left_unsaved: Option<questions::Then>,
+    /// What the artwork is to be left for once the picture or video still being brought in is in.
+    leave_after_insert: Option<questions::Then>,
     close_asked: bool,
     /// Whether to open an artwork whose opening ended the app last time, asked over the gallery:
     /// its folder, and to share it as what (see [`App::read_artwork`]).
@@ -1048,6 +1051,7 @@ impl ApplicationHandler for App {
 impl App {
     /// Shows `session` in the window, in place of the artwork open.
     fn show(&mut self, session: Arc<CanvasSession>) {
+        self.leave_after_insert = None;
         let Some(screen) = self.screen.as_mut() else { return };
         let size = screen.window.inner_size();
         let scale = screen.window.scale_factor() as f32;
@@ -1266,6 +1270,12 @@ impl App {
         if let Some((then, leave)) = leave_answer {
             self.leave_answered(then, leave, &session);
         }
+        // left once what was still being brought in is in
+        if !self.ui.inserting()
+            && let Some(then) = self.leave_after_insert.take()
+        {
+            self.go_on_to(then, &session);
+        }
     }
 
     /// The system's pointer as the frame just drawn left it: the hovering brush cursor's picture,
@@ -1288,6 +1298,11 @@ impl App {
         }
         session.stop_autosave();
         self.left_unsaved = Some(then);
+        self.go_on_to(then, session);
+    }
+
+    /// Goes on to what the artwork open was to be left for.
+    fn go_on_to(&mut self, then: questions::Then, session: &Arc<CanvasSession>) {
         match then {
             questions::Then::Gallery => self.act(Action::Gallery, session),
             questions::Then::New => self.act(Action::New, session),
@@ -1801,7 +1816,8 @@ impl App {
                 };
                 if self.session.is_some() && !self.leave_artwork(Some(questions::Then::Import)) {
                     // asked whether to leave the artwork open unsaved: this one waits for the answer
-                    if self.leave_question.is_open() {
+                    // (or for what is still being brought into it)
+                    if self.leave_question.is_open() || self.leave_after_insert.is_some() {
                         let stage = ImportStage::Read(session, package);
                         self.importing = Some(Importing { since, stage, folder, rest });
                     }
@@ -1948,13 +1964,16 @@ impl App {
     }
 
     /// The window goes from the screen while the artwork open is still being made (its canvas
-    /// waits for the canvases' pipelines: a minute or more on a slow GPU's shader compiler), as
-    /// keeping it waits for that: no window stands still meanwhile. True if it went.
+    /// waits for the canvases' pipelines: a minute or more on a slow GPU's shader compiler), or a
+    /// picture or video is still being brought into it, as keeping it waits for that: no window
+    /// stands still meanwhile. True if it went.
     fn hide_while_opening(&self) -> bool {
-        let waits = self.opening.as_ref().is_some_and(|(_, made)| !made.is_finished());
+        let inserting = self.session.is_some() && self.ui.inserting();
+        let waits = inserting || self.opening.as_ref().is_some_and(|(_, made)| !made.is_finished());
         if waits && let Some(screen) = &self.screen {
             log::info!(
-                "closing while a canvas is still being made: the window goes, the artwork is kept once it is made"
+                "closing while a canvas is still being made, or something brought in ({inserting}): the window goes, \
+                 the artwork is kept once that is done"
             );
             screen.window.set_visible(false);
         }
@@ -1968,6 +1987,21 @@ impl App {
     /// left while that is asked.
     fn leave_artwork(&mut self, then: Option<questions::Then>) -> bool {
         if self.leave_question.is_open() {
+            return false;
+        }
+        // a picture or video still being brought in (a video takes seconds and more) is the
+        // artwork's: left once it is in, the window going on meanwhile; one closing waits for it
+        // with its window gone (see `hide_while_opening`)
+        if let Some(then) = then.filter(|t| *t != questions::Then::Close)
+            && self.session.is_some()
+            && self.ui.inserting()
+        {
+            if self.leave_after_insert.replace(then) != Some(then) {
+                self.ui.tell_inserting();
+            }
+            if let Some(screen) = &self.screen {
+                screen.window.request_redraw();
+            }
             return false;
         }
         if let Some(session) = self.session.clone() {
