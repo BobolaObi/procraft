@@ -63,6 +63,26 @@ fn fonts() -> MutexGuard<'static, Fonts> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Whether this test's thread goes as an app that gave no fonts yet (the fonts are every test's).
+    pub(crate) static NONE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether no font was read in yet: text laid out then is nothing.
+fn none_read(f: &Fonts) -> bool {
+    #[cfg(test)]
+    if NONE_READ.get() {
+        return true;
+    }
+    f.system.db().is_empty()
+}
+
+/// Whether text can be drawn: a font was read in.
+pub(crate) fn has_fonts() -> bool {
+    !none_read(&fonts())
+}
+
 /// The family names of faces `ids`.
 fn families_of(db: &fontdb::Database, ids: &[fontdb::ID]) -> Vec<String> {
     let mut names: Vec<String> =
@@ -490,7 +510,7 @@ fn lay_out(f: &mut Fonts, t: &TextInfo) -> Laid {
     let align = t.align;
     // no font read in yet (an app draws text before giving any): nothing to lay out, rather than
     // the layout's panic for want of a font
-    if f.system.db().is_empty() {
+    if none_read(f) {
         let size = t.size.max(1.0);
         let (ascent, descent) = (size * 0.97, size * 0.24);
         let looks = runs

@@ -1267,6 +1267,30 @@ mod tests {
     }
 
     #[test]
+    fn text_a_transform_moves_before_any_font_is_read_keeps_its_letters() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let id = text_layer(&s, "Hello");
+        let covered = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| u64::from(p[3])).sum::<u64>();
+        let first = layer_pixels(&s, id);
+        assert!(covered(&first) > 0);
+        // the app started again, its text's fonts not given yet
+        crate::text_draw::NONE_READ.set(true);
+        s.transform_begin().unwrap();
+        s.transform_set_angle(90.0).unwrap();
+        s.transform_end(true);
+        crate::text_draw::NONE_READ.set(false);
+        let now = layer_pixels(&s, id);
+        assert!(now != first, "turned");
+        let (was, is) = (covered(&first), covered(&now));
+        assert!(is.abs_diff(was) * 20 < was, "its letters as the transform left them: {was}, {is}");
+        assert!(s.layer_text(id).is_some(), "still text");
+        assert!((matrix(&s.text_matrix(id)).b.abs() - 1.0).abs() < 0.01);
+        assert!(s.undo().is_some());
+        assert_eq!(layer_pixels(&s, id), first);
+    }
+
+    #[test]
     fn text_a_transform_turned_is_edited_where_it_is() {
         crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
         let Some(s) = session(Affine::IDENTITY) else { return };

@@ -572,6 +572,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // where imported colour profiles are kept
         io.github.artcraftandroid.procraft.core.setProfileFolder(File(app.filesDir, "icc").path)
+        // the fonts from the start: a text layer transformed is drawn again, though no text was edited yet
+        viewModelScope.launch(Dispatchers.IO) { addTextFontsOnce(app) }
         refresh()
         galleryShown()
         // a time-lapse exported is copied to the folder a plugin keeps them in, if one does
