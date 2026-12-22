@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import io.github.artcraftandroid.procraft.tr
 import android.annotation.SuppressLint
 import android.content.Context
@@ -110,8 +111,10 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
     private val palms = mutableSetOf<Int>()
 
     private val touchTick = Runnable {
-        obey(session.touchTick(SystemClock.uptimeMillis().toDouble()))
-        scheduleTouchTick()
+        guardTouch(session) {
+            obey(session.touchTick(SystemClock.uptimeMillis().toDouble()))
+            scheduleTouchTick()
+        }
     }
 
     init {
@@ -176,6 +179,11 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        guardTouch(session) { touchEvent(e) }
+        return true
+    }
+
+    private fun touchEvent(e: MotionEvent) {
         val s = session
         touching = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
         val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -232,7 +240,6 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
             onChanged()
         }
         scheduleTouchTick()
-        return true
     }
 
     override fun onHoverEvent(e: MotionEvent): Boolean {
@@ -290,5 +297,18 @@ class PocketCanvasView(context: Context, private val session: CanvasSession) : S
 
     private companion object {
         const val TAG = "ProCraftPocket"
+    }
+}
+
+/**
+ * Does [touch] to [session]; one that fails (in the core or here) is let go with the rest of its touches, the reason
+ * in the log, rather than ending the app.
+ */
+internal fun guardTouch(session: CanvasSessionInterface, touch: () -> Unit) {
+    try {
+        touch()
+    } catch (fault: Exception) {
+        Log.e("ProCraftPocket", "a touch failed; its touches let go", fault)
+        runCatching { session.touchCancel() }
     }
 }
