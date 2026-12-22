@@ -705,6 +705,8 @@ struct Ahead {
     next: u32,
     frames: Receiver<(u32, ThumbnailImage)>,
     waiting: Option<(u32, ThumbnailImage)>,
+    /// The last frame taken out of it to be shown: neither that one nor any before comes again.
+    given: Option<u32>,
     /// The reader is done: every frame it could read has come.
     ended: bool,
     _stops: Stops,
@@ -730,12 +732,21 @@ impl Replay {
         if self.shown.as_ref().is_some_and(|(i, _)| *i == want) {
             return;
         }
-        let off = self.ahead.as_ref().is_none_or(|a| want < a.from || want > a.next + TIME_LAPSE_FPS);
+        let off = self.ahead.as_ref().is_none_or(|a| {
+            want < a.from || a.given.is_some_and(|given| want <= given) || want > a.next + TIME_LAPSE_FPS
+        });
         if off && (self.scrub.is_none() || self.began.elapsed() >= Duration::from_millis(100)) {
             let stop = Arc::new(AtomicBool::new(false));
             let frames = read_in_order(Arc::clone(lapse), (want..self.count).collect(), Arc::clone(&stop));
-            self.ahead =
-                Some(Ahead { from: want, next: want, frames, waiting: None, ended: false, _stops: Stops(stop) });
+            self.ahead = Some(Ahead {
+                from: want,
+                next: want,
+                frames,
+                waiting: None,
+                given: None,
+                ended: false,
+                _stops: Stops(stop),
+            });
             self.began = Instant::now();
         }
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -753,6 +764,9 @@ impl Replay {
             };
             let (i, frame) = read;
             ahead.next = i + 1;
+            if i <= want || self.scrub.is_none() {
+                ahead.given = Some(i);
+            }
             if i < want {
                 continue;
             }
@@ -890,6 +904,56 @@ mod tests {
         let mixes = time_lapse_intro();
         assert_eq!(dissolved(&finished, &first, mixes[30]), finished, "the finished artwork alone");
         assert_eq!(dissolved(&finished, &first, mixes[49]), first, "the first frame by the end");
+    }
+
+    /// Issue #637: the replay dragged back (part way, and again once it had played to its end) shows
+    /// the frame dragged to and plays on from it to the end. Before, that frame was waited for from
+    /// a reader past it: the replay jumped to where it had been, or stood still for good.
+    #[test]
+    fn a_replay_dragged_back_shows_the_frame_there_and_plays_on() {
+        let dir = std::env::temp_dir().join(format!("procraft-replay-scrub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lapse = TimeLapse::new(dir.to_string_lossy().into_owned());
+        let count = 40;
+        for i in 0..count {
+            let rgba = [(i * 6) as u8, 80, 255 - (i * 6) as u8, 255].repeat(16 * 16);
+            assert!(lapse.record(rgba, 16, 16), "frame {i} recorded");
+        }
+        assert_eq!(lapse.count(), count);
+        let ctx = egui::Context::default();
+        let mut replay = Replay::new(count);
+        let shown = |r: &Replay| r.shown.as_ref().map(|(i, _)| *i);
+        // fetched until frame `to` shows, stepping on as the replay does if it `plays`
+        let until = |r: &mut Replay, to: u32, plays: bool| {
+            let began = Instant::now();
+            while shown(r) != Some(to) && began.elapsed() < Duration::from_secs(20) {
+                if plays && shown(r) == Some(r.index) && r.index < to {
+                    r.index += 1;
+                }
+                r.fetch(&ctx, &lapse);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!((shown(r), r.index), (Some(to), to), "plays: {plays}");
+        };
+        until(&mut replay, 25, true);
+        for from in [25, count - 1] {
+            until(&mut replay, from, true);
+            // held at frame 10, then let go
+            (replay.scrub, replay.index) = (Some((0.0, from)), 10);
+            until(&mut replay, 10, false);
+            replay.scrub = None;
+            replay.fetch(&ctx, &lapse);
+            assert_eq!(replay.index, 10, "let go, it stays there until its next step");
+            until(&mut replay, 11, true);
+            // dragged forward, it goes on from there
+            (replay.scrub, replay.index) = (Some((0.0, 11)), 20);
+            until(&mut replay, 20, false);
+            replay.scrub = None;
+            until(&mut replay, 21, true);
+        }
+        until(&mut replay, count - 1, true);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A real package's time-lapse (its path in PROCRAFT_PACKAGE) taken in as its videos, then
