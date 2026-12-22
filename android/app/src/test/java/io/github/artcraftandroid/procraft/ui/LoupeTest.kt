@@ -46,18 +46,18 @@ class LoupeTest {
         val picture = java.lang.reflect.Proxy.newProxyInstance(kind.classLoader, arrayOf(kind)) { _, _, _ -> null } as ImageBitmap
         val opened = PickState(0f, 0f, null, null, lift = 0f)
         // a plugin may have it open on the layer
-        val first = opened.read(1f, 2f, picture, 0xFF0000, fromLayer = true)
+        val first = opened.read(picture, 0xFF0000, fromLayer = true)
         assertEquals(0, first.switched)
         assertEquals(true, first.names(opened))
         assertEquals(0f, first.lift)
-        val moved = first.read(3f, 2f, picture, 0xFF0000, fromLayer = true)
+        val moved = first.read(picture, 0xFF0000, fromLayer = true)
         assertEquals(false, moved.names(first))
-        val switched = moved.read(3f, 2f, picture, 0xFF0000, fromLayer = false)
+        val switched = moved.read(picture, 0xFF0000, fromLayer = false)
         assertEquals(1, switched.switched)
         assertEquals(true, switched.names(moved))
-        val clear = switched.read(3f, 2f, picture, null, fromLayer = true)
+        val clear = switched.read(picture, null, fromLayer = true)
         assertEquals(2, clear.switched)
         assertEquals(0xFF0000, clear.rgb)
-        assertEquals(false, opened.read(1f, 2f, picture, null, fromLayer = true).names(opened))
+        assertEquals(false, opened.read(picture, null, fromLayer = true).names(opened))
     }
 }

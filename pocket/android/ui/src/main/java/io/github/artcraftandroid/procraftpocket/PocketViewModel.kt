@@ -1862,8 +1862,12 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     var picking by mutableStateOf<PickRing?>(null)
         private set
 
-    private var pickJob: Job? = null
-    private var pendingPick: Pair<Float, Float>? = null
+    private val pickReads = io.github.artcraftandroid.procraft.canvas.PickReads<PickRing, Int>(
+        viewModelScope,
+        read = { x, y -> withContext(Dispatchers.Default) { runCatching { session?.pick(x, y, 1u)?.rgb?.toInt() }.getOrNull() } },
+        landed = { now, rgb -> now.copy(rgb = rgb) },
+        show = { picking = it },
+    )
 
     /** Cut: the current layer's content (within the selection) to the clipboard, cleared from the layer. */
     fun cut() = clip { it.cutLayer() }
@@ -1909,45 +1913,31 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         changed()
     }
 
-    /**
-     * The held finger's eyedropper moved to window pixel ([x], [y]): the colour under it is read
-     * off the main thread, the newest point replacing any not read yet.
-     */
-    fun pickAt(x: Float, y: Float) {
-        pendingPick = x to y
-        picking = PickRing(x, y, picking?.rgb)
-        if (pickJob?.isActive == true) return
-        pickJob = viewModelScope.launch {
-            while (true) {
-                val (px, py) = pendingPick ?: break
-                pendingPick = null
-                val s = session ?: break
-                val rgb = withContext(Dispatchers.Default) { runCatching { s.pick(px, py, 1u)?.rgb?.toInt() }.getOrNull() }
-                val now = picking ?: break
-                picking = PickRing(px, py, rgb ?: now.rgb)
-            }
-        }
-    }
+    /** The held finger's eyedropper moved to window pixel ([x], [y]): there at once, the colour under it read off the main thread. */
+    fun pickAt(x: Float, y: Float) = pickReads.move(x, y) { PickRing(x, y, it?.rgb) }
 
     /** The eyedropper over the Reference window's picture at window pixel ([x], [y]): the colour there, [rgb]. */
     fun showPick(x: Float, y: Float, rgb: Int) {
+        pickReads.giveWay()
         picking = PickRing(x, y, rgb)
     }
 
     /** The finger let go: the colour under it becomes the one in use (once read, for a quick lift). */
     fun finishPick() {
-        val job = pickJob
-        viewModelScope.launch {
-            job?.join()
-            picking?.rgb?.let { rgb -> session?.setColor(((rgb shr 16) and 0xFF) / 255f, ((rgb shr 8) and 0xFF) / 255f, (rgb and 0xFF) / 255f) }
+        if (!pickReads.letGo(::takePick)) {
+            // the Reference window's, read as it moved
+            picking?.let(::takePick)
             picking = null
-            pendingPick = null
-            changed()
         }
     }
 
+    private fun takePick(ring: PickRing) {
+        ring.rgb?.let { rgb -> session?.setColor(((rgb shr 16) and 0xFF) / 255f, ((rgb shr 8) and 0xFF) / 255f, (rgb and 0xFF) / 255f) }
+        changed()
+    }
+
     fun cancelPick() {
-        pendingPick = null
+        pickReads.cancel()
         picking = null
     }
 

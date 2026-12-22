@@ -172,13 +172,16 @@ enum class Panel { NONE, LAYERS, COLOR, BRUSHES, ACTIONS, ADJUSTMENTS }
  */
 class PickState(val x: Float, val y: Float, val image: ImageBitmap?, val rgb: Int?, val fromReference: Boolean = false, val lift: Float = LOUPE_LIFT_DP, val fromLayer: Boolean = false, val switched: Int = 0) {
     /**
-     * This once read at ([x], [y]): what is shown there, the colour (none read, the last stays) and whether the current
-     * layer alone was read. [switched] counts another finger's switches of that since it opened (not what it opened with).
+     * This with a read's answer, staying where it is: what is shown around the point read, the colour (none read, the last
+     * stays) and whether the current layer alone was read. [switched] counts another finger's switches of that since it opened (not what it opened with).
      */
-    internal fun read(x: Float, y: Float, image: ImageBitmap?, rgb: Int?, fromLayer: Boolean) = PickState(
+    internal fun read(image: ImageBitmap?, rgb: Int?, fromLayer: Boolean) = PickState(
         x, y, image ?: this.image, rgb ?: this.rgb, lift = lift, fromLayer = fromLayer,
         switched = if (this.image != null && fromLayer != this.fromLayer) switched + 1 else switched,
     )
+
+    /** This moved to window point ([x], [y]). */
+    internal fun at(x: Float, y: Float) = PickState(x, y, image, rgb, fromReference, lift, fromLayer, switched)
 
     /** Whether the colour is named after [before] (Color Description Notifications): it changed, or what is read did. */
     internal fun names(before: PickState) = rgb != null && (rgb != before.rgb || switched != before.switched)
@@ -1780,8 +1783,6 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var viewMatrix by mutableStateOf(listOf(1f, 0f, 0f, 1f, 0f, 0f))
         private set
 
-    private var pickJob: Job? = null
-    private var pendingPick: Pair<Float, Float>? = null
 
     // the palettes, kept by the shared core
     private val paletteStore = io.github.artcraftandroid.procraft.core.Palettes.open(File(app.filesDir, "palettes.json").path)
@@ -6843,6 +6844,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         // as much of the picture as the loupe's window shows, around the point
         val n = (PICK_WINDOW_DP * density * per).roundToInt().coerceIn(1, minOf(bitmap.width, bitmap.height))
         val around = Bitmap.createBitmap(bitmap, (x - n / 2).coerceIn(0, bitmap.width - n), (y - n / 2).coerceIn(0, bitmap.height - n), n, n)
+        pickReads.giveWay()
         picking = PickState(at.x, at.y, around.asImageBitmap(), rgb, fromReference = true, lift = loupeLift(pen))
     }
 
@@ -8630,63 +8632,58 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         setColor(if (hsv[1] > 0f) hsv[0] / 360f else hue, hsv[1], hsv[2])
     }
 
-    /**
-     * Moves the eyedropper to window point ([x], [y]) and reads what is shown there. The reading
-     * happens off the main thread; points that arrive meanwhile replace each other.
-     */
-    fun pickAt(x: Float, y: Float, side: Int) {
-        pendingPick = x to y
-        // its loupe on a pen's tip, or clear above a finger, as the touches say it was opened
-        if (picking == null) picking = PickState(x, y, null, null, lift = session?.pickLoupeLift() ?: LOUPE_LIFT_DP)
-        if (pickJob?.isActive == true) return
-        pickJob = viewModelScope.launch {
-            while (true) {
-                val (px, py) = pendingPick ?: break
-                pendingPick = null
-                val s = session ?: break
-                val seen = withContext(Dispatchers.Default) {
-                    // a fault in the core reading it (a model's picture, say) picks nothing, and goes in the log
-                    val read = try {
-                        s.pick(px, py, side.toUInt())
-                    } catch (fault: io.github.artcraftandroid.procraft.core.InternalException) {
-                        AppLog.e("pick", "reading the colour under the eyedropper failed in the core", fault)
-                        null
-                    }
-                    read?.takeIf { it.pixels.size >= it.side.toInt() * it.side.toInt() * 4 }?.let { p ->
-                        val n = p.side.toInt()
-                        val bytes = p.pixels
-                        val argb = IntArray(n * n) { i ->
-                            (0xFF shl 24) or ((bytes[i * 4].toInt() and 0xFF) shl 16) or ((bytes[i * 4 + 1].toInt() and 0xFF) shl 8) or (bytes[i * 4 + 2].toInt() and 0xFF)
-                        }
-                        Triple(Bitmap.createBitmap(argb, n, n, Bitmap.Config.ARGB_8888).asImageBitmap(), p.rgb?.toInt(), p.fromLayer)
-                    }
-                }
-                val now = picking ?: break
-                val read = now.read(px, py, seen?.first, seen?.second, seen?.third ?: now.fromLayer)
-                picking = read
-                if (colorNames && read.names(now)) read.rgb?.let { rgb -> nameColorSoon { rgb } }
+    /** The eyedropper's reads: what is shown around a point, its colour and whether that is the current layer's alone. */
+    private val pickReads = PickReads<PickState, Triple<ImageBitmap, Int?, Boolean>>(
+        viewModelScope,
+        read = { x, y -> withContext(Dispatchers.Default) { readPick(x, y) } },
+        landed = { now, (image, rgb, fromLayer) ->
+            now.read(image, rgb, fromLayer).also { read ->
+                if (colorNames && read.names(now)) read.rgb?.let { named -> nameColorSoon { named } }
             }
-        }
+        },
+        show = { picking = it },
+    )
+    private var pickSide = 1
+
+    /** Moves the eyedropper to window point ([x], [y]), shown there at once, and reads what is shown there off the main thread. */
+    fun pickAt(x: Float, y: Float, side: Int) {
+        pickSide = side
+        // its loupe on a pen's tip, or clear above a finger, as the touches say it was opened
+        pickReads.move(x, y) { it?.at(x, y) ?: PickState(x, y, null, null, lift = session?.pickLoupeLift() ?: LOUPE_LIFT_DP) }
     }
 
-    /** The eyedropper lets go: its colour becomes the current one. */
+    private fun readPick(x: Float, y: Float): Triple<ImageBitmap, Int?, Boolean>? {
+        val s = session ?: return null
+        // a fault in the core reading it (a model's picture, say) picks nothing, and goes in the log
+        val p = try {
+            s.pick(x, y, pickSide.toUInt())
+        } catch (fault: io.github.artcraftandroid.procraft.core.InternalException) {
+            AppLog.e("pick", "reading the colour under the eyedropper failed in the core", fault)
+            null
+        }
+        val n = p?.side?.toInt() ?: return null
+        val bytes = p.pixels
+        if (bytes.size < n * n * 4) return null
+        val argb = IntArray(n * n) { i ->
+            (0xFF shl 24) or ((bytes[i * 4].toInt() and 0xFF) shl 16) or ((bytes[i * 4 + 1].toInt() and 0xFF) shl 8) or (bytes[i * 4 + 2].toInt() and 0xFF)
+        }
+        return Triple(Bitmap.createBitmap(argb, n, n, Bitmap.Config.ARGB_8888).asImageBitmap(), p.rgb?.toInt(), p.fromLayer)
+    }
+
+    /** The eyedropper lets go: its colour becomes the current one (a quick tap's once it has been read). */
     fun finishPick() {
         pickNext = false
-        // a quick tap ends before the colour under it has been read: it is taken once it has
-        val job = pickJob
-        if (job?.isActive == true) {
-            viewModelScope.launch {
-                job.join()
-                endPick()
+        if (!pickReads.letGo(::takePick)) {
+            // the Reference window's, read as it moved
+            picking?.takeIf { it.fromReference }?.let {
+                takePick(it)
+                picking = null
             }
-        } else {
-            endPick()
         }
     }
 
-    private fun endPick() {
-        pendingPick = null
-        picking?.rgb?.let {
+    private fun takePick(pick: PickState) {
+        pick.rgb?.let {
             val before = colorRgb()
             setRgb(it)
             // the colour it replaced is the one the colour button's hold goes back to
@@ -8699,11 +8696,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 select(next)
             }
         }
-        picking = null
     }
 
     fun cancelPick() {
-        pendingPick = null
+        pickReads.cancel()
         picking = null
     }
 

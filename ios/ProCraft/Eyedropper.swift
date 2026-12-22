@@ -21,8 +21,16 @@ struct PickState {
     /// How often that was switched since it opened: the loupe swells at each.
     var switched = 0
 
-    /// This once read at (`x`, `y`): none read, the picture and the colour stay.
-    func read(x: Float, y: Float, image: UIImage?, rgb: UInt32?, fromLayer: Bool) -> PickState {
+    /// This moved to window point (`x`, `y`).
+    func at(x: Float, y: Float) -> PickState {
+        PickState(
+            x: x, y: y, image: image, rgb: rgb, fromReference: fromReference, lift: lift, fromLayer: fromLayer,
+            switched: switched
+        )
+    }
+
+    /// This with a read's answer, staying where it is: none read, the picture and the colour stay.
+    func read(image: UIImage?, rgb: UInt32?, fromLayer: Bool) -> PickState {
         PickState(
             x: x, y: y, image: image ?? self.image, rgb: rgb ?? self.rgb, lift: lift, fromLayer: fromLayer,
             switched: self.image != nil && fromLayer != self.fromLayer ? switched + 1 : switched
@@ -33,6 +41,20 @@ struct PickState {
     /// what is read did.
     func names(after before: PickState) -> Bool {
         rgb != nil && (rgb != before.rgb || switched != before.switched)
+    }
+}
+
+/// One opening of the eyedropper on the canvas: a read begun in one says nothing in the next.
+final class CanvasPick {
+    var seen: PickState
+    /// The newest point not yet read.
+    var wanted: (x: Float, y: Float)?
+    var reading = false
+    var lettingGo = false
+    var cancelled = false
+
+    init(_ seen: PickState) {
+        self.seen = seen
     }
 }
 

@@ -149,9 +149,10 @@ final class CanvasModel {
     private(set) var picking: PickState?
     /// Liquify's ring where its brush is on the canvas or the Pencil hovers, while it shows.
     private(set) var liquifyRing: LiquifyRing?
-    @ObservationIgnored private var pendingPick: (x: Float, y: Float)?
-    @ObservationIgnored private var pickRunning = false
-    @ObservationIgnored private var pickEnding = false
+    /// The eyedropper a finger holds, and the one shown: that, or one let go whose colour is still
+    /// being read.
+    @ObservationIgnored private var heldPick: CanvasPick?
+    @ObservationIgnored private var shownPick: CanvasPick?
     /// A stroke held still and snapped to a shape; `quickShapeEditing` shows its handles.
     private(set) var quickShape: QuickShapeInfo?
     /// The core's touches take the handles only while they show: a touch on one drags it.
@@ -2767,29 +2768,36 @@ final class CanvasModel {
         UInt32(54 * pixels) | 1
     }
 
-    /// Moves the eyedropper to window point (`x`, `y`) and reads what is shown there, off the main
-    /// thread; points that arrive meanwhile replace each other.
+    /// Moves the eyedropper to window point (`x`, `y`), shown there at once, and reads what is shown
+    /// there off the main thread; points that arrive meanwhile replace each other.
     func pick(x: Float, y: Float) {
-        pendingPick = (x, y)
-        // its loupe on the Pencil's tip, or clear above a finger, as the touches say it was opened
-        if picking == nil {
-            picking = PickState(x: x, y: y, image: nil, rgb: nil, lift: session.pickLoupeLift())
+        let pick: CanvasPick
+        if let held = heldPick {
+            pick = held
+            pick.seen = pick.seen.at(x: x, y: y)
+        } else {
+            // its loupe on the Pencil's tip, or clear above a finger, as the touches say it was opened
+            pick = CanvasPick(PickState(x: x, y: y, image: nil, rgb: nil, lift: session.pickLoupeLift()))
+            heldPick = pick
         }
-        if !pickRunning {
-            pickRunning = true
-            readPick()
+        shownPick = pick
+        picking = pick.seen
+        pick.wanted = (x, y)
+        if !pick.reading {
+            pick.reading = true
+            readPick(pick)
         }
     }
 
-    private func readPick() {
-        guard let (x, y) = pendingPick else {
-            pickRunning = false
-            if pickEnding {
-                endPick()
+    private func readPick(_ pick: CanvasPick) {
+        guard !pick.cancelled, let (x, y) = pick.wanted else {
+            pick.reading = false
+            if pick.lettingGo {
+                endPick(pick)
             }
             return
         }
-        pendingPick = nil
+        pick.wanted = nil
         let session = session
         let side = pickSide
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
@@ -2797,14 +2805,18 @@ final class CanvasModel {
             let image = seen.flatMap { Self.opaqueImage(ThumbnailImage(width: $0.side, height: $0.side, rgba: $0.pixels)) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let now = self.picking {
-                    let read = now.read(x: x, y: y, image: image, rgb: seen?.rgb, fromLayer: seen?.fromLayer ?? now.fromLayer)
-                    self.picking = read
-                    if self.colorNames, read.names(after: now) {
-                        self.nameColourSoon(read.rgb)
+                if let seen, !pick.cancelled {
+                    // (only what it says: the finger has gone on)
+                    let before = pick.seen
+                    pick.seen = before.read(image: image, rgb: seen.rgb, fromLayer: seen.fromLayer)
+                    if self.shownPick === pick {
+                        self.picking = pick.seen
+                    }
+                    if self.colorNames, pick.seen.names(after: before) {
+                        self.nameColourSoon(pick.seen.rgb)
                     }
                 }
-                self.readPick()
+                self.readPick(pick)
             }
         }
     }
@@ -2813,6 +2825,7 @@ final class CanvasModel {
     /// it sees there, already read.
     func pickFromReference(_ image: UIImage?, rgb: UInt32?, at: CGPoint, pen: Bool) {
         // on the Pencil's tip, as on the canvas; clear above a finger
+        shownPick = nil
         picking = PickState(
             x: Float(at.x * pixels), y: Float(at.y * pixels), image: image, rgb: rgb, fromReference: true,
             lift: pen ? 0 : fingerLoupeLift
@@ -2823,32 +2836,45 @@ final class CanvasModel {
     /// colour under it has been read: it is taken once it has).
     func finishPick() {
         pickNext = false
-        if pickRunning {
-            pickEnding = true
-        } else {
-            endPick()
+        if let pick = heldPick {
+            heldPick = nil
+            pick.lettingGo = true
+            if !pick.reading {
+                endPick(pick)
+            }
+        } else if let shown = picking, shown.fromReference {
+            takePick(shown)
+            picking = nil
         }
     }
 
-    private func endPick() {
-        pickEnding = false
-        pendingPick = nil
-        if let rgb = picking?.rgb {
-            setRgb(rgb)
-            // a colour taken, the paint tool is the tool (from the eraser or smudge too), the
-            // panels closing as it changes
-            let next = toolAfterPick(tool: tool, taken: true)
-            if next != tool {
-                closePanels()
-                select(next)
-            }
+    private func endPick(_ pick: CanvasPick) {
+        guard !pick.cancelled else { return }
+        takePick(pick.seen)
+        // (unless the next has opened meanwhile)
+        if shownPick === pick {
+            shownPick = nil
+            picking = nil
         }
-        picking = nil
+    }
+
+    private func takePick(_ pick: PickState) {
+        guard let rgb = pick.rgb else { return }
+        setRgb(rgb)
+        // a colour taken, the paint tool is the tool (from the eraser or smudge too), the
+        // panels closing as it changes
+        let next = toolAfterPick(tool: tool, taken: true)
+        if next != tool {
+            closePanels()
+            select(next)
+        }
     }
 
     func cancelPick() {
-        pickEnding = false
-        pendingPick = nil
+        heldPick?.cancelled = true
+        shownPick?.cancelled = true
+        heldPick = nil
+        shownPick = nil
         picking = nil
     }
 

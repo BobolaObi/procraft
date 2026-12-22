@@ -45,6 +45,7 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/ui/Icons.kt",
     "io/github/artcraftandroid/procraft/ui/Hsv.kt",
     "io/github/artcraftandroid/procraft/canvas/KeptSecond.kt",
+    "io/github/artcraftandroid/procraft/canvas/PickReads.kt",
     "io/github/artcraftandroid/procraft/canvas/PendingBrushes.kt",
     "io/github/artcraftandroid/procraft/gallery/Palette.kt",
     // the one plugin store both interfaces use, and how plugins reach the system (files, folders, the network)
