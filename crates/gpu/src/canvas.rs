@@ -18559,6 +18559,41 @@ impl Canvas {
         Ok(start_reading(gpu, &layer.texture, self.width, self.height))
     }
 
+    /// The layers a tool still open (a transform, an adjustment, a held edit) set aside as they were
+    /// before it. None while its work, or work from before it, is still to be laid.
+    pub fn layers_set_aside(&self) -> Option<Vec<LayerId>> {
+        let queued = self.ops.iter().any(|op| {
+            matches!(
+                op,
+                Op::TransformBegin(_)
+                    | Op::TransformAlso(_)
+                    | Op::TransformEnd { .. }
+                    | Op::Hold(_)
+                    | Op::Release { .. }
+                    | Op::Commit(_)
+            )
+        });
+        if queued || self.lays_over_frames() {
+            return None;
+        }
+        let transforming = self.transforming.iter().chain(&self.transform_more).map(|t| t.layer);
+        Some(transforming.chain(self.held.iter().map(|h| h.layer)).collect())
+    }
+
+    /// Starts reading a layer's pixels back as they were before the tool still open changed them
+    /// (see [`Canvas::layers_set_aside`]): as [`Canvas::start_reading_layer`] for one it doesn't change.
+    pub fn start_reading_layer_set_aside(&self, gpu: &Gpu, id: LayerId) -> Result<Readback, GpuError> {
+        if let Some(t) = self.transforming.iter().chain(&self.transform_more).find(|t| t.layer == id) {
+            return Ok(start_reading(gpu, &t.before, self.width, self.height));
+        }
+        if let Some(held) = self.held.as_ref().filter(|h| h.layer == id) {
+            let texture = held.texture().filter(|_| held.rect == self.full());
+            let texture = texture.ok_or_else(|| GpuError::Readback(format!("layer {id:?} isn't held whole")))?;
+            return Ok(start_reading(gpu, texture, self.width, self.height));
+        }
+        self.start_reading_layer(gpu, id)
+    }
+
     /// Starts reading the composite back as it would be without the layers `left_out`, as
     /// [`Canvas::read_composite_without`] does: see [`Readback`].
     pub fn start_reading_composite_without(&mut self, gpu: &Gpu, doc: &mut Document, left_out: &[LayerId]) -> Readback {

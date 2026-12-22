@@ -48,9 +48,7 @@ pub fn open_elsewhere(dir: &str, locks: &Path) -> bool {
     };
     let inside = std::fs::read_dir(dir).into_iter().flatten().flatten();
     locked(dir)
-        || inside
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .any(|e| locked(&e.path().to_string_lossy()))
+        || inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).any(|e| locked(&e.path().to_string_lossy()))
 }
 
 /// The brush library as this run has it.

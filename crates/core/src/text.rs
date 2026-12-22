@@ -220,7 +220,7 @@ const NARROWEST: f32 = 1.0;
 /// once it ends), a side being dragged, and what is typed (where, in which look).
 pub(crate) struct TextEdit {
     layer: LayerId,
-    before: Document,
+    pub(crate) before: Document,
     steps: Vec<WidthStep>,
     undone: Vec<WidthStep>,
     side: Option<SideDrag>,
@@ -971,7 +971,7 @@ impl CanvasSession {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use procraft_engine::geom::{Affine, IRect, Vec2};
     use procraft_engine::view::View;
     use procraft_gpu::Gpu;
@@ -997,7 +997,7 @@ mod tests {
         Some(s)
     }
 
-    fn text(words: &str) -> TextInfo {
+    pub(crate) fn text(words: &str) -> TextInfo {
         TextInfo {
             text: words.to_owned(),
             font: "inter".to_owned(),
