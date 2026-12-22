@@ -253,12 +253,13 @@ fun ValuePill(text: String) {
 /**
  * A slider row: its name at the left, its value at the right, a thin track with a blue fill and
  * thumb under them. [width] [Dp.Unspecified]: as wide as the row it stands in (a group's rows reach
- * across a wider phone).
+ * across a wider phone). [onLet]: the finger lifted, or its drag was taken back, after the last change.
  */
 @Composable
-fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current), onChange: (Float) -> Unit) {
+fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current), onLet: () -> Unit = {}, onChange: (Float) -> Unit) {
     val c = LocalPocketColors.current
     val change by rememberUpdatedState(onChange)
+    val let by rememberUpdatedState(onLet)
     Column(Modifier.then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).height(PocketSize.StudioRowHeight)) {
         Row(Modifier.fillMaxWidth()) {
             Text(name, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp, maxLines = 1)
@@ -267,9 +268,12 @@ fun SliderRow(name: String, value: Float, text: String = percentText(value), wid
         Spacer(Modifier.height(12.dp))
         BoxWithConstraints(
             Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
-                detectTapGestures { p -> change((p.x / size.width).coerceIn(0f, 1f)) }
+                detectTapGestures { p ->
+                    change((p.x / size.width).coerceIn(0f, 1f))
+                    let()
+                }
             }.pointerInput(Unit) {
-                detectHorizontalDragGestures { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
+                detectHorizontalDragGestures(onDragEnd = { let() }, onDragCancel = { let() }) { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
             },
             contentAlignment = Alignment.CenterStart,
         ) {

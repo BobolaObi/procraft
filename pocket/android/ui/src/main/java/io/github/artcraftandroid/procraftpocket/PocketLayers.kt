@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import androidx.compose.runtime.DisposableEffect
 import io.github.artcraftandroid.procraft.localized
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
@@ -545,11 +546,29 @@ private fun shareLayers(vm: PocketViewModel, session: CanvasSession, context: Co
     }
 }
 
+/** Layer [id]'s opacity dragged: one undo step for the whole drag, made as it is let go. */
+class OpacityDrag(private val session: CanvasSessionInterface, private val id: ULong) {
+    private var last: Float? = null
+
+    fun moved(opacity: Float) {
+        last = opacity
+        session.setLayerOpacity(id, opacity, false)
+    }
+
+    fun letGo() {
+        last?.let { session.setLayerOpacity(id, it, true) }
+        last = null
+    }
+}
+
 /** Opacity over the blend modes, the layer's own blue. */
 @Composable
 private fun BlendList(session: CanvasSession, l: LayerInfo, modes: List<io.github.artcraftandroid.procraft.core.BlendModeInfo>, changed: () -> Unit) {
     val c = LocalPocketColors.current
-    SliderRow(tr("Opacity"), l.opacity, percentText(l.opacity), Dp.Unspecified) { session.setLayerOpacity(l.id, it, true); changed() }
+    val drag = remember(l.id) { OpacityDrag(session, l.id) }
+    SliderRow(tr("Opacity"), l.opacity, percentText(l.opacity), Dp.Unspecified, onLet = { drag.letGo(); changed() }) { drag.moved(it); changed() }
+    // the list closed with the finger still down
+    DisposableEffect(drag) { onDispose { drag.letGo() } }
     for (m in modes) {
         val on = m.id == l.blend
         Row(
