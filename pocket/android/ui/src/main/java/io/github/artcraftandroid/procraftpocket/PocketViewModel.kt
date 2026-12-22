@@ -78,6 +78,15 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the brush libraries are kept. */
     private val brushesDir = File(app.filesDir, "brushes").path
 
+    /** The brush library, kept as it changes. */
+    private val keepBrushes = PocketKeepBrushes(brushesDir, viewModelScope) { tellSaving(tr("The brush library couldn't be kept. The storage may be full.")) }
+
+    /** The open canvas's brush library changed (a brush, a set or a library made, edited, renamed or deleted): kept, and what shows read again. */
+    fun libraryChanged() {
+        session?.let(keepBrushes::changed)
+        changed()
+    }
+
     /** The plugins: the one store both interfaces use, so a switch keeps them, whether each is on and their settings. */
     val plugins = PocketPlugins(
         io.github.artcraftandroid.procraft.canvas.PluginStore.plugins(app),
@@ -725,6 +734,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         if (a == io.github.artcraftandroid.procraft.core.QuickAction.BRUSHES && key != 0uL) {
             val b = s.quickBrush(key)
             if (b != null && chooseBrush(s, quickKept, b.set, b.index)) {
+                keepBrushes.chosen(s)
                 changed()
                 return
             }
@@ -753,7 +763,10 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     val quickKept = QuickKept()
 
     /** A brush chosen in the library: the one before kept for Previous brush. */
-    fun selectBrush(set: UInt, index: UInt): Boolean = session?.let { chooseBrush(it, quickKept, set, index) } == true
+    fun selectBrush(set: UInt, index: UInt): Boolean {
+        val s = session ?: return false
+        return chooseBrush(s, quickKept, set, index).also { if (it) keepBrushes.chosen(s) }
+    }
 
     /** The library page's "+": a brush or set made, the studio open on a new brush. */
     val libraryAdding = LibraryAdding()
@@ -762,7 +775,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     fun newBrush(set: Int, sets: Int) {
         val s = session ?: return
         libraryAdding.newBrush(s, set, sets, ::tell) {
-            changed()
+            libraryChanged()
             openStudio()
             // (a brush a plugin draws opens its plugin's studio instead: nothing for Cancel to throw away here)
             if (panel != Panel.Studio) libraryAdding.studioClosed(s, true)
@@ -773,7 +786,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     fun newBrushSet() {
         val s = session ?: return
         libraryAdding.newSet(s)
-        changed()
+        libraryChanged()
     }
 
     /** Layer opacity's button: the Layers sheet opens on this layer's opacity. */
@@ -2166,7 +2179,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             added?.let { s ->
-                withContext(Dispatchers.IO) { runCatching { s.keepBrushes(brushesDir) }.onFailure { Log.e(TAG, "keeping the brushes", it) } }
+                keepBrushes.now(s)
                 if (session === s) changed()
             }
             if (unread) tell(tr("A brush file couldn't be read.")) else if (added != null) tell(tr("Brushes added to the library."))
@@ -2345,6 +2358,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         if (front && screen is PocketScreen.Gallery) galleryShown()
         val s = session ?: return
         s.setShown(front)
+        // (the system may end the app while it is away: its brushes and their sliders are kept too)
+        if (!front) keepBrushes.changed(s)
         val dir = (screen as? PocketScreen.Canvas)?.dir ?: return
         if (!front) viewModelScope.launch { told(withContext(Dispatchers.IO) { runCatching { s.save(dir) }.exceptionOrNull() }) }
     }
@@ -2501,8 +2516,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) {
                     // the autosave a failed save to leave started again ends (left without saving)
                     s.stopAutosave()
-                    runCatching { s.keepBrushes(brushesDir) }.onFailure { Log.e(TAG, "keeping the brushes", it) }
                 }
+                keepBrushes.now(s)
                 // the session goes once its window has (the canvas view leaves with the screen)
                 withTimeoutOrNull(RELEASE_WAIT_MS) { waitFor.await() }
                 s.close()

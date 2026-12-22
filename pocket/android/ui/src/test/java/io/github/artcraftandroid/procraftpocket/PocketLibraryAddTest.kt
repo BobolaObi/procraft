@@ -154,8 +154,9 @@ class PocketLibraryAddTest {
         assertTrue(page.contains("newBrush = { vm.newBrush(shown, sets.size) }"))
         assertTrue(page.contains("newSet = { vm.newBrushSet() }"))
         // the studio's Cancel and Done, and its closing any other way
-        assertTrue(page.contains("vm.libraryAdding.studioClosed(session, keep)"))
-        assertTrue(page.contains("vm.libraryAdding.studioClosed(session, true)"))
+        assertTrue(page.contains("endStudio(session, vm.libraryAdding, keep, name, typedName.value)"))
+        assertTrue(page.contains("endStudio(session, vm.libraryAdding, true, name, typedName.value)"))
+        assertTrue(File("$dir/PocketLibraryAdd.kt").readText().substringAfter("fun endStudio(").contains("adding.studioClosed(session, keep)"))
         // an empty library says how to fill it, in the full interface's words
         assertTrue(page.contains("tr(\"This library has no brushes yet\")"))
         val vm = File("$dir/PocketViewModel.kt").readText()

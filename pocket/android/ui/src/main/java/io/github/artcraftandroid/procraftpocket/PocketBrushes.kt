@@ -126,7 +126,7 @@ fun BrushLibrarySheet(vm: PocketViewModel, session: CanvasSession) {
                         val at = addAt.at ?: return@RoundButton
                         vm.menu = glassMenu(
                             librariesAddMenu(
-                                create = { session.newBrushLibrary(); vm.changed() },
+                                create = { session.newBrushLibrary(); vm.libraryChanged() },
                                 import = importFile,
                             ),
                             at, screenHeight,
@@ -142,7 +142,7 @@ fun BrushLibrarySheet(vm: PocketViewModel, session: CanvasSession) {
                 libraries.forEachIndexed { i, lib ->
                     LibraryCard(session, i, lib, if (lib.current) inUse.set.toInt() to inUse.index.toInt() else null) {
                         if (!lib.current) session.openBrushLibrary(i.toUInt())
-                        vm.changed()
+                        vm.libraryChanged()
                         detent = Detent.Full
                     }
                 }
@@ -377,7 +377,7 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, i
             renaming = false
             if (name != null && name.isNotBlank() && name.trim() != libraryName && inUse >= 0) {
                 session.renameBrushLibrary(inUse.toUInt(), name.trim())
-                vm.changed()
+                vm.libraryChanged()
             }
         }
     } else {
@@ -479,12 +479,12 @@ private fun LibraryPage(vm: PocketViewModel, session: CanvasSession, rev: Int, i
                             0 -> scope.launch { if (!shareBrush(context, session, b.set, b.index, b.name)) vm.say(b.name, tr("couldn't be shared")) }
                             1 -> {
                                 session.duplicateBrush(b.set, b.index)
-                                vm.changed()
+                                vm.libraryChanged()
                             }
                             else -> {
                                 vm.alert = deleteBrushAlert {
                                     session.deleteBrush(b.set, b.index)
-                                    vm.changed()
+                                    vm.libraryChanged()
                                 }
                             }
                         }
@@ -890,31 +890,25 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
     var second by remember { mutableStateOf(session.studioShowsSecond()) }
     // a plugin's: Randomise beside Cancel, the brush's settings set at random
     val randomises = remember { studioRandomises(vm.plugins.plugins) }
-    // closed by Back or another panel: kept, as Done keeps it (a brush just made too)
-    DisposableEffect(Unit) {
-        onDispose {
-            if (!closed) {
-                session.studioEnd(true)
-                vm.libraryAdding.studioClosed(session, true)
-            }
-        }
-    }
     // the pages with the rows plugins add, as the studio opens
     val pages = remember { studioPages(pocketBrushControls(vm.plugins.list)) }
     val keys = remember { studioKeys(pages) }
     val values = remember(tick) { keys.zip(session.studioSettings(keys)).toMap() }
     fun close(keep: Boolean) {
         closed = true
-        session.studioEnd(keep)
-        val renamed = typedName.value.trim()
-        if (keep && renamed.isNotEmpty() && renamed != name.trim()) {
-            val b = session.currentBrush()
-            session.renameBrush(b.set, b.index, renamed)
-        }
-        // a brush just made and cancelled goes again
-        vm.libraryAdding.studioClosed(session, keep)
+        endStudio(session, vm.libraryAdding, keep, name, typedName.value)
         vm.open(null)
-        vm.changed()
+        vm.libraryChanged()
+    }
+    // closed by Back or another panel: kept, as Done keeps it (a brush just made, or its new name, too)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!closed) {
+                // (the canvas left with the studio open: its session may be closed)
+                runCatching { endStudio(session, vm.libraryAdding, true, name, typedName.value) }
+                if (vm.session === session) vm.libraryChanged()
+            }
+        }
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val s = studioColors()

@@ -61,3 +61,15 @@ class LibraryAdding {
         studioNew = false
     }
 }
+
+/** The studio on [session]'s brush ends, its settings and the name [typed] over [name] kept ([keep], Done) or not (Cancel). */
+fun endStudio(session: CanvasSessionInterface, adding: LibraryAdding, keep: Boolean, name: String, typed: String) {
+    session.studioEnd(keep)
+    val renamed = typed.trim()
+    if (keep && renamed.isNotEmpty() && renamed != name.trim()) {
+        val b = session.currentBrush()
+        session.renameBrush(b.set, b.index, renamed)
+    }
+    // a brush just made and cancelled goes again
+    adding.studioClosed(session, keep)
+}
