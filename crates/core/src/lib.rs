@@ -440,9 +440,9 @@ pub use plugins::{
     PickedFile, PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader,
     PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPick, PluginPickFrom, PluginPicture, PluginPlace,
     PluginPlatform, PluginPressed, PluginRequest, PluginResponse, PluginSlider, PluginSource, PluginSwitch,
-    PluginTexture, Plugins, RemovedCore, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel,
-    plugin_file_most_bytes, plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices,
-    plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
+    PluginTexture, Plugins, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes,
+    plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen,
+    plugin_slider_shown, plugin_slider_whole,
 };
 pub use presets::{
     CanvasPreset, P3, SRGB, custom_canvas_kept, custom_canvas_start, per_inch, preset_height, preset_label,

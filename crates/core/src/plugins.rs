@@ -17,8 +17,6 @@ use crate::plugin_file::{self, Added, Manifest, Refusal, Replaced, Shape, Taken}
 use crate::plugin_run::{Hook, Running, Stop};
 
 #[cfg(test)]
-mod core_tests;
-#[cfg(test)]
 mod doors_tests;
 mod drawn;
 #[cfg(test)]
@@ -29,6 +27,8 @@ mod migrate_tests;
 mod moved_tests;
 #[cfg(test)]
 mod reach_tests;
+#[cfg(test)]
+mod shipped_tests;
 mod v2;
 #[cfg(test)]
 mod v2_tests;
@@ -344,32 +344,33 @@ pub struct PluginInfo {
     /// settings and its actions its menu items, as it has them while it runs.
     #[uniffi(default = 0)]
     pub api: u32,
-    /// One of the app's core plugins: kept from the file the app comes with (the Plugins page's
-    /// Core plugins); else from outside the app, a community plugin (imported, or from the plugin
-    /// store). Removed, a core plugin stays removed until it is restored
-    /// ([`Plugins::restore_core`]).
-    #[uniffi(default = false)]
-    pub core: bool,
 }
 
-/// What a plugin file the app comes with says it is (its manifest alone read, version 2's or version
-/// 1's, nothing checked: the app's own files): its id, name and words.
-fn core_words(bytes: &[u8]) -> Option<(String, String, String)> {
-    let zip = craft_plugin_host::zip::ZipReader::new(bytes)?;
-    let text = zip.read(crate::plugin_v2::MANIFEST).or_else(|| zip.read(plugin_file::MANIFEST))?;
-    let v: serde_json::Value = serde_json::from_slice(&text).ok()?;
-    let field = |name: &str| v.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);
-    let own =
-        v.get("descriptions").and_then(|d| d.get("procraft")).and_then(serde_json::Value::as_str).map(str::to_owned);
-    Some((field("id")?, field("name")?, own.or_else(|| field("description")).unwrap_or_default()))
-}
-
-/// A core plugin removed: what the Plugins page lists to restore it by.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct RemovedCore {
+/// A plugin the app comes with, as its file says (its manifest alone read, version 2's or version
+/// 1's, nothing checked: the app's own files): what the plugin store lists it by.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AppsOwn {
     pub id: String,
     pub name: String,
+    pub author: String,
     pub description: String,
+    pub version: String,
+}
+
+impl AppsOwn {
+    fn read(bytes: &[u8]) -> Option<AppsOwn> {
+        let zip = craft_plugin_host::zip::ZipReader::new(bytes)?;
+        let text = zip.read(crate::plugin_v2::MANIFEST).or_else(|| zip.read(plugin_file::MANIFEST))?;
+        let v: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        let at = |pointer: &str| v.pointer(pointer).and_then(serde_json::Value::as_str).map(str::to_owned);
+        Some(AppsOwn {
+            id: at("/id")?,
+            name: at("/name")?,
+            author: at("/author").or_else(|| at("/publisher/name")).unwrap_or_default(),
+            description: at("/descriptions/procraft").or_else(|| at("/description")).unwrap_or_default(),
+            version: at("/version")?,
+        })
+    }
 }
 
 /// One of the features of a plugin made of several (interface 16), as its card shows it: its
@@ -734,7 +735,6 @@ fn from_file(manifest: Manifest) -> (PluginInfo, Shape) {
         features: Vec::new(),
         top: Vec::new(),
         api: manifest.api,
-        core: false,
     };
     (info, manifest.shape)
 }
@@ -1160,10 +1160,10 @@ pub struct Plugins {
     instead: Mutex<HashMap<u64, crate::commands::AppCommand>>,
     /// The app's way to do what only it can for plugins.
     platform: Mutex<Option<v2::Platform>>,
-    /// The files of the core plugins the app comes with (none for a store that isn't the app's),
-    /// and what each is (its id, name and words, by its place there), read the first time asked.
-    core_files: Mutex<&'static [(&'static str, &'static [u8])]>,
-    core_read: std::sync::OnceLock<Vec<(String, String, String)>>,
+    /// The files of the plugins the app comes with (none for a store that isn't the app's), and what
+    /// each is (by its place there), read the first time asked.
+    shipped_files: Mutex<&'static [(&'static str, &'static [u8])]>,
+    shipped_read: std::sync::OnceLock<Vec<AppsOwn>>,
     /// The version 2 plugin whose panel shows, if one does.
     v2_panel: Mutex<Option<Arc<crate::plugin_host::HostShared>>>,
     /// Restricted mode: plugins from outside the app don't run.
@@ -1331,8 +1331,8 @@ impl Plugins {
             dispatcher: craft_plugin_host::dispatch::Dispatcher::default(),
             instead: Mutex::new(HashMap::new()),
             platform: Mutex::new(None),
-            core_files: Mutex::new(&[]),
-            core_read: std::sync::OnceLock::new(),
+            shipped_files: Mutex::new(&[]),
+            shipped_read: std::sync::OnceLock::new(),
             v2_panel: Mutex::new(None),
             restricted: std::sync::atomic::AtomicBool::new(restricted),
             safe: Mutex::new(safe),
@@ -1469,19 +1469,61 @@ impl Plugins {
         }
     }
 
-    /// What each core plugin file the app comes with is: its id, name and words, in their order
-    /// (one that doesn't read stands as nothing, keeping the places).
-    fn core_read(&self) -> &[(String, String, String)] {
-        self.core_read.get_or_init(|| {
-            let files = *self.core_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            files.iter().map(|(_, bytes)| core_words(bytes).unwrap_or_default()).collect()
+    /// The plugins the app comes with, whether here now or removed, in their order (one that doesn't
+    /// read stands as nothing, keeping the places).
+    pub(crate) fn shipped(&self) -> &[AppsOwn] {
+        self.shipped_read.get_or_init(|| {
+            let files = *self.shipped_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            files.iter().map(|(_, bytes)| AppsOwn::read(bytes).unwrap_or_default()).collect()
         })
     }
 
-    /// The core plugin files `files` the app comes with, for tests of restoring them.
+    /// The app's own file of the plugin `id`, if the app comes with it.
+    pub(crate) fn shipped_file(&self, id: &str) -> Option<&'static [u8]> {
+        let at = self.shipped().iter().position(|own| own.id == id)?;
+        let files = *self.shipped_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        files.get(at).map(|(_, bytes)| *bytes)
+    }
+
+    /// The README the app's own file of the plugin `id` carries, if it does.
+    pub(crate) fn shipped_readme(&self, id: &str) -> Option<String> {
+        let zip = craft_plugin_host::zip::ZipReader::new(self.shipped_file(id)?)?;
+        Some(String::from_utf8_lossy(&zip.read("README.md")?).replace("\r\n", "\n"))
+    }
+
+    /// The app's own file of the plugin `id` added again after it was removed: off, as it first
+    /// came. What to say if it couldn't be.
+    pub(crate) fn add_shipped(&self, id: &str) -> Option<String> {
+        let Some(bytes) = self.shipped_file(id) else {
+            return Some(crate::tr("This plugin couldn't be installed.").to_owned());
+        };
+        if let Some(store) = &self.store {
+            let mut list = self.listed();
+            // (one here already stays on or off as it is)
+            if !list.files.iter().any(|p| p.id == id) {
+                let mut added = list.added.clone();
+                match added.iter_mut().find(|added| added.id == id) {
+                    Some(noted) => noted.off = true,
+                    None => added.push(Added { id: id.to_owned(), off: true }),
+                }
+                if plugin_file::note_added(store, &added) {
+                    list.added = added;
+                }
+            }
+        }
+        self.install(bytes.to_vec())
+    }
+
+    /// Whether the plugin `id` here is kept from the app's own file of it, unchanged: what runs in
+    /// Restricted mode.
+    pub(crate) fn is_apps_own(&self, id: &str) -> bool {
+        !v2::community(&self.listed(), id)
+    }
+
+    /// The files `files` as those the app comes with, for tests of adding them again.
     #[cfg(test)]
-    pub(crate) fn use_core_files(&self, files: &'static [(&'static str, &'static [u8])]) {
-        *self.core_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = files;
+    pub(crate) fn use_shipped_files(&self, files: &'static [(&'static str, &'static [u8])]) {
+        *self.shipped_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = files;
     }
 
     /// `id` off its hooks, and its panel closed.
@@ -2424,48 +2466,8 @@ impl Plugins {
     #[uniffi::constructor]
     pub fn with_bundled(dir: String) -> Arc<Plugins> {
         let plugins = Plugins::shipping(Some(PathBuf::from(dir)), crate::bundled::BUNDLED);
-        *plugins.core_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::bundled::BUNDLED;
+        *plugins.shipped_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::bundled::BUNDLED;
         plugins
-    }
-
-    /// The core plugins removed (the app comes with them, they were added once, and they aren't
-    /// here now): what the Plugins page offers to restore, in the order the app comes with them.
-    pub fn removed_core(&self) -> Vec<RemovedCore> {
-        let read = self.core_read();
-        let list = self.listed();
-        read.iter()
-            .filter(|(id, _, _)| {
-                list.added.iter().any(|added| &added.id == id) && !list.files.iter().any(|p| &p.id == id)
-            })
-            .map(|(id, name, description)| RemovedCore {
-                id: id.clone(),
-                name: name.clone(),
-                description: description.clone(),
-            })
-            .collect()
-    }
-
-    /// Restores the core plugin `id` that was removed: the app's own file of it added again, off,
-    /// as it first came. What to say if it couldn't be.
-    pub fn restore_core(&self, id: String) -> Option<String> {
-        let files = *self.core_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let at = self.core_read().iter().position(|(core, _, _)| *core == id);
-        let Some((_, bytes)) = at.and_then(|at| files.get(at)) else {
-            return Some(crate::tr("This plugin isn't one the app comes with.").to_owned());
-        };
-        // it comes back off, as the app first added it
-        if let Some(store) = &self.store {
-            let mut list = self.listed();
-            let mut added = list.added.clone();
-            match added.iter_mut().find(|added| added.id == id) {
-                Some(noted) => noted.off = true,
-                None => added.push(plugin_file::Added { id: id.clone(), off: true }),
-            }
-            if plugin_file::note_added(store, &added) {
-                list.added = added;
-            }
-        }
-        self.install(bytes.to_vec())
     }
 
     /// What the Plugins page shows: every plugin imported, each as its card shows it (what comes
@@ -2473,10 +2475,7 @@ impl Plugins {
     pub fn plugins(&self) -> Vec<PluginInfo> {
         let mut shown: Vec<PluginInfo> = {
             let list = self.listed();
-            list.in_order()
-                .into_iter()
-                .map(|p| PluginInfo { core: !v2::community(&list, &p.id), ..list.shown(p) })
-                .collect()
+            list.in_order().into_iter().map(|p| list.shown(p)).collect()
         };
         self.overlay_v2(&mut shown);
         for plugin in &mut shown {
@@ -3886,7 +3885,6 @@ mod tests {
     fn stranger() -> PluginInfo {
         PluginInfo {
             api: 0,
-            core: false,
             features: Vec::new(),
             top: Vec::new(),
             brush_controls: Vec::new(),

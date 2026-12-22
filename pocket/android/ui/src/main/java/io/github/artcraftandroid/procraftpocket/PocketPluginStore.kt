@@ -195,9 +195,11 @@ fun PluginPageSheet(vm: PocketViewModel) {
                         val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
                         Text(line, color = if (url != null) c.accent else c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp).then(tap))
                     }
-                    Row(Modifier.padding(top = 3.dp)) {
-                        Text(tr("Repository: "), color = c.secondaryText, fontSize = 13.sp)
-                        Text(page.repoLine, Modifier.clickable { openWebPage(context, page.repoUrl) }, color = c.accent, fontSize = 13.sp)
+                    page.repoLine?.let { repo ->
+                        Row(Modifier.padding(top = 3.dp)) {
+                            Text(tr("Repository: "), color = c.secondaryText, fontSize = 13.sp)
+                            Text(repo, Modifier.clickable { page.repoUrl?.let { openWebPage(context, it) } }, color = c.accent, fontSize = 13.sp)
+                        }
                     }
                     Text(card.description, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     page.restrictedNote?.let { Text(it, color = c.rowText, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
@@ -214,11 +216,13 @@ fun PluginPageSheet(vm: PocketViewModel) {
                     GroupRow(tr("Remove"), onClick = { vm.askRemoveStorePlugin(card.id) })
                 }
                 // the address Install from URL takes, to pass on
-                var copied by remember(card.id) { mutableStateOf(false) }
-                GroupRow(if (copied) tr("Link copied") else tr("Copy link"), onClick = {
-                    val board = context.getSystemService(android.content.ClipboardManager::class.java)
-                    copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, page.repoUrl)) }.isSuccess
-                })
+                page.repoUrl?.let { url ->
+                    var copied by remember(card.id) { mutableStateOf(false) }
+                    GroupRow(if (copied) tr("Link copied") else tr("Copy link"), onClick = {
+                        val board = context.getSystemService(android.content.ClipboardManager::class.java)
+                        copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, url)) }.isSuccess
+                    })
+                }
                 page.fundingUrl?.let { url -> GroupRow(tr("Support the author"), onClick = { openWebPage(context, url) }) }
             }
             page.canDo?.let {

@@ -420,7 +420,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Combine Mode", "Kombinationsmodus"),
     ("Comic", "Comic"),
     ("Community", "Gemeinschaft"),
-    ("Community plugins", "Community-Plugins"),
     ("Compact", "Kompakt"),
     ("Complementary", "Komplementär"),
     ("Continue filling", "Weiter füllen"),
@@ -436,7 +435,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy link", "Link kopieren"),
     ("Copy the canvas", "Leinwand kopieren"),
     ("Copy the layer", "Ebene kopieren"),
-    ("Core plugins", "Integrierte Plugins"),
     ("Couldn't be deleted", "Löschen nicht möglich"),
     ("Couldn't check for updates.", "Suche nach Updates fehlgeschlagen."),
     (
@@ -825,6 +823,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Install", "Installieren"),
     ("Install from URL", "Von URL installieren"),
     ("Installed", "Installiert"),
+    ("Installed plugins", "Installierte Plugins"),
     ("Installed: {0}", "Installiert: {0}"),
     ("Intense Blending", "Intensives Überblenden"),
     ("Intense Glaze", "Intensive Lasur"),
@@ -1097,10 +1096,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("No brush QR codes could be read in this picture.", "In diesem Bild konnte kein Pinsel-QR-Code gelesen werden."),
     ("No camera app is available.", "Keine Kamera-App verfügbar."),
     ("No camera is available.", "Keine Kamera verfügbar."),
-    (
-        "No community plugins yet. Browse the plugin store, or import a .craft-plugin file.",
-        "Noch keine Community-Plugins. Durchsuchen Sie den Plugin-Store oder importieren Sie eine .craft-plugin-Datei.",
-    ),
     ("No filtering", "Keine Filterung"),
     (
         "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
@@ -1108,6 +1103,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No plugins for this app yet.", "Noch keine Plugins für diese App."),
     ("No plugins found.", "Keine Plugins gefunden."),
+    (
+        "No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.",
+        "Noch keine Plugins installiert. Durchsuchen Sie den Plugin-Store oder importieren Sie eine .craft-plugin-Datei.",
+    ),
     ("No results", "Keine Ergebnisse"),
     ("No room", "Kein Platz"),
     ("No updates found.", "Keine Updates gefunden."),
@@ -1382,7 +1381,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Remove", "Entfernen"),
     ("Remove this plugin?", "Dieses Plugin entfernen?"),
     ("Remove {0}?", "{0} entfernen?"),
-    ("Removed core plugins", "Entfernte integrierte Plugins"),
     ("Rename", "Umbenennen"),
     ("Rename Layout", "Layout umbenennen"),
     ("Rename library", "Bibliothek umbenennen"),

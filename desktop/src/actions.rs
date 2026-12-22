@@ -554,8 +554,8 @@ fn groups(tab: usize, showing: &Showing, prefs: &Prefs) -> Vec<Vec<Row>> {
     }
 }
 
-/// How tall the Plugins tab's list is (to its end, past what shows): the core plugins' section, the
-/// Community section's head (Restricted mode, the store's card), then a card each.
+/// How tall the Plugins tab's list is (to its end, past what shows): Restricted mode, the store's
+/// card, the heading, then a card each.
 fn plugins_list_height(ctx: &egui::Context, prefs: &Prefs, store: &StoreUi) -> f32 {
     let painter = ctx.layer_painter(egui::LayerId::background());
     let all = prefs.plugins.plugins();
@@ -572,19 +572,13 @@ fn plugins_list_height(ctx: &egui::Context, prefs: &Prefs, store: &StoreUi) -> f
     } else {
         0.0
     };
-    let community = store_pages::SECTION_HEIGHT
-        + restricted
+    let head = restricted
         + GROUP_GAP
         + store_pages::browse_height(store.update_all_shows(restricted_on))
         + GROUP_GAP
+        + store_pages::SECTION_HEIGHT
         + search;
-    let removed = if searching { 0.0 } else { store_pages::removed_core_height(&prefs.plugins.removed_core()) };
-    let core = if list.iter().any(|p| p.core) || removed > 0.0 {
-        store_pages::SECTION_HEIGHT + removed + GROUP_GAP
-    } else {
-        0.0
-    };
-    core + community + rows + 13.0
+    head + rows + 13.0
 }
 
 /// Pressure and Smoothing's sliders.
@@ -1323,13 +1317,12 @@ impl Actions {
         let mut card_rects = Vec::new();
         let mut head_heights = Vec::new();
         // the search over the plugins: with words in it the plugins that don't match are left out,
-        // the removed core plugins too, and no card is lifted (its place is in the whole list)
+        // and no card is lifted (its place is in the whole list)
         self.store.follow(&shown);
         let searching = !self.store.installed_query.trim().is_empty();
-        let removed = if searching { Vec::new() } else { prefs.plugins.removed_core() };
         let restricted_on = prefs.plugins.restricted();
         let show: Vec<bool> = shown.iter().map(|p| self.store.matches(p)).collect();
-        let (mut store_click, mut restore, mut update) = (None, None, None);
+        let (mut store_click, mut update) = (None, None);
         let total = shown.len();
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
@@ -1342,36 +1335,12 @@ impl Actions {
                 })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    // core plugins (those the app comes with) first, then the community's: each card
-                    // keeps its place in the list (`g`), which a lifted card lands by
-                    let core: Vec<usize> = shown
-                        .iter()
-                        .enumerate()
-                        .filter(|(g, p)| p.core && show.get(*g) == Some(&true))
-                        .map(|(g, _)| g)
-                        .collect();
-                    let community: Vec<usize> = shown
-                        .iter()
-                        .enumerate()
-                        .filter(|(g, p)| !p.core && show.get(*g) == Some(&true))
-                        .map(|(g, _)| g)
-                        .collect();
-                    let core_shows = !core.is_empty() || !removed.is_empty();
-                    if core_shows {
-                        store_pages::section(ui, tr("Core plugins"));
-                    }
-                    let order: Vec<usize> = core.iter().chain(&community).copied().collect();
-                    for (n, &g) in order.iter().enumerate() {
-                        let Some(plugin) = shown.get(g) else { continue };
-                        if n == core.len() {
-                            let (head_changed, store, restore_id) =
-                                self.community_head(ui, look, prefs, &removed, core_shows, total);
-                            changed |= head_changed;
-                            store_click = store_click.or(store);
-                            if restore_id.is_some() {
-                                restore = restore_id;
-                            }
-                        } else if n > 0 {
+                    let (head_changed, clicked) = self.plugins_head(ui, look, prefs, total);
+                    changed |= head_changed;
+                    store_click = clicked;
+                    // each card keeps its place in the list (`g`), which a lifted card lands by
+                    for (g, plugin) in shown.iter().enumerate().filter(|(g, _)| show.get(*g) == Some(&true)) {
+                        if !card_rects.is_empty() {
                             ui.add_space(GROUP_GAP);
                         }
                         // a lifted card is faint where it was
@@ -1417,20 +1386,11 @@ impl Actions {
                             });
                         }
                     }
-                    if community.is_empty() {
-                        let (head_changed, store, restore_id) =
-                            self.community_head(ui, look, prefs, &removed, core_shows, total);
-                        changed |= head_changed;
-                        store_click = store_click.or(store);
-                        if restore_id.is_some() {
-                            restore = restore_id;
-                        }
-                    }
-                    if community.is_empty() && !searching {
+                    if shown.is_empty() && !searching {
                         let width = ui.available_width();
                         let (area, _) = ui.allocate_exact_size(vec2(width, PLUGINS_EMPTY), Sense::hover());
                         let words =
-                            tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file.");
+                            tr("No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.");
                         let inside = width - 2.0 * PLUGIN_INSET;
                         let said = wrapped(ui.painter(), words, 15.0, Weight::Regular, argb(ACTIONS_ROW), inside);
                         crate::look::draw_layout(
@@ -1470,12 +1430,6 @@ impl Actions {
         {
             changed |= prefs.plugins.set_slider(key, value).is_some();
         }
-        if let Some(id) = restore {
-            if let Some(why) = prefs.plugins.restore_core(id) {
-                crate::files::say(&why);
-            }
-            changed = true;
-        }
         let plugins = Arc::clone(&prefs.plugins);
         match store_click {
             Some(0) => self.page = Page::PluginBrowse,
@@ -1492,28 +1446,16 @@ impl Actions {
         changed.then_some(Tapped::Act(Act::Prefs))
     }
 
-    /// The end of the Core plugins section (its removed plugins, with Restore) and the head of the
-    /// Community section: its heading, Restricted mode (on, it turns off only once its warning is
-    /// answered) and the plugin store's card. Whether a value changed, which of the store's rows was
-    /// clicked, and the core plugin to restore.
-    fn community_head(
+    /// The head of the Plugins tab: Restricted mode (on, it turns off only once its warning is
+    /// answered), the plugin store's card, and the installed plugins' heading and search. Whether a
+    /// value changed, and which of the store's rows was clicked.
+    fn plugins_head(
         &mut self,
         ui: &mut Ui,
         look: &mut Look,
         prefs: &mut Prefs,
-        removed: &[procraft_core::RemovedCore],
-        core_shows: bool,
         installed: usize,
-    ) -> (bool, Option<usize>, Option<String>) {
-        let mut restore = None;
-        if core_shows {
-            if !removed.is_empty() {
-                ui.add_space(GROUP_GAP);
-                restore = store_pages::removed_core_card(ui, removed);
-            }
-            ui.add_space(GROUP_GAP);
-        }
-        store_pages::section(ui, tr("Community plugins"));
+    ) -> (bool, Option<usize>) {
         let mut changed = false;
         if restricted_card(ui, &prefs.plugins) {
             if prefs.plugins.restricted() {
@@ -1534,12 +1476,13 @@ impl Actions {
         self.store.count_updates(&ui.ctx().clone(), &Arc::clone(&prefs.plugins));
         let clicked = store_pages::browse_card(ui, look, &self.store, prefs.plugins.restricted());
         ui.add_space(GROUP_GAP);
+        store_pages::section(ui, tr("Installed plugins"));
         // the search over the plugins installed: each word in a name or a description
         if store_pages::plugin_search_shows(installed, &self.store.installed_query) {
             store_pages::search_box(ui, &mut self.store.installed_query, tr("Search plugins"), "installed-search");
             ui.add_space(12.0);
         }
-        (changed, clicked, restore)
+        (changed, clicked)
     }
 
     /// Pen buttons: what the pen's first and second side buttons do, a QuickMenu action each or, as
@@ -3413,41 +3356,20 @@ mod tests {
             let painter = self.ctx.layer_painter(egui::LayerId::background());
             let width = ACTIONS_WIDTH - 24.0;
             let list = self.list();
-            let removed = self.prefs.plugins.removed_core();
             let mut top = body().top() + 12.0 + 44.0 + 8.0;
             let mut cards = vec![(0.0, 0.0); list.len()];
-            // the core plugins first, under their heading, then the plugins removed
-            let core_shows = list.iter().any(|p| p.core) || !removed.is_empty();
-            if core_shows {
-                top += store_pages::SECTION_HEIGHT;
-            }
-            let mut first = true;
-            for (g, plugin) in list.iter().enumerate().filter(|(_, p)| p.core) {
-                if !first {
-                    top += GROUP_GAP;
-                }
-                first = false;
-                cards[g] = (top, top + plugin_height(&painter, plugin, width, &self.extra_of(plugin)));
-                top = cards[g].1;
-            }
-            if core_shows {
-                if !removed.is_empty() {
-                    top += GROUP_GAP + store_pages::removed_core_height(&removed);
-                }
-                top += GROUP_GAP;
-            }
-            // the Community section's heading, Restricted mode and the store's card, then its plugins
+            // Restricted mode, the store's card and the heading, then the plugins
             let restricted = restricted_height(&painter, self.prefs.plugins.restricted(), width);
-            top += store_pages::SECTION_HEIGHT
-                + restricted
+            top += restricted
                 + GROUP_GAP
                 + store_pages::browse_height(self.actions.store.update_all_shows(self.prefs.plugins.restricted()))
-                + GROUP_GAP;
+                + GROUP_GAP
+                + store_pages::SECTION_HEIGHT;
             if store_pages::plugin_search_shows(list.len(), &self.actions.store.installed_query) {
                 top += store_pages::PLUGIN_SEARCH_HEIGHT;
             }
             let mut first = true;
-            for (g, plugin) in list.iter().enumerate().filter(|(_, p)| !p.core) {
+            for (g, plugin) in list.iter().enumerate() {
                 if !first {
                     top += GROUP_GAP;
                 }
@@ -3653,24 +3575,21 @@ mod tests {
     fn the_plugins_tab_opens_the_list() {
         let mut page = Page::new();
         let shapes = panel_shapes(&mut page);
-        assert!(drawn(&shapes, "Community plugins").is_none());
+        assert!(drawn(&shapes, "Installed plugins").is_none());
         let tab = drawn_all(&shapes, "Plugins")[0];
         assert_eq!(tap_panel(&mut page, tab), Some(Act::Prefs), "the tab is kept");
         assert_eq!(page.prefs.actions_tab, PLUGINS_TAB);
         let shapes = panel_settled(&mut page);
-        let community = drawn(&shapes, "Community plugins").expect("the list's Community section");
+        let installed = drawn(&shapes, "Installed plugins").expect("the list's heading");
         let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
-        assert!(community.y < browse.y && community.y > tab.y);
+        assert!(tab.y < browse.y && browse.y < installed.y);
         assert_eq!(page.actions.page, super::Page::Tabs, "no page over it: the tab's own");
     }
 
-    #[test]
-    fn back_from_the_plugin_store_lands_on_the_plugins_tab() {
-        let (mut page, dir) = with_store("store-back");
-        page.actions.store.folder = Some(dir.join("plugin-store"));
-        // nowhere to read the store from: nothing leaves this computer
+    /// Nowhere to read the store from: nothing leaves this computer.
+    fn nowhere() -> procraft_core::RegistrySources {
         let nowhere = "http://127.0.0.1:9".to_owned();
-        page.actions.store.sources = Some(procraft_core::RegistrySources {
+        procraft_core::RegistrySources {
             repo: "example/list".to_owned(),
             web: nowhere.clone(),
             list: format!("{nowhere}/plugins.json"),
@@ -3678,7 +3597,14 @@ mod tests {
             api: format!("{nowhere}/api"),
             raw: format!("{nowhere}/raw"),
             hosts: vec!["127.0.0.1".to_owned()],
-        });
+        }
+    }
+
+    #[test]
+    fn back_from_the_plugin_store_lands_on_the_plugins_tab() {
+        let (mut page, dir) = with_store("store-back");
+        page.actions.store.folder = Some(dir.join("plugin-store"));
+        page.actions.store.sources = Some(nowhere());
         page.prefs.actions_tab = 1;
         page.actions.page = super::Page::PluginBrowse;
         run_shown(&mut page, Vec::new());
@@ -3689,8 +3615,8 @@ mod tests {
         assert_eq!(page.actions.tab, Some(PLUGINS_TAB));
         let shapes = panel_shapes(&mut page);
         assert_eq!(page.prefs.actions_tab, PLUGINS_TAB, "kept as the tab");
-        let shapes = if drawn(&shapes, "Community plugins").is_some() { shapes } else { panel_settled(&mut page) };
-        assert!(drawn(&shapes, "Community plugins").is_some(), "the Plugins tab's list");
+        let shapes = if drawn(&shapes, "Installed plugins").is_some() { shapes } else { panel_settled(&mut page) };
+        assert!(drawn(&shapes, "Installed plugins").is_some(), "the Plugins tab's list");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4370,15 +4296,15 @@ mod tests {
     }
 
     #[test]
-    fn the_plugins_page_has_the_community_section_with_the_store_and_no_core_section_without_core_plugins() {
+    fn the_plugins_page_has_restricted_mode_and_the_store_then_the_installed_plugins() {
         let (mut page, dir) = with_store("sections");
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert!(drawn(&shapes, "Core plugins").is_none());
-        let community = drawn(&shapes, "Community plugins").expect("its heading");
+        let restricted = drawn(&shapes, "Restricted mode").expect("its card");
+        let installed = drawn(&shapes, "Installed plugins").expect("the heading");
         let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
         let card = drawn(&shapes, "A plugin").expect("its card");
-        assert!(community.y < browse.y && browse.y < card.y, "{community:?} {browse:?} {card:?}");
+        assert!(restricted.y < browse.y && browse.y < installed.y && installed.y < card.y);
         assert!(drawn(&shapes, "Check for updates").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4420,7 +4346,7 @@ mod tests {
         page.actions.store.installed_query = "layer zebra".to_owned();
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "A filter").is_none() && drawn(&shapes, "A plugin").is_none());
-        assert!(drawn(&shapes, "Community plugins").is_some(), "the store's card stays");
+        assert!(drawn(&shapes, "Installed plugins").is_some(), "the store's card stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4489,32 +4415,60 @@ mod tests {
     }
 
     #[test]
-    fn a_core_plugin_is_removed_listed_to_restore_and_restored_off() {
-        let dir = std::env::temp_dir().join(format!("procraft-actions-core-{}", std::process::id()));
+    fn a_plugin_of_the_app_s_is_in_the_one_list_and_once_removed_installs_from_browse_offline() {
+        let dir = std::env::temp_dir().join(format!("procraft-actions-own-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut page = Page::new();
-        page.prefs.plugins = Plugins::with_bundled(dir.to_string_lossy().into_owned());
-        let first = page.list().into_iter().find(|p| p.core).expect("the app comes with core plugins");
+        page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
+        page.actions.store.folder = Some(dir.join("plugin-store"));
+        page.actions.store.sources = Some(nowhere());
+        // one from elsewhere with them: one list, in the order they are kept in, under one heading
+        assert_eq!(page.prefs.plugins.install(code_file()), None);
+        let last = page.list().len() - 1;
+        assert_eq!(page.list()[last].name, "A plugin");
         let shapes = run_shown(&mut page, Vec::new()).1;
-        let (core, community) = (drawn(&shapes, "Core plugins").unwrap(), drawn(&shapes, "Community plugins").unwrap());
-        assert!(core.y < community.y);
-        // every core plugin removed: each listed with Restore, under the section's heading
-        let core: Vec<_> = page.list().into_iter().filter(|p| p.core).collect();
-        for plugin in &core {
-            assert!(page.prefs.plugins.remove(plugin.id.clone()).is_some());
+        assert_eq!(drawn_all(&shapes, "Installed plugins").len(), 1);
+        for gone in ["Core plugins", "Community plugins", "Removed core plugins", "Restore"] {
+            assert!(drawn(&shapes, gone).is_none(), "{gone}");
         }
+        let first = page.list()[0].clone();
+        assert!(drawn(&shapes, &first.name).unwrap().y > drawn(&shapes, "Installed plugins").unwrap().y);
+        // removed: nowhere on the page, there in Browse though the list can't be read
+        assert!(page.prefs.plugins.remove(first.id.clone()).is_some());
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert!(drawn(&shapes, "Core plugins").is_some());
-        assert!(drawn(&shapes, "Removed core plugins").is_some());
-        let restore = drawn_all(&shapes, "Restore");
-        assert_eq!(restore.len(), core.len());
-        // the first one's Restore, on its row
-        let row = drawn_all(&shapes, &first.name)[0];
-        let at = restore.into_iter().min_by(|a, b| (a.y - row.y).abs().total_cmp(&(b.y - row.y).abs())).unwrap();
-        assert_eq!(tap_shown(&mut page, at), Some(Act::Prefs));
-        let back = page.list().into_iter().find(|p| p.id == first.id).expect("restored");
-        assert!(back.core && !back.on);
-        assert_eq!(page.prefs.plugins.removed_core().len(), core.len() - 1);
+        assert!(drawn(&shapes, "Restore").is_none());
+        page.actions.page = super::Page::PluginBrowse;
+        frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| l.note.is_some()));
+        let card = |p: &Page| p.actions.store.list.as_ref()?.cards.iter().find(|c| c.id == first.id).cloned();
+        assert_eq!(card(&page).expect("its card").installed, None);
+        // no count where nobody counted
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "0").is_none());
+        // its page: Install, and no repository or address to copy
+        let (ctx, plugins) = (page.ctx.clone(), Arc::clone(&page.prefs.plugins));
+        page.actions.page = super::Page::PluginDetail;
+        page.actions.store.open_page(&ctx, &plugins, first.id.clone());
+        let shapes = frames_until(&mut page, "the page", |p| p.actions.store.page.is_some());
+        assert!(drawn(&shapes, "Copy link").is_none() && drawn(&shapes, "0").is_none());
+        // no README in its file: no line across with nothing under it; a file with one: both
+        let rule = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Rect(r) => r.fill == store_pages::readme_rule() && r.rect.height() == 1.0,
+                _ => false,
+            })
+        };
+        assert!(!rule(&shapes));
+        page.actions.store.open_page(&ctx, &plugins, "io.github.artcraftandroid.ibis-brushes".to_owned());
+        let other = run_shown(&mut page, Vec::new()).1;
+        assert!(!page.actions.store.page.as_ref().unwrap().readme.is_empty() && rule(&other));
+        page.actions.store.open_page(&ctx, &plugins, first.id.clone());
+        run_shown(&mut page, Vec::new());
+        let install = drawn(&shapes, "Install").expect("Install");
+        tap_shown(&mut page, install);
+        frames_until(&mut page, "the app's own file", |p| !p.actions.store.fetching);
+        assert!(page.actions.store.take_offer().is_some(), "asked on the import screen first");
+        assert_eq!(page.actions.store.accept(&plugins), None);
+        assert!(page.list().iter().any(|p| p.id == first.id && !p.on), "here again, off");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4627,10 +4581,24 @@ mod tests {
             let at = format!("/raw/example/list/HEAD/plugins/{folder}/1.png");
             crate::store_net::fixture::add_path(&served.web, &at, shot(tint));
         }
+        let own_list = format!(
+            r#"{{"plugins": [], "folders": [{}, {}]}}"#,
+            entry("io.github.artcraftandroid.brush-extras", "Brush extras", "More for every brush.", "own1", "1.png"),
+            entry("io.github.artcraftandroid.ibis-brushes", "Ibis brushes", "More brushes.", "own2", "1.png"),
+        );
+        let own_stats = r#"{"plugins": {
+            "io.github.artcraftandroid.brush-extras": {"downloads": 21, "latest": "0.0.1", "updated": "2026-12-18T10:00:00Z"},
+            "io.github.artcraftandroid.ibis-brushes": {"downloads": 34, "latest": "0.0.1", "updated": "2026-12-18T10:00:00Z"}}}"#;
+        for folder in ["own1", "own2"] {
+            let at = format!("/raw/example/list/HEAD/plugins/{folder}");
+            crate::store_net::fixture::add_path(&served.web, &format!("{at}/1.png"), shot([255, 180, 40]));
+            let readme = b"# What it adds\n\nWords.\n\n![The panel](1.png)".to_vec();
+            crate::store_net::fixture::add_path(&served.web, &format!("{at}/README.md"), readme);
+        }
+        let web = served.web.clone();
         page.actions.store.sources = Some(served);
-        // a core plugin removed, to show it can be restored; one from the store installed
-        let core: Vec<_> = page.list().into_iter().filter(|p| p.core).collect();
-        if let Some(last) = core.last() {
+        // a plugin the app comes with removed, to show it in Browse; one from the store installed
+        if let Some(last) = page.list().into_iter().rfind(|p| p.id != "org.example.plugin") {
             assert!(page.prefs.plugins.remove(last.id.clone()).is_some());
         }
         let shots = [
@@ -4639,7 +4607,12 @@ mod tests {
             ("plugin-page", super::Page::PluginDetail),
         ];
         let looks = [("dark", false), ("light", true)];
-        for ((look, light), (name, shown)) in looks.into_iter().flat_map(|l| shots.map(|s| (l, s))) {
+        let looked = looks.into_iter().flat_map(|l| shots.map(|s| (l, s)));
+        // the pages of two the app comes with, one with a README in its file and one without: not on
+        // the list, then on it
+        let own = ["own-1", "own-2", "own-1-listed", "own-2-listed"];
+        let own = own.map(|name| (("dark", false), (name, super::Page::PluginDetail)));
+        for ((look, light), (name, shown)) in looked.chain(own) {
             crate::look::set_light(light);
             page.actions.page = shown;
             if shown == super::Page::PluginBrowse {
@@ -4650,9 +4623,23 @@ mod tests {
             if shown == super::Page::PluginDetail {
                 let plugins = Arc::clone(&page.prefs.plugins);
                 let ctx = page.ctx.clone();
-                page.actions.store.open_page(&ctx, &plugins, "org.example.plugin".to_owned());
+                let listed = !name.starts_with("own") || name.ends_with("listed");
+                if name == "own-1-listed" {
+                    crate::store_net::fixture::add_path(&web, "/plugins.json", own_list.clone().into_bytes());
+                    crate::store_net::fixture::add_path(&web, "/stats.json", own_stats.as_bytes().to_vec());
+                    page.actions.store.refresh(&ctx, &plugins, true);
+                    frames_until(&mut page, "the list again", |p| !p.actions.store.reading);
+                }
+                let id = match name.get(..5) {
+                    Some("own-1") => "io.github.artcraftandroid.brush-extras",
+                    Some("own-2") => "io.github.artcraftandroid.ibis-brushes",
+                    _ => "org.example.plugin",
+                };
+                page.actions.store.open_page(&ctx, &plugins, id.to_owned());
                 frames_until(&mut page, "the page", |p| {
-                    p.actions.store.page.as_ref().is_some_and(|p| !p.readme.is_empty())
+                    p.actions.store.page.as_ref().is_some_and(|p| {
+                        !listed || p.readme.iter().any(|b| matches!(b, procraft_core::ReadmeBlock::Picture { .. }))
+                    })
                 });
             }
             // drawn afresh at 2 pixels a point, keeping every texture the frames make (its fonts', and

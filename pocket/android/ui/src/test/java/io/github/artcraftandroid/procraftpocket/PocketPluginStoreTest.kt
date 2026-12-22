@@ -52,5 +52,7 @@ class PocketPluginStoreTest {
         assertEquals(listOf("By Jane", "4,321 downloads", "Updated 3 days ago"), storeCardLines(card("Updated 3 days ago")))
         // never released: no line for it
         assertEquals(listOf("By Jane", "4,321 downloads"), storeCardLines(card(null)))
+        // one the app comes with that the list doesn't have: nobody counted, so no 0 either
+        assertEquals(listOf("By Jane"), storeCardLines(card(null).copy(downloads = null, downloadsCount = null, downloadsText = null)))
     }
 }

@@ -399,7 +399,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Combine Mode", "Modo de combinação"),
     ("Comic", "Quadrinhos"),
     ("Community", "Comunidade"),
-    ("Community plugins", "Plugins da comunidade"),
     ("Compact", "Compacto"),
     ("Complementary", "Complementares"),
     ("Continue filling", "Continuar preenchendo"),
@@ -415,7 +414,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy link", "Copiar link"),
     ("Copy the canvas", "Copiar a tela"),
     ("Copy the layer", "Copiar a camada"),
-    ("Core plugins", "Plugins nativos"),
     ("Couldn't be deleted", "Não foi possível excluir"),
     ("Couldn't check for updates.", "Não foi possível verificar atualizações."),
     (
@@ -789,6 +787,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Install", "Instalar"),
     ("Install from URL", "Instalar por URL"),
     ("Installed", "Instalado"),
+    ("Installed plugins", "Plugins instalados"),
     ("Installed: {0}", "Instalado: {0}"),
     ("Intense Blending", "Mesclagem intensa"),
     ("Intense Glaze", "Veladura intensa"),
@@ -1058,10 +1057,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No camera app is available.", "Nenhum app de câmera está disponível."),
     ("No camera is available.", "Nenhuma câmera está disponível."),
-    (
-        "No community plugins yet. Browse the plugin store, or import a .craft-plugin file.",
-        "Ainda não há plugins da comunidade. Explore a loja de plugins ou importe um arquivo .craft-plugin.",
-    ),
     ("No filtering", "Sem filtragem"),
     (
         "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
@@ -1069,6 +1064,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No plugins for this app yet.", "Ainda não há plugins para este app."),
     ("No plugins found.", "Nenhum plugin encontrado."),
+    (
+        "No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.",
+        "Ainda não há plugins instalados. Explore a loja de plugins ou importe um arquivo .craft-plugin.",
+    ),
     ("No results", "Nenhum resultado"),
     ("No room", "Sem espaço"),
     ("No updates found.", "Nenhuma atualização encontrada."),
@@ -1340,7 +1339,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Remove", "Remover"),
     ("Remove this plugin?", "Remover este plugin?"),
     ("Remove {0}?", "Remover {0}?"),
-    ("Removed core plugins", "Plugins nativos removidos"),
     ("Rename", "Renomear"),
     ("Rename Layout", "Renomear layout"),
     ("Rename library", "Renomear a biblioteca"),

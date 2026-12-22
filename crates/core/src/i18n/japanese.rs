@@ -381,7 +381,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Combine Mode", "結合モード"),
     ("Comic", "コミック"),
     ("Community", "コミュニティ"),
-    ("Community plugins", "コミュニティプラグイン"),
     ("Compact", "コンパクト"),
     ("Complementary", "補色"),
     ("Continue filling", "塗りつぶしを続ける"),
@@ -397,7 +396,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy link", "リンクをコピー"),
     ("Copy the canvas", "キャンバスをコピー"),
     ("Copy the layer", "レイヤーをコピー"),
-    ("Core plugins", "コアプラグイン"),
     ("Couldn't be deleted", "削除できませんでした"),
     ("Couldn't check for updates.", "アップデートを確認できませんでした。"),
     (
@@ -762,6 +760,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Install", "インストール"),
     ("Install from URL", "URLからインストール"),
     ("Installed", "インストール済み"),
+    ("Installed plugins", "インストール済みのプラグイン"),
     ("Installed: {0}", "インストール済み：{0}"),
     ("Intense Blending", "強いブレンド"),
     ("Intense Glaze", "濃いグレーズ"),
@@ -1028,10 +1027,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("No brush QR codes could be read in this picture.", "この画像からブラシのQRコードを読み取れませんでした。"),
     ("No camera app is available.", "利用できるカメラアプリがありません。"),
     ("No camera is available.", "利用できるカメラがありません。"),
-    (
-        "No community plugins yet. Browse the plugin store, or import a .craft-plugin file.",
-        "コミュニティプラグインはまだありません。プラグインストアで探すか、.craft-plugin ファイルを読み込んでください。",
-    ),
     ("No filtering", "フィルタリングなし"),
     (
         "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
@@ -1039,6 +1034,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No plugins for this app yet.", "このアプリ用のプラグインはまだありません。"),
     ("No plugins found.", "プラグインが見つかりません。"),
+    (
+        "No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.",
+        "インストール済みのプラグインはまだありません。プラグインストアで探すか、.craft-plugin ファイルを読み込んでください。",
+    ),
     ("No results", "結果なし"),
     ("No room", "空き容量なし"),
     ("No updates found.", "アップデートはありません。"),
@@ -1298,7 +1297,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Remove", "削除"),
     ("Remove this plugin?", "このプラグインを削除しますか？"),
     ("Remove {0}?", "{0}を削除しますか？"),
-    ("Removed core plugins", "削除したコアプラグイン"),
     ("Rename", "名前を変更"),
     ("Rename Layout", "レイアウトの名前を変更"),
     ("Rename library", "ライブラリの名前を変更"),

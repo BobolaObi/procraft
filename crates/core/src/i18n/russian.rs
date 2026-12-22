@@ -378,7 +378,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Combine Mode", "Режим комбинирования"),
     ("Comic", "Комикс"),
     ("Community", "Сообщество"),
-    ("Community plugins", "Плагины сообщества"),
     ("Compact", "Компактно"),
     ("Complementary", "Дополнительные цвета"),
     ("Continue filling", "Продолжить заливку"),
@@ -394,7 +393,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy link", "Скопировать ссылку"),
     ("Copy the canvas", "Копировать холст"),
     ("Copy the layer", "Копировать слой"),
-    ("Core plugins", "Встроенные плагины"),
     ("Couldn't be deleted", "Не удалось удалить"),
     ("Couldn't check for updates.", "Не удалось проверить обновления."),
     (
@@ -768,6 +766,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Install", "Установить"),
     ("Install from URL", "Установить по URL"),
     ("Installed", "Установлен"),
+    ("Installed plugins", "Установленные плагины"),
     ("Installed: {0}", "Установлено: {0}"),
     ("Intense Blending", "Интенсивное смешивание"),
     ("Intense Glaze", "Интенсивная лессировка"),
@@ -1034,10 +1033,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No camera app is available.", "Нет приложения камеры."),
     ("No camera is available.", "Камера недоступна."),
-    (
-        "No community plugins yet. Browse the plugin store, or import a .craft-plugin file.",
-        "Плагинов сообщества пока нет. Загляните в магазин плагинов или импортируйте файл .craft-plugin.",
-    ),
     ("No filtering", "Без фильтрации"),
     (
         "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
@@ -1045,6 +1040,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No plugins for this app yet.", "Для этого приложения пока нет плагинов."),
     ("No plugins found.", "Плагины не найдены."),
+    (
+        "No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.",
+        "Установленных плагинов пока нет. Загляните в магазин плагинов или импортируйте файл .craft-plugin.",
+    ),
     ("No results", "Ничего не найдено"),
     ("No room", "Недостаточно места"),
     ("No updates found.", "Обновления не найдены."),
@@ -1310,7 +1309,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Remove", "Убрать"),
     ("Remove this plugin?", "Удалить этот плагин?"),
     ("Remove {0}?", "Удалить {0}?"),
-    ("Removed core plugins", "Удалённые встроенные плагины"),
     ("Rename", "Переименовать"),
     ("Rename Layout", "Переименовать раскладку"),
     ("Rename library", "Переименование библиотеки"),

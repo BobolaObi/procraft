@@ -834,7 +834,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
             Modifier.heightIn(max = 760.dp).kineticVerticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 20.dp, bottom = 13.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp),
         ) {
-            // a card, wherever it is: core plugins (those the app comes with) first, then the community's
+            // a card, wherever it is
             val cardFor: @Composable (PluginInfo) -> Unit = { plugin -> androidx.compose.runtime.key(plugin.id) {
                 val id = plugin.id
                 // gone from the list, it is nowhere: where it last was may be under another card
@@ -881,21 +881,13 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
                     onRemove = { onRemove(plugin) },
                 )
             } }
-            val core = shown.filter { it.core }
-            val community = shown.filter { !it.core }
-            val removed = if (searching) emptyList() else vm.removedCore
-            if (core.isNotEmpty() || removed.isNotEmpty()) {
-                PluginsSection(tr("Core plugins"))
-                core.forEach { cardFor(it) }
-                RemovedCoreCard(removed, vm::restoreCore)
-            }
-            PluginsSection(tr("Community plugins"))
             RestrictedModeCard(vm)
             // the plugin store: its list, each plugin's page, Install from URL, and updates
             BrowsePluginsRow(vm.pluginBrowse, vm.pluginsRestricted, onBrowse)
+            PluginsSection(tr("Installed plugins"))
             if (vm.pluginList.size > 1 || searching) StoreSearch(search) { search = it }
-            if (community.isEmpty() && !searching) Text(tr("No community plugins yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
-            community.forEach { cardFor(it) }
+            if (shown.isEmpty() && !searching) Text(tr("No plugins installed yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
+            shown.forEach { cardFor(it) }
         }
         // the dragged card follows the finger: its name and what it does
         dragged?.let { id ->
@@ -914,7 +906,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
     }
 }
 
-/** Restricted mode in the Plugins tab's Community section: while it's on, plugins from outside the app don't run. Turning it off asks first. */
+/** Restricted mode at the top of the Plugins tab: while it's on, plugins from outside the app don't run. Turning it off asks first. */
 @Composable
 private fun RestrictedModeCard(vm: CanvasViewModel) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {

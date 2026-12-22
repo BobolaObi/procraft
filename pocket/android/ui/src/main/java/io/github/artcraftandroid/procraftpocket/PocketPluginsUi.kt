@@ -309,26 +309,12 @@ fun askRemovePlugin(vm: PocketViewModel, info: PluginInfo) {
 fun PluginsList(vm: PocketViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.offerPlugin(it) } }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.pluginBrowse.countUpdates() }
-    // the search over the installed plugins: each word in a name or a description; the removed core plugins are left out while it has words
+    // the search over the installed plugins: each word in a name or a description
     var search by remember { mutableStateOf("") }
     val searching = search.isNotBlank()
     val matching = { info: PluginInfo -> io.github.artcraftandroid.procraft.core.pluginMatches(info.name, info.description, search) }
     Column(Modifier.fillMaxWidth()) {
         val accent = LocalPocketColors.current.accent
-        // core plugins (those the app comes with) first, removable and restored from there; then the community's
-        val core = vm.plugins.list.filter { it.core && matching(it) }
-        val removed = if (searching) emptyList() else vm.plugins.removedCore
-        if (core.isNotEmpty() || removed.isNotEmpty()) {
-            SectionHeader(tr("Core plugins"))
-            for (info in core) PluginCard(vm, info)
-            if (removed.isNotEmpty()) {
-                SectionHeader(tr("Removed core plugins"))
-                RowGroup {
-                    for (r in removed) GroupRow(r.name, onClick = { vm.plugins.restoreCore(r.id)?.let(vm::tell) }) { Text(tr("Restore"), color = accent, fontSize = 17.sp, maxLines = 1) }
-                }
-            }
-        }
-        SectionHeader(tr("Community plugins"))
         RowGroup {
             GroupRow(tr("Import"), onClick = { runCatching { picker.launch(arrayOf("*/*")) } }) {}
             // the plugin store: its list, each plugin's page, Install from URL, and updates
@@ -345,8 +331,9 @@ fun PluginsList(vm: PocketViewModel) {
                 PocketSwitch(vm.plugins.restricted) { on -> if (on) vm.plugins.changeRestricted(true) else askRestrictedOff(vm) }
             }
         }
+        SectionHeader(tr("Installed plugins"))
         if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search plugins"), { search = it }) }
-        for (info in vm.plugins.list.filter { !it.core && matching(it) }) PluginCard(vm, info)
+        for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info)
     }
 }
 

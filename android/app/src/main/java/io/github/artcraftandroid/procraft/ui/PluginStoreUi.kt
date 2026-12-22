@@ -49,7 +49,6 @@ import io.github.artcraftandroid.procraft.canvas.StorePictures
 import io.github.artcraftandroid.procraft.core.RegistryCard
 import io.github.artcraftandroid.procraft.core.RegistryPage
 import io.github.artcraftandroid.procraft.core.RegistrySort
-import io.github.artcraftandroid.procraft.core.RemovedCore
 import io.github.artcraftandroid.procraft.core.registrySortNames
 import io.github.artcraftandroid.procraft.tr
 
@@ -58,7 +57,7 @@ private val SearchHint = Color(0x4DEBEBF5)
 private val CodeFill get() = if (Pc.light) Color(0x14000000) else Color(0x14FFFFFF)
 private val RemoveRed = Color(0xFFFF453A)
 
-/** A section's heading on the Plugins page (Core plugins, Community plugins): bold, small, over its cards. */
+/** A section's heading on the Plugins page (Installed plugins): bold, small, over its cards. */
 @Composable
 internal fun PluginsSection(title: String) {
     Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.BottomStart) {
@@ -66,23 +65,7 @@ internal fun PluginsSection(title: String) {
     }
 }
 
-/** The core plugins removed, each with Restore: back as it came with the app, off. */
-@Composable
-internal fun RemovedCoreCard(removed: List<RemovedCore>, onRestore: (String) -> Unit) {
-    if (removed.isEmpty()) return
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
-        Text(tr("Removed core plugins"), color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
-        removed.forEachIndexed { i, r ->
-            if (i > 0) StoreSeparator()
-            Row(Modifier.fillMaxWidth().clickable { onRestore(r.id) }.height(44.dp).padding(start = 16.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(r.name, color = Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(tr("Restore"), color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
-            }
-        }
-    }
-}
-
-/** The Community section's rows into the plugin store: Browse (with the updates known) and Check for updates. */
+/** The Plugins page's rows into the plugin store: Browse (with the updates known) and Check for updates. */
 @Composable
 internal fun BrowsePluginsRow(browse: PluginBrowse, restricted: Boolean, onOpen: () -> Unit) {
     LaunchedEffect(Unit) { browse.countUpdates() }
@@ -204,9 +187,11 @@ internal fun StoreCard(card: RegistryCard, pictures: StorePictures, onOpen: () -
                         InstalledFlair(card)
                     }
                     Text(card.authorLine, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                        DownloadMark(Pc.TabIdle)
-                        Text(card.downloadsCount, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+                    card.downloadsCount?.let {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                            DownloadMark(Pc.TabIdle)
+                            Text(it, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+                        }
                     }
                     card.updatedText?.let { Text(it, color = Pc.TabIdle, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp)) }
                 }
@@ -330,15 +315,19 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                     Text(card.name, color = Pc.PanelTitle, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
                     InstalledFlair(card)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                    DownloadMark(Pc.TabIdle)
-                    Text(card.downloadsCount, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
+                card.downloadsCount?.let {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                        DownloadMark(Pc.TabIdle)
+                        Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
+                    }
                 }
                 page.versionLine?.let { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
                 LinkLine(card.authorLine, page.authorUrl)
-                Row(Modifier.padding(top = 4.dp)) {
-                    Text(tr("Repository: "), color = Pc.ActionsRow, fontSize = 14.sp)
-                    Text(page.repoLine, color = Pc.Accent, fontSize = 14.sp, modifier = Modifier.clickable { openWebPage(context, page.repoUrl) })
+                page.repoLine?.let { repo ->
+                    Row(Modifier.padding(top = 4.dp)) {
+                        Text(tr("Repository: "), color = Pc.ActionsRow, fontSize = 14.sp)
+                        Text(repo, color = Pc.Accent, fontSize = 14.sp, modifier = Modifier.clickable { page.repoUrl?.let { openWebPage(context, it) } })
+                    }
                 }
                 page.updatedLine?.let { LinkLine(it, page.updatedUrl) }
                 Text(card.description, color = Pc.PanelTitle, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
@@ -361,11 +350,13 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                 StoreButton(tr("Remove"), red = true) { onRemove(card.id) }
             }
             // the address Install from URL takes, to pass on
-            var copied by remember(card.id) { mutableStateOf(false) }
-            StoreSeparator()
-            StoreButton(if (copied) tr("Link copied") else tr("Copy link")) {
-                val board = context.getSystemService(android.content.ClipboardManager::class.java)
-                copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, page.repoUrl)) }.isSuccess
+            page.repoUrl?.let { url ->
+                var copied by remember(card.id) { mutableStateOf(false) }
+                StoreSeparator()
+                StoreButton(if (copied) tr("Link copied") else tr("Copy link")) {
+                    val board = context.getSystemService(android.content.ClipboardManager::class.java)
+                    copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, url)) }.isSuccess
+                }
             }
             page.fundingUrl?.let { url ->
                 StoreSeparator()
@@ -384,7 +375,8 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                 ReadmeView(page.notes, Pc.ActionsRow, Pc.PanelTitle, Pc.TabIdle, CodeFill)
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.TabIdle.copy(alpha = 0.3f)))
+        // a line across, over the README it has
+        if (page.readme.isNotEmpty()) Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.TabIdle.copy(alpha = 0.3f)))
         page.noReadme?.let { Text(it, color = Pc.TabIdle, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
         if (page.readme.isNotEmpty()) ReadmeView(page.readme, Pc.ActionsRow, Pc.PanelTitle, Pc.TabIdle, CodeFill, Modifier.padding(horizontal = 4.dp), browse.pictures)
     }

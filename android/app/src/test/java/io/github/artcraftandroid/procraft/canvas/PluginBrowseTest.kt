@@ -56,6 +56,36 @@ class PluginBrowseTest {
     private fun browse(r: PluginRegistryInterface, told: MutableList<String> = mutableListOf(), offers: MutableList<PluginOffer> = mutableListOf(), installs: IntArray = IntArray(1), keptOff: MutableList<String> = mutableListOf(), keeps: Boolean = true, io: CoroutineDispatcher = Dispatchers.Unconfined) =
         PluginBrowse(r, CoroutineScope(Dispatchers.Unconfined), tell = { told += it }, offered = { offers += it }, installed = { installs[0]++ }, keepOff = { key -> keptOff += key; keeps }, io = io)
 
+    /** The Plugins page's list: one heading, over every plugin in the order they are kept in; none set apart, none to restore. */
+    @Test
+    fun thePluginsPageHasOneListUnderOneHeading() {
+        val source = java.io.File("src/main/java/io/github/artcraftandroid/procraft/ui/ActionsPanel.kt").readText()
+        assertEquals(listOf("Installed plugins"), Regex("""PluginsSection\(tr\("([^"]*)"\)\)""").findAll(source).map { it.groupValues[1] }.toList())
+        assertTrue(source.indexOf("BrowsePluginsRow(vm") < source.indexOf("PluginsSection(tr("))
+        assertTrue(source.contains("shown.forEach { cardFor(it) }"))
+    }
+
+    /** A plugin the app comes with that the list doesn't have: its page has no repository, and Install offers it like any other. */
+    @Test
+    fun aPluginWithoutARepositoryInstallsFromItsPage() {
+        val calls = Calls()
+        val own = page("own").copy(repoLine = null, repoUrl = null)
+        val r = registry(calls) { name, _ ->
+            when (name) {
+                "page", "loadPage" -> own
+                "offer" -> RegistryOffer(PluginOffer(name = "own", message = "Version 1.0.0", refused = null), id = "own")
+                else -> null
+            }
+        }
+        val offers = mutableListOf<PluginOffer>()
+        val b = browse(r, offers = offers)
+        b.openPage("own")
+        assertNull(b.page?.repoUrl)
+        b.install("own")
+        assertEquals(listOf("own"), offers.map { it.name })
+        assertTrue(calls.made.contains("offer own"))
+    }
+
     @Test
     fun browseShowsTheListKeptAtOnceThenTheListReadAgain() {
         val calls = Calls()

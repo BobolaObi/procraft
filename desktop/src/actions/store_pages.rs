@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
     PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, RegistryCard, RegistryList,
-    RegistryOffer, RegistryPage, RegistrySort, RegistrySources, RemovedCore, plugin_byline, registry_sort_names,
+    RegistryOffer, RegistryPage, RegistrySort, RegistrySources, plugin_byline, registry_sort_names,
 };
 
 use super::store_pictures::{self, At, Pictures, Size};
@@ -487,7 +487,7 @@ impl StoreUi {
     }
 }
 
-/// A section's heading (Core plugins, Community plugins): bold, small, over its cards.
+/// A section's heading (Installed plugins): bold, small, over its cards.
 pub(super) fn section(ui: &mut Ui, title: &str) {
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), SECTION_HEIGHT), Sense::hover());
     text(
@@ -658,63 +658,6 @@ pub(super) fn search_box(ui: &mut Ui, query: &mut String, hint: &str, id: &str) 
     changed
 }
 
-/// The core plugins removed, each with Restore; the id of the one whose Restore was clicked.
-pub(super) fn removed_core_card(ui: &mut Ui, removed: &[RemovedCore]) -> Option<String> {
-    let width = ui.available_width();
-    let head = 12.0 + 21.0 + 4.0;
-    let (area, _) = ui.allocate_exact_size(vec2(width, removed_core_height(removed)), Sense::hover());
-    let painter = ui.painter().clone();
-    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
-    text(
-        &painter,
-        pos2(area.left() + PLUGIN_INSET, area.top() + 12.0),
-        Align2::LEFT_TOP,
-        tr("Removed core plugins"),
-        17.0,
-        Weight::SemiBold,
-        argb(PANEL_TITLE),
-    );
-    let mut restore = None;
-    for (i, r) in removed.iter().enumerate() {
-        let row = Rect::from_min_size(
-            pos2(area.left(), area.top() + head + i as f32 * (ROW_HEIGHT + 1.0)),
-            vec2(width, ROW_HEIGHT),
-        );
-        painter.rect_filled(
-            Rect::from_min_size(row.min - vec2(0.0, 1.0), vec2(width, 1.0)),
-            0,
-            argb(ACTIONS_SEPARATOR),
-        );
-        text(
-            &painter,
-            pos2(row.left() + PLUGIN_INSET, row.center().y),
-            Align2::LEFT_CENTER,
-            &r.name,
-            17.0,
-            Weight::Regular,
-            argb(ACTIONS_ROW),
-        );
-        text(
-            &painter,
-            pos2(row.right() - PLUGIN_INSET, row.center().y),
-            Align2::RIGHT_CENTER,
-            tr("Restore"),
-            17.0,
-            Weight::Regular,
-            argb(pc::ACCENT),
-        );
-        if ui.interact(row, ui.scope_id().with(("restore-core", i)), Sense::click()).clicked() {
-            restore = Some(r.id.clone());
-        }
-    }
-    restore
-}
-
-/// How tall the card of core plugins removed is (none: nothing).
-pub(super) fn removed_core_height(removed: &[RemovedCore]) -> f32 {
-    if removed.is_empty() { 0.0 } else { 12.0 + 21.0 + 4.0 + removed.len() as f32 * (ROW_HEIGHT + 1.0) }
-}
-
 /// A small download mark (an arrow into a tray), our own, its top left at `at`.
 fn download_mark(painter: &egui::Painter, at: Pos2, ink: Color32) {
     let stroke = egui::Stroke::new(1.4, ink);
@@ -755,8 +698,8 @@ fn store_card(ui: &mut Ui, card: &RegistryCard, pictures: &mut Pictures) -> bool
     let width = ui.available_width();
     let inside = width - 2.0 * PLUGIN_INSET;
     let said = wrapped(ui.painter(), &card.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-    let lines = 2.0 + f32::from(u8::from(card.updated_text.is_some()));
-    let mut head = 24.0 + lines * 18.0;
+    let lines = 1 + u8::from(card.downloads_count.is_some()) + u8::from(card.updated_text.is_some());
+    let mut head = 24.0 + f32::from(lines) * 18.0;
     if picture.is_some() {
         head = head.max(CARD_PICTURE.y);
     }
@@ -790,17 +733,11 @@ fn store_card(ui: &mut Ui, card: &RegistryCard, pictures: &mut Pictures) -> bool
     y += 24.0;
     text(&painter, pos2(left, y), Align2::LEFT_TOP, &card.author_line, 13.0, Weight::Regular, argb(TAB_IDLE));
     y += 18.0;
-    download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
-    text(
-        &painter,
-        pos2(left + 17.0, y),
-        Align2::LEFT_TOP,
-        &card.downloads_count,
-        13.0,
-        Weight::Regular,
-        argb(TAB_IDLE),
-    );
-    y += 18.0;
+    if let Some(count) = &card.downloads_count {
+        download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
+        text(&painter, pos2(left + 17.0, y), Align2::LEFT_TOP, count, 13.0, Weight::Regular, argb(TAB_IDLE));
+        y += 18.0;
+    }
     if let Some(updated) = &card.updated_text {
         text(&painter, pos2(left, y), Align2::LEFT_TOP, updated, 13.0, Weight::Regular, argb(TAB_IDLE));
         y += 18.0;
@@ -821,6 +758,11 @@ fn words_at(ui: &mut Ui, words: &str, size: f32, weight: Weight, ink: Color32, l
 /// Behind code, and where a picture is on its way.
 fn code_fill() -> Color32 {
     if crate::look::light() { Color32::from_black_alpha(20) } else { Color32::from_white_alpha(20) }
+}
+
+/// The line across a plugin's page, over its README.
+pub(super) fn readme_rule() -> Color32 {
+    argb(TAB_IDLE).gamma_multiply(0.3)
 }
 
 /// The tallest a README's picture shows on its page.
@@ -1167,12 +1109,16 @@ impl Actions {
                             let ink = if url.is_some() { argb(pc::ACCENT) } else { argb(ACTIONS_ROW) };
                             lines.push((words, 14.0, Weight::Regular, ink));
                         };
-                    line(&mut lines, card.downloads_count.clone(), None);
+                    if let Some(count) = &card.downloads_count {
+                        line(&mut lines, count.clone(), None);
+                    }
                     if let Some(v) = &page.version_line {
                         line(&mut lines, v.clone(), None);
                     }
                     line(&mut lines, card.author_line.clone(), page.author_url.as_ref());
-                    line(&mut lines, format!("{}{}", tr("Repository: "), page.repo_line), Some(&page.repo_url));
+                    if let Some(repo) = &page.repo_line {
+                        line(&mut lines, format!("{}{repo}", tr("Repository: ")), page.repo_url.as_ref());
+                    }
                     if let Some(u) = &page.updated_line {
                         line(&mut lines, u.clone(), page.updated_url.as_ref());
                     }
@@ -1202,7 +1148,7 @@ impl Actions {
                     let mut y = area.top() + 12.0 + 30.0;
                     for (i, (l, (_, _, _, ink))) in laid.into_iter().zip(&lines).enumerate() {
                         let h = l.size().y;
-                        if i == 0 {
+                        if i == 0 && card.downloads_count.is_some() {
                             download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
                             crate::look::draw_layout(&painter, pos2(left + 17.0, y), l, *ink);
                         } else {
@@ -1232,13 +1178,19 @@ impl Actions {
                     }
                     // the address Install from URL takes, to pass on; where to support its author
                     let copied = self.store.copied.as_deref() == Some(card.id.as_str());
-                    rows.push((if copied { tr("Link copied") } else { tr("Copy link") }, false, true));
+                    if page.repo_url.is_some() {
+                        rows.push((if copied { tr("Link copied") } else { tr("Copy link") }, false, true));
+                    }
                     if page.funding_url.is_some() {
                         rows.push((tr("Support the author"), false, true));
                     }
                     let clicked = button_rows(ui, &rows, "store-buttons").and_then(|i| rows.get(i).map(|r| r.0));
-                    if clicked == Some(tr("Copy link")) || clicked == Some(tr("Link copied")) {
-                        ui.ctx().copy_text(page.repo_url.clone());
+                    if let Some(url) = page
+                        .repo_url
+                        .as_ref()
+                        .filter(|_| clicked == Some(tr("Copy link")) || clicked == Some(tr("Link copied")))
+                    {
+                        ui.ctx().copy_text(url.clone());
                         self.store.copied = Some(card.id.clone());
                     } else if let Some(url) =
                         page.funding_url.as_ref().filter(|_| clicked == Some(tr("Support the author")))
@@ -1281,9 +1233,12 @@ impl Actions {
                         readme(ui, &page.notes, &mut self.store.pictures);
                     }
                     ui.add_space(GROUP_GAP);
-                    let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-                    ui.painter().rect_filled(rule, 0, argb(TAB_IDLE).gamma_multiply(0.3));
-                    ui.add_space(12.0);
+                    // a line across, over the README it has
+                    if !page.readme.is_empty() {
+                        let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+                        ui.painter().rect_filled(rule, 0, readme_rule());
+                        ui.add_space(12.0);
+                    }
                     if let Some(none) = &page.no_readme {
                         let h = words_at(
                             ui,

@@ -427,8 +427,8 @@ fn an_update_finds_a_plugin_from_elsewhere_running_and_the_app_s_own_as_they_wer
     assert!(before.set_slider(format!("{ELSEWHERE}.y"), -3.0).is_some());
     let lines = before.kept_lines();
     let cards = before.plugins();
-    assert!(cards.iter().any(|p| p.core), "the app's own are core before");
-    assert!(cards.iter().filter(|p| p.id == ELSEWHERE).all(|p| !p.core));
+    assert!(cards.iter().any(|p| before.is_apps_own(&p.id)), "the app's own are known before");
+    assert!(!before.is_apps_own(ELSEWHERE));
     drop(before);
     assert!(!PathBuf::from(&dir).join("restricted").exists());
     let after = restarted_from(&dir, &lines);

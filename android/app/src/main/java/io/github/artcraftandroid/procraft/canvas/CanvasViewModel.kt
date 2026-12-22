@@ -803,16 +803,6 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     var pluginList by mutableStateOf(plugins.plugins())
         private set
 
-    /** The core plugins removed (the app comes with them), for the Plugins page to restore. */
-    var removedCore by mutableStateOf(runCatching { plugins.removedCore() }.getOrDefault(emptyList()))
-        private set
-
-    /** Restores the core plugin [id] removed: back as the app comes with it, off. */
-    fun restoreCore(id: String) {
-        plugins.restoreCore(id)?.let { message = it }
-        pluginsChanged()
-    }
-
     /** Version 2 plugins' asks for files picked or saved (files.pick, files.save): the system's pickers (MainActivity sets their opener), one at a time, every ask answered once, off the main thread. */
     val pluginFiles = PluginFilePicks<android.net.Uri> { ask, uris -> viewModelScope.launch(Dispatchers.IO) { pluginFileHands.answer(ask, uris) } }
     private val pluginFileHands by lazy { PluginFileHands(getApplication(), plugins) }
@@ -1452,7 +1442,6 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The list as it stands: a plugin may have stopped on a stroke since it was read. */
     fun readPlugins() {
         pluginList = plugins.plugins()
-        removedCore = runCatching { plugins.removedCore() }.getOrDefault(emptyList())
         penActionKeys = plugins.actionsIn(io.github.artcraftandroid.procraft.core.PluginPlace.PEN).map { it.key }.toSet()
         followPluginLooks()
         followLayout()

@@ -17,7 +17,7 @@ over them and list the rest.
 ## Contents
 
 1. [The pieces](#1-the-pieces)
-   (and [the Plugins page: core and community](#the-plugins-page-core-and-community))
+   (and [the Plugins page](#the-plugins-page))
 2. [Formats](#2-formats)
 3. [Listing a plugin](#3-listing-a-plugin)
 4. [Fetching and caching](#4-fetching-and-caching)
@@ -48,23 +48,20 @@ over them and list the rest.
   the author's release, and offers updates. Nothing else in the app changes: the store lives on
   the Plugins page and in the plugin system, nowhere else.
 
-### The Plugins page: core and community
+### The Plugins page
 
-The Plugins page has two sections:
+From the top: Restricted mode, the store's card (**Browse plugins**, with the updates known, and
+**Check for updates**), then **Installed plugins**: one list of every plugin here, each on its card
+with its switch, options and Remove, in the order they are kept in (a new one at the end; a card
+held and dragged moves).
 
-- **Core plugins**: the plugins the app comes with (kept from the app's own file of each, known by
-  what the file holds). Off as they come; each has its switch and its options on its card. Unlike
-  the common design, a core plugin can be **removed** like any other: its folder and settings go.
-  It stays removed when the app starts again and when the app updates (the app writes down each
-  core plugin it ever added, in the plugin folder's `added` note, and never adds one again). Removed
-  core plugins are listed under the section, each with **Restore**, which adds the app's own file of
-  it again, off, offline.
-- **Community plugins**: everything else (from the store, from a URL, imported from a file):
-  Restricted mode at the top (it concerns only these), the store's card (**Browse plugins**, with the
-  updates known, and **Check for updates**), then each plugin's card with its switch, options and
-  Remove.
+The plugins the app comes with are in that list like any other, off as they come, and Remove takes
+one with its folder and settings. It stays removed when the app starts again and when the app
+updates (the app writes down each plugin it ever added, in the plugin folder's `added` note, and
+never adds one again). [Browse](#5-browse) lists it then, to install again.
 
-Core or community is only where a plugin came from: the app holds no code for any one plugin.
+Where a plugin came from matters to Restricted mode alone, which knows the app's own unchanged files
+by what they hold. The app holds no code for any one plugin.
 
 ## 2. Formats
 
@@ -273,12 +270,15 @@ Pocket):
 - **Show installed only**: only the plugins installed (with their updates).
 - **How many show**: "Showing 12 plugins".
 - **The list**: the plugins that run in this app (`apps` names it) and in this version of it
-  (`minAppVersion`). One of the app's own ids in a repository elsewhere is never listed; one in a
-  folder of the list's repository is the same plugin, so it is, **Installed** while the app's copy is
-  here, with its updates. A card each:
+  (`minAppVersion`), and the plugins the app comes with, whether or not the list has them or can be
+  read at all. Each of those shows once: by the list's entry if it is in a folder of the list's
+  repository, else by what the app's own file says (no picture, no repository, no downloads). One of
+  their ids in a repository elsewhere is never listed. A version older than the app's own is never
+  shown for one. A card each:
   - its **name**, with **Installed** beside it once it is;
   - **By** its author;
-  - its **downloads**, a download mark and the number set apart by thousands (`4,321`);
+  - its **downloads**, a download mark and the number set apart by thousands (`4,321`; no count at
+    all for one the list doesn't have);
   - **Updated** and how long ago its newest release came out ("Updated 3 days ago"), when known:
     a few seconds, a minute, minutes to 45, an hour, hours to 22, a day, days to 26, a month,
     months to 11, a year, then years (each step's one below 90 seconds, 90 minutes, 36 hours,
@@ -318,7 +318,9 @@ A card tapped opens its page, in the app (never the browser):
   as plain words (a link shows its words, not its address), and its [pictures](#pictures) in their
   places, each with its caption under it; HTML left out. A picture tapped shows as large as the
   window takes it, until a tap or Back (Escape on the desktop). One that can't be had isn't there. A
-  plugin without a README says so.
+  plugin without a README says so. For one the app comes with, until its README can be read online,
+  the one in the app's own file is shown, its words without pictures; if that file has none, nothing
+  is, the line across neither.
 
 ## 7. Install
 
@@ -338,6 +340,11 @@ A card tapped opens its page, in the app (never the browser):
 6. The app notes where it came from (`state.json`: its repository and folder, the file's address and
    SHA-256, its version), for updates.
 
+A plugin **the app comes with** that was removed installs from the app's own file, with no network
+asked: the import screen first, then it is here, off, as it first came. If the list has a newer
+version, that is downloaded instead, unless it can't be had, `broken.json` lists it or Restricted
+mode is on (which runs only the app's own file); then it is the app's own file all the same.
+
 ## 8. Updates
 
 - **Which plugins**: those installed from the store, and any installed plugin whose id is listed; of
@@ -349,7 +356,7 @@ A card tapped opens its page, in the app (never the browser):
   installed version, by its numbers.
 - **Shown**: the Update badge on the plugin's card in Browse, the Update button on its page, and
   the count on the Plugins page's Browse plugins row.
-- **A core plugin updated from its folder** is no longer the app's own file of it, so Restricted
+- **A plugin the app comes with, updated from its folder,** is no longer the app's own file of it, so Restricted
   mode holds it off while it is on, as the import screen says before it is taken. The app starting
   again leaves it, until the app comes with a newer one.
 - **Installed by a tap**, never by themselves: Update goes through steps 1 to 4 of Install again,
@@ -437,7 +444,7 @@ forgets where it came from.
 | A picture's bytes drawn | Per app: Android's `BitmapFactory`, the desktop's `image` crate |
 | The file read and checked as an import, the import screen's words, installing | Per app: its own import (each app's core) |
 | The words shown (translated) and the screens | Per app: each interface (Compose, Pocket, egui) |
-| Core plugins: which they are, removed and restored | Per app: its core (`Plugins::removed_core`, `restore_core`), the same rule in each |
+| The plugins the app comes with: in Browse, removed and installed again | Per app: its core (`PluginRegistry`, over `Plugins::shipped`), the same rule in each |
 | Making a request | Per app: Android's `HttpURLConnection` (the plugins' own requests' platform), the desktop's `curl` (Windows 10 and later and macOS have it; the Linux packages recommend it), the iPad's `URLSession` (later) |
 | Where the folder is | Per app |
 | Which list: its repository | Per app: ProCraft's `bearcraft-studios/procraft-plugins` (`plugin_registry::REGISTRY_REPO` in its core), ToonCraft's `bearcraft-studios/tooncraft-plugins`, each given to the shared store (`registry::Sources::github`) |

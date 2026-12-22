@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use craft_plugin_host::app::{Request, Response};
 use craft_plugin_host::registry::{
-    self as shared, Ago, Browse, Catalogue, Download, Entry, Home, Installed, Listing, Problem, Release, Sort, Source,
-    Store, Update, readme,
+    self as shared, Ago, Browse, Catalogue, Counted, Download, Entry, Home, Installed, Listing, Origin, Problem,
+    Release, Sort, Source, Store, Update, readme,
 };
 
 use crate::plugin_notices::Notices;
@@ -90,15 +90,18 @@ pub struct RegistryCard {
     /// "By Jane Doe".
     pub author_line: String,
     pub description: String,
-    /// `owner/name` on GitHub: its author's, or the list's own for a plugin kept in it.
+    /// `owner/name` on GitHub: its author's, or the list's own for a plugin kept in it; nothing for
+    /// one the app comes with that the list doesn't have.
     pub repo: String,
     /// The picture it shows, if any: what [`PluginRegistry::load_picture`] takes.
     pub picture: Option<String>,
-    pub downloads: u64,
+    /// How often it was downloaded; none (nor the two below) for one the app comes with that the list
+    /// doesn't have: nobody counted.
+    pub downloads: Option<u64>,
     /// Its downloads as a number set apart by thousands: "1,234".
-    pub downloads_count: String,
+    pub downloads_count: Option<String>,
     /// Its downloads in words: "1,234 downloads".
-    pub downloads_text: String,
+    pub downloads_text: Option<String>,
     /// When it was last updated, if known: "Updated 3 days ago".
     pub updated_text: Option<String>,
     pub tags: Vec<String>,
@@ -182,9 +185,10 @@ pub struct RegistryPage {
     pub card: RegistryCard,
     /// Its newest version and the one installed: "Version 1.2.0 (installed: 1.0.0)".
     pub version_line: Option<String>,
-    /// Where it lives: "github.com/owner/name", and its address, for the system's browser.
-    pub repo_line: String,
-    pub repo_url: String,
+    /// Where it lives: "github.com/owner/name", and its address, for the system's browser; none for
+    /// one the app comes with that the list doesn't have.
+    pub repo_line: Option<String>,
+    pub repo_url: Option<String>,
     /// When it was last updated: "Last update: 3 days ago", and its releases' page on GitHub, which
     /// the line opens in the system's browser.
     pub updated_line: Option<String>,
@@ -279,7 +283,9 @@ pub struct RegistryOffer {
 
 /// A download waiting on the import screen.
 struct Pending {
-    download: Download,
+    bytes: Vec<u8>,
+    /// Where it came from; none for the app's own file.
+    origin: Option<Origin>,
     id: String,
 }
 
@@ -409,6 +415,7 @@ fn card(listing: &Listing) -> RegistryCard {
         listing.installed.as_ref().map(|_| crate::tr("Installed").to_owned())
     };
     let e = &listing.entry;
+    let downloads = (!e.repo.is_empty()).then_some(listing.downloads);
     RegistryCard {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -417,9 +424,9 @@ fn card(listing: &Listing) -> RegistryCard {
         description: e.description.clone(),
         repo: e.repo.clone(),
         picture: e.picture.clone(),
-        downloads: listing.downloads,
-        downloads_count: grouped(listing.downloads),
-        downloads_text: downloads_text(listing.downloads),
+        downloads,
+        downloads_count: downloads.map(grouped),
+        downloads_text: downloads.map(downloads_text),
         updated_text: listing.updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Updated {0}", &[("0", &ago)])),
         tags: e.tags.clone(),
         installed: listing.installed.clone(),
@@ -496,13 +503,72 @@ impl PluginRegistry {
         kept.clone()
     }
 
+    /// The list `kept` (none: never read) with the plugins the app comes with in it, which Browse
+    /// shows whether or not the list has them, each once: by the list's entry if it lives in a folder
+    /// of the list's repository, else (or if that doesn't run here) by the app's own file. Its newest
+    /// version is the list's only where that is newer than the app's own and may be installed
+    /// ([`PluginRegistry::offer`]).
+    fn browsed(&self, kept: Option<&Catalogue>) -> Catalogue {
+        let mut all = kept.cloned().unwrap_or_default();
+        let here = self.installed();
+        let restricted = self.plugins.restricted();
+        let broken = self.notices.broken();
+        for own in self.plugins.shipped().iter().filter(|own| !own.id.is_empty()) {
+            let app = self.store.app();
+            let entries = &mut all.registry.entries;
+            if !entries.iter().any(|e| e.id == own.id && e.folder.is_some() && e.runs_in(app)) {
+                entries.retain(|e| e.id != own.id);
+                entries.push(Entry {
+                    id: own.id.clone(),
+                    name: own.name.clone(),
+                    author: own.author.clone(),
+                    description: own.description.clone(),
+                    repo: String::new(),
+                    folder: None,
+                    picture: None,
+                    apps: vec![app.id.to_owned()],
+                    min_app_version: Default::default(),
+                    tags: Vec::new(),
+                    at: 0,
+                });
+                all.stats.plugins.remove(&own.id);
+            }
+            let counted = all.stats.plugins.entry(own.id.clone()).or_default();
+            let listed = counted.latest.as_ref().is_some_and(|latest| {
+                shared::newer(latest, &own.version)
+                    && !broken.iter().any(|b| b.id == own.id && b.versions.contains(latest))
+            });
+            // (removed, in Restricted mode: the app's own file, the one that runs in it)
+            let held = restricted && !here.iter().any(|i| i.id == own.id);
+            if (!listed || held) && counted.latest.as_ref() != Some(&own.version) {
+                // (its downloads and when the list last had a new one of it stay; that one's file and
+                // notes aren't this version's)
+                *counted = Counted {
+                    downloads: counted.downloads,
+                    updated: counted.updated.take(),
+                    latest: Some(own.version.clone()),
+                    ..Counted::default()
+                };
+            }
+        }
+        all
+    }
+
+    /// The plugins of `catalogue` ([`PluginRegistry::browsed`]) that `browse` finds.
+    fn listings(&self, catalogue: &Catalogue, browse: &Browse) -> Vec<Listing> {
+        let mut installed = self.installed();
+        // (those the app comes with are each in it once already, by an entry that may stand for them)
+        for i in &mut installed {
+            i.apps_own &= !self.plugins.shipped().iter().any(|own| own.id == i.id);
+        }
+        self.store.listings(catalogue, &installed, browse)
+    }
+
     /// Browse's list from `catalogue`, as it shows now.
     fn list_of(&self, catalogue: Option<&Catalogue>) -> RegistryList {
-        let installed = self.installed();
         let browse = locked(&self.browse).clone();
-        let cards: Vec<RegistryCard> = catalogue
-            .map(|c| self.store.listings(c, &installed, &browse).iter().map(card).collect())
-            .unwrap_or_default();
+        let browsed = self.browsed(catalogue);
+        let cards: Vec<RegistryCard> = self.listings(&browsed, &browse).iter().map(card).collect();
         let updates = u32::try_from(self.known_updates(catalogue).len()).unwrap_or(u32::MAX);
         let note = locked(&self.problem).as_ref().map(|_| match catalogue {
             Some(c) if c.read_at > 0 => {
@@ -511,7 +577,7 @@ impl PluginRegistry {
             Some(_) => crate::tr("Couldn't reach the plugin list. This is the list kept from before.").to_owned(),
             None => crate::tr("Couldn't reach the plugin list.").to_owned(),
         });
-        let empty = if catalogue.is_none() {
+        let empty = if catalogue.is_none() && browsed.registry.entries.is_empty() {
             crate::tr("The plugin list isn't here yet.").to_owned()
         } else if browse.installed_only && browse.query.trim().is_empty() {
             crate::tr("Nothing from the plugin list is installed.").to_owned()
@@ -539,9 +605,8 @@ impl PluginRegistry {
 
     /// The listing of plugin `id`, as Browse shows it now.
     fn listing(&self, id: &str) -> Option<Listing> {
-        let catalogue = self.catalogue()?;
-        let installed = self.installed();
-        let mut all = self.store.listings(&catalogue, &installed, &Browse { sort: Sort::Name, ..Browse::default() });
+        let catalogue = self.browsed(self.catalogue().as_ref());
+        let mut all = self.listings(&catalogue, &Browse { sort: Sort::Name, ..Browse::default() });
         let at = all.iter().position(|l| l.entry.id == id)?;
         Some(all.swap_remove(at))
     }
@@ -550,7 +615,7 @@ impl PluginRegistry {
     /// the list's, what the downloads file says.
     fn kept_release(&self, entry: &Entry) -> Option<Release> {
         match entry.folder {
-            Some(_) => self.catalogue()?.folder_release(entry),
+            Some(_) => self.browsed(self.catalogue().as_ref()).folder_release(entry),
             None => self.store.kept_release(&entry.repo),
         }
     }
@@ -579,16 +644,22 @@ impl PluginRegistry {
         let updated = release.as_ref().and_then(|r| r.published.clone()).or_else(|| listing.updated.clone());
         let restricted_note = info
             .as_ref()
-            .filter(|p| !p.on && self.plugins.restricted() && !p.core)
+            .filter(|p| !p.on && self.plugins.restricted() && !self.plugins.is_apps_own(&p.id))
             .map(|_| crate::tr("Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.").to_owned());
         let home = listing.entry.home();
-        let readme_blocks_read = readme.as_deref().map(|r| readme_blocks(r, &home)).unwrap_or_default();
+        let mut readme_blocks_read = readme.as_deref().map(|r| readme_blocks(r, &home)).unwrap_or_default();
+        // none there, or not to be had: the one in the app's own file of it, its words (its pictures
+        // aren't in the file)
+        if readme_blocks_read.is_empty() {
+            readme_blocks_read = self.plugins.shipped_readme(id).map(|r| notes_blocks(&r)).unwrap_or_default();
+        }
         // (said once its README was asked for: not before, from what is kept)
         let no_readme = (asked && readme_blocks_read.is_empty() && note.is_none())
             .then(|| crate::tr("This plugin has no README.").to_owned());
         let updated_line =
             updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Last update: {0}", &[("0", &ago)]));
         // a folder's releases are the list repository's, many plugins' among them
+        let listed = !listing.entry.repo.is_empty();
         let updated_url = updated_line.as_ref().map(|_| match &listing.entry.folder {
             Some(_) => format!("https://github.com/{}/releases", listing.entry.repo),
             None => format!("https://github.com/{}/releases/latest", listing.entry.repo),
@@ -597,8 +668,8 @@ impl PluginRegistry {
         RegistryPage {
             card: card(listing),
             version_line,
-            repo_line: format!("github.com/{}", listing.entry.repo),
-            repo_url: home.web(),
+            repo_line: listed.then(|| format!("github.com/{}", listing.entry.repo)),
+            repo_url: listed.then(|| home.web()),
             updated_line,
             updated_url,
             author_url,
@@ -706,14 +777,14 @@ impl PluginRegistry {
             Err(offer) => return Some(offer.offer.refused.unwrap_or_default()),
         };
         // (what came is another version than the one known: never an older one, nor a broken one)
-        if !self.may_update_to(id, &waiting.download.bytes) {
+        if !self.may_update_to(id, &waiting.bytes) {
             return Some(crate::tr("No updates found.").to_owned());
         }
         // (asked last: turned on, or the plugin removed, as it downloaded)
         if self.plugins.restricted() {
             return Some(crate::tr("Restricted mode is on. Turn it off to update plugins.").to_owned());
         }
-        if self.plugins.update_asks(id, &waiting.download.bytes) {
+        if self.plugins.update_asks(id, &waiting.bytes) {
             return Some(
                 crate::tr("Its new version can do something its old one couldn't. Update it from its page.").to_owned(),
             );
@@ -731,13 +802,32 @@ impl PluginRegistry {
     }
 
     /// The download `waiting` installed as an import, and where it came from noted for its updates;
-    /// what to say if it couldn't be.
-    fn take_in(&self, Pending { download, id }: Pending) -> Option<String> {
-        let said = self.plugins.install(download.bytes);
+    /// the app's own file added again, off. What to say if it couldn't be.
+    fn take_in(&self, Pending { bytes, origin, id }: Pending) -> Option<String> {
+        let Some(origin) = origin else { return self.plugins.add_shipped(&id) };
+        let said = self.plugins.install(bytes);
         if said.is_none() {
-            self.store.installed(&id, download.origin);
+            self.store.installed(&id, origin);
         }
         said
+    }
+
+    /// The app's own file of the plugin `id` offered on the import screen, no network asked; none if
+    /// the app doesn't come with it.
+    fn offer_shipped(&self, id: &str) -> Option<RegistryOffer> {
+        let bytes = self.plugins.shipped_file(id)?.to_vec();
+        let offer = self.plugins.inspect(bytes.clone());
+        if offer.refused.is_none() {
+            *locked(&self.pending) = Some(Pending { bytes, origin: None, id: id.to_owned() });
+        }
+        Some(RegistryOffer { offer, id: id.to_owned() })
+    }
+
+    /// Whether the plugin file `bytes` is the plugin `id` the app comes with, newer than its own.
+    fn beats_shipped(&self, id: &str, bytes: &[u8]) -> bool {
+        let Ok(package) = crate::plugin_file::read_package(bytes) else { return false };
+        let newer = |own: &crate::plugins::AppsOwn| shared::newer(&package.manifest.version, &own.version);
+        package.manifest.id == id && self.plugins.shipped().iter().any(|own| own.id == id && newer(own))
     }
 
     /// A download read as an import is, checked against the id it must have, and offered: the
@@ -782,7 +872,7 @@ impl PluginRegistry {
         }
         offer.message.push('\n');
         offer.message.push_str(&from);
-        Ok((offer, Pending { download, id }))
+        Ok((offer, Pending { bytes: download.bytes, origin: Some(download.origin), id }))
     }
 }
 
@@ -875,12 +965,15 @@ impl PluginRegistry {
         Some(self.page_of(&listing, release, readme, false, None))
     }
 
-    /// Plugin `id`'s page with its release and README read again (what is kept if they can't be).
-    /// Reads the network: not on the interface's thread.
+    /// Plugin `id`'s page with its release and README read again (what is kept if they can't be;
+    /// nothing is asked for one the app comes with that the list doesn't have). Reads the network: not on the interface's thread.
     pub fn load_page(&self, id: String) -> Option<RegistryPage> {
         let listing = self.listing(&id)?;
         let (now, fetch) = (shared::now(), |r: Request| self.fetch(r));
         let entry = &listing.entry;
+        if entry.repo.is_empty() {
+            return Some(self.page_of(&listing, None, None, false, None));
+        }
         let release = if entry.folder.is_some() {
             // (unchanged, or not to be had: as it was)
             if let Some(stats) = self.store.stats_again(now, &fetch)
@@ -918,13 +1011,31 @@ impl PluginRegistry {
     }
 
     /// Listed plugin `id`'s newest release downloaded, checked and offered on the import screen;
-    /// nothing kept until [`PluginRegistry::install`]. Reads the network: not on the interface's
+    /// nothing kept until [`PluginRegistry::install`]. For one the app comes with, the app's own file,
+    /// unless the list has a newer one that can be had. Reads the network: not on the interface's
     /// thread.
     pub fn offer(&self, id: String) -> RegistryOffer {
-        let Some(entry) = self.catalogue().and_then(|c| c.registry.entry(&id).cloned()) else {
+        let browsed = self.browsed(self.catalogue().as_ref());
+        let Some(entry) = browsed.registry.entry(&id) else {
             return refused(crate::tr("This plugin isn't on the plugin list.").to_owned());
         };
-        let (download, from) = self.download_listed(&entry);
+        let own = self.plugins.shipped().iter().find(|own| own.id == id).map(|own| own.version.as_str());
+        let newest = browsed.stats.plugins.get(&id).and_then(|c| c.latest.as_deref());
+        if own.is_some()
+            && newest == own
+            && let Some(offered) = self.offer_shipped(&id)
+        {
+            return offered;
+        }
+        let (download, from) = self.download_listed(entry);
+        // a removed one is there to install whatever becomes of the download
+        let removed = own.is_some() && !self.installed().iter().any(|i| i.id == id);
+        if removed
+            && !download.as_ref().is_ok_and(|d| self.beats_shipped(&id, &d.bytes))
+            && let Some(offered) = self.offer_shipped(&id)
+        {
+            return offered;
+        }
         self.offer_download(download, from)
     }
 

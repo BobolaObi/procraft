@@ -393,7 +393,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Combine Mode", "Hali ya kuunganisha"),
     ("Comic", "Katuni"),
     ("Community", "Jamii"),
-    ("Community plugins", "Programu jalizi za jumuiya"),
     ("Compact", "Iliyofupishwa"),
     ("Complementary", "Rangi kinzani"),
     ("Continue filling", "Endelea kujaza"),
@@ -409,7 +408,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Copy link", "Nakili kiungo"),
     ("Copy the canvas", "Nakili turubai"),
     ("Copy the layer", "Nakili tabaka"),
-    ("Core plugins", "Programu jalizi za msingi"),
     ("Couldn't be deleted", "Imeshindwa kufuta"),
     ("Couldn't check for updates.", "Imeshindwa kuangalia masasisho."),
     (
@@ -789,6 +787,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Install", "Sakinisha"),
     ("Install from URL", "Sakinisha kutoka URL"),
     ("Installed", "Imesakinishwa"),
+    ("Installed plugins", "Programu jalizi zilizosakinishwa"),
     ("Installed: {0}", "Imesakinishwa: {0}"),
     ("Intense Blending", "Uchanganyaji mkali"),
     ("Intense Glaze", "Tabaka la rangi iliyokolea"),
@@ -1058,10 +1057,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No camera app is available.", "Hakuna programu ya kamera inayopatikana."),
     ("No camera is available.", "Hakuna kamera inayopatikana."),
-    (
-        "No community plugins yet. Browse the plugin store, or import a .craft-plugin file.",
-        "Bado hakuna programu jalizi za jumuiya. Vinjari duka la programu jalizi, au leta faili ya .craft-plugin.",
-    ),
     ("No filtering", "Bila uchujaji"),
     (
         "No graphics backend could draw the window.\n\n{0}\n\nUpdating the graphics driver may help. ProCraft's log is {1}",
@@ -1069,6 +1064,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("No plugins for this app yet.", "Bado hakuna programu jalizi za programu hii."),
     ("No plugins found.", "Hakuna programu jalizi zilizopatikana."),
+    (
+        "No plugins installed yet. Browse the plugin store, or import a .craft-plugin file.",
+        "Bado hakuna programu jalizi zilizosakinishwa. Vinjari duka la programu jalizi, au leta faili ya .craft-plugin.",
+    ),
     ("No results", "Hakuna matokeo"),
     ("No room", "Hakuna nafasi"),
     ("No updates found.", "Hakuna masasisho yaliyopatikana."),
@@ -1337,7 +1336,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Remove", "Ondoa"),
     ("Remove this plugin?", "Uondoe programu jalizi hii?"),
     ("Remove {0}?", "Uondoe {0}?"),
-    ("Removed core plugins", "Programu jalizi za msingi zilizoondolewa"),
     ("Rename", "Badili jina"),
     ("Rename Layout", "Badili jina la mpangilio"),
     ("Rename library", "Rename maktaba"),

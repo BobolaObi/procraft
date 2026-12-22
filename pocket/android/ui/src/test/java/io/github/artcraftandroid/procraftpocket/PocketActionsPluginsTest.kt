@@ -27,6 +27,16 @@ class PocketActionsPluginsTest {
         assertTrue(icons, icons.trim().endsWith("PcIcons.TabHelp, PcIcons.TabPlugins"))
     }
 
+    /** One list under one heading, over every plugin in the order they are kept in; none set apart, none to restore. */
+    @Test
+    fun theListHasOneHeadingOverEveryPlugin() {
+        val list = source("PocketPluginsUi.kt").substringAfter("fun PluginsList(vm: PocketViewModel) {").substringBefore("\n}\n")
+        assertEquals(listOf("Installed plugins"), Regex("""SectionHeader\(tr\("([^"]*)"\)\)""").findAll(list).map { it.groupValues[1] }.toList())
+        assertTrue(list.indexOf("tr(\"Browse plugins\")") < list.indexOf("SectionHeader(tr("))
+        assertTrue(list, list.contains("for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info)"))
+        assertFalse(list, list.contains("Restore"))
+    }
+
     @Test
     fun prefsListsNoPluginsRow() {
         val tools = source("PocketTools.kt")
