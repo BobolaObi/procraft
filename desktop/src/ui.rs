@@ -5056,6 +5056,43 @@ mod tests {
         }
     }
 
+    /// Ctrl+Z and Ctrl+Shift+Z with Crop and Resize or the guide editor open leave the artwork under
+    /// it as it is: closed, its steps are where they were.
+    #[test]
+    fn ctrl_z_in_crop_and_the_guide_editor_leaves_the_artwork_alone() {
+        for crop in [true, false] {
+            let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            for _ in 0..3 {
+                w.stroke();
+            }
+            w.ctrl_key(Key::Z, false);
+            if crop {
+                w.ui.crop.begin(&w.session);
+            } else {
+                w.session.set_guide_on(true);
+                w.ui.guide_editor.begin(&w.session);
+            }
+            w.frame();
+            // (more than there are of the artwork's, and one made again)
+            for shift in [false, false, false, false, true] {
+                w.ctrl_key(Key::Z, shift);
+            }
+            assert!(w.ui.crop.open == crop && w.ui.guide_editor.open != crop, "still open");
+            if crop {
+                w.session.set_touch_cropping(false);
+                w.session.crop_end(false);
+            } else {
+                w.session.set_touch_guide_editing(false);
+                w.session.guide_edit_end(false);
+            }
+            let left = |step: &dyn Fn() -> Option<String>| std::iter::from_fn(step).take(10).collect::<Vec<_>>();
+            let redone = left(&|| w.session.redo());
+            assert_eq!(redone, ["Paint stroke"], "crop {crop}");
+            let undone = left(&|| w.session.undo());
+            assert_eq!(undone.iter().filter(|n| *n == "Paint stroke").count(), 3, "crop {crop}: {undone:?}");
+        }
+    }
+
     /// A tablet's pen taps the side bar's undo and redo sliding some points as it lands (a small
     /// tablet's millimetre is several of the screen's points), or slowly: each is still a tap, as
     /// on a touch screen's buttons (a click stopped at 6 points and 0.8 s, so they were lost), by

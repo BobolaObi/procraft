@@ -18357,7 +18357,7 @@ fn the_clone_source_held_on_locks_so_each_stroke_copies_from_there() {
 }
 
 /// Text as the tests draw it: Inter, black, at the canvas's top left.
-fn text_info(text: &str) -> crate::TextInfo {
+pub(crate) fn text_info(text: &str) -> crate::TextInfo {
     crate::TextInfo {
         text: text.to_owned(),
         font: "inter".to_owned(),

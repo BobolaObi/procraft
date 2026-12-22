@@ -550,7 +550,7 @@ impl CanvasSession {
     /// text edit, its layer still text. None while text is being edited.
     pub fn text_undo_layer(&self) -> Option<u64> {
         let st = self.shared.lock();
-        if st.text_edit.is_some() {
+        if st.text_edit.is_some() || st.editor_open() {
             return None;
         }
         let step = st.canvas.as_ref()?.undo_step()?;
@@ -562,6 +562,9 @@ impl CanvasSession {
     /// the redo it is edited again.
     pub fn text_redo_layer(&self) -> Option<u64> {
         let st = self.shared.lock();
+        if st.editor_open() {
+            return None;
+        }
         let step = st.canvas.as_ref()?.redo_step()?;
         st.text_steps.iter().rev().find(|(s, _)| *s == step).map(|(_, l)| l.0)
     }
