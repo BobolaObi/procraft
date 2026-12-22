@@ -1,8 +1,8 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.canvas.uprightPicture
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -234,7 +234,7 @@ fun SourceEditor(session: CanvasSession, kind: SourceKind, close: (Boolean) -> U
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             val read = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }?.let { greyFrom(it) } }.getOrNull()
+                runCatching { uprightPicture { context.contentResolver.openInputStream(uri) }?.let { greyFrom(it) } }.getOrNull()
             }
             if (read != null) working = read
         }

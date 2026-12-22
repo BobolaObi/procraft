@@ -4656,7 +4656,7 @@ fn read_insert(session: &CanvasSession, path: &std::path::Path, private: bool) -
         }
         return Inserted::Frames { added: done.added, full: done.full, assist: false };
     }
-    match image::load_from_memory(&bytes) {
+    match procraft_core::read_upright(&bytes) {
         Ok(picture) => {
             let rgba = picture.to_rgba8();
             let image =

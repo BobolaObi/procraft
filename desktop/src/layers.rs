@@ -1050,7 +1050,7 @@ impl Layers {
         let Some(path) = crate::files::dialog().set_title(tr("Replace Material Map Content")).pick_file() else {
             return;
         };
-        let Ok(picture) = image::open(&path) else {
+        let Ok(picture) = procraft_core::open_upright(&path) else {
             self.notice = Some((tr("This picture can't be opened.").to_owned(), true, NoticeKind::Problem));
             return;
         };

@@ -1,5 +1,7 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.canvas.pictureTurn
+import io.github.artcraftandroid.procraft.canvas.upright
 import io.github.artcraftandroid.procraft.localized
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
@@ -445,7 +447,7 @@ class PocketReference(private val scope: CoroutineScope, private val app: Applic
         scope.launch {
             val picture = withContext(Dispatchers.IO) {
                 runCatching {
-                    windowPicture { o -> app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } }
+                    windowPicture { o -> app.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } }?.upright(pictureTurn { app.contentResolver.openInputStream(uri) })
                 }.getOrNull()
             }
             if (picture == null) {

@@ -477,7 +477,7 @@ impl Reference {
         else {
             return;
         };
-        match image::open(path) {
+        match procraft_core::open_upright(&path) {
             Ok(picture) => {
                 let picture = kept_picture(picture);
                 self.take_picture(ctx, &picture);

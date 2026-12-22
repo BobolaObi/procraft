@@ -1,8 +1,8 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.canvas.uprightPicture
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -279,7 +279,7 @@ fun CanvasInfoPage(vm: PocketViewModel, session: CanvasSession) {
     var name by remember { mutableStateOf(session.name()) }
     var author by remember { mutableStateOf(info.author) }
     var profile by remember { mutableStateOf(session.profile()) }
-    var photo by remember { mutableStateOf(dir?.let { File(it, "about/photo.jpg") }?.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }) }
+    var photo by remember { mutableStateOf(dir?.let { File(it, "about/photo.jpg") }?.takeIf { it.exists() }?.let { f -> uprightPicture { f.inputStream() }?.asImageBitmap() }) }
     var newPhoto by remember { mutableStateOf<ByteArray?>(null) }
     val signature = remember { mutableStateListOf<List<Offset>>().apply { addAll(readSignature(dir)) } }
     val context = LocalContext.current
@@ -289,7 +289,7 @@ fun CanvasInfoPage(vm: PocketViewModel, session: CanvasSession) {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
                 // only a picture that reads takes the old one's place
-                val shown = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                val shown = bytes?.let { uprightPicture(it)?.asImageBitmap() }
                 if (bytes != null && shown != null) {
                     newPhoto = bytes
                     photo = shown

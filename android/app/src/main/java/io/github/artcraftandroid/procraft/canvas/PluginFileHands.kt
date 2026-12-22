@@ -100,7 +100,7 @@ class PluginFileHands(private val app: Context, private val plugins: Plugins) {
             val (w, h) = bounds.outWidth to bounds.outHeight
             if (w <= 0 || h <= 0) return null
             if (maxOf(w, h) <= most && bounds.outMimeType in READ) return null
-            val turn = open()?.use { runCatching { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1) } ?: 1
+            val turn = pictureTurn(open)
             val options = BitmapFactory.Options().apply {
                 inSampleSize = pictureSample(w, h, most)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -118,20 +118,7 @@ class PluginFileHands(private val app: Context, private val plugins: Plugins) {
             }
             if (made !== read) read.recycle()
             made.recycle()
-            return if (turn >= 5) h to w else w to h
-        }
-
-        /** What turns a picture kept the way EXIF's orientation [orientation] says (1 to 8) upright. */
-        internal fun turned(orientation: Int) = android.graphics.Matrix().apply {
-            when (orientation) {
-                2 -> setScale(-1f, 1f)
-                3 -> setRotate(180f)
-                4 -> setScale(1f, -1f)
-                5 -> { setRotate(90f); postScale(-1f, 1f) }
-                6 -> setRotate(90f)
-                7 -> { setRotate(270f); postScale(-1f, 1f) }
-                8 -> setRotate(270f)
-            }
+            return uprightSize(w, h, turn)
         }
     }
 }

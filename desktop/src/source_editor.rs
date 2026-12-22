@@ -639,7 +639,7 @@ fn search_field(ui: &mut Ui, field: Rect, query: &mut String) {
 /// A picture the user picks, as a source image; none if they pick none or it can't be read.
 fn picked_picture(title: &str) -> Option<Vec<u8>> {
     let path = crate::files::dialog().set_title(title).add_filter(tr("Pictures"), PICTURES).pick_file()?;
-    let picture = std::fs::read(&path).ok().and_then(|bytes| image::load_from_memory(&bytes).ok());
+    let picture = procraft_core::open_upright(&path).ok();
     let Some(picture) = picture else {
         crate::files::tell(tr("Can't import it"), tr("This picture can't be opened."));
         return None;

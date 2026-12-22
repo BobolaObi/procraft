@@ -1,7 +1,7 @@
 package io.github.artcraftandroid.procraft.ui
 
+import io.github.artcraftandroid.procraft.canvas.uprightPicture
 import io.github.artcraftandroid.procraft.tr
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -144,7 +144,7 @@ fun CanvasInfo(vm: CanvasViewModel) {
     var page by remember { mutableIntStateOf(0) }
     var name by remember { mutableStateOf(session.name()) }
     var author by remember { mutableStateOf(info?.author ?: "") }
-    var photo by remember { mutableStateOf<ImageBitmap?>(about?.let { File(it, "photo.jpg") }?.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }) }
+    var photo by remember { mutableStateOf<ImageBitmap?>(about?.let { File(it, "photo.jpg") }?.takeIf { it.exists() }?.let { f -> uprightPicture { f.inputStream() }?.asImageBitmap() }) }
     var newPhoto by remember { mutableStateOf<android.net.Uri?>(null) }
     // the profile picked on its page, set on Done
     var profile by remember { mutableStateOf(session.profile()) }
@@ -162,7 +162,7 @@ fun CanvasInfo(vm: CanvasViewModel) {
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         // only a picture that reads takes the old photo's place
-        val picked = uri?.let { runCatching { context.contentResolver.openInputStream(it)?.use { s -> BitmapFactory.decodeStream(s) }?.asImageBitmap() }.getOrNull() }
+        val picked = uri?.let { uprightPicture { context.contentResolver.openInputStream(it) }?.asImageBitmap() }
         if (picked != null) {
             newPhoto = uri
             photo = picked

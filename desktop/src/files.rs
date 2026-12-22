@@ -514,7 +514,7 @@ pub fn pick_picture() -> Option<PathBuf> {
 /// it can't be read.
 pub fn picture_artwork(path: &Path) -> Result<Arc<CanvasSession>, String> {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let picture = image::open(path).map_err(|e| e.to_string())?;
+    let picture = procraft_core::open_upright(path).map_err(|e| e.to_string())?;
     let rgba = picture.to_rgba8();
     let image = ThumbnailImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() };
     Ok(CanvasSession::from_image(image, name))
@@ -601,7 +601,7 @@ pub fn open_artwork_files(paths: Vec<PathBuf>) -> Option<(Arc<CanvasSession>, Op
         "psd" | "psb" => open_psd(&path, &name),
         "pdf" => open_pdf(&path, &name),
         "png" => read_png(&path).map(|image| CanvasSession::from_image(image, name)),
-        "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" => image::open(&path)
+        "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" => procraft_core::open_upright(&path)
             .map(|picture| {
                 let rgba = picture.to_rgba8();
                 let image = ThumbnailImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() };

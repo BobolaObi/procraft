@@ -142,7 +142,7 @@ impl CanvasInfo {
         if !self.photo_read {
             self.photo_read = true;
             let file = self.dir.as_ref().map(|d| Path::new(d).join("about").join("photo.jpg"));
-            if let Some(picture) = file.and_then(|f| image::open(f).ok()) {
+            if let Some(picture) = file.and_then(|f| procraft_core::open_upright(&f).ok()) {
                 self.photo = Some(photo_texture(ctx, &picture.to_rgba8()));
             }
         }
@@ -454,7 +454,7 @@ impl CanvasInfo {
                 .set_title(tr("Photo"))
                 .add_filter(tr("Pictures"), &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
                 .pick_file()
-            && let Ok(picture) = image::open(path)
+            && let Ok(picture) = procraft_core::open_upright(&path)
         {
             let rgba = picture.to_rgba8();
             self.photo = Some(photo_texture(ui.ctx(), &rgba));

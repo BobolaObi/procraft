@@ -2718,14 +2718,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val p3 = bounds.outColorSpace == android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.DISPLAY_P3)
         val sample = halvingsToFit(bounds.outWidth, bounds.outHeight, MAX_PICTURE)
-        if (sample == 1) return ClipboardPicture(bounds.outWidth, bounds.outHeight, p3)
+        val turn = pictureTurn { resolver.openInputStream(uri) }
+        if (sample == 1) return uprightSize(bounds.outWidth, bounds.outHeight, turn).let { (w, h) -> ClipboardPicture(w, h, p3) }
         // the decoder's own size for it, shrunk
         val sampled = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
             inSampleSize = sample
         }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, sampled) }
-        ClipboardPicture(sampled.outWidth.coerceAtLeast(1), sampled.outHeight.coerceAtLeast(1), p3)
+        uprightSize(sampled.outWidth.coerceAtLeast(1), sampled.outHeight.coerceAtLeast(1), turn).let { (w, h) -> ClipboardPicture(w, h, p3) }
     }.getOrNull()
 
     /** The New canvas list's Clipboard row: a new artwork of the picture on the system's clipboard, as a picture file brought in makes one. */
@@ -5943,7 +5944,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrDefault(false)
 
     /**
-     * A picture's straight RGBA pixels, at most [MAX_PICTURE] pixels on a side, its colours turned
+     * A picture's straight RGBA pixels, upright, at most [MAX_PICTURE] pixels on a side, its colours turned
      * into Display P3 ([p3]) or sRGB.
      */
     private fun decodePicture(uri: android.net.Uri, p3: Boolean): io.github.artcraftandroid.procraft.core.ThumbnailImage? = runCatching {
@@ -5958,9 +5959,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             inPreferredColorSpace = android.graphics.ColorSpace.get(if (p3) android.graphics.ColorSpace.Named.DISPLAY_P3 else android.graphics.ColorSpace.Named.SRGB)
         }
         val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-        val buffer = ByteBuffer.allocate(bitmap.width * bitmap.height * 4)
-        bitmap.copyPixelsToBuffer(buffer)
-        io.github.artcraftandroid.procraft.core.ThumbnailImage(bitmap.width.toUInt(), bitmap.height.toUInt(), buffer.array())
+        uprightPixels(bitmap, pictureTurn { resolver.openInputStream(uri) })
     }.getOrNull()
 
     // QuickShape
@@ -6660,7 +6659,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         val resolver = getApplication<Application>().contentResolver
                         // no bigger than the core keeps it
-                        windowPicture { o -> resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } }
+                        windowPicture { o -> resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) } }?.upright(pictureTurn { resolver.openInputStream(uri) })
                     }.getOrNull()
                 }
                 if (image == null) {
@@ -8281,6 +8280,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 var sample = 1
                 while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
                 resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+                    ?.upright(pictureTurn { resolver.openInputStream(uri) })
             }.getOrNull()
         }
         if (bitmap == null) {
