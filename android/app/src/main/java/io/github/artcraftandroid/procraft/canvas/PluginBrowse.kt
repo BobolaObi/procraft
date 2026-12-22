@@ -11,6 +11,7 @@ import io.github.artcraftandroid.procraft.core.PluginUpdate
 import io.github.artcraftandroid.procraft.core.RegistryList
 import io.github.artcraftandroid.procraft.core.RegistryOffer
 import io.github.artcraftandroid.procraft.core.RegistryPage
+import io.github.artcraftandroid.procraft.core.RegistryShow
 import io.github.artcraftandroid.procraft.core.RegistrySort
 import io.github.artcraftandroid.procraft.tr
 import kotlinx.coroutines.CoroutineDispatcher
@@ -49,7 +50,7 @@ class PluginBrowse(
         private set
 
     val sort: RegistrySort get() = list?.sort ?: RegistrySort.DOWNLOADS
-    val installedOnly: Boolean get() = list?.installedOnly ?: false
+    val show: RegistryShow get() = list?.show ?: RegistryShow.ALL
 
     /** The list is being read again. */
     var reading by mutableStateOf(false)
@@ -91,7 +92,7 @@ class PluginBrowse(
     /** Browse opened: the list kept at once, then read again (if it's over an hour old) with the updates. */
     fun open() {
         pictures.askAgain()
-        runCatching { registry.list() }.getOrNull()?.let(::shown)
+        runCatching { registry.comeBack() }.getOrNull()?.let(::shown)
         refresh(force = false)
     }
 
@@ -164,8 +165,14 @@ class PluginBrowse(
         runCatching { registry.sortBy(by) }.getOrNull()?.let(::shown)
     }
 
-    fun showInstalledOnly(only: Boolean) {
-        runCatching { registry.showInstalledOnly(only) }.getOrNull()?.let(::shown)
+    /** All the plugins, those installed or those not, for this visit to Browse. */
+    fun show(which: RegistryShow) {
+        runCatching { registry.show(which) }.getOrNull()?.let(::shown)
+    }
+
+    /** Browse is opened from the Plugins page: it starts with all of them. */
+    fun enter() {
+        if (show != RegistryShow.ALL) show(RegistryShow.ALL)
     }
 
     /** Check for updates (the Plugins page's): the list and the installed plugins' releases read again, and how many updates there are told. */
@@ -190,9 +197,11 @@ class PluginBrowse(
         }
     }
 
+    /** Back on the list from a plugin's page: what was installed or removed there now comes or goes by [show]. */
     fun closePage() {
         pictures.leavePage()
         page = null
+        if (list != null) runCatching { registry.comeBack() }.getOrNull()?.let(::shown)
     }
 
     /** Listed plugin [id]'s newest release downloaded and offered on the import screen. */

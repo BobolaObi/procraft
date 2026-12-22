@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use craft_plugin_host::app::{Request, Response};
 use craft_plugin_host::registry::{
     self as shared, Ago, Browse, Catalogue, Counted, Download, Entry, Home, Installed, Listing, Origin, Problem,
-    Release, Sort, Source, Store, Update, readme,
+    Release, Show, Sort, Source, Store, Update, readme,
 };
 
 use crate::plugin_notices::Notices;
@@ -81,6 +81,41 @@ pub fn registry_sort_names() -> Vec<String> {
     ]
 }
 
+/// Which plugins Browse shows, by whether they are installed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum RegistryShow {
+    #[default]
+    All,
+    Installed,
+    NotInstalled,
+}
+
+impl From<RegistryShow> for Show {
+    fn from(show: RegistryShow) -> Show {
+        match show {
+            RegistryShow::All => Show::All,
+            RegistryShow::Installed => Show::Installed,
+            RegistryShow::NotInstalled => Show::NotInstalled,
+        }
+    }
+}
+
+impl From<Show> for RegistryShow {
+    fn from(show: Show) -> RegistryShow {
+        match show {
+            Show::All => RegistryShow::All,
+            Show::Installed => RegistryShow::Installed,
+            Show::NotInstalled => RegistryShow::NotInstalled,
+        }
+    }
+}
+
+/// What Browse's Show choices are called, in their order.
+#[uniffi::export]
+pub fn registry_show_names() -> Vec<String> {
+    vec![crate::tr("All").to_owned(), crate::tr("Installed only").to_owned(), crate::tr("Not installed").to_owned()]
+}
+
 /// A plugin's card in Browse.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryCard {
@@ -125,10 +160,10 @@ pub struct RegistryList {
     pub empty: String,
     /// The updates known for the plugins installed.
     pub updates: u32,
-    /// The search, the order and whether only what is installed shows, as now.
+    /// The search, the order and which show by whether they are installed, as now.
     pub query: String,
     pub sort: RegistrySort,
-    pub installed_only: bool,
+    pub show: RegistryShow,
 }
 
 /// A block of a README, as a plugin's page draws it.
@@ -179,19 +214,34 @@ impl From<shared::pictures::Picture> for RegistryPicture {
     }
 }
 
+/// A line of a plugin's page: what it says of the plugin, up to and with its colon and the space
+/// after it ("Last update: "), and that ("3 days ago"), which is what a line that opens a page shows
+/// as its link.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RegistryLine {
+    pub label: String,
+    pub value: String,
+}
+
+/// The line `words` (in the app's language, "Version: {0}") with `value` at its `{0}`.
+pub(crate) fn page_line(words: &str, value: &str) -> RegistryLine {
+    let (label, after) = words.split_once("{0}").unwrap_or((words, ""));
+    RegistryLine { label: label.to_owned(), value: format!("{value}{after}") }
+}
+
 /// A plugin's page.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryPage {
     pub card: RegistryCard,
-    /// Its newest version and the one installed: "Version 1.2.0 (installed: 1.0.0)".
-    pub version_line: Option<String>,
-    /// Where it lives: "github.com/owner/name", and its address, for the system's browser; none for
+    /// Its newest version and the one installed: "Version: 1.2.0 (installed: 1.0.0)".
+    pub version_line: Option<RegistryLine>,
+    /// Where it lives: "Repository: github.com/owner/name", and its address, for the system's browser; none for
     /// one the app comes with that the list doesn't have.
-    pub repo_line: Option<String>,
+    pub repo_line: Option<RegistryLine>,
     pub repo_url: Option<String>,
     /// When it was last updated: "Last update: 3 days ago", and its releases' page on GitHub, which
     /// the line opens in the system's browser.
-    pub updated_line: Option<String>,
+    pub updated_line: Option<RegistryLine>,
     pub updated_url: Option<String>,
     /// While it's installed, as its manifest says: its author's page (the By line opens it) and
     /// where to support its author.
@@ -579,12 +629,15 @@ impl PluginRegistry {
         });
         let empty = if catalogue.is_none() && browsed.registry.entries.is_empty() {
             crate::tr("The plugin list isn't here yet.").to_owned()
-        } else if browse.installed_only && browse.query.trim().is_empty() {
-            crate::tr("Nothing from the plugin list is installed.").to_owned()
-        } else if browse.query.trim().is_empty() {
-            crate::tr("No plugins for this app yet.").to_owned()
-        } else {
+        } else if !browse.query.trim().is_empty() {
             crate::tr("No plugins found.").to_owned()
+        } else {
+            let any = browse.show != Show::All && !self.listings(&browsed, &Browse::default()).is_empty();
+            match browse.show {
+                Show::Installed if any => crate::tr("None of these plugins is installed yet.").to_owned(),
+                Show::NotInstalled if any => crate::tr("All of these plugins are installed already.").to_owned(),
+                _ => crate::tr("No plugins for this app yet.").to_owned(),
+            }
         };
         let summary = if cards.len() == 1 {
             crate::tr("Showing 1 plugin").to_owned()
@@ -599,7 +652,7 @@ impl PluginRegistry {
             updates,
             query: browse.query,
             sort: browse.sort.into(),
-            installed_only: browse.installed_only,
+            show: browse.show.into(),
         }
     }
 
@@ -635,10 +688,11 @@ impl PluginRegistry {
         let newest = release.as_ref().map(|r| r.version.clone()).or_else(|| listing.latest.clone());
         let version_line = match (&newest, &info) {
             (Some(newest), Some(p)) if *newest != p.version => {
-                Some(crate::trf("Version {0} (installed: {1})", &[("0", newest), ("1", &p.version)]))
+                let words = crate::tr("Version: {0} (installed: {1})").replace("{1}", &p.version);
+                Some(page_line(&words, newest))
             }
-            (Some(newest), _) => Some(crate::trf("Version {0}", &[("0", newest)])),
-            (None, Some(p)) => Some(crate::trf("Installed: {0}", &[("0", &p.version)])),
+            (Some(newest), _) => Some(page_line(crate::tr("Version: {0}"), newest)),
+            (None, Some(p)) => Some(page_line(crate::tr("Installed: {0}"), &p.version)),
             (None, None) => None,
         };
         let updated = release.as_ref().and_then(|r| r.published.clone()).or_else(|| listing.updated.clone());
@@ -657,7 +711,7 @@ impl PluginRegistry {
         let no_readme = (asked && readme_blocks_read.is_empty() && note.is_none())
             .then(|| crate::tr("This plugin has no README.").to_owned());
         let updated_line =
-            updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Last update: {0}", &[("0", &ago)]));
+            updated.as_deref().and_then(ago_of).map(|ago| page_line(crate::tr("Last update: {0}"), &ago));
         // a folder's releases are the list repository's, many plugins' among them
         let listed = !listing.entry.repo.is_empty();
         let updated_url = updated_line.as_ref().map(|_| match &listing.entry.folder {
@@ -668,7 +722,10 @@ impl PluginRegistry {
         RegistryPage {
             card: card(listing),
             version_line,
-            repo_line: listed.then(|| format!("github.com/{}", listing.entry.repo)),
+            repo_line: listed.then(|| RegistryLine {
+                label: crate::tr("Repository: ").to_owned(),
+                value: format!("github.com/{}", listing.entry.repo),
+            }),
             repo_url: listed.then(|| home.web()),
             updated_line,
             updated_url,
@@ -886,7 +943,9 @@ impl PluginRegistry {
         Arc::new(PluginRegistry::with_store(plugins, store, network, folder))
     }
 
-    /// What Browse shows from what is kept (quick), as its search, order and filter are now.
+    /// What Browse shows from what is kept (quick), as its search, order and choice are now. A plugin
+    /// installed or removed says so on its card, but comes or goes by the choice only as the person
+    /// comes back to the list ([`PluginRegistry::come_back`]) or changes what it shows.
     pub fn list(&self) -> RegistryList {
         let catalogue = self.catalogue();
         self.list_of(catalogue.as_ref())
@@ -896,19 +955,27 @@ impl PluginRegistry {
     /// id or tags.
     pub fn search(&self, query: String) -> RegistryList {
         locked(&self.browse).query = query;
-        self.list()
+        self.come_back()
     }
 
     /// Browse in the order `sort` (quick), kept for the next run.
     pub fn sort_by(&self, sort: RegistrySort) -> RegistryList {
         locked(&self.browse).sort = sort.into();
         self.store.set_sort(sort.into());
-        self.list()
+        self.come_back()
     }
 
-    /// Browse showing only the plugins installed, or all (quick).
-    pub fn show_installed_only(&self, only: bool) -> RegistryList {
-        locked(&self.browse).installed_only = only;
+    /// Browse showing all the plugins, those installed or those not (quick): for this visit, so
+    /// [`RegistryShow::All`] as it is opened from the Plugins page.
+    pub fn show(&self, show: RegistryShow) -> RegistryList {
+        locked(&self.browse).show = show.into();
+        self.come_back()
+    }
+
+    /// What Browse shows as the person comes to it, or back from a plugin's page (quick): what was
+    /// installed or removed meanwhile now comes or goes by its choice.
+    pub fn come_back(&self) -> RegistryList {
+        self.count_installed();
         self.list()
     }
 
@@ -933,6 +1000,9 @@ impl PluginRegistry {
         if refreshed_now {
             self.notices.read_again(self.store.sources(), self.store.app(), &fetch);
             self.turn_off_kept();
+        }
+        if force {
+            self.count_installed();
         }
         let age = if force { 1 } else { shared::RELEASE_AGE };
         self.store.check_updates(catalogue.as_ref(), &self.installed(), now, age, &fetch);
@@ -1206,6 +1276,12 @@ impl PluginRegistry {
 }
 
 impl PluginRegistry {
+    /// The plugins installed now are those Browse's Show choice goes by.
+    fn count_installed(&self) {
+        let now = self.plugins.plugins().into_iter().map(|p| p.id).collect();
+        locked(&self.browse).installed_then = Some(now);
+    }
+
     /// The store over `plugins` kept in `folder`, reading from `sources` rather than GitHub: a list
     /// of one's own, or a test's server.
     pub fn reading_from(

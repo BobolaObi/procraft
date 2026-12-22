@@ -529,12 +529,39 @@ pub enum Sort {
     Name,
 }
 
-/// What Browse shows of the list: a search, the order, and whether only what is installed.
+/// Which plugins Browse shows, by whether they are installed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Show {
+    #[default]
+    All,
+    Installed,
+    NotInstalled,
+}
+
+/// What Browse shows of the list: a search, the order, and which by whether they are installed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Browse {
     pub query: String,
     pub sort: Sort,
+    /// As [`Show::Installed`], for an app with that switch alone.
     pub installed_only: bool,
+    pub show: Show,
+    /// The plugins (by id) `show` counts as installed: those that were when the person last came to
+    /// the list, so that none comes or goes under their finger; none: those installed now.
+    pub installed_then: Option<HashSet<String>>,
+}
+
+impl Browse {
+    /// Whether the plugin `id`, `installed` now or not, is among those it shows.
+    fn shows(&self, id: &str, installed: bool) -> bool {
+        let counted = self.installed_then.as_ref().map_or(installed, |then| then.contains(id));
+        let wanted = match self.show {
+            Show::All => true,
+            Show::Installed => counted,
+            Show::NotInstalled => !counted,
+        };
+        wanted && (installed || !self.installed_only)
+    }
 }
 
 /// A plugin as Browse shows it.
@@ -553,7 +580,7 @@ pub struct Listing {
 }
 
 /// What Browse lists: the entries that run in `app` and its version, not of an id of the app's own
-/// (unless they live in the app's list repository), found by `browse`'s search (and only those installed, if it says), in its order; each with its
+/// (unless they live in the app's list repository), found by `browse`'s search (and only those installed, or not, if it says), in its order; each with its
 /// downloads and when it was updated (`stats`), the newest version known (`latest`, by id: the
 /// releases read, over the downloads file's), and whether it is installed and a newer version is
 /// known.
@@ -577,7 +604,7 @@ pub fn listings(
             let newest = read.map(|(v, _)| v.clone()).or_else(|| counted.and_then(|c| c.latest.clone()));
             let updated = read.and_then(|(_, t)| t.clone()).or_else(|| counted.and_then(|c| c.updated.clone()));
             let here = installed.iter().find(|i| i.id == e.id).map(|i| i.version.clone());
-            if browse.installed_only && here.is_none() {
+            if !browse.shows(&e.id, here.is_some()) {
                 return None;
             }
             let update = matches!((&here, &newest), (Some(here), Some(newest)) if newer(newest, here));

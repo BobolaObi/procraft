@@ -1432,7 +1432,10 @@ impl Actions {
         }
         let plugins = Arc::clone(&prefs.plugins);
         match store_click {
-            Some(0) => self.page = Page::PluginBrowse,
+            Some(0) => {
+                self.store.enter(&plugins);
+                self.page = Page::PluginBrowse;
+            }
             Some(2) => self.store.update_all(ui.ctx(), &plugins),
             Some(_) => self.store.check_updates(ui.ctx(), &plugins),
             None => {}
@@ -4077,7 +4080,6 @@ mod tests {
             features: Vec::new(),
             top: Vec::new(),
             api: 0,
-            core: false,
             brush_controls: Vec::new(),
             actions: Vec::new(),
             kinds: Vec::new(),
@@ -4441,6 +4443,16 @@ mod tests {
         frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| l.note.is_some()));
         let card = |p: &Page| p.actions.store.list.as_ref()?.cards.iter().find(|c| c.id == first.id).cloned();
         assert_eq!(card(&page).expect("its card").installed, None);
+        // Show: its choices under its row; only those not installed: this one alone
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Show installed only").is_none());
+        let show = drawn(&shapes, "Show: All").expect("the Show row");
+        tap_shown(&mut page, show);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let rest = drawn(&shapes, "    Not installed").expect("its choices");
+        tap_shown(&mut page, rest);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Show: Not installed").is_some() && drawn(&shapes, "Showing 1 plugin").is_some());
         // no count where nobody counted
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "0").is_none());
@@ -4469,6 +4481,16 @@ mod tests {
         assert!(page.actions.store.take_offer().is_some(), "asked on the import screen first");
         assert_eq!(page.actions.store.accept(&plugins), None);
         assert!(page.list().iter().any(|p| p.id == first.id && !p.on), "here again, off");
+        // back on the list, it is gone from those not installed; in from the Plugins page, all show
+        page.actions.page = super::Page::PluginBrowse;
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "All of these plugins are installed already.").is_some());
+        page.actions.page = super::Page::Tabs;
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let browse = drawn(&shapes, "Browse plugins").unwrap();
+        tap_shown(&mut page, browse);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Show: All").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4498,6 +4520,18 @@ mod tests {
             p.actions.store.page.as_ref().is_some_and(|p| !p.readme.is_empty())
         });
         let shapes = if drawn(&shapes, "Install").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
+        // each line its label in the others' grey, only the link after it blue
+        for (label, link) in [("Repository: ", true), ("Last update: ", true), ("Version: ", false)] {
+            let inks = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
+                    let of = |s: &egui::text::LayoutSection| s.format.color;
+                    Some(t.galley.job.sections.iter().map(of).collect::<Vec<_>>())
+                }
+                _ => None,
+            });
+            let value = if link { argb(pc::ACCENT) } else { argb(ACTIONS_ROW) };
+            assert_eq!(inks, Some(vec![argb(ACTIONS_ROW), value]), "{label}");
+        }
         assert!(drawn(&shapes, "Repository: github.com/example/plugin").is_some());
         // its pictures after its words: the one that is there with its caption, clicked shown over
         // the window until a click; the one that isn't, gone with its caption

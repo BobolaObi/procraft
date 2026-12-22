@@ -430,9 +430,9 @@ pub use plugin_file::read_plugin_file;
 pub use plugin_filter::PluginFilterShown;
 pub use plugin_panel::{PanelBrush, PanelPoint, PanelRow, PluginPanel};
 pub use plugin_registry::{
-    PluginNote, PluginRegistry, PluginTurnedOff, PluginUpdate, ReadmeBlock, RegistryCard, RegistryList,
-    RegistryNetwork, RegistryOffer, RegistryPage, RegistrySort, UpdateFailure, UpdateReport, plugin_byline,
-    plugin_matches, registry_sort_names,
+    PluginNote, PluginRegistry, PluginTurnedOff, PluginUpdate, ReadmeBlock, RegistryCard, RegistryLine, RegistryList,
+    RegistryNetwork, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, UpdateFailure, UpdateReport,
+    plugin_byline, plugin_matches, registry_show_names, registry_sort_names,
 };
 pub use plugin_run::set_memory_available;
 pub use plugins::{

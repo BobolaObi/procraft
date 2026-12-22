@@ -318,7 +318,7 @@ fun PluginsList(vm: PocketViewModel) {
         RowGroup {
             GroupRow(tr("Import"), onClick = { runCatching { picker.launch(arrayOf("*/*")) } }) {}
             // the plugin store: its list, each plugin's page, Install from URL, and updates
-            GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowseOpen = true }) {
+            GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowse.enter(); vm.pluginBrowseOpen = true }) {
                 browseRowEnd(vm.pluginBrowse.updates)?.let { Text(it, color = accent, fontSize = 15.sp, maxLines = 1) }
             }
             GroupRow(if (vm.pluginBrowse.reading) tr("Checking…") else tr("Check for updates"), enabled = !vm.pluginBrowse.reading, onClick = { vm.pluginBrowse.checkUpdates() }) {}

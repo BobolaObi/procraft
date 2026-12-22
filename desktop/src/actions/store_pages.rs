@@ -1,5 +1,5 @@
 //! The plugin store on the desktop's Plugins page (`docs/plugin-store.md`), as on the Android app:
-//! Browse (a search, the order, Show installed only, a card for each plugin, Install from URL) and a
+//! Browse (a search, the order, which by whether they are installed, a card for each plugin, Install from URL) and a
 //! plugin's page (what it is, Install, Update, its switch, Remove, what it can do, its README), over
 //! the core's [`PluginRegistry`]. The calls that wait for the network are made on a thread of their
 //! own, and the window is drawn again when one is done.
@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
-    PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, RegistryCard, RegistryList,
-    RegistryOffer, RegistryPage, RegistrySort, RegistrySources, plugin_byline, registry_sort_names,
+    PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, RegistryCard, RegistryLine,
+    RegistryList, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, RegistrySources, plugin_byline,
+    registry_show_names, registry_sort_names,
 };
 
 use super::store_pictures::{self, At, Pictures, Size};
@@ -18,7 +19,7 @@ use super::{
     ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Act, Actions, GROUP_GAP, PLUGIN_INSET, Page,
     ROW_HEIGHT, SLIDE_VALUE, TAB_IDLE, Tapped,
 };
-use crate::look::{Look, Weight, argb, pc, text, text_width, wrapped};
+use crate::look::{Look, TextLayout, Weight, argb, pc, text, text_width, wrapped, wrapped_labelled};
 use crate::panel::PANEL_TITLE;
 use crate::scroll::ScrollArea;
 use procraft_core::tr;
@@ -101,6 +102,10 @@ pub(crate) struct StoreUi {
     pub url: String,
     pub updates: u32,
     pub choosing_sort: bool,
+    /// Browse's Show choices are open under its row.
+    pub choosing_show: bool,
+    /// A plugin's page is over Browse: come back from it, the list is read as what is installed is now.
+    away: bool,
     /// The plugin whose link was copied from its page, which then says so.
     pub copied: Option<String>,
     /// The pictures on the cards and on the page open.
@@ -412,9 +417,19 @@ impl StoreUi {
         self.shown(list);
     }
 
-    pub fn show_installed_only(&mut self, plugins: &Arc<Plugins>, only: bool) {
-        let list = self.registry(plugins).show_installed_only(only);
+    /// All the plugins, those installed or those not, until Browse is opened from the Plugins page
+    /// again.
+    pub fn show(&mut self, plugins: &Arc<Plugins>, show: RegistryShow) {
+        let list = self.registry(plugins).show(show);
         self.shown(list);
+    }
+
+    /// Browse opened from the Plugins page: it starts with all of them.
+    pub fn enter(&mut self, plugins: &Arc<Plugins>) {
+        self.choosing_show = false;
+        if self.list.is_some() {
+            self.show(plugins, RegistryShow::All);
+        }
     }
 
     /// Plugin `id`'s page: what is kept at once, then its release and README read again.
@@ -485,6 +500,31 @@ impl StoreUi {
             self.page = registry.page(id).or(self.page.take());
         }
     }
+}
+
+/// The lines of a plugin's page under its name, in their order: each its label, what it says after
+/// it, and the page that opens in the browser, if it opens one.
+fn page_lines(page: &RegistryPage) -> Vec<(&str, &str, Option<&str>)> {
+    fn line(line: &Option<RegistryLine>) -> Option<(&str, &str)> {
+        line.as_ref().map(|l| (l.label.as_str(), l.value.as_str()))
+    }
+    let by = Some(("", page.card.author_line.as_str()));
+    let lines = [
+        (line(&page.version_line), None),
+        (by, page.author_url.as_deref()),
+        (line(&page.repo_line), page.repo_url.as_deref()),
+        (line(&page.updated_line), page.updated_url.as_deref()),
+    ];
+    lines.into_iter().filter_map(|(said, url)| said.map(|(label, value)| (label, value, url))).collect()
+}
+
+/// A row of Browse's controls.
+#[derive(Clone, Copy)]
+enum Control {
+    Sort,
+    SortBy(RegistrySort),
+    Show,
+    ShowOnly(RegistryShow),
 }
 
 /// A section's heading (Installed plugins): bold, small, over its cards.
@@ -928,6 +968,10 @@ impl Actions {
         if self.store.list.is_none() {
             self.store.open(&ctx, plugins);
         }
+        if std::mem::take(&mut self.store.away) {
+            let list = self.store.registry(plugins).come_back();
+            self.store.shown(list);
+        }
         self.store.poll_pictures(&ctx, plugins);
         let action = if self.store.reading { tr("Reading…") } else { tr("Refresh") };
         if self.store_head(ui, look, body, tr("Browse plugins"), Page::Tabs, Some(action)) {
@@ -951,34 +995,45 @@ impl Actions {
                         self.store.search(plugins);
                     }
                     ui.add_space(12.0);
-                    // the order, and Show installed only
+                    // the order, and which show by whether they are installed: each a row, its choices
+                    // under it once clicked
                     let sort = self.store.list.as_ref().map_or(RegistrySort::Downloads, |l| l.sort);
-                    let only = self.store.list.as_ref().is_some_and(|l| l.installed_only);
-                    let shown_sort = names.get(sort as usize).cloned().unwrap_or_default();
-                    let mut rows: Vec<String> = vec![format!("{}: {shown_sort}", tr("Sort by"))];
+                    let show = self.store.list.as_ref().map_or(RegistryShow::All, |l| l.show);
                     let order =
                         [RegistrySort::Downloads, RegistrySort::Updated, RegistrySort::Listed, RegistrySort::Name];
+                    let which = [RegistryShow::All, RegistryShow::Installed, RegistryShow::NotInstalled];
+                    let mut rows: Vec<(String, Control)> = Vec::new();
+                    let name = |names: &[String], i: usize| names.get(i).cloned().unwrap_or_default();
+                    let ticked = |on: bool, name: String| {
+                        if on { format!("\u{2713} {name}") } else { format!("    {name}") }
+                    };
+                    rows.push((format!("{}: {}", tr("Sort by"), name(&names, sort as usize)), Control::Sort));
                     if self.store.choosing_sort {
-                        rows.extend(order.iter().enumerate().map(|(i, by)| {
-                            let name = names.get(i).cloned().unwrap_or_default();
-                            if *by == sort { format!("\u{2713} {name}") } else { format!("    {name}") }
-                        }));
+                        let choice = |(i, by): (usize, &RegistrySort)| {
+                            (ticked(*by == sort, name(&names, i)), Control::SortBy(*by))
+                        };
+                        rows.extend(order.iter().enumerate().map(choice));
                     }
-                    rows.push(if only {
-                        format!("\u{2713} {}", tr("Show installed only"))
-                    } else {
-                        tr("Show installed only").to_owned()
-                    });
-                    let shown: Vec<(&str, bool, bool)> = rows.iter().map(|r| (r.as_str(), false, true)).collect();
-                    match button_rows(ui, &shown, "store-controls") {
-                        Some(0) => self.store.choosing_sort = !self.store.choosing_sort,
-                        Some(i) if self.store.choosing_sort && i <= order.len() => {
+                    let shows = registry_show_names();
+                    rows.push((format!("{}: {}", tr("Show"), name(&shows, show as usize)), Control::Show));
+                    if self.store.choosing_show {
+                        let choice = |(i, only): (usize, &RegistryShow)| {
+                            (ticked(*only == show, name(&shows, i)), Control::ShowOnly(*only))
+                        };
+                        rows.extend(which.iter().enumerate().map(choice));
+                    }
+                    let shown: Vec<(&str, bool, bool)> = rows.iter().map(|(r, _)| (r.as_str(), false, true)).collect();
+                    match button_rows(ui, &shown, "store-controls").and_then(|i| rows.get(i)).map(|(_, c)| *c) {
+                        Some(Control::Sort) => self.store.choosing_sort = !self.store.choosing_sort,
+                        Some(Control::SortBy(by)) => {
                             self.store.choosing_sort = false;
-                            if let Some(by) = order.get(i - 1) {
-                                self.store.sort_by(plugins, *by);
-                            }
+                            self.store.sort_by(plugins, by);
                         }
-                        Some(_) => self.store.show_installed_only(plugins, !only),
+                        Some(Control::Show) => self.store.choosing_show = !self.store.choosing_show,
+                        Some(Control::ShowOnly(only)) => {
+                            self.store.choosing_show = false;
+                            self.store.show(plugins, only);
+                        }
                         None => {}
                     }
                     ui.add_space(12.0);
@@ -1077,6 +1132,7 @@ impl Actions {
             self.page = Page::PluginBrowse;
             return None;
         };
+        self.store.away = true;
         let card = page.card.clone();
         if self.store_head(ui, look, body, &card.name, Page::PluginBrowse, None) {
             self.store.page = None;
@@ -1098,39 +1154,30 @@ impl Actions {
                     let width = ui.available_width();
                     let inside = width - 2.0 * PLUGIN_INSET;
                     // what it is
-                    let mut lines: Vec<(String, f32, Weight, Color32)> = Vec::new();
-                    // the lines that open a page in the browser: blue, with where they lead
-                    let mut links: Vec<(usize, String)> = Vec::new();
-                    let mut line =
-                        |lines: &mut Vec<(String, f32, Weight, Color32)>, words: String, url: Option<&String>| {
-                            if let Some(url) = url {
-                                links.push((lines.len(), url.clone()));
-                            }
-                            let ink = if url.is_some() { argb(pc::ACCENT) } else { argb(ACTIONS_ROW) };
-                            lines.push((words, 14.0, Weight::Regular, ink));
-                        };
-                    if let Some(count) = &card.downloads_count {
-                        line(&mut lines, count.clone(), None);
-                    }
-                    if let Some(v) = &page.version_line {
-                        line(&mut lines, v.clone(), None);
-                    }
-                    line(&mut lines, card.author_line.clone(), page.author_url.as_ref());
-                    if let Some(repo) = &page.repo_line {
-                        line(&mut lines, format!("{}{repo}", tr("Repository: ")), page.repo_url.as_ref());
-                    }
-                    if let Some(u) = &page.updated_line {
-                        line(&mut lines, u.clone(), page.updated_url.as_ref());
-                    }
-                    lines.push((card.description.clone(), 15.0, Weight::Regular, argb(PANEL_TITLE)));
-                    for note in [&page.restricted_note, &page.note].into_iter().flatten() {
-                        lines.push((note.clone(), 14.0, Weight::Medium, argb(SLIDE_VALUE)));
-                    }
-                    let laid: Vec<_> =
-                        lines.iter().map(|(t, s, w, c)| wrapped(ui.painter(), t, *s, *w, *c, inside)).collect();
-                    let height = 12.0 + 30.0 + laid.iter().map(|l| l.size().y + 4.0).sum::<f32>() + 12.0;
-                    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
                     let painter = ui.painter().clone();
+                    let mut laid: Vec<(TextLayout, Color32)> = Vec::new();
+                    // the lines that open a page in the browser, with where they lead: the link itself
+                    // blue, the words before it as the other lines
+                    let mut links: Vec<(usize, String)> = Vec::new();
+                    let (grey, blue) = (argb(ACTIONS_ROW), argb(pc::ACCENT));
+                    if let Some(count) = &card.downloads_count {
+                        laid.push((wrapped(&painter, count, 14.0, Weight::Regular, grey, inside), grey));
+                    }
+                    for (label, value, url) in page_lines(&page) {
+                        let ink = if url.is_some() { blue } else { grey };
+                        laid.push((wrapped_labelled(&painter, (label, grey), (value, ink), 14.0, inside), ink));
+                        if let Some(url) = url {
+                            links.push((laid.len() - 1, url.to_owned()));
+                        }
+                    }
+                    let title = argb(PANEL_TITLE);
+                    laid.push((wrapped(&painter, &card.description, 15.0, Weight::Regular, title, inside), title));
+                    for note in [&page.restricted_note, &page.note].into_iter().flatten() {
+                        let tint = argb(SLIDE_VALUE);
+                        laid.push((wrapped(&painter, note, 14.0, Weight::Medium, tint, inside), tint));
+                    }
+                    let height = 12.0 + 30.0 + laid.iter().map(|(l, _)| l.size().y + 4.0).sum::<f32>() + 12.0;
+                    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
                     painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
                     let left = area.left() + PLUGIN_INSET;
                     let name = text(
@@ -1146,13 +1193,13 @@ impl Actions {
                         installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
                     }
                     let mut y = area.top() + 12.0 + 30.0;
-                    for (i, (l, (_, _, _, ink))) in laid.into_iter().zip(&lines).enumerate() {
+                    for (i, (l, ink)) in laid.into_iter().enumerate() {
                         let h = l.size().y;
                         if i == 0 && card.downloads_count.is_some() {
                             download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
-                            crate::look::draw_layout(&painter, pos2(left + 17.0, y), l, *ink);
+                            crate::look::draw_layout(&painter, pos2(left + 17.0, y), l, ink);
                         } else {
-                            crate::look::draw_layout(&painter, pos2(left, y), l, *ink);
+                            crate::look::draw_layout(&painter, pos2(left, y), l, ink);
                         }
                         if let Some((_, url)) = links.iter().find(|(at, _)| *at == i) {
                             let link = Rect::from_min_size(pos2(left, y), vec2(inside, h));

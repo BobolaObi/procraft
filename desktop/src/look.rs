@@ -752,6 +752,27 @@ pub fn wrapped(painter: &Painter, text: &str, size: f32, weight: Weight, colour:
     layout_job(painter, job)
 }
 
+/// `label` in one ink and `value` after it in another, wrapped together `width` wide.
+pub fn wrapped_labelled(
+    painter: &Painter,
+    (label, label_ink): (&str, Color32),
+    (value, value_ink): (&str, Color32),
+    size: f32,
+    width: f32,
+) -> TextLayout {
+    let mut job = LayoutJob::default();
+    for (words, color) in [(label, label_ink), (value, value_ink)].into_iter().filter(|(words, _)| !words.is_empty()) {
+        let font_id = Weight::Regular.font(size);
+        job.append(
+            words,
+            0.0,
+            TextFormat { font_id, color, extra_letter_spacing: TRACKING * size, ..Default::default() },
+        );
+    }
+    job.wrap.max_width = width;
+    layout_job(painter, job)
+}
+
 /// Text wrapped `width` wide with its lines centred (about x = 0 where it is drawn) and
 /// `line_height` apart.
 pub fn wrapped_centred(

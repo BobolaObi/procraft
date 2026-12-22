@@ -6,9 +6,11 @@ import io.github.artcraftandroid.procraft.core.PluginRegistryInterface
 import io.github.artcraftandroid.procraft.core.RegistryCard
 import io.github.artcraftandroid.procraft.core.PluginSource
 import io.github.artcraftandroid.procraft.core.PluginTurnedOff
+import io.github.artcraftandroid.procraft.core.RegistryLine
 import io.github.artcraftandroid.procraft.core.RegistryList
 import io.github.artcraftandroid.procraft.core.RegistryOffer
 import io.github.artcraftandroid.procraft.core.RegistryPage
+import io.github.artcraftandroid.procraft.core.RegistryShow
 import io.github.artcraftandroid.procraft.core.RegistrySort
 import io.github.artcraftandroid.procraft.core.UpdateFailure
 import io.github.artcraftandroid.procraft.core.UpdateReport
@@ -33,11 +35,11 @@ class PluginBrowseTest {
 
     private fun list(vararg ids: String, query: String = "", updates: UInt = 0u) = RegistryList(
         cards = ids.map(::card), summary = "Showing ${ids.size} plugins", note = null, empty = "No plugins found.",
-        updates = updates, query = query, sort = RegistrySort.DOWNLOADS, installedOnly = false,
+        updates = updates, query = query, sort = RegistrySort.DOWNLOADS, show = RegistryShow.ALL,
     )
 
     private fun page(id: String) = RegistryPage(
-        card = card(id), versionLine = "Version 1.0.0", repoLine = "github.com/jane/$id", repoUrl = "https://github.com/jane/$id",
+        card = card(id), versionLine = RegistryLine("Version: ", "1.0.0"), repoLine = RegistryLine("Repository: ", "github.com/jane/$id"), repoUrl = "https://github.com/jane/$id",
         updatedLine = null, updatedUrl = null, authorUrl = null, fundingUrl = null, on = null, canDo = null, restrictedNote = null, readme = emptyList(), noReadme = null, notes = emptyList(), note = null,
     )
 
@@ -63,6 +65,49 @@ class PluginBrowseTest {
         assertEquals(listOf("Installed plugins"), Regex("""PluginsSection\(tr\("([^"]*)"\)\)""").findAll(source).map { it.groupValues[1] }.toList())
         assertTrue(source.indexOf("BrowsePluginsRow(vm") < source.indexOf("PluginsSection(tr("))
         assertTrue(source.contains("shown.forEach { cardFor(it) }"))
+    }
+
+    /** Show is kept while Browse is visited, its page and back too, and is All again as it is opened from the Plugins page; what was installed on a page is read as the person comes back. */
+    @Test
+    fun whichPluginsShowIsKeptForTheVisitAndFollowsAChangeOnceBack() {
+        val calls = Calls()
+        var which = RegistryShow.ALL
+        val r = registry(calls) { name, given ->
+            when (name) {
+                "show" -> list("a").copy(show = (given[0] as RegistryShow).also { which = it })
+                "list", "comeBack", "refresh" -> list("a").copy(show = which)
+                "page", "loadPage" -> page("a")
+                else -> null
+            }
+        }
+        val b = browse(r)
+        b.enter()
+        b.open()
+        b.show(RegistryShow.NOT_INSTALLED)
+        assertEquals(RegistryShow.NOT_INSTALLED, b.show)
+        b.openPage("a")
+        calls.made.clear()
+        // installed or removed on its page: the list under it keeps its places
+        b.changed()
+        assertTrue(calls.made.contains("list") && !calls.made.contains("comeBack"))
+        b.closePage()
+        assertTrue(calls.made.contains("comeBack"))
+        b.open()
+        assertEquals(RegistryShow.NOT_INSTALLED, b.show)
+        b.enter()
+        assertEquals(RegistryShow.ALL, b.show)
+    }
+
+    /** A line of a page: its label in the ink of the other lines, only the link after it in the link's; one that opens nothing all in one. */
+    @Test
+    fun aLinesLabelAndItsLinkAreInDifferentColours() {
+        val (ink, link) = androidx.compose.ui.graphics.Color.Gray to androidx.compose.ui.graphics.Color.Blue
+        val line = RegistryLine("Last update: ", "3 days ago")
+        fun colours(of: androidx.compose.ui.text.AnnotatedString) = of.spanStyles.map { of.text.substring(it.start, it.end) to it.item.color }
+        val said = io.github.artcraftandroid.procraft.ui.pageLine(line, ink, link)
+        assertEquals("Last update: 3 days ago", said.text)
+        assertEquals(listOf("Last update: " to ink, "3 days ago" to link), colours(said))
+        assertEquals(setOf(ink), colours(io.github.artcraftandroid.procraft.ui.pageLine(line, ink, null)).map { it.second }.toSet())
     }
 
     /** A plugin the app comes with that the list doesn't have: its page has no repository, and Install offers it like any other. */
@@ -91,7 +136,7 @@ class PluginBrowseTest {
         val calls = Calls()
         val r = registry(calls) { name, _ ->
             when (name) {
-                "list" -> list("kept")
+                "list", "comeBack" -> list("kept")
                 "refresh" -> list("kept", "fresh", updates = 2u)
                 else -> null
             }
@@ -124,7 +169,7 @@ class PluginBrowseTest {
             when (name) {
                 "offer" -> RegistryOffer(offer, "jane.grid")
                 "install" -> null
-                "list" -> list("jane.grid")
+                "list", "comeBack" -> list("jane.grid")
                 "page" -> page("jane.grid")
                 else -> null
             }
@@ -165,7 +210,7 @@ class PluginBrowseTest {
         val r = registry(calls) { name, _ ->
             when (name) {
                 "checkUpdates" -> "1 plugin has an update."
-                "list" -> list("a", updates = 1u)
+                "list", "comeBack" -> list("a", updates = 1u)
                 else -> null
             }
         }

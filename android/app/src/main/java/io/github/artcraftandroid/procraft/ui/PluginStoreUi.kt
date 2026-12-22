@@ -47,8 +47,11 @@ import io.github.artcraftandroid.procraft.canvas.StorePicture
 import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.canvas.StorePictures
 import io.github.artcraftandroid.procraft.core.RegistryCard
+import io.github.artcraftandroid.procraft.core.RegistryLine
 import io.github.artcraftandroid.procraft.core.RegistryPage
+import io.github.artcraftandroid.procraft.core.RegistryShow
 import io.github.artcraftandroid.procraft.core.RegistrySort
+import io.github.artcraftandroid.procraft.core.registryShowNames
 import io.github.artcraftandroid.procraft.core.registrySortNames
 import io.github.artcraftandroid.procraft.tr
 
@@ -70,7 +73,7 @@ internal fun PluginsSection(title: String) {
 internal fun BrowsePluginsRow(browse: PluginBrowse, restricted: Boolean, onOpen: () -> Unit) {
     LaunchedEffect(Unit) { browse.countUpdates() }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).height(52.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable { browse.enter(); onOpen() }.height(52.dp).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(tr("Browse plugins"), color = Pc.PanelTitle, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
@@ -207,41 +210,42 @@ internal fun StoreCard(card: RegistryCard, pictures: StorePictures, onOpen: () -
     }
 }
 
-/** Browse's controls on a card: the order (tapped: its choices) and Show installed only. */
+/** Browse's controls on a card: the order, and which show by whether they are installed. */
 @Composable
 private fun StoreControls(browse: PluginBrowse) {
-    var choosing by remember { mutableStateOf(false) }
-    val names = registrySortNames()
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
-        Row(Modifier.fillMaxWidth().clickable { choosing = !choosing }.height(44.dp).padding(start = 16.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Sort by"), color = Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Text(names.getOrElse(browse.sort.ordinal) { browse.sort.name }, color = Pc.TabIdle, fontSize = 15.sp, maxLines = 1)
-        }
-        if (choosing) {
-            RegistrySort.entries.forEachIndexed { i, by ->
-                StoreSeparator()
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        choosing = false
-                        browse.sortBy(by)
-                    }.height(44.dp).padding(start = 32.dp, end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(names.getOrElse(i) { by.name }, color = if (by == browse.sort) Pc.Accent else Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                    if (by == browse.sort) Icon(PcIcons.DoneTick, contentDescription = null, tint = Pc.Accent, modifier = Modifier.size(24.dp))
-                }
-            }
-        }
+        StoreChoice(tr("Sort by"), registrySortNames(), browse.sort.ordinal) { browse.sortBy(RegistrySort.entries[it]) }
         StoreSeparator()
-        Row(Modifier.fillMaxWidth().clickable { browse.showInstalledOnly(!browse.installedOnly) }.height(44.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Show installed only"), color = Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Switch(browse.installedOnly, true)
+        StoreChoice(tr("Show"), registryShowNames(), browse.show.ordinal) { browse.show(RegistryShow.entries[it]) }
+    }
+}
+
+/** A row of Browse's controls: [label] and the one of [names] chosen, at [at]; tapped, its choices under it. */
+@Composable
+private fun StoreChoice(label: String, names: List<String>, at: Int, onChoose: (Int) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable { choosing = !choosing }.height(44.dp).padding(start = 16.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(names.getOrElse(at) { "" }, color = Pc.TabIdle, fontSize = 15.sp, maxLines = 1)
+    }
+    if (!choosing) return
+    names.forEachIndexed { i, name ->
+        StoreSeparator()
+        Row(
+            Modifier.fillMaxWidth().clickable {
+                choosing = false
+                onChoose(i)
+            }.height(44.dp).padding(start = 32.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(name, color = if (i == at) Pc.Accent else Pc.ActionsRow, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            if (i == at) Icon(PcIcons.DoneTick, contentDescription = null, tint = Pc.Accent, modifier = Modifier.size(24.dp))
         }
     }
 }
 
 /**
- * Plugins › Browse plugins: the search field, the order and Show installed only, how many show, then a
+ * Plugins › Browse plugins: the search field, the order and which show by whether they are installed, how many show, then a
  * card for each plugin of the store's list this app runs (tapped: its page), and Install from URL at
  * the foot. Refresh reads the list again; a line above the list says why it couldn't be.
  */
@@ -280,12 +284,12 @@ internal fun StoreButton(label: String, red: Boolean = false, enabled: Boolean =
     }
 }
 
-/** A line of a plugin's page that opens [url] in the system's browser when it has one (blue then), else plain. */
+/** A line of a plugin's page; with [url], tapped anywhere it opens that in the system's browser, and what it says after its label is blue. */
 @Composable
-private fun LinkLine(text: String, url: String?) {
+private fun LinkLine(line: RegistryLine, url: String?) {
     val context = LocalContext.current
     val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
-    Text(text, color = if (url != null) Pc.Accent else Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp).then(tap))
+    Text(pageLine(line, Pc.ActionsRow, if (url != null) Pc.Accent else null), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp).then(tap))
 }
 
 @Composable
@@ -321,14 +325,9 @@ internal fun PluginStorePage(browse: PluginBrowse, onBack: () -> Unit, onTurn: (
                         Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
-                page.versionLine?.let { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
-                LinkLine(card.authorLine, page.authorUrl)
-                page.repoLine?.let { repo ->
-                    Row(Modifier.padding(top = 4.dp)) {
-                        Text(tr("Repository: "), color = Pc.ActionsRow, fontSize = 14.sp)
-                        Text(repo, color = Pc.Accent, fontSize = 14.sp, modifier = Modifier.clickable { page.repoUrl?.let { openWebPage(context, it) } })
-                    }
-                }
+                page.versionLine?.let { LinkLine(it, null) }
+                LinkLine(RegistryLine("", card.authorLine), page.authorUrl)
+                page.repoLine?.let { LinkLine(it, page.repoUrl) }
                 page.updatedLine?.let { LinkLine(it, page.updatedUrl) }
                 Text(card.description, color = Pc.PanelTitle, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
                 page.restrictedNote?.let { Text(it, color = Pc.SlideValue, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }

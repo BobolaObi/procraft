@@ -210,7 +210,7 @@ fn browse_lists_what_runs_in_this_app_and_version_found_and_sorted() {
     ];
     let none = BTreeMap::new();
     let shown = |app: &App, query: &str, sort: Sort| {
-        let browse = Browse { query: query.to_owned(), sort, installed_only: false };
+        let browse = Browse { query: query.to_owned(), sort, ..Browse::default() };
         listings(&registry, &stats, &none, app, &installed, &browse)
     };
     // too new for this app, made for another, or one of the app's own: not listed
@@ -221,6 +221,23 @@ fn browse_lists_what_runs_in_this_app_and_version_found_and_sorted() {
     // only what is installed
     let browse = Browse { installed_only: true, ..Browse::default() };
     assert_eq!(ids(&listings(&registry, &stats, &none, &procraft(), &installed, &browse)), ["jane.grid"]);
+    // one or the other, with a search and an order
+    let by = |show: Show, query: &str, then: Option<&[&str]>| {
+        let installed_then = then.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect());
+        let browse = Browse { query: query.to_owned(), show, installed_then, ..Browse::default() };
+        listings(&registry, &stats, &none, &procraft(), &installed, &browse)
+    };
+    assert_eq!(ids(&by(Show::All, "", None)), ["sam.brush", "jane.grid", "kim.zoom"]);
+    assert_eq!(ids(&by(Show::Installed, "", None)), ["jane.grid"]);
+    assert_eq!(ids(&by(Show::NotInstalled, "", None)), ["sam.brush", "kim.zoom"]);
+    assert_eq!(ids(&by(Show::NotInstalled, "kim", None)), ["kim.zoom"]);
+    assert!(by(Show::Installed, "kim", None).is_empty());
+    // as they were when the list was come to: one removed since and one installed since keep their places
+    let then = Some(&["sam.brush"][..]);
+    assert_eq!(ids(&by(Show::Installed, "", then)), ["sam.brush"]);
+    let left = by(Show::NotInstalled, "", then);
+    assert_eq!(ids(&left), ["jane.grid", "kim.zoom"]);
+    assert!(left[0].installed.is_some(), "its card says what it is now");
     // a version too old for one of them
     let older = App::new("procraft", "ProCraft", "0.0.8");
     assert_eq!(ids(&shown(&older, "", Sort::Name)), ["sam.brush", "jane.grid"]);

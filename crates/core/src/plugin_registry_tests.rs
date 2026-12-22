@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use crate::plugin_registry::{
-    PluginRegistry, PluginTurnedOff, ReadmeBlock, RegistryNetwork, RegistrySort, day_of, downloads_text, plugin_byline,
-    plugin_matches,
+    PluginRegistry, PluginTurnedOff, ReadmeBlock, RegistryLine, RegistryList, RegistryNetwork, RegistryShow,
+    RegistrySort, day_of, downloads_text, page_line, plugin_byline, plugin_matches,
 };
 use crate::plugins::{PluginHeader, PluginRequest, PluginResponse, Plugins};
 
@@ -57,6 +57,11 @@ const LIST: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft
 const STATS: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/stats.json";
 const REMOVED: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/removed.json";
 const BROKEN: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/broken.json";
+/// A page's line as it reads.
+fn said(line: &Option<RegistryLine>) -> Option<String> {
+    line.as_ref().map(|l| format!("{}{}", l.label, l.value))
+}
+
 const RELEASE: &str = "https://api.github.com/repos/jane/hello/releases/latest";
 const README: &str = "https://raw.githubusercontent.com/jane/hello/HEAD/README.md";
 const HELLO: &str = "jane.hello";
@@ -163,10 +168,10 @@ fn browse_lists_the_plugins_for_this_app_with_their_downloads_found_and_sorted()
     assert_eq!(list.summary, "Showing 1 plugin");
     // the order kept for the next run, and only what is installed
     assert_eq!(registry.sort_by(RegistrySort::Name).sort, RegistrySort::Name);
-    let only = registry.show_installed_only(true);
-    assert!(only.cards.is_empty() && only.installed_only);
+    let only = registry.show(RegistryShow::Installed);
+    assert!(only.cards.is_empty() && only.show == RegistryShow::Installed);
     assert_eq!(only.empty, "Nothing from the plugin list is installed.");
-    registry.show_installed_only(false);
+    registry.show(RegistryShow::All);
     // searched, from what is kept, at once
     assert_eq!(registry.search("HELLO jane".to_owned()).cards.len(), 1);
     let none = registry.search("nothing like it".to_owned());
@@ -204,10 +209,14 @@ fn install_shows_what_it_can_do_first_keeps_nothing_until_accepted_and_keeps_it_
     assert!(page.can_do.as_deref().is_some_and(|w| w.contains("anything ProCraft can do")));
     assert!(page.restricted_note.is_some());
     assert_eq!(page.card.badge.as_deref(), Some("Installed"));
-    assert_eq!(page.version_line.as_deref(), Some("Version 1.0.0"));
-    assert!(page.updated_line.as_deref().is_some_and(|u| u.starts_with("Last update: ")), "{:?}", page.updated_line);
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.0.0"));
+    assert!(
+        page.updated_line.as_ref().is_some_and(|u| u.label == "Last update: " && u.value.ends_with(" ago")),
+        "{:?}",
+        page.updated_line
+    );
     assert_eq!(
-        (page.repo_line.as_deref().unwrap(), page.repo_url.as_deref().unwrap()),
+        (page.repo_line.as_ref().unwrap().value.as_str(), page.repo_url.as_deref().unwrap()),
         ("github.com/jane/hello", "https://github.com/jane/hello")
     );
     assert_eq!(page.card.author_line, "By Jane Doe");
@@ -264,7 +273,7 @@ fn an_update_is_known_shown_and_installed_keeping_the_plugin_on() {
     serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
     let page = registry.load_page(HELLO.to_owned()).unwrap();
     assert!(page.card.update);
-    assert_eq!(page.version_line.as_deref(), Some("Version 1.1.0 (installed: 1.0.0)"));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (installed: 1.0.0)"));
     assert_eq!(page.card.badge.as_deref(), Some("Update"));
     assert_eq!(registry.updates_known(), 1);
     let list = registry.list();
@@ -422,8 +431,8 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     // its page: its README from its folder, its own picture and no other, its notes without any
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
     assert_eq!(page.note, None);
-    assert_eq!(page.version_line.as_deref(), Some("Version 1.0.0"));
-    assert_eq!(page.repo_line, Some(format!("github.com/{LIST_REPO}")));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.0.0"));
+    assert_eq!(said(&page.repo_line), Some(format!("Repository: github.com/{LIST_REPO}")));
     assert_eq!(page.repo_url, Some(format!("https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools")));
     // a folder's releases are the list repository's
     let releases = format!("https://github.com/{LIST_REPO}/releases");
@@ -455,7 +464,7 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     serve_folder(&net, "1.1.0", &plugin_file(TOOLS, "1.1.0"));
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
     assert!(page.card.update);
-    assert_eq!(page.version_line.as_deref(), Some("Version 1.1.0 (installed: 1.0.0)"));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (installed: 1.0.0)"));
     assert_eq!((registry.updates_known(), registry.check_updates().as_str()), (1, "1 plugin has an update."));
     let offered = registry.offer_url(format!("https://github.com/{LIST_REPO}/tree/main/plugins/tools"));
     assert!(offered.offer.message.contains("Version 1.1.0"), "{}", offered.offer.message);
@@ -538,11 +547,11 @@ fn a_removed_plugin_of_the_app_s_is_in_browse_and_installed_from_there_with_no_n
     let none = registry.search("zebra".to_owned());
     assert_eq!((none.cards.len(), none.empty.as_str()), (0, "No plugins found."));
     registry.search(String::new());
-    assert!(registry.show_installed_only(true).cards.is_empty());
-    registry.show_installed_only(false);
+    assert!(registry.show(RegistryShow::Installed).cards.is_empty());
+    registry.show(RegistryShow::All);
     offline.asked.lock().unwrap().clear();
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
-    assert_eq!((page.on, page.version_line.as_deref()), (None, Some("Version 1.0.0")));
+    assert_eq!((page.on, said(&page.version_line).as_deref()), (None, Some("Version: 1.0.0")));
     assert_eq!((page.repo_line, page.repo_url, page.note, page.no_readme), (None, None, None, None));
     // the import screen first, then the app's own file, off, which Restricted mode lets run
     let offered = registry.offer(TOOLS.to_owned());
@@ -572,7 +581,13 @@ fn a_plugin_of_the_app_s_the_list_has_too_shows_once_and_never_at_an_older_versi
     let version = |registry: &PluginRegistry| {
         let list = registry.refresh(true);
         assert_eq!(list.cards.len(), 1, "{:?}", list.cards);
-        registry.page(TOOLS.to_owned()).unwrap().version_line.unwrap()
+        registry
+            .page(TOOLS.to_owned())
+            .unwrap()
+            .version_line
+            .as_ref()
+            .map(|l| format!("{}{}", l.label, l.value))
+            .unwrap()
     };
     let install = |registry: &PluginRegistry| {
         assert_eq!(registry.offer(TOOLS.to_owned()).offer.refused, None);
@@ -584,20 +599,20 @@ fn a_plugin_of_the_app_s_the_list_has_too_shows_once_and_never_at_an_older_versi
     };
     // older on the list: its entry (downloads, picture), the app's own version
     serve_folder(&net, "1.0.0", &plugin_file(TOOLS, "1.0.0"));
-    assert_eq!(version(&registry), "Version 1.1.0");
+    assert_eq!(version(&registry), "Version: 1.1.0");
     assert_eq!((registry.list().cards[0].downloads, registry.list().cards[0].name.as_str()), (Some(12), "Tools"));
     assert_eq!(install(&registry), "1.1.0");
     // newer there: that one
     serve_folder(&net, "1.2.0", &plugin_file(TOOLS, "1.2.0"));
-    assert_eq!(version(&registry), "Version 1.2.0");
+    assert_eq!(version(&registry), "Version: 1.2.0");
     assert_eq!(install(&registry), "1.2.0");
     // (but in Restricted mode the app's own, which runs in it)
     plugins.set_restricted(true);
-    assert_eq!(version(&registry), "Version 1.1.0");
+    assert_eq!(version(&registry), "Version: 1.1.0");
     assert_eq!(install(&registry), "1.1.0");
     plugins.set_restricted(false);
     // newer there, and not to be had: the app's own
-    assert_eq!(version(&registry), "Version 1.2.0");
+    assert_eq!(version(&registry), "Version: 1.2.0");
     net.answer("https://release-assets.githubusercontent.com/tools", 404, &[], b"");
     assert_eq!(install(&registry), "1.1.0");
     // its id in a repository elsewhere never stands for it
@@ -606,7 +621,7 @@ fn a_plugin_of_the_app_s_the_list_has_too_shows_once_and_never_at_an_older_versi
         "repo": "someone/tools", "apps": ["procraft"]
     }]});
     net.answer(LIST, 200, &[("ETag", "\"elsewhere\"")], list.to_string().as_bytes());
-    assert_eq!(version(&registry), "Version 1.1.0");
+    assert_eq!(version(&registry), "Version: 1.1.0");
     assert_eq!(registry.list().cards[0].name, "Hello");
     assert_eq!(install(&registry), "1.1.0");
     let _ = std::fs::remove_dir_all(folder);
@@ -684,6 +699,68 @@ fn a_page_shows_the_readme_in_the_app_s_own_file_until_the_online_one_can_be_had
     net.down.store(true, Ordering::SeqCst);
     assert_eq!(registry.load_page(TOOLS.to_owned()).unwrap().readme, page.readme);
     let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn browse_shows_all_the_installed_or_the_rest_and_follows_a_change_once_come_back_to() {
+    let folder = dir("own-show");
+    // Tools comes with the app; Hello is on the list
+    let (registry, plugins, net) = app_with_tools(&folder, "1.0.0");
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    let ids = |list: RegistryList| {
+        let count = list.cards.len();
+        let said = if count == 1 { "Showing 1 plugin".to_owned() } else { format!("Showing {count} plugins") };
+        assert_eq!(list.summary, said);
+        let mut ids: Vec<_> = list.cards.into_iter().map(|c| c.id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(registry.list().show, RegistryShow::All);
+    assert_eq!(ids(registry.refresh(true)), [HELLO, TOOLS]);
+    assert_eq!(ids(registry.show(RegistryShow::Installed)), [TOOLS]);
+    assert_eq!(ids(registry.show(RegistryShow::NotInstalled)), [HELLO]);
+    // with a search and an order
+    assert_eq!(ids(registry.search("jane".to_owned())), [HELLO]);
+    let none = registry.search("tools".to_owned());
+    assert_eq!((none.cards.len(), none.empty.as_str()), (0, "No plugins found."));
+    registry.search(String::new());
+    let sorted = registry.sort_by(RegistrySort::Name);
+    assert_eq!((sorted.show, ids(sorted)), (RegistryShow::NotInstalled, vec![HELLO.to_owned()]));
+    // installed from its page: still there under the finger, as installed; gone once come back to
+    assert_eq!(registry.offer(HELLO.to_owned()).offer.refused, None);
+    assert_eq!(registry.install(), None);
+    let list = registry.list();
+    assert_eq!((list.cards.len(), list.cards[0].badge.as_deref()), (1, Some("Installed")));
+    let list = registry.come_back();
+    assert_eq!((list.cards.len(), list.empty.as_str()), (0, "All of these plugins are installed already."));
+    assert_eq!(ids(registry.show(RegistryShow::Installed)), [HELLO, TOOLS]);
+    // removed: the same
+    assert!(plugins.remove(TOOLS.to_owned()).is_some());
+    assert_eq!(ids(registry.list()), [HELLO, TOOLS]);
+    assert_eq!(ids(registry.come_back()), [HELLO]);
+    assert!(plugins.remove(HELLO.to_owned()).is_some());
+    assert_eq!(registry.come_back().empty, "None of these plugins is installed yet.");
+    // its page opens whatever the list shows
+    assert!(registry.page(TOOLS.to_owned()).is_some());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_page_s_lines_are_a_label_with_a_colon_and_a_value_in_every_language() {
+    let i18n = concat!(env!("CARGO_MANIFEST_DIR"), "/src/i18n");
+    let mut read = 0;
+    for file in std::fs::read_dir(i18n).unwrap().map(|f| f.unwrap().path()) {
+        let words = std::fs::read_to_string(&file).unwrap();
+        for key in ["Version: {0}", "Last update: {0}", "Installed: {0}"] {
+            let Some(at) = words.find(&format!("(\"{key}\", \"")) else { continue };
+            let shown = words[at..].lines().next().unwrap().split('"').nth(3).unwrap();
+            let line = page_line(shown, "1.2.0");
+            assert!(line.label.trim_end().ends_with([':', '\u{ff1a}']), "{file:?}: {line:?}");
+            assert_eq!(line.value, "1.2.0", "{file:?}");
+            read += 1;
+        }
+    }
+    assert_eq!(read, 27 * 3);
 }
 
 /// Hello installed at `version`, kept on.

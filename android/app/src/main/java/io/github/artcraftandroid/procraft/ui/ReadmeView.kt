@@ -34,8 +34,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -44,6 +48,7 @@ import io.github.artcraftandroid.procraft.canvas.StorePicture
 import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.canvas.StorePictures
 import io.github.artcraftandroid.procraft.core.ReadmeBlock
+import io.github.artcraftandroid.procraft.core.RegistryLine
 
 /** The https page [url] (a plugin's repository) opened in the system's browser; nothing if none can. */
 fun openWebPage(context: android.content.Context, url: String) {
@@ -144,4 +149,10 @@ fun StorePictureOver(pictures: StorePictures) {
             picture?.let { Image(it.image, contentDescription = null, modifier = Modifier.fillMaxSize()) }
         }
     }
+}
+
+/** A line of a plugin's page as it reads: its label in [ink], and what it says after it in [link], if it opens a page. */
+internal fun pageLine(line: RegistryLine, ink: Color, link: Color?): AnnotatedString = buildAnnotatedString {
+    withStyle(SpanStyle(color = ink)) { append(line.label) }
+    withStyle(SpanStyle(color = link ?: ink)) { append(line.value) }
 }

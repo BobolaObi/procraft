@@ -267,7 +267,9 @@ Pocket):
   - **Recently updated**: its newest release first; plugins never released last;
   - **Recently listed**: the list's own order from its end (entries are added at the end);
   - **Name**, A to Z.
-- **Show installed only**: only the plugins installed (with their updates).
+- **Show**: **All** (each time Browse is opened from the Plugins page), **Installed only** (with their
+  updates) or **Not installed**, together with the search and the order. A plugin installed or removed
+  on its page comes or goes by it once the person is back on the list.
 - **How many show**: "Showing 12 plugins".
 - **The list**: the plugins that run in this app (`apps` names it) and in this version of it
   (`minAppVersion`), and the plugins the app comes with, whether or not the list has them or can be
@@ -298,12 +300,13 @@ found without opening each plugin.
 A card tapped opens its page, in the app (never the browser):
 
 - its **name**, with **Installed**; its **downloads**; **Version** of its newest release, with the
-  version installed when another ("Version 1.2.0 (installed: 1.0.0)"); **By** its author (once
+  version installed when another ("Version: 1.2.0 (installed: 1.0.0)"); **By** its author (once
   it's installed and its manifest names its author's page, `authorUrl`, the line opens that page);
   **Repository**: `github.com/owner/name`, which opens in the system's browser (at the plugin's
   folder, if it is in one); **Last update** and how long ago, which opens its releases on GitHub
   (the newest, or for a plugin in a folder the list repository's releases); its description; while
-  Restricted mode keeps it from running, why. The lines that open a page are in the accent colour;
+  Restricted mode keeps it from running, why. A line that opens a page has
+  its link, not its label, in the accent colour, and opens it tapped anywhere;
 - the buttons: **Install** (not installed), **Update** (a newer release), **Turn on** or **Turn
   off** and **Remove** (installed); then **Copy link**, which copies the plugin's address on GitHub
   (its repository, or its folder of the list's), the address Install from URL takes, to pass on

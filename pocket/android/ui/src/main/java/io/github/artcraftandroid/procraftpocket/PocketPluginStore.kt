@@ -37,13 +37,17 @@ import io.github.artcraftandroid.procraft.canvas.PluginBrowse
 import io.github.artcraftandroid.procraft.canvas.StorePicture
 import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.core.RegistryCard
+import io.github.artcraftandroid.procraft.core.RegistryLine
+import io.github.artcraftandroid.procraft.core.RegistryShow
 import io.github.artcraftandroid.procraft.core.RegistrySort
+import io.github.artcraftandroid.procraft.core.registryShowNames
 import io.github.artcraftandroid.procraft.core.registrySortNames
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.ui.ReadmeView
 import io.github.artcraftandroid.procraft.ui.StoreCardPicture
 import io.github.artcraftandroid.procraft.ui.StorePictureOver
 import io.github.artcraftandroid.procraft.ui.openWebPage
+import io.github.artcraftandroid.procraft.ui.pageLine
 
 /** The words Prefs › Plugins' Browse row shows at its end: how many updates are known, if any. */
 fun browseRowEnd(updates: Int): String? = when {
@@ -134,7 +138,14 @@ fun PluginBrowseSheet(vm: PocketViewModel) {
                         if (by == browse.sort) Text("✓", color = c.accent, fontSize = 17.sp)
                     }
                 }
-                GroupRow(tr("Show installed only")) { PocketSwitch(browse.installedOnly) { browse.showInstalledOnly(it) } }
+            }
+            SectionHeader(tr("Show"))
+            RowGroup {
+                registryShowNames().zip(RegistryShow.entries).forEach { (name, which) ->
+                    GroupRow(name, onClick = { browse.show(which) }) {
+                        if (which == browse.show) Text("✓", color = c.accent, fontSize = 17.sp)
+                    }
+                }
             }
             val list = browse.list
             list?.note?.let { Text(it, Modifier.padding(horizontal = PocketSize.RowInset + 4.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp) }
@@ -189,17 +200,12 @@ fun PluginPageSheet(vm: PocketViewModel) {
                         Text(card.author, Modifier.weight(1f), color = c.rowText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Badge(card)
                     }
-                    // the By and Last update lines open its author's page and its releases', when known
-                    for ((line, url) in listOf(card.downloadsText to null, page.versionLine to null, card.authorLine to page.authorUrl, page.updatedLine to page.updatedUrl)) {
+                    // the By, Repository and Last update lines open its author's page, its home and its releases, when known
+                    val said = { words: String? -> words?.let { RegistryLine("", it) } }
+                    for ((line, url) in listOf(said(card.downloadsText) to null, page.versionLine to null, said(card.authorLine) to page.authorUrl, page.repoLine to page.repoUrl, page.updatedLine to page.updatedUrl)) {
                         if (line == null) continue
                         val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
-                        Text(line, color = if (url != null) c.accent else c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp).then(tap))
-                    }
-                    page.repoLine?.let { repo ->
-                        Row(Modifier.padding(top = 3.dp)) {
-                            Text(tr("Repository: "), color = c.secondaryText, fontSize = 13.sp)
-                            Text(repo, Modifier.clickable { page.repoUrl?.let { openWebPage(context, it) } }, color = c.accent, fontSize = 13.sp)
-                        }
+                        Text(pageLine(line, c.secondaryText, if (url != null) c.accent else null), fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp).then(tap))
                     }
                     Text(card.description, color = c.secondaryText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     page.restrictedNote?.let { Text(it, color = c.rowText, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp)) }
