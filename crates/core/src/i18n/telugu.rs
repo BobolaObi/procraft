@@ -728,6 +728,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "ప్లగిన్ ఉపరితల ఆకృతులను వాడుతుంది."),
     ("It goes from this set. You can't undo this.", "ఇది ఈ సెట్ నుండి వెళుతుంది. మీరు ఈ రద్దు చేయలేరు."),
     ("It has more layers than a canvas its size holds ({0}).", "ఈ పరిమాణం కాన్వాస్ పొరల పరిమితిని ({0}) దాటింది."),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "ఇది మరో ProCraft విండోలో తెరిచి ఉంది. ముందు అక్కడ మూసివేయండి.",
+    ),
     ("It isn't a PSD, or it's damaged.", "ఇది PSD ఫైల్ కాదు లేదా దెబ్బతింది."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

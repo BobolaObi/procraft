@@ -716,6 +716,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "ใช้พื้นผิวที่มากับปลั๊กอิน"),
     ("It goes from this set. You can't undo this.", "มันไปจากเซ็ตนี้ คุณไม่สามารถยกเลิกมันได้"),
     ("It has more layers than a canvas its size holds ({0}).", "มีเลเยอร์เกินจำนวนที่แคนวาสขนาดนี้รองรับ ({0})"),
+    ("It is open in another ProCraft window. Close it there first.", "ผลงานนี้เปิดอยู่ในหน้าต่าง ProCraft อื่น โปรดปิดที่นั่นก่อน"),
     ("It isn't a PSD, or it's damaged.", "ไฟล์นี้ไม่ใช่ PSD หรืออาจเสียหาย"),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

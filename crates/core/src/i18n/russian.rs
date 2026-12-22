@@ -782,6 +782,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "Используется текстура из плагина."),
     ("It goes from this set. You can't undo this.", "Он уходит из этого набора, ты не можешь это отменить."),
     ("It has more layers than a canvas its size holds ({0}).", "Слоёв больше, чем вмещает холст такого размера ({0})."),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "Работа открыта в другом окне ProCraft. Сначала закройте её там.",
+    ),
     ("It isn't a PSD, or it's damaged.", "Это не PSD или файл повреждён."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

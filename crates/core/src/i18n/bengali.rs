@@ -746,6 +746,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "It has more layers than a canvas its size holds ({0}).",
         "এই মাপের ক্যানভাসে সর্বোচ্চ {0}টি স্তর রাখা যায়। ফাইলটিতে তার চেয়ে বেশি আছে।",
     ),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "এটি অন্য একটি ProCraft উইন্ডোতে খোলা আছে। আগে সেখানে বন্ধ করুন।",
+    ),
     ("It isn't a PSD, or it's damaged.", "ফাইলটি PSD নয় অথবা নষ্ট হয়ে গেছে।"),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

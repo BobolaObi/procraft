@@ -803,6 +803,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "It has more layers than a canvas its size holds ({0}).",
         "Idadi ya matabaka inazidi kikomo cha turubai ya ukubwa huo ({0}).",
     ),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "Imefunguliwa katika dirisha lingine la ProCraft. Ifunge huko kwanza.",
+    ),
     ("It isn't a PSD, or it's damaged.", "Faili si PSD au imeharibika."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

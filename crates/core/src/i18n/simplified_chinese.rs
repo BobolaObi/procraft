@@ -716,6 +716,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "将从插件的纹理列表中移除。"),
     ("It goes from this set. You can't undo this.", "从这个集合开始 你不能撤销"),
     ("It has more layers than a canvas its size holds ({0}).", "图层数超出该尺寸画布的上限 ({0})。"),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "它已在另一个 ProCraft 窗口中打开。请先在那里关闭它。",
+    ),
     ("It isn't a PSD, or it's damaged.", "文件不是 PSD 格式，或已损坏。"),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

@@ -761,6 +761,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "پلگ اِن کی فراہم کردہ ساختوں میں سے چنتا ہے۔"),
     ("It goes from this set. You can't undo this.", "یہ اس سیٹ سے جاتا ہے تم اس کو معطل نہیں کر سکتے."),
     ("It has more layers than a canvas its size holds ({0}).", "اس سائز کے کینوس کی حد سے زیادہ تہیں ہیں ({0})۔"),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "یہ ProCraft کی کسی اور ونڈو میں کھلا ہے۔ پہلے اسے وہاں بند کریں۔",
+    ),
     ("It isn't a PSD, or it's damaged.", "فائل PSD نہیں یا خراب ہے۔"),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

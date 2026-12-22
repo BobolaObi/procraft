@@ -776,6 +776,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "It has more layers than a canvas its size holds ({0}).",
         "Katman sayısı bu boyuttaki tuvalin sınırını aşıyor ({0}).",
     ),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "Başka bir ProCraft penceresinde açık. Önce orada kapatın.",
+    ),
     ("It isn't a PSD, or it's damaged.", "Dosya PSD değil veya hasarlı."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

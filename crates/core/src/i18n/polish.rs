@@ -800,6 +800,10 @@ pub(super) const MESSAGES: &super::Messages = &[
         "It has more layers than a canvas its size holds ({0}).",
         "Liczba warstw przekracza limit dla płótna o tym rozmiarze ({0}).",
     ),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "Jest otwarta w innym oknie ProCraft. Najpierw zamknij ją tam.",
+    ),
     ("It isn't a PSD, or it's damaged.", "Plik nie jest dokumentem PSD albo jest uszkodzony."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

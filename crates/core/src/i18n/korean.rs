@@ -761,6 +761,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "플러그인의 텍스처를 사용합니다."),
     ("It goes from this set. You can't undo this.", "이 세트에서 끝나요 실행 취소할 수 없어요"),
     ("It has more layers than a canvas its size holds ({0}).", "이 캔버스 크기의 레이어 제한({0}개)을 초과했습니다."),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "다른 ProCraft 창에서 열려 있습니다. 먼저 그 창에서 닫아 주세요.",
+    ),
     ("It isn't a PSD, or it's damaged.", "PSD 파일이 아니거나 파일이 손상되었습니다."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

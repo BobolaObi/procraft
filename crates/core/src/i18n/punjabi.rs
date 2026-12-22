@@ -740,6 +740,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "ਇਹ ਪਲੱਗਇਨ ਦੇ ਟੈਕਸਚਰ ਵਰਤਦਾ ਹੈ।"),
     ("It goes from this set. You can't undo this.", "ਇਹ ਇਸ ਸੈੱਟ ਤੋਂ ਜਾ ਰਿਹਾ ਹੈ । ਤੁਸੀਂ ਇਹ ਵਾਪਸ ਨਹੀਂ ਕਰ ਸਕਦੇ ਹੋ ।"),
     ("It has more layers than a canvas its size holds ({0}).", "ਪਰਤਾਂ ਦੀ ਗਿਣਤੀ ਇਸ ਮਾਪ ਦੇ ਕੈਨਵਸ ਦੀ ਹੱਦ ({0}) ਤੋਂ ਵੱਧ ਹੈ।"),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "ਇਹ ਕਿਸੇ ਹੋਰ ProCraft ਵਿੰਡੋ ਵਿੱਚ ਖੁੱਲ੍ਹਾ ਹੈ। ਪਹਿਲਾਂ ਇਸਨੂੰ ਉੱਥੇ ਬੰਦ ਕਰੋ।",
+    ),
     ("It isn't a PSD, or it's damaged.", "ਇਹ PSD ਨਹੀਂ ਹੈ ਜਾਂ ਖ਼ਰਾਬ ਹੈ।"),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",

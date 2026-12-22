@@ -770,6 +770,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("It goes from the plugin's textures.", "செருகுநிரலின் மேற்பரப்பு அமைப்புகளைப் பயன்படுத்தும்."),
     ("It goes from this set. You can't undo this.", "இது இந்த அமைப்பிலிருந்து செல்கிறது. நீங்கள் இதை செயல் நீக்க முடியாது."),
     ("It has more layers than a canvas its size holds ({0}).", "இந்த அளவு வரைதளத்தின் அடுக்கு வரம்பை ({0}) மீறுகிறது."),
+    (
+        "It is open in another ProCraft window. Close it there first.",
+        "இது வேறொரு ProCraft சாளரத்தில் திறந்துள்ளது. முதலில் அங்கே மூடவும்.",
+    ),
     ("It isn't a PSD, or it's damaged.", "இது PSD கோப்பு அல்ல அல்லது சிதைந்துவிட்டது."),
     (
         "It may close again if you open it now. Share the log so the problem can be found.",
