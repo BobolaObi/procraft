@@ -52,6 +52,12 @@ const BEFORE_MOST: u64 = 256;
 /// `touch_ring.rs`).
 pub(crate) const LAGGED_MS: f32 = 100.0;
 
+/// A stroke's frames that waited this long each (ms, on average) for the window's image say so in
+/// its line: the window had none free for them to draw into, so each waited for the screen to let
+/// go of one, its samples with it, and no frame's own time shows that (an iPad's layer of two
+/// images gave one every second refresh: #633).
+const IMAGE_WAIT_SAID: f32 = 1.0;
+
 /// An event's delay outside these isn't believed (the platform's times on another clock).
 const EVENT_LATE_LEAST: f64 = -2.0;
 const EVENT_LATE_MOST: f64 = 60_000.0;
@@ -221,6 +227,8 @@ struct Stroke {
     waiting_most: usize,
     stamps: Duration,
     gpu: Duration,
+    /// How long its frames waited for the window's image before they took their input.
+    image: Duration,
     /// One in how many of its stamps its end was shown with at the fewest, the GPU behind (0, 1: all).
     thinned: usize,
     /// From each input event to the app's taking it, while the stroke was laid (and since the touch
@@ -325,6 +333,14 @@ impl StrokeLag {
     pub(crate) fn stamped(&mut self, took: Duration) {
         if let Some(stroke) = self.stroke.as_mut() {
             stroke.stamps = stroke.stamps.saturating_add(took);
+        }
+    }
+
+    /// The frame about to take its input waited `waited` for the window's image (see
+    /// [`IMAGE_WAIT_SAID`]): counted for the open stroke.
+    pub(crate) fn image_waited(&mut self, waited: Duration) {
+        if let Some(stroke) = self.stroke.as_mut() {
+            stroke.image = stroke.image.saturating_add(waited);
         }
     }
 
@@ -497,6 +513,10 @@ impl Stroke {
                 each(self.stamps),
                 each(self.gpu)
             ));
+            // (and for the window's image, where they did: the samples waited with them)
+            if ms_of(self.image) / frames as f32 >= IMAGE_WAIT_SAID {
+                line.push_str(&format!(", {} ms for the window's image", each(self.image)));
+            }
         }
         if self.thinned > 1 {
             line.push_str(&format!(
@@ -606,6 +626,38 @@ mod tests {
 
     /// What the line says where neither end is known (the desktop, or a test's own samples).
     const NO_ENDS: &str = "; event to app: no event times here; on screen: no refresh times here";
+
+    /// A stroke whose frames each waited for the window's image says so after its wait for the GPU:
+    /// the wait is outside every frame's own time (an iPad's frames, drawn in 4 ms each, came 34
+    /// ms apart: #633). Frames that waited next to nothing say nothing of it.
+    #[test]
+    fn frames_that_waited_for_the_windows_image_say_so() {
+        let line = |waited: Duration| {
+            let t0 = Instant::now();
+            let mut lag = StrokeLag::default();
+            lag.began("\"Ink\" (paint) 12 px".to_owned(), untimed(1), t0, None);
+            for i in 0..4u64 {
+                lag.arrived(untimed(8), after(t0, i * 33), None);
+                lag.queued(8);
+                lag.taken(8);
+                // (the frame's own time, 4 ms, begins once it has its image)
+                lag.image_waited(waited);
+                frame(&mut lag, after(t0, i * 33 + 29), after(t0, i * 33 + 33), None);
+            }
+            assert!(lag.lifted(after(t0, 140), Lifted::default()).is_none());
+            lag.gathered(after(t0, 141));
+            lag.drawn_as(|_| None);
+            lag.shown(after(t0, 145), Duration::ZERO, None).pop().unwrap().line
+        };
+        let waited = line(Duration::from_millis(29));
+        assert!(
+            waited.contains("; 4 frames, 4.0 ms median, 4.0 ms slowest;")
+                && waited.contains("frames waiting 0.0 ms for the GPU, 29 ms for the window's image; event to app"),
+            "{waited}"
+        );
+        let free = line(Duration::from_micros(300));
+        assert!(free.contains("frames waiting 0.0 ms for the GPU; event to app"), "{free}");
+    }
 
     /// `n` samples' times, none on the event clock.
     fn untimed(n: usize) -> std::iter::RepeatN<f64> {

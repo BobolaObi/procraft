@@ -333,8 +333,20 @@ fn present_mode(offered: &[wgpu::PresentMode]) -> wgpu::PresentMode {
 }
 
 /// The frames a surface is configured to have in flight: one, the least (the GPU drawing one while
-/// the screen shows the last).
-const FRAME_LATENCY: u32 = 1;
+/// the screen shows the last); on the iPad two (see [`frame_latency`]).
+const FRAME_LATENCY: u32 = frame_latency(cfg!(target_os = "ios"));
+
+/// The frames in flight a surface is configured for (wgpu gives the window one image more), on the
+/// iPad (`ipad`) or elsewhere. Elsewhere one, the least. On the iPad two, so its layer has the
+/// three images the system itself gives one: an image shown is the layer's again only once the
+/// next has taken its place on the glass, a refresh after the system took that one, so with two
+/// images the wait for the next to draw into (which a frame's own time doesn't count) lasted to
+/// every second refresh. An iPad 9 drew a stroke's frames 34 ms apart, each drawn in 4 ms with the
+/// GPU idle, the pen's samples waiting two refreshes for a frame (#633). Three images don't queue:
+/// the frames are timed to the refreshes the app tells (see `told_refreshes.rs`).
+pub(crate) const fn frame_latency(ipad: bool) -> u32 {
+    if ipad { 2 } else { 1 }
+}
 
 /// The profile a configured surface shows colours in.
 pub fn screen_profile(config: &wgpu::SurfaceConfiguration) -> Profile {
@@ -507,6 +519,10 @@ mod tests {
         assert_eq!(super::present_mode(&[PresentMode::Fifo, PresentMode::Mailbox]), PresentMode::Mailbox);
         assert_eq!(super::present_mode(&[PresentMode::Fifo, PresentMode::Immediate]), PresentMode::Fifo);
         assert_eq!(super::present_mode(&[]), PresentMode::Fifo);
+        // the iPad's layer keeps the system's own three images (two made every second refresh
+        // wait for one, #633); the others one frame in flight, as before
+        assert_eq!(super::frame_latency(true), 2);
+        assert_eq!(super::frame_latency(false), 1);
         assert_eq!(super::FRAME_LATENCY, 1);
     }
 }

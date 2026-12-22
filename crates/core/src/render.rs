@@ -216,6 +216,8 @@ fn draw_into(shared: &Arc<Shared>, window: &Window, reopening: bool) -> Ended {
         in_flight: crate::frame_loop::InFlight::new(overlap),
         #[cfg(target_os = "android")]
         refreshes: crate::window::Refreshes::start(),
+        #[cfg(target_os = "ios")]
+        told: Arc::clone(&shared.refreshes),
     };
     let mut pipelines_kept = false;
     let ended = crate::frame_loop::draw_loop(shared, &mut screen, || {
@@ -244,6 +246,9 @@ struct WindowScreen {
     in_flight: crate::frame_loop::InFlight<procraft_gpu::Sent>,
     #[cfg(target_os = "android")]
     refreshes: Option<crate::window::Refreshes>,
+    /// The screen's refreshes as the iPad app's display link tells them (see `told_refreshes.rs`).
+    #[cfg(target_os = "ios")]
+    told: Arc<crate::told_refreshes::ToldRefreshes>,
 }
 
 impl crate::frame_loop::Screen for WindowScreen {
@@ -282,6 +287,17 @@ impl crate::frame_loop::Screen for WindowScreen {
     #[cfg(target_os = "android")]
     fn refreshes(&mut self, drawing: bool) -> Option<crate::pacing::Timeline> {
         self.refreshes.as_ref().and_then(|r| r.timeline(drawing))
+    }
+
+    #[cfg(target_os = "ios")]
+    fn refreshes(&mut self, drawing: bool) -> Option<crate::pacing::Timeline> {
+        self.told.timeline(drawing, std::time::Instant::now())
+    }
+
+    // (the layer's three images are just what frames timed to the refreshes need)
+    #[cfg(target_os = "ios")]
+    fn image_waits_miss(&self) -> bool {
+        true
     }
 
     #[cfg(target_os = "android")]

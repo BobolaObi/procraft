@@ -259,6 +259,7 @@ mod text_runs;
 #[cfg(test)]
 mod text_touch_tests;
 mod timelapse;
+mod told_refreshes;
 mod touch;
 #[cfg(test)]
 mod touch_gpu_tests;
@@ -2298,6 +2299,9 @@ pub(crate) struct Shared {
     state: parking_lot::Mutex<State>,
     pub(crate) wake: parking_lot::Condvar,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The screen's refreshes as the app tells them (the iPad's display link), for the frames'
+    /// timing.
+    pub(crate) refreshes: Arc<told_refreshes::ToldRefreshes>,
     /// Project canvas's render thread.
     projection: Mutex<Option<JoinHandle<()>>>,
     /// Held while the artwork is saved: one save at a time, so two never write the same files.
@@ -3845,6 +3849,7 @@ impl CanvasSession {
                 state: parking_lot::Mutex::new(state),
                 wake: parking_lot::Condvar::new(),
                 thread: Mutex::new(None),
+                refreshes: Arc::new(told_refreshes::ToldRefreshes::default()),
                 projection: Mutex::new(None),
                 saving: Mutex::new(project::Saved::default()),
                 edits_saved: std::sync::atomic::AtomicU64::new(project::NOT_SAVED),
@@ -3994,6 +3999,22 @@ impl CanvasSession {
             let _ = handle.join();
             self.shared.lock().stop = false;
         }
+    }
+
+    /// The screen's refresh was told by the app's display link (the iPad's `CADisplayLink`): the
+    /// one that called at `at_ms`, the next at `next_ms`, both on the clock the touches are timed
+    /// on (ms). The session's frames are timed to them (see `told_refreshes.rs`). Whether to go
+    /// on telling them: false once no frame has been wanted for a while, and the link pauses
+    /// until a touch comes.
+    pub fn refresh_told(&self, at_ms: f64, next_ms: f64) -> bool {
+        let (now, now_ms) = stroke_lag::now();
+        self.shared.refreshes.told_on_clock(at_ms, next_ms, now_ms, now)
+    }
+
+    /// Frames are about to be wanted (a touch came down or moves): the refreshes are wanted told
+    /// for a while, as the app starts its paused link again (see [`CanvasSession::refresh_told`]).
+    pub fn refreshes_wanted(&self) {
+        let _ = self.shared.refreshes.timeline(true, std::time::Instant::now());
     }
 
     /// A stroke starts: `samples` are its first input.

@@ -251,6 +251,12 @@ impl Pacer {
         }
     }
 
+    /// The frame being begun, timed to its latch, was held up waiting for the window's image (none
+    /// free: the screen hadn't let go of one, so a frame before wasn't taken when planned): a miss.
+    pub(crate) fn held_up(&mut self) {
+        self.missed(true);
+    }
+
     /// Whether frames miss their latches too often to be timed to them, until they rest.
     pub(crate) fn strained(&self) -> bool {
         self.strained
@@ -312,6 +318,20 @@ mod tests {
     /// the tablet), told at `t0`.
     fn screen(t0: Instant) -> Timeline {
         Timeline { latch: t0 + ms(5.0), period: ms(1000.0 / 120.0), told: t0 }
+    }
+
+    /// Frames held up for the window's image count as missed latches: after two the frames go
+    /// untimed (queued for the compositor), until they have rested.
+    #[test]
+    fn frames_held_up_for_an_image_go_untimed_until_they_rest() {
+        let mut pacer = Pacer::default();
+        assert!(!pacer.strained());
+        pacer.held_up();
+        assert!(!pacer.strained(), "one alone is no strain");
+        pacer.held_up();
+        assert!(pacer.strained());
+        pacer.rested();
+        assert!(!pacer.strained());
     }
 
     #[test]

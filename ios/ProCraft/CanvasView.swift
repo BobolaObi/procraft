@@ -52,6 +52,10 @@ final class CanvasView: UIView {
     private var hoverTurn: CGFloat = 0
     /// The touches' next wait (a hold, a repeat) running out.
     private var tick: Timer?
+    /// The screen's refreshes, told to the core while frames are wanted: its frames are timed to
+    /// them, one a refresh, begun just before it. It rests once the core says none was wanted for
+    /// a while, until a touch starts it again; it goes with the window.
+    private var refreshes: CADisplayLink?
     /// The brush's outline where the Pencil or the pointer hovers (shown while hovering only, as
     /// Brush cursor starts).
     private let cursor = BrushCursorView()
@@ -203,6 +207,7 @@ final class CanvasView: UIView {
         do {
             try session.attachWindow(window: id, width: width, height: height)
             attached = true
+            tellRefreshes(fastest: fastest)
         } catch {
             releaseLayer(id: id)
             AppLog.error("canvas", "attaching the canvas: \(error)")
@@ -215,9 +220,39 @@ final class CanvasView: UIView {
         tick = nil
         _ = pencil.cancel()
         penId = nil
+        refreshes?.invalidate()
+        refreshes = nil
         guard attached else { return }
         session.detachWindow()
         attached = false
+    }
+
+    /// Starts telling the core the screen's refreshes (`fastest` a second at most).
+    private func tellRefreshes(fastest: Int) {
+        refreshes?.invalidate()
+        // (the link holds the view until it is invalidated, as the window goes: see `detach`)
+        let link = CADisplayLink(target: self, selector: #selector(refreshed(_:)))
+        if fastest > 60 {
+            // every refresh of a ProMotion screen while it runs
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(fastest), preferred: Float(fastest))
+        }
+        link.add(to: .main, forMode: .common)
+        refreshes = link
+    }
+
+    /// A refresh: the core is told when it came and when the next comes (on the touches' clock),
+    /// and says whether to go on telling. No frame wanted for a while, the link rests.
+    @objc private func refreshed(_ link: CADisplayLink) {
+        if !session.refreshTold(atMs: link.timestamp * 1000, nextMs: link.targetTimestamp * 1000) {
+            link.isPaused = true
+        }
+    }
+
+    /// A touch came down or moves: frames are about to be wanted, so a resting link starts again.
+    private func wakeRefreshes() {
+        guard let link = refreshes, link.isPaused else { return }
+        session.refreshesWanted()
+        link.isPaused = false
     }
 
     // MARK: touches
@@ -231,6 +266,7 @@ final class CanvasView: UIView {
         mark.hide()
         // a stroke may begin: the strokes' sound wakes if it rests
         StrokeSound.shared.wake()
+        wakeRefreshes()
         if ids.isEmpty {
             beforeTouches()
         }
@@ -284,6 +320,7 @@ final class CanvasView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        wakeRefreshes()
         var out: [TouchCommand] = []
         // the fingers this event moves go together: the view goes by all of them at once, never by
         // a spread only some of them have got to

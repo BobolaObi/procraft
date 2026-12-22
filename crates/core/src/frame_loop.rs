@@ -53,6 +53,14 @@ pub(crate) trait Screen {
     /// it is presented, for [`Screen::behind`] (see [`InFlight`]).
     fn laid(&mut self, _light: bool) {}
 
+    /// Whether a frame timed to a latch that then waited for its image (see [`IMAGE_WAIT_MISSES`])
+    /// missed that latch: where the window has just the images frames timed so need (the iPad's
+    /// three), each one free again by the time the next is begun unless one before wasn't taken
+    /// when planned.
+    fn image_waits_miss(&self) -> bool {
+        false
+    }
+
     /// How long after a latch of the compositor's (see [`Timeline`]) the refresh that shows what it
     /// took comes, where the system tells it: for when a frame shows on the screen (see
     /// [`on_screen`]).
@@ -183,6 +191,10 @@ const PEN_LOOK_EVERY: Duration = Duration::from_millis(4);
 /// Frames resting this long (none wanted) are timed to the refreshes again after missing too many
 /// latches (see [`Pacer::strained`]).
 const REST: Duration = Duration::from_millis(300);
+
+/// A frame timed to its latch that waited this long for the window's image was held up (see
+/// [`Screen::image_waits_miss`]): no image was free, the screen not yet done with one.
+const IMAGE_WAIT_MISSES: Duration = Duration::from_millis(3);
 
 /// How often the GPU is looked at while a frame handed over may still be being drawn (see
 /// [`Pacer::drawn`]).
@@ -421,6 +433,9 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             continue;
         };
         // wait for the next image before looking at the input, so the frame shows the latest
+        // (the wait timed: no frame's own time counts it, and a window short of images gives one
+        // only as the screen lets go of another, see `frame::frame_latency`)
+        let asked = Instant::now();
         let image = match screen.acquire() {
             Acquired::Ready(image) => image,
             Acquired::Suboptimal(image) => {
@@ -441,6 +456,12 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             }
         };
         failures = 0;
+        let image_waited = asked.elapsed();
+        // (a frame timed to its latch that then waited for an image didn't make it: see
+        // `Pacer::held_up`)
+        if planned.is_some() && image_waited >= IMAGE_WAIT_MISSES && screen.image_waits_miss() {
+            pacer.held_up();
+        }
         let view = screen.view(&image);
         // when the input the frame being drawn shows came (see `log_notes::ink_taken`)
         let inked;
@@ -496,7 +517,11 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             }
             // the input this frame shows, timed to its being shown (see `log_notes::Pace`)
             inked = crate::log_notes::ink_taken();
-            shared.stroke_lag.lock().gathered(Instant::now());
+            {
+                let mut lag = shared.stroke_lag.lock();
+                lag.image_waited(image_waited);
+                lag.gathered(Instant::now());
+            }
             let waited = procraft_gpu::gpu_waited_here();
             #[cfg(test)]
             let draw_began = Instant::now();
