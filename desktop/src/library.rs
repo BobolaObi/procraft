@@ -1961,6 +1961,24 @@ impl Library {
         (Some((tapped, chose)), cell)
     }
 
+    /// The panel closed: a name still being typed is its brush's, set's or library's (its field goes
+    /// before it can say it let go).
+    pub fn keep_typed_name(&mut self, session: &CanvasSession) {
+        let mut renamed = false;
+        if let Some((set, name, true)) = self.renaming_set.take() {
+            renamed |= session.rename_brush_set(set as u32, name);
+        }
+        if let Some((key, name, true)) = self.renaming_brush.take() {
+            renamed |= session.rename_brush(key.0, key.1, name);
+        }
+        if let Some((place, name, true)) = self.renaming_library.take() {
+            renamed |= session.rename_brush_library(place as u32, name);
+        }
+        if renamed {
+            self.library_changed();
+        }
+    }
+
     /// The brush being renamed: its name typed over at `field`, all of it chosen to start with; the
     /// name it has when the field lets go of the keys is its own.
     fn brush_name_field(&mut self, ui: &mut Ui, session: &CanvasSession, field: Rect, ink: Color32) {
@@ -3216,6 +3234,12 @@ mod tests {
         f.frame(vec![enter]);
         f.frame(Vec::new());
         assert!(f.library.renaming_brush.is_none());
+        // the panel closed while a name is typed: kept too, and nothing left being renamed
+        let set = f.session.brush_library()[key.0 as usize].name.clone();
+        f.library.renaming_set = Some((key.0 as usize, format!("{set} 2"), true));
+        f.library.keep_typed_name(&f.session);
+        assert!(f.library.renaming_set.is_none());
+        assert_eq!(f.session.brush_library()[key.0 as usize].name, format!("{set} 2"));
         let name = f.session.brush_library()[key.0 as usize].brushes[key.1 as usize].name.clone();
         assert_eq!(name, "My brush");
     }

@@ -729,7 +729,10 @@ impl Interface {
         self.commands(&ctx, session, input);
         // the brush library closed: what was done in it is kept
         let brushes_open = self.open == Some(Popover::Brushes);
-        self.keep_brushes |= self.brushes_were_open && !brushes_open;
+        if self.brushes_were_open && !brushes_open {
+            self.library.keep_typed_name(session);
+            self.keep_brushes = true;
+        }
         self.brushes_were_open = brushes_open;
         let info = session.info();
         // a snapped shape's handles sit at window points, and the view can move under them from a
@@ -4299,6 +4302,8 @@ impl Interface {
                 continue;
             }
             let did = match self.prefs.plugins.key_press(press) {
+                // held down, only what goes a step at a time goes on: Ctrl+N asks once
+                Some(press) if repeat && !repeats(&press) => true,
                 Some(press) => self.press(ctx, session, info, &press),
                 // a key a plugin took away does nothing
                 None => true,
@@ -4642,6 +4647,27 @@ fn style(ctx: &egui::Context) {
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.item_spacing = vec2(8.0, 6.0);
     });
+}
+
+/// Whether `press` held down does what it does again and again: the view's own keys, undo and redo,
+/// the brush's size, and the arrows moving what is transformed or selected. Nothing else does.
+fn repeats(press: &KeyCombo) -> bool {
+    if press.command && matches!(press.key.as_str(), "=" | "plus" | "-") {
+        return true;
+    }
+    let shortcut = procraft_core::key_shortcut(press.key.clone(), press.command, press.shift, press.alt, true);
+    matches!(
+        shortcut,
+        Some(
+            KeyShortcut::Undo
+                | KeyShortcut::Redo
+                | KeyShortcut::BrushSize { .. }
+                | KeyShortcut::Nudge { .. }
+                | KeyShortcut::ZoomView { .. }
+                | KeyShortcut::TurnView { .. }
+                | KeyShortcut::PanView { .. }
+        )
+    )
 }
 
 /// What an insert read on its own thread came to.
@@ -6343,6 +6369,46 @@ mod tests {
         assert!(w.ui.text.asks_rasterize());
         assert!(!w.ui.text.editing());
         assert_eq!(current(&w), Some(upper));
+    }
+
+    /// A key held down: Ctrl+N asks for one new artwork and V opens Transform once, however long it
+    /// is held; undo goes on, and so does an arrow moving what is transformed.
+    #[test]
+    fn a_held_key_repeats_only_what_goes_a_step_at_a_time() {
+        let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+        for _ in 0..2 {
+            w.stroke();
+        }
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let hold = |w: &mut Window, key: Key, modifiers: Modifiers| {
+            for n in 0..4 {
+                let physical_key = Some(key);
+                w.events.push(Event::Key { key, physical_key, pressed: true, repeat: n > 0, modifiers });
+                w.frame();
+            }
+            w.events.push(Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers });
+            w.frame();
+        };
+        w.ui.actions.clear();
+        hold(&mut w, Key::N, ctrl);
+        assert_eq!(w.ui.actions.len(), 1, "Ctrl+N held");
+        w.ui.actions.clear();
+        hold(&mut w, Key::V, Modifiers::NONE);
+        assert!(w.ui.transform.on, "V held");
+        // (no drag to cancel: the box as it stands)
+        let left = |w: &Window| w.session.transform_cancel_drag().expect("a transform open").corners[0];
+        let before = left(&w);
+        hold(&mut w, Key::ArrowRight, Modifiers::NONE);
+        let moved = left(&w) - before;
+        assert!((moved - 4.0).abs() < 0.01, "an arrow held moved it by {moved}");
+        w.key_with(Key::V, Modifiers::NONE);
+        assert!(!w.ui.transform.on);
+        assert!(w.session.info().can_undo);
+        hold(&mut w, Key::Z, ctrl);
+        assert!(!w.session.info().can_undo, "Ctrl+Z held");
+        let press = |key: &str, command| KeyCombo { key: key.into(), command, shift: false, alt: false };
+        assert!(repeats(&press("=", true)) && repeats(&press("-", true)));
+        assert!(repeats(&press("[", false)) && !repeats(&press("s", true)));
     }
 
     /// The Brush Studio, the settings and the other pages over the canvas leave the artwork alone

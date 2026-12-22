@@ -1419,6 +1419,10 @@ impl Layers {
 
     /// The panel closed: no rows to drop on.
     pub fn closed(&mut self, session: &CanvasSession) {
+        // a name still being typed is the layer's: its field goes before it can say it let go
+        if let Some((id, name, true)) = self.renaming.take() {
+            session.rename_layer(id, name);
+        }
         if let Some(blend) = self.blend.as_mut().filter(|b| b.moving()) {
             blend.motion = BlendMotion::Resting;
             session.finish_layer_blend();

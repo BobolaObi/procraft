@@ -13,7 +13,6 @@ static OPEN: Mutex<Option<(Weak<CanvasSession>, String)>> = Mutex::new(None);
 /// How long the save may take: after a panic, and as the system signs out (it asks whether to end
 /// the app anyway a few seconds in).
 pub const AFTER_PANIC: Duration = Duration::from_secs(60);
-#[cfg(windows)]
 pub const SIGNING_OUT: Duration = Duration::from_secs(20);
 
 /// `open` is the artwork open now, with its folder; none in the gallery, or while its canvas is made.

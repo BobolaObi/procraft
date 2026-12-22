@@ -4,6 +4,9 @@
 //! each with the file its code is in and how far into it. Then the signal's own action is put back
 //! and the signal raised again, so the system's crash report (or core dump) follows as before.
 //!
+//! And SIGTERM, which asks the app to end (a session ending, `kill`): the artwork open is saved first,
+//! by a thread the handler wakes through a pipe ([`save_as_told_to_end`]).
+//!
 //! The handler runs on a stack of its own, as an overflowed stack has no room left: the thread
 //! that starts watching (the window's) is given a large one here, and the app's other threads
 //! have the one Rust gives each. It may not allocate or take a lock (the crash may have happened
@@ -54,6 +57,60 @@ pub fn watch(log: std::fs::File) {
     warm_up();
     stack_for_this_thread();
     handle();
+}
+
+/// The pipe [`told_to_end`] writes to, its end for writing; -1 without one.
+static ENDING: AtomicI32 = AtomicI32::new(-1);
+
+/// SIGTERM's handler: wakes the thread that saves. Nothing more may be done in it.
+extern "C" fn told_to_end(_signal: c_int) {
+    let byte = 1u8;
+    // SAFETY: write may be called in a signal handler; the descriptor stays open for good
+    unsafe { libc::write(ENDING.load(Ordering::Relaxed), std::ptr::from_ref(&byte).cast(), 1) };
+}
+
+/// From now on SIGTERM has `save` run, on a thread of its own, before it ends the app as it would have.
+pub fn save_as_told_to_end(save: impl FnOnce() + Send + 'static) {
+    let mut ends = [-1; 2];
+    // SAFETY: room for the pipe's two descriptors
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        log::warn!("no pipe for the system's ask to end: {}", std::io::Error::last_os_error());
+        return;
+    }
+    let [read, write] = ends;
+    let waiting = std::thread::Builder::new().name("procraft-ending".to_owned()).spawn(move || {
+        let mut byte = 0u8;
+        loop {
+            // SAFETY: the pipe's own end, open for good, and room for the byte
+            let got = unsafe { libc::read(read, std::ptr::from_mut(&mut byte).cast(), 1) };
+            if got == 1 {
+                break;
+            }
+            if got == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                return;
+            }
+        }
+        log::info!("the system asked the app to end: the artwork open is saved first");
+        save();
+        // SAFETY: the signal's own action put back, then sent to the process again: it ends by it
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::kill(libc::getpid(), libc::SIGTERM);
+        }
+    });
+    if let Err(e) = waiting {
+        log::warn!("no thread for the system's ask to end: {e}");
+        return;
+    }
+    ENDING.store(write, Ordering::Relaxed);
+    // SAFETY: a handler that only writes to the pipe
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = told_to_end as extern "C" fn(c_int) as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+    }
 }
 
 /// Puts the handler back if something has put its own in its place (a driver's runtime, as it

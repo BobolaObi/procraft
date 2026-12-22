@@ -205,6 +205,11 @@ fn watch_crashes() {
         if let Some(file) = file {
             signals::watch(file);
         }
+        signals::save_as_told_to_end(|| {
+            crate::last_save::save(crate::last_save::SIGNING_OUT);
+            gpu_ended();
+            crate::files::finish_writing();
+        });
     }
 }
 

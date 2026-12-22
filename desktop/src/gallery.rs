@@ -3053,7 +3053,7 @@ mod tests {
     fn an_artwork_open_in_another_procraft_is_not_deleted() {
         let (mut shown, stack, root) = with_a_stack("held");
         shown.gallery.locks = std::path::Path::new(&root).join("open");
-        let inside = shown.gallery.store.list(Some(stack.clone())).first().map(entry_dir).expect("an artwork");
+        let inside = shown.gallery.store.list(Some(stack.clone())).first().map(|e| entry_dir(e).to_owned()).expect("an artwork");
         let mut other = crate::held_artwork::Held::default();
         assert!(other.take(&inside, &shown.gallery.locks));
         shown.gallery.delete(vec![stack.clone()]);

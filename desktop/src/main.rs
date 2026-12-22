@@ -444,6 +444,7 @@ fn main() {
         leave_question: questions::LeaveQuestion::default(),
         left_unsaved: None,
         leave_after_insert: None,
+        dragging_out: None,
         close_asked: false,
         open_anyway: questions::OpenAnyway::default(),
     };
@@ -481,6 +482,8 @@ struct App {
     /// moving, or a hold to be timed).
     last_frame: Instant,
     again: Option<Instant>,
+    /// An artwork dragged out of the window being written as a file, to go on being dragged as that.
+    dragging_out: Option<(String, std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
     /// Input came that wants a frame sooner than the screen shows another after the last (see
     /// [`frame_gap`]): drawn once it does. And that gap, as the last frame found it.
     input_frame: bool,
@@ -1169,10 +1172,14 @@ impl App {
         // (a leave without saving chosen is done by now, or not at all)
         self.left_unsaved = None;
         self.artwork_read();
+        self.drag_written();
         self.photo_read();
         let Some(screen) = self.screen.as_mut() else { return };
         let Some(session) = self.session.clone() else {
             self.gallery_frame();
+            if self.dragging_out.is_some() {
+                self.again = Some(Instant::now() + Duration::from_millis(30));
+            }
             return;
         };
         self.input_frame = false;
@@ -1848,20 +1855,44 @@ impl App {
         self.importing = Importing::next(rest, folder);
     }
 
-    /// An artwork dragged out of the window: written as Drag and Drop export's file format says,
-    /// then dragged on as that file, for wherever it is let go (the system's drag carries it).
+    /// An artwork dragged out of the window: written as Drag and Drop export's file format says, on
+    /// a thread of its own (a big one takes seconds), then dragged on as that file ([`Self::drag_written`]).
     #[cfg(any(windows, target_os = "macos"))]
     fn drag_out(&mut self, artwork: &procraft_core::GalleryArtwork) {
-        let format = self.ui.drag_format();
+        if self.dragging_out.is_some() {
+            return;
+        }
+        let (format, artwork) = (self.ui.drag_format(), artwork.clone());
+        let dir = artwork.dir.clone();
+        self.dragging_out = Some((dir, std::thread::spawn(move || files::drag_file(&artwork, format))));
+        self.drag_written();
+    }
+
+    /// The artwork dragged out, once written: the system's drag carries its file, for wherever it is
+    /// let go. Let go of before that, it goes nowhere.
+    #[cfg(any(windows, target_os = "macos"))]
+    fn drag_written(&mut self) {
+        let Some((dir, writing)) = self.dragging_out.take_if(|(_, w)| w.is_finished()) else {
+            if self.dragging_out.is_some() {
+                self.again = Some(Instant::now() + Duration::from_millis(30));
+            }
+            return;
+        };
+        let written = writing.join().unwrap_or_else(|_| Err(tr("Can't drag it out").to_owned()));
         let Some(screen) = self.screen.as_mut() else { return };
-        let path = match files::drag_file(artwork, format) {
+        let path = match written {
             Ok(path) => path,
             Err(e) => {
                 files::tell(tr("Can't drag it out"), &e);
                 return;
             }
         };
-        let image = drag::Image::Raw(files::drag_picture(&artwork.dir, 256).unwrap_or_default());
+        if !screen.egui.egui_ctx().input(|i| i.pointer.any_down()) {
+            log::info!("an artwork dragged out was let go of before its file was written");
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        let image = drag::Image::Raw(files::drag_picture(&dir, 256).unwrap_or_default());
         let item = drag::DragItem::Files(vec![path]);
         if let Err(e) = drag::start_drag(&*screen.window, item, image, |_, _| {}, drag::Options::default()) {
             log::warn!("dragging an artwork out: {e}");
@@ -1880,6 +1911,9 @@ impl App {
 
     #[cfg(not(any(windows, target_os = "macos")))]
     fn drag_out(&mut self, _artwork: &procraft_core::GalleryArtwork) {}
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn drag_written(&mut self) {}
 
     /// The interface's frame couldn't go up to the GPU (short of memory): what is kept on it only to
     /// be quicker is let go of (the brush library's sample strokes, the canvas's spares and the

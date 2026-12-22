@@ -1082,6 +1082,27 @@ fn place_written(files: &[PathBuf], cancelled: bool) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Where files called `names` go in folder `dir`, each ending in `.extension`: a number after a name
+/// that a file there has already, or one before it here (big and small letters alike, as they are to
+/// Windows and a Mac), so that none is written over.
+fn free_names(dir: &Path, names: Vec<String>, extension: &str) -> Vec<PathBuf> {
+    let mut used = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|base| {
+            let (mut name, mut n) = (base.clone(), 2);
+            loop {
+                let path = dir.join(format!("{name}.{extension}"));
+                if used.insert(name.to_lowercase()) && std::fs::symlink_metadata(&path).is_err() {
+                    break path;
+                }
+                name = format!("{base} {n}");
+                n += 1;
+            }
+        })
+        .collect()
+}
+
 /// Artworks from the gallery written as `format`: one where the user picks, several into a folder
 /// the user picks, each named by its name (a number after it when two share one). Each is opened
 /// on a GPU device of its own, never shown. `card` shows them made, an artwork at a time;
@@ -1112,18 +1133,8 @@ pub fn share_artworks(
         else {
             return;
         };
-        let mut used = std::collections::HashSet::new();
-        list.iter()
-            .map(|a| {
-                let base = file_name(&a.name);
-                let (mut name, mut n) = (base.clone(), 2);
-                while !used.insert(name.clone()) {
-                    name = format!("{base} {n}");
-                    n += 1;
-                }
-                (a.clone(), dir.join(format!("{name}.{extension}")))
-            })
-            .collect()
+        let names = list.iter().map(|a| file_name(&a.name)).collect();
+        list.iter().cloned().zip(free_names(&dir, names, extension)).collect()
     };
     // written on a thread of their own (each opened on a device of its own takes seconds), the
     // window drawing on meanwhile; each beside where it goes until all are made
@@ -1360,6 +1371,22 @@ fn seed() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Several artworks shared into a folder leave the files there alone, and each other's.
+    #[test]
+    fn files_shared_into_a_folder_replace_none_there() {
+        let dir = std::env::temp_dir().join(format!("procraft-desk-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        std::fs::write(dir.join("Cat.png"), "there").expect("a file");
+        std::fs::write(dir.join("Dog.psd"), "there").expect("a file");
+        let names = ["Cat", "cat", "Dog", "Dog"].map(String::from).to_vec();
+        let named: Vec<String> = free_names(&dir, names, "png")
+            .iter()
+            .map(|p| p.file_name().expect("named").to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(named, ["Cat 2.png", "cat 3.png", "Dog.png", "Dog 2.png"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Every file dialog and message box the app opens is made by `dialog()` or `message()`, so
     /// each belongs to the app's window: opened from anywhere else (an export's Save dialog in
