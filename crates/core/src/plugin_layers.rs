@@ -1122,7 +1122,7 @@ impl LayerStep {
 #[cfg(test)]
 pub(crate) fn steps_bytes(steps: &[LayerStep]) -> usize {
     let mut seen: std::collections::HashSet<*const u8> = std::collections::HashSet::new();
-    let pieces = steps.iter().flat_map(|s| [s.before.as_ref(), s.after.as_ref()]).flatten().flat_map(|p| &p.0);
+    let pieces = steps.iter().flat_map(|s| [s.before.as_ref(), s.after.as_ref()]).flatten().flat_map(|p| p.0.iter());
     pieces.filter(|(_, piece)| seen.insert(piece.as_ptr())).map(|(_, piece)| piece.len()).sum()
 }
 
@@ -1137,9 +1137,9 @@ const PIECE_BITS: u32 = 12;
 /// A layer's data as undo keeps it, a version a step: cut in pieces where its bytes say, so what a
 /// change leaves as it was is cut alike and kept once, shared by the versions that hold it (a
 /// stroke added to hundreds keeps a few pieces of its own, not the whole again). Each piece with
-/// its hash.
+/// its hash. The list is shared too: a save looks at every step's, with the session held.
 #[derive(Clone)]
-pub(crate) struct Pieces(Vec<(u64, Arc<[u8]>)>);
+pub(crate) struct Pieces(Arc<Vec<(u64, Arc<[u8]>)>>);
 
 /// A byte's number in the hash rolled along data to cut it (see [`Pieces::cut`]).
 fn gear(byte: u8) -> u64 {
@@ -1181,7 +1181,7 @@ impl Pieces {
         if start < data.len() {
             keep(data.get(start..).unwrap_or_default());
         }
-        Pieces(pieces)
+        Pieces(Arc::new(pieces))
     }
 
     /// Each piece with its hash, which holds only while the app runs.
@@ -1191,13 +1191,15 @@ impl Pieces {
 
     /// Whether it is `other`'s pieces, all of them, in their order.
     pub(crate) fn shares_all(&self, other: &Pieces) -> bool {
-        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|(a, b)| Arc::ptr_eq(&a.1, &b.1))
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.0.len() == other.0.len()
+                && self.0.iter().zip(other.0.iter()).all(|(a, b)| Arc::ptr_eq(&a.1, &b.1)))
     }
 
     /// The data whole again.
     pub(crate) fn whole(&self) -> Vec<u8> {
         let mut whole = Vec::with_capacity(self.0.iter().map(|(_, piece)| piece.len()).sum());
-        for (_, piece) in &self.0 {
+        for (_, piece) in self.0.iter() {
             whole.extend_from_slice(piece);
         }
         whole
@@ -2869,6 +2871,8 @@ mod tests {
         after.extend((0..3000).map(|_| next()));
         let a = Pieces::cut(&before, None);
         let b = Pieces::cut(&after, Some(&a));
+        // (a copy shares the list of pieces: a save takes one of every step's)
+        assert!(Arc::ptr_eq(&a.0, &a.clone().0) && a.shares_all(&a.clone()) && !a.shares_all(&b));
         assert_eq!((a.whole(), b.whole()), (before, after.clone()));
         assert_eq!(Pieces::cut(&[], None).whole(), Vec::<u8>::new());
         let shared: usize =
