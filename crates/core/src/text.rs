@@ -200,6 +200,16 @@ pub enum TextHandle {
     Caret,
 }
 
+/// What a press takes of the text being edited: a handle of the letters chosen (or the caret), a
+/// side's dot, the text itself, or nothing of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TextPress {
+    Handle { handle: TextHandle },
+    Side { side: TextSide },
+    Text,
+    Outside,
+}
+
 /// The name of a change to the box's width, undone inside the edit.
 const WIDTH_STEP: &str = "Transform";
 /// The narrowest a side's drag makes the box: a letter or so (the text's size).
@@ -657,6 +667,30 @@ impl CanvasSession {
         (off <= reach && side.is_none_or(|d| off <= d)).then_some(handle)
     }
 
+    /// What a press at window pixel (`x`, `y`) takes of the text being edited: a handle or the caret
+    /// (see [`CanvasSession::text_handle_at`], whose `reach`, `side_reach` and `dot` these are), else
+    /// a side's dot (see [`CanvasSession::text_side_at`]), else the text, anywhere in the smallest
+    /// upright rectangle round its box on the window. Outside when no text is being edited.
+    pub fn text_press_at(&self, x: f32, y: f32, reach: f32, side_reach: f32, dot: f32) -> TextPress {
+        if let Some(handle) = self.text_handle_at(x, y, reach, side_reach, dot) {
+            return TextPress::Handle { handle };
+        }
+        if let Some(side) = self.text_side_at(x, y, side_reach) {
+            return TextPress::Side { side };
+        }
+        let st = self.shared.lock();
+        let Some((layer, info)) = edited(&st) else { return TextPress::Outside };
+        let m = text_on_window(&st, layer);
+        let Ok([left, top, w, h]) = <[f32; 4]>::try_from(crate::text_draw::text_box(info)) else {
+            return TextPress::Outside;
+        };
+        let corners =
+            [(left, top), (left + w, top), (left, top + h), (left + w, top + h)].map(|(x, y)| m.apply(Vec2::new(x, y)));
+        let within =
+            |at: f32, of: fn(&Vec2) -> f32| corners.iter().any(|c| of(c) <= at) && corners.iter().any(|c| of(c) >= at);
+        if within(x, |c| c.x) && within(y, |c| c.y) { TextPress::Text } else { TextPress::Outside }
+    }
+
     /// Starts dragging `handle` of the letters chosen from window pixel (`x`, `y`): it moves as
     /// far as the drag does, wherever on it the press was. False when no text is being edited, or
     /// for vertical text.
@@ -944,7 +978,7 @@ mod tests {
 
     use procraft_engine::document::{LayerText, TextRun};
 
-    use super::{TextAlignment, TextInfo, TextSide};
+    use super::{TextAlignment, TextInfo, TextPress, TextSide};
     use crate::CanvasSession;
     use crate::TextStyleChange;
     use crate::{TextHandle, TransformHandle};
@@ -1167,7 +1201,11 @@ mod tests {
         let at = |s: &CanvasSession, x: f32, y: f32| s.text_handle_at(x, y, 22.0, 20.0, 0.0);
         // all of it chosen: the left side's dot is right under the start's
         assert_eq!(at(&s, x, y + 2.0), Some(TextHandle::Start));
-        assert_eq!(at(&s, x, y + h / 2.0 - 2.0), None, "the side's");
+        // between them, in reach of both, the nearer is taken
+        let between = y + h / 2.0 - 8.0;
+        assert!(between - y < 22.0, "the start's in reach there too: {h}");
+        assert_eq!(at(&s, x, between), None, "the side's");
+        assert_eq!(at(&s, x, y + 8.0), Some(TextHandle::Start));
         assert_eq!(s.text_side_at(x, y + h / 2.0 - 2.0, 20.0), Some(TextSide::Left));
         assert_eq!(at(&s, x + w / 2.0, y + h / 2.0), None, "the box's");
         // the caret by its line; elsewhere the box
@@ -1185,6 +1223,53 @@ mod tests {
         assert!(w < 88.0);
         assert_eq!(at(&s, caret[0], caret[1]), Some(TextHandle::Caret));
         assert_eq!(at(&s, caret[0] + w / 4.0 + 1.0, caret[1]), None);
+        s.text_end(true);
+    }
+
+    #[test]
+    fn a_press_takes_a_handle_a_side_the_text_or_nothing_of_it() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        // shown half as large and turned a quarter: canvas (x, y) at window (300 - y / 2, x / 2)
+        let view = Affine { a: 0.0, b: 0.5, c: -0.5, d: 0.0, e: 300.0, f: 0.0 };
+        let Some(s) = session(view) else { return };
+        let press = |p: Vec2| s.text_press_at(p.x, p.y, 22.0, 20.0, 0.0);
+        assert_eq!(press(Vec2::new(200.0, 100.0)), TextPress::Outside, "none edited");
+        let id = s.text_begin(None, TextInfo { size: 60.0, width: 0.0, ..text("some words here") }).unwrap();
+        s.text_select(5, 10);
+        let info = s.layer_text(id).unwrap();
+        let [x, y, w, h] = crate::text_box(info.clone())[..] else { panic!() };
+        let (first, last) = dots(&info, view, 5, 10);
+        let on = |x: f32, y: f32| view.apply(Vec2::new(x, y));
+        assert_eq!(press(first), TextPress::Handle { handle: TextHandle::Start });
+        assert_eq!(press(last), TextPress::Handle { handle: TextHandle::End });
+        assert_eq!(press(on(x, y + h / 2.0)), TextPress::Side { side: TextSide::Left });
+        assert_eq!(press(on(x + w, y + h / 2.0)), TextPress::Side { side: TextSide::Right });
+        assert_eq!(press(on(x + 60.0, y + h - 4.0)), TextPress::Text);
+        assert_eq!(press(on(x + 60.0, y + h + 60.0)), TextPress::Outside);
+        s.text_end(true);
+    }
+
+    /// A handle's drag, and what an app draws after each move (the box, a caret at each end), lay
+    /// the text out once for all of it, not four times and more for each move.
+    #[test]
+    fn a_handles_drag_lays_the_text_out_no_more_than_once() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let words = "many words that wrap on lines ".repeat(20);
+        let id = s.text_begin(None, TextInfo { size: 12.0, width: 280.0, ..text(&words) }).unwrap();
+        s.text_select(5, 10);
+        let last = dots(&s.layer_text(id).unwrap(), Affine::IDENTITY, 5, 10).1;
+        assert!(s.text_handle_begin(TextHandle::End, last.x, last.y));
+        let moves = 30;
+        let laid = crate::text_draw::layouts_in(|| {
+            for i in 0..moves {
+                let chosen = s.text_handle_drag(last.x + i as f32 * 3.0, last.y + i as f32).unwrap();
+                let info = s.layer_text(id).unwrap();
+                crate::text_box(info.clone());
+                chosen.iter().for_each(|at| assert_eq!(crate::text_caret(info.clone(), *at).len(), 3));
+            }
+        });
+        assert!(laid <= 1, "{laid} layouts for {moves} moves");
         s.text_end(true);
     }
 
