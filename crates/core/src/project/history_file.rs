@@ -17,6 +17,11 @@
 //!
 //! Versions up to 0.0.9 kept the whole history in one file ([`OLD_FILE`]), written again by every
 //! save: it is still read, and goes with the first save.
+//!
+//! A step's document is written without what the artwork keeps in files of its own (a plugin's
+//! layer's data, paint kept off the canvas), so a step that would have to give those back is neither
+//! kept nor opened, nor any beyond it ([`whole_steps`]): undone as read, it left the layer without
+//! its items, and the next save wrote that.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -229,6 +234,41 @@ impl ProjectHistory {
     pub(crate) fn documents(&self) -> impl Iterator<Item = &Document> {
         documents_of(&self.canvas).chain(self.crop.iter().flat_map(CropHistory::documents))
     }
+
+    /// Only the steps that give back all they changed ([`whole_steps`]), `doc` being the artwork's
+    /// document as it opens: every version before this one kept the others too. The canvas across a
+    /// crop goes with a step on this side of it, and where its own document isn't whole.
+    pub(super) fn keep_whole(&mut self, doc: &Document) {
+        fn cut(kept: &mut HistoryKept, doc: &Document) -> Steps {
+            let all = Steps { undo: kept.undo.len(), redo: kept.redo.len() };
+            let whole = whole_of(&kept.now(doc), doc, kept.step_documents());
+            kept.keep_nearest(whole.undo, whole.redo);
+            Steps { undo: all.undo - kept.undo.len(), redo: all.redo - kept.redo.len() }
+        }
+        let gone = cut(&mut self.canvas, doc);
+        let reached = |c: &CropHistory| if c.redo_after.is_none() { gone.undo == 0 } else { gone.redo == 0 };
+        let across = self.crop.as_ref().map(|c| reached(c) && kept_whole(&c.document));
+        if across == Some(false) {
+            self.crop = None;
+        }
+        let beyond = self.crop.as_mut().map(|c| cut(&mut c.canvas, &c.document)).unwrap_or_default();
+        if gone != Steps::default() || beyond != Steps::default() || across == Some(false) {
+            log::info!(
+                "undo history: {} undo and {} redo steps not opened (they can't give back all they changed){}",
+                gone.undo + beyond.undo,
+                gone.redo + beyond.redo,
+                if across == Some(false) { ", nor the canvas across the crop" } else { "" }
+            );
+        }
+    }
+}
+
+/// The steps a canvas has from an opened artwork's history, by their numbers: what one of them puts
+/// back was read from its file (see [`State::keep_layer_data`]).
+pub(crate) struct RestoredSteps {
+    canvas: u64,
+    undo: HashSet<u64>,
+    redo: HashSet<u64>,
 }
 
 impl CropHistory {
@@ -429,6 +469,8 @@ struct Now {
     size: (u32, u32),
     canvas: HistoryNow,
     crop: Option<CropNow>,
+    /// How many of the canvas's steps may be kept at the most ([`whole_steps`]).
+    whole: Steps,
 }
 
 /// The canvas across a crop.
@@ -436,6 +478,9 @@ struct CropNow {
     document: Box<Document>,
     canvas: HistoryNow,
     redo_after: Option<u64>,
+    /// How many of its steps may be kept at the most; none where it can't be kept itself (its
+    /// document isn't whole as written: [`kept_whole`]).
+    whole: Option<Steps>,
 }
 
 impl CropNow {
@@ -453,6 +498,56 @@ fn layer_bytes((width, height): (u32, u32)) -> u64 {
 struct Steps {
     undo: usize,
     redo: usize,
+}
+
+/// Every step there is.
+#[cfg(test)]
+const EVERY: Steps = Steps { undo: usize::MAX, redo: usize::MAX };
+
+/// Whether `doc` is all there as a step's file or the index keeps it: a plugin's layer's data and
+/// paint kept off the canvas are in files of the artwork's own, which hold what the artwork has now.
+fn kept_whole(doc: &Document) -> bool {
+    #[cfg(test)]
+    if tests_only::is_off(tests_only::Off::OnlyWholeSteps) || tests_only::is_off(tests_only::Off::NothingHeld) {
+        return true;
+    }
+    !doc.layers().iter().any(|l| l.plugin.is_some() || l.outside.is_some())
+}
+
+/// How many of a stack's steps give back all they changed once they are read back from their files,
+/// counted from the nearest to now: `steps` in that order, each the document it puts back (none: it
+/// changes pixels only) and the layers whose pixels it changes; `doc` the document they are applied
+/// to. A step that puts a document back gives back all of it only if that is whole as written
+/// ([`kept_whole`]), and takes the paint the layers keep off the canvas now with it; one that
+/// changes a plugin's layer's pixels leaves the layer's items as they are, to be drawn again later.
+/// None beyond such a step is counted: it is undone only once those nearer are.
+fn whole_steps<'a>(mut doc: &'a Document, steps: impl Iterator<Item = (Option<&'a Document>, &'a [LayerId])>) -> usize {
+    #[cfg(test)]
+    if tests_only::is_off(tests_only::Off::OnlyWholeSteps) || tests_only::is_off(tests_only::Off::NothingHeld) {
+        return usize::MAX;
+    }
+    let mut whole = 0;
+    for (before, changes) in steps {
+        let gives_back = match before {
+            Some(before) => kept_whole(before) && doc.layers().iter().all(|l| l.outside.is_none()),
+            None => !changes.iter().any(|id| doc.layer(*id).is_some_and(|l| l.plugin.is_some())),
+        };
+        if !gives_back {
+            break;
+        }
+        doc = before.unwrap_or(doc);
+        whole += 1;
+    }
+    whole
+}
+
+/// [`whole_steps`] of both stacks of `now`, a history of `doc`'s canvas whose steps put `documents`
+/// back (see `Canvas::step_documents`).
+fn whole_of(now: &HistoryNow, doc: &Document, [undo, redo]: [Vec<Option<&Document>>; 2]) -> Steps {
+    fn of<'a>(doc: &'a Document, stack: &'a [StepNow], documents: Vec<Option<&'a Document>>) -> usize {
+        whole_steps(doc, documents.into_iter().rev().zip(stack.iter().rev().map(|s| s.changes.as_slice())))
+    }
+    Steps { undo: of(doc, &now.undo, undo), redo: of(doc, &now.redo, redo) }
 }
 
 /// What of the history is kept: of the canvas's, and of the one across the crop if that is.
@@ -493,14 +588,15 @@ impl<F: Fn(u64, u64) -> u64> Room<F> {
         step.is_some_and(|s| self.takes(pieces_of(s, layer)))
     }
 
-    /// How many of `now`'s steps fit, the nearest first in either direction; a layer `layer` bytes.
-    fn steps(&mut self, now: &HistoryNow, layer: u64) -> Steps {
+    /// How many of `now`'s steps fit, the nearest first in either direction, `whole` of them at the
+    /// most; a layer `layer` bytes.
+    fn steps(&mut self, now: &HistoryNow, layer: u64, whole: Steps) -> Steps {
         let mut kept = Steps::default();
         let (mut undo, mut redo) = (true, true);
         while undo || redo {
-            undo = undo && self.takes_step(now.undo.iter().rev().nth(kept.undo), layer);
+            undo = undo && kept.undo < whole.undo && self.takes_step(now.undo.iter().rev().nth(kept.undo), layer);
             kept.undo += usize::from(undo);
-            redo = redo && self.takes_step(now.redo.iter().rev().nth(kept.redo), layer);
+            redo = redo && kept.redo < whole.redo && self.takes_step(now.redo.iter().rev().nth(kept.redo), layer);
             kept.redo += usize::from(redo);
         }
         kept
@@ -521,14 +617,15 @@ impl Now {
     /// the canvas across a crop only where every step on this side of it is kept.
     fn choose(&self, most: u64, size: impl Fn(u64, u64) -> u64) -> Chosen {
         let mut room = Room { most, taken: 0, counted: HashSet::new(), size };
-        let canvas = room.steps(&self.canvas, layer_bytes(self.size));
+        let canvas = room.steps(&self.canvas, layer_bytes(self.size), self.whole);
         let crop = self.crop.as_ref().filter(|c| match c.redo_after {
             None => canvas.undo == self.canvas.undo.len(),
             Some(_) => canvas.redo == self.canvas.redo.len(),
         });
         let crop = crop.and_then(|c| {
-            let layer = layer_bytes(c.size());
-            room.takes(c.canvas.layers.iter().map(|(_, key)| (*key, layer))).then(|| room.steps(&c.canvas, layer))
+            let (layer, whole) = (layer_bytes(c.size()), c.whole?);
+            let layers = room.takes(c.canvas.layers.iter().map(|(_, key)| (*key, layer)));
+            layers.then(|| room.steps(&c.canvas, layer, whole))
         });
         Chosen { canvas, crop }
     }
@@ -697,17 +794,19 @@ impl State {
     /// The history as it is now; none of a model, nor while one thing isn't part of it yet.
     fn history_now(&mut self) -> Option<Now> {
         let size = (self.doc.width(), self.doc.height());
-        let across = |c: &CropHistory| CropNow {
-            document: c.document.clone(),
-            canvas: c.canvas.now(&c.document),
-            redo_after: c.redo_after,
+        let across = |c: &CropHistory| {
+            let canvas = c.canvas.now(&c.document);
+            let whole = kept_whole(&c.document).then(|| whole_of(&canvas, &c.document, c.canvas.step_documents()));
+            CropNow { document: c.document.clone(), canvas, redo_after: c.redo_after, whole }
         };
         if self.canvas.is_none() || self.gpu.is_none() {
-            let (canvas, crop) = match self.opened_history.as_deref() {
-                Some(opened) => (opened.canvas.now(&self.doc), opened.crop.as_ref().map(across)),
-                None => (HistoryKept::default().now(&self.doc), None),
-            };
-            return Some(Now { size, canvas, crop });
+            let none = HistoryKept::default();
+            let opened = self.opened_history.as_deref();
+            let kept = opened.map_or(&none, |h| &h.canvas);
+            let canvas = kept.now(&self.doc);
+            let whole = whole_of(&canvas, &self.doc, kept.step_documents());
+            let crop = opened.and_then(|h| h.crop.as_ref()).map(across);
+            return Some(Now { size, canvas, crop, whole });
         }
         if self.scene.is_some() {
             return None;
@@ -715,16 +814,21 @@ impl State {
         let canvas = self.canvas.as_deref_mut()?;
         let steps_made = canvas.steps_made();
         let now = canvas.history_now(&self.doc, false);
+        let whole = whole_of(&now, &self.doc, canvas.step_documents());
+        let made = |canvas: &mut Canvas, doc: &Document, redo_after: Option<u64>| {
+            let now = canvas.history_now(doc, true);
+            let whole = kept_whole(doc).then(|| whole_of(&now, doc, canvas.step_documents()));
+            CropNow { document: Box::new(doc.clone()), canvas: now, redo_after, whole }
+        };
         let crop = if let Some((canvas, doc)) = &mut self.crop_undo {
-            Some(CropNow { document: Box::new(doc.clone()), canvas: canvas.history_now(doc, true), redo_after: None })
+            Some(made(canvas, doc, None))
         } else if let Some((canvas, doc, after)) = self.crop_redo.as_mut().filter(|(.., after)| steps_made == *after) {
-            let canvas = canvas.history_now(doc, true);
-            Some(CropNow { document: Box::new(doc.clone()), canvas, redo_after: Some(*after) })
+            Some(made(canvas, doc, Some(*after)))
         } else {
             let opened = self.opened_crop.as_ref();
             opened.filter(|c| c.redo_after.is_none_or(|after| steps_made == after)).map(across)
         };
-        Some(Now { size, canvas: now, crop })
+        Some(Now { size, canvas: now, crop, whole })
     }
 
     /// What has the pieces [`State::history_now`] tells of.
@@ -822,14 +926,64 @@ impl State {
             None => history.undo.len() == undo,
             Some(_) => history.redo.len() == redo,
         });
+        let numbers = |steps: &[(u64, kept::Step)]| steps.iter().map(|(_, s)| s.made).collect();
+        let restored =
+            RestoredSteps { canvas: canvas.id(), undo: numbers(&history.undo), redo: numbers(&history.redo) };
         if let Err(e) = canvas.restore_history(gpu, history) {
             log::warn!("opening undo history: {e}");
             return false;
         }
+        self.restored_steps = Some(restored);
         self.opened_crop = crop;
         self.pending_stores.clear();
         self.sync_selection();
         true
+    }
+
+    /// The plugins' layers' data as it is, each with its layer and kind, to hold against a step read
+    /// back from its file ([`State::keep_layer_data`]): none unless the canvas has such steps, or
+    /// `always`.
+    pub(crate) fn layer_data_held(&self, always: bool) -> Vec<(LayerId, String, Arc<Vec<u8>>)> {
+        #[cfg(test)]
+        if tests_only::is_off(tests_only::Off::NothingHeld) {
+            return Vec::new();
+        }
+        if !always && self.restored_steps.is_none() {
+            return Vec::new();
+        }
+        let held = |l: &procraft_engine::document::Layer| {
+            let plugin = l.plugin.as_ref()?;
+            Some((l.id, plugin.kind.clone(), plugin.data.clone()?))
+        };
+        self.doc.layers().iter().filter_map(held).collect()
+    }
+
+    /// Undo or redo moved the canvas from `before` (the steps undo and redo would take then), the
+    /// plugins' layers' data `held` as it was before: where the step was one read back from the
+    /// artwork's history, a layer it left without data keeps what it had. Such a step's document
+    /// comes back without the data (its file leaves it out), which is why none is opened
+    /// ([`ProjectHistory::keep_whole`]); were one, it empties no layer of its items, and the next
+    /// save writes no empty file over them.
+    pub(crate) fn keep_layer_data(
+        &mut self,
+        before: (Option<u64>, Option<u64>),
+        held: Vec<(LayerId, String, Arc<Vec<u8>>)>,
+    ) {
+        let Some(canvas) = self.canvas.as_deref() else { return };
+        let Some((step, undone)) = crate::scene3d::stepped(before, canvas) else { return };
+        let read_back = self.restored_steps.as_ref().is_some_and(|r| {
+            r.canvas == canvas.id() && if undone { r.undo.contains(&step) } else { r.redo.contains(&step) }
+        });
+        if !read_back {
+            return;
+        }
+        for (id, kind, data) in held {
+            let bare = |p: &procraft_engine::document::PluginLayer| p.kind == kind && p.data.is_none();
+            if self.doc.layer(id).and_then(|l| l.plugin.as_ref()).is_some_and(bare) {
+                log::error!("layer {}'s plugin data kept: step {step} was read back without it", id.0);
+                self.doc.set_plugin_data(id, Some(data));
+            }
+        }
     }
 
     /// The other side of a crop stays compressed until it is needed.
@@ -838,7 +992,16 @@ impl State {
             return true;
         };
         let Some(gpu) = self.gpu.as_ref() else { return false };
-        let doc = (*saved.document).clone().repaired();
+        let mut doc = (*saved.document).clone().repaired();
+        // (its plugins' layers come back without their data, which is why one with any is never
+        // opened: [`ProjectHistory::keep_whole`]. Were one, the layers still there keep what they have)
+        for (id, kind, data) in self.layer_data_held(true) {
+            let bare = |p: &procraft_engine::document::PluginLayer| p.kind == kind && p.data.is_none();
+            if doc.layer(id).and_then(|l| l.plugin.as_ref()).is_some_and(bare) {
+                log::error!("layer {}'s plugin data kept across a crop read back without it", id.0);
+                doc.set_plugin_data(id, Some(data));
+            }
+        }
         let made = Canvas::unfilled(gpu, &doc).and_then(|mut canvas| {
             if let Some(current) = &self.canvas {
                 canvas.set_resident_budget(current.resident_budget());
@@ -1407,6 +1570,10 @@ pub(crate) mod tests_only {
         OnlyNew,
         /// A step's pixels are kept only where they differ from what their layer has.
         OnlyWhatDiffers,
+        /// Only the steps that give back all they changed are kept, and opened.
+        OnlyWholeSteps,
+        /// That, and a layer's plugin data held against a step read back without it.
+        NothingHeld,
     }
 
     thread_local! {
@@ -1458,7 +1625,7 @@ mod tests {
         let raw = |_: u64, raw: u64| raw;
         // a layer 10 x 10: 400 bytes
         let undo = vec![step(1, 100, &[]), step(2, 100, &[(7, 70)]), step(3, 100, &[]), step(4, 100, &[(7, 70)])];
-        let now = Now { size: (10, 10), canvas: history(undo, vec![step(5, 100, &[])], &[]), crop: None };
+        let now = Now { size: (10, 10), canvas: history(undo, vec![step(5, 100, &[])], &[]), crop: None, whole: EVERY };
         let kept = |most| now.choose(most, raw).canvas;
         assert_eq!(kept(10_000), Steps { undo: 4, redo: 1 });
         // (the layer step 4 needs is counted once, for step 2 as well)
@@ -1471,14 +1638,24 @@ mod tests {
         let keys = |chosen| now.pieces(chosen).into_iter().map(|(key, _)| key).collect::<Vec<_>>();
         assert_eq!(keys(now.choose(600, raw)), [4, 70, 5]);
         assert_eq!(keys(now.choose(10_000, raw)), [4, 70, 3, 2, 1, 5]);
+        // no more than give back all they changed, whatever fits
+        let fewer = Now { size: now.size, canvas: now.canvas.clone(), crop: None, whole: Steps { undo: 2, redo: 0 } };
+        assert_eq!(fewer.choose(10_000, raw).canvas, Steps { undo: 2, redo: 0 });
+        let kept: Vec<u64> = fewer.pieces(fewer.choose(10_000, raw)).into_iter().map(|(key, _)| key).collect();
+        assert_eq!(kept, [4, 70, 3]);
 
         let across = history(vec![step(21, 100, &[])], Vec::new(), &[(1, 30), (2, 31)]);
         let mut document = Document::new(10, 10);
         document.add_layer();
-        let crop = |redo_after| CropNow { document: Box::new(document.clone()), canvas: across.clone(), redo_after };
+        let crop = |redo_after| CropNow {
+            document: Box::new(document.clone()),
+            canvas: across.clone(),
+            redo_after,
+            whole: Some(EVERY),
+        };
         let undo = vec![step(1, 100, &[]), step(2, 100, &[])];
-        let mut now =
-            Now { size: (10, 10), canvas: history(undo, vec![step(5, 100, &[])], &[]), crop: Some(crop(None)) };
+        let canvas = history(undo, vec![step(5, 100, &[])], &[]);
+        let mut now = Now { size: (10, 10), canvas, crop: Some(crop(None)), whole: EVERY };
         assert_eq!(now.choose(1200, raw).crop, Some(Steps { undo: 1, redo: 0 }));
         assert_eq!(now.choose(1199, raw).crop, Some(Steps::default()), "its layers, and no step of it");
         assert_eq!(now.choose(1099, raw).crop, None, "nothing without its layers");
@@ -1486,6 +1663,13 @@ mod tests {
         // across a crop undone, past every step to redo
         now.crop = Some(crop(Some(9)));
         assert!(now.choose(1200, raw).crop.is_some());
+        // not across a crop whose canvas can't be kept whole, nor past a step that can't be
+        now.crop = Some(CropNow { whole: None, ..crop(Some(9)) });
+        assert_eq!(now.choose(1200, raw).crop, None);
+        now.crop = Some(CropNow { whole: Some(Steps::default()), ..crop(None) });
+        assert_eq!(now.choose(1200, raw).crop, Some(Steps::default()));
+        now.whole = Steps { undo: 1, redo: 1 };
+        assert_eq!(now.choose(1200, raw), Chosen { canvas: Steps { undo: 1, redo: 1 }, crop: None });
     }
 
     #[test]

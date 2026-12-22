@@ -5,6 +5,8 @@ use procraft_gpu::Gpu;
 
 use crate::{CanvasSession, PenSample, PointerKind, ToolKind};
 
+mod undo_whole;
+
 pub(crate) fn sample(x: f32, y: f32, t: f64) -> PenSample {
     PenSample { x, y, pressure: 1.0, tilt: 0.0, orientation: 0.0, time_ms: t, roll: 0.0 }
 }

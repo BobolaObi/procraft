@@ -296,6 +296,18 @@ impl HistoryKept {
         }
     }
 
+    /// The document each of its steps puts back, as [`Canvas::step_documents`] tells a canvas's.
+    pub fn step_documents(&self) -> [Vec<Option<&Document>>; 2] {
+        [&self.undo, &self.redo].map(|stack| stack.iter().map(|(_, s)| s.doc.as_deref()).collect())
+    }
+
+    /// Only the `undo` and `redo` steps nearest to now, where there are more.
+    pub fn keep_nearest(&mut self, undo: usize, redo: usize) {
+        let over = |len: usize, kept: usize| ..len.saturating_sub(kept);
+        self.undo.drain(over(self.undo.len(), undo));
+        self.redo.drain(over(self.redo.len(), redo));
+    }
+
     /// The piece `key`, if it has it.
     pub fn piece(&self, key: u64) -> Option<HistoryPiece> {
         if let Some((_, step)) = self.undo.iter().chain(&self.redo).find(|(k, _)| *k == key) {
@@ -403,6 +415,12 @@ impl Canvas {
             layers: own.into_iter().map(|id| (id, keys.layer(id, version(id)))).collect(),
             stores: kept,
         }
+    }
+
+    /// The document each step to undo puts back (none: it changes pixels only), and each to redo, in
+    /// the order [`Canvas::history_now`] tells the steps in.
+    pub fn step_documents(&self) -> [Vec<Option<&Document>>; 2] {
+        [&self.undo, &self.redo].map(|stack| stack.iter().map(|s| s.doc.as_deref()).collect())
     }
 
     /// Starts reading the piece `key` back, if the history (as [`Canvas::history_now`] told it) still

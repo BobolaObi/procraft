@@ -898,6 +898,8 @@ pub(crate) struct State {
     crop_redo: Option<(Box<Canvas>, Document, u64)>,
     opened_crop: Option<project::history_file::CropHistory>,
     opened_history: Option<Arc<project::history_file::ProjectHistory>>,
+    /// The steps the canvas has from the history the artwork opened with.
+    restored_steps: Option<project::history_file::RestoredSteps>,
     /// The text layer being edited, the document as the edit began, and the width changes made
     /// inside it.
     text_edit: Option<text::TextEdit>,
@@ -3643,6 +3645,7 @@ impl CanvasSession {
             crop_redo: None,
             opened_crop: None,
             opened_history: None,
+            restored_steps: None,
             library: shelf,
             libraries: brush_libraries::Libraries::default(),
             shipped,
@@ -5569,6 +5572,7 @@ impl CanvasSession {
         st.flush();
         let before = st.canvas.as_ref().map(|c| (c.undo_step(), c.redo_step()));
         let counts = ahead(st);
+        let held = st.layer_data_held(false);
         let mut moved = false;
         if let Some(canvas) = st.canvas.as_mut() {
             f(canvas);
@@ -5581,6 +5585,7 @@ impl CanvasSession {
                 st.follow_tile_step(before);
                 st.follow_look_step(before);
                 st.follow_layer_step(before);
+                st.keep_layer_data(before, held);
                 st.follow_saved_selection_step(before);
             }
             st.sync_selection();

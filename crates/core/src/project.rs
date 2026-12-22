@@ -2025,6 +2025,12 @@ impl CanvasSession {
                 }
             }
         }
+        // of its history, only the steps that give back all they changed, now that the document has
+        // what its files leave out of theirs
+        let mut history = history;
+        if let Some(history) = &mut history {
+            history.keep_whole(&doc);
+        }
         // each layer's file, read and decoded only as it goes to the GPU (an artwork of many
         // layers isn't all in memory as it opens), and its store's, if it has one
         let mut pngs = Vec::new();
