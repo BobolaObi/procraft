@@ -172,5 +172,5 @@ fn cs_wet_plots(@builtin(global_invocation_id) id: vec3<u32>) {
         walk = wet_walk_on(walk, k, t);
         carry[2u * CARRIED + k * n * n + i.y * n + i.x] = kept_paint(from_mix(walk.out), vec4<f32>(0.0));
     }
-    carry[(1u - st.index) * CARRIED + i.y * n + i.x] = kept_paint(walk.out, vec4<f32>(0.0));
+    carry[(1u - st.index) * CARRIED + i.y * n + i.x] = kept_paint(walk_kept(walk), vec4<f32>(0.0));
 }

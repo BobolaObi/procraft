@@ -289,5 +289,5 @@ fn fs_wet_carried(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
     for (var j = 0u; j < st.count; j++) {
         walk = wet_walk_on(walk, j, t);
     }
-    return bitcast<vec4<u32>>(kept_paint(walk.out, vec4<f32>(0.0)));
+    return bitcast<vec4<u32>>(kept_paint(walk_kept(walk), vec4<f32>(0.0)));
 }

@@ -170,7 +170,8 @@ struct WetStamp {
     // what it lays by itself (see `Dab`): its alpha, transfer, grain turn and shape; its grain's
     // tile size and depth, how hard it presses into it and how much that counts; where its moving
     // grain is read from at its middle, and its mirroring; its bounds; and (1) its moving grain
-    // read mirrored and its dither (as bits), then room for more
+    // read mirrored and its dither (as bits), whether it keeps its body where nothing lies under
+    // it (1; see `filled_under`) and how opaque that body is
     laid: vec4<f32>,
     grain: vec4<f32>,
     place: vec4<f32>,
@@ -1075,6 +1076,26 @@ fn plot_at(plots: u32, base: u32, n: u32, t: vec2<f32>) -> vec4<f32> {
     return mix(top, bottom, f.y);
 }
 
+// What stamp `w`, keeping its body, picks up at its point `t`: what lies there, made whole where it is
+// thin or clear in the colour of what lies about under the stamp (its middle and four points round
+// it), or in the stamp's own where nothing does. In the mix's space.
+fn filled_under(w: WetStamp, t: vec2<f32>, here: vec4<f32>) -> vec4<f32> {
+    let own = vec4<f32>(w.paint.rgb, 1.0);
+    if (here.a >= 0.999) {
+        return to_mix(here);
+    }
+    let about = here
+        + layer_at(plot_point(w, vec2<f32>(0.0, 0.0)))
+        + layer_at(plot_point(w, vec2<f32>(-0.55, -0.55)))
+        + layer_at(plot_point(w, vec2<f32>(0.55, -0.55)))
+        + layer_at(plot_point(w, vec2<f32>(-0.55, 0.55)))
+        + layer_at(plot_point(w, vec2<f32>(0.55, 0.55)));
+    let seen = vec4<f32>(clamp(about.rgb / max(about.a, 1e-4), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    // (paint too thin to tell its colour counts as none)
+    let fill = mix(own, seen, clamp(about.a * 20.0 - 0.5, 0.0, 1.0));
+    return to_mix(here + fill * (1.0 - here.a));
+}
+
 // A pass's plots at plot texel `i`, as a thread walks them: what lies under the pass's first stamp,
 // what the brush carries, and the plot of the last stamp walked (in the mix's space).
 struct WetWalk {
@@ -1090,6 +1111,9 @@ fn wet_walk_start(t: vec2<f32>) -> WetWalk {
     walk.carried = walk.under_first;
     if (st.kept >= 0) {
         walk.carried = plot_at(CARRIED_PLOT, 0u, st.carried, t);
+    } else if (wet_pass.stamps[0].more.z > 0.5) {
+        let first = wet_pass.stamps[0];
+        walk.carried = filled_under(first, t, layer_at(plot_point(first, t)));
     }
     walk.out = walk.carried;
     return walk;
@@ -1099,8 +1123,23 @@ fn wet_walk_start(t: vec2<f32>) -> WetWalk {
 fn wet_walk_on(walk: WetWalk, k: u32, t: vec2<f32>) -> WetWalk {
     let w = wet_pass.stamps[k];
     var on = walk;
+    if (w.more.z > 0.5) {
+        // it keeps its body: what it carries, whole, with its own paint mixed into what it lays only,
+        // as opaque as its body is or what it mixes in of what lies there
+        let here = layer_at(plot_point(w, t));
+        on.carried = mix(filled_under(w, t, here), on.carried, w.mixing.y);
+        let laid = mix(on.carried, to_mix(vec4<f32>(w.paint.rgb, 1.0)), w.mixing.z);
+        on.out = laid * max(w.more.w, (1.0 - w.mixing.z) * here.a);
+        return on;
+    }
     on.carried = mix(to_mix(layer_at(plot_point(w, t))), on.carried, w.mixing.y);
     on.carried = mix(on.carried, to_mix(w.paint), w.mixing.z);
     on.out = mix(on.under_first, on.carried, w.mixing.w);
     return on;
+}
+
+// what the next pass starts from: the last stamp's plot; of stamps keeping their body, what they
+// carry (their own paint and their thinning are of what they lay only)
+fn walk_kept(walk: WetWalk) -> vec4<f32> {
+    return select(walk.out, walk.carried, wet_pass.stamps[0].more.z > 0.5);
 }

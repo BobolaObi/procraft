@@ -1361,10 +1361,10 @@ fn lightness_on_white(px: &[u8]) -> u8 {
 /// colour's jitter (brightness above 0 lighter, below darker) come as ours, and speed thins it
 /// (the code's below 0, thinner when faster). A stroke thicker or more opaque at an end than in its
 /// middle is as its middle there. Its blur in a stroke's middle softens our tip as far (its blur
-/// at the ends, its blur shape and what moves its blur are left out). Left out: its angle (our tip
-/// is round), a water or
-/// double brush's mixing and second colour (it paints as a plain one), a blend mode other than
-/// normal, its particles and its on/off switches.
+/// at the ends, its blur shape and what moves its blur are left out). A Watercolor brush's colour mix,
+/// wetness and dragging are wet paint's that keeps its body (see `wet_body`). Left out: its angle
+/// (our tip is round), a double brush's second colour (it paints as a plain one), a blend mode other
+/// than normal, its particles and its on/off switches.
 fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
     use procraft_engine::brush::{SIZE_CURVE, Taper};
     use procraft_engine::geom::Vec2;
@@ -1422,6 +1422,19 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
         if amount > 0.0 {
             b.set_setting(key, amount);
         }
+    }
+    // a Watercolor brush mixes in what lies under it (#627: a blending brush painted its colour
+    // plainly): each stamp lays its own colour as far as its colour mix leaves, the rest what it
+    // carries, which it keeps from stamp to stamp as far as its dragging says; its wetness thins it
+    let [mix, wetness, drag] = i.water.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    if i.kind == procraft_engine::ibis::IbisKind::Water && (mix > 0.0 || wetness > 0.0) {
+        // (our fresh paint is what the dilution leaves to the 2.4, our pull the control to the 1/8;
+        // some dilution is what makes a brush wet)
+        b.set_setting("wet_dilution", (1.0 - (1.0 - mix).powf(1.0 / 2.4)).max(1e-3));
+        b.set_setting("wet_pull", drag.powi(8));
+        b.set_setting("wet_body", 1.0);
+        b.set_setting("wet_thins", wetness);
+        b.set_setting("rendering_mode", 5.0);
     }
     let [hue, saturation, brightness] = i.colour_jitter;
     for (key, amount) in [

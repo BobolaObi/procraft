@@ -885,13 +885,20 @@ const PLUGIN_ROWS: &str = "Plugins/Rows.txt";
 const MOST_PLUGIN_ROWS: usize = 256;
 const MOST_PLUGIN_ROW_KEY: usize = 256;
 
+/// Settings of ours the file format has no key for, 0 to 1 each, kept beside the plugins' rows: a wet
+/// stamp keeps its body where nothing lies under it, and how far its water thins that.
+const OWN_ROWS: [&str; 2] = ["wet_body", "wet_thins"];
+
 /// The plugins' rows in `text` (see [`PLUGIN_ROWS`]), as many as hold up: a key of a plugin's row,
-/// then a whole number from 0 to 255.
+/// then a whole number from 0 to 255; or one of [`OWN_ROWS`] and a number from 0 to 1.
 fn plugin_rows(text: &[u8]) -> Vec<(String, f32)> {
     let text = String::from_utf8_lossy(text);
     let rows = text.lines().filter_map(|line| {
         let (key, value) = line.trim().rsplit_once(' ')?;
         let value: f32 = value.parse().ok()?;
+        if OWN_ROWS.contains(&key) {
+            return (0.0..=1.0).contains(&value).then(|| (key.to_owned(), value));
+        }
         let fits = key.starts_with("plugin:") && key.len() <= MOST_PLUGIN_ROW_KEY && !key.contains(char::is_whitespace);
         (fits && (0.0..=255.0).contains(&value)).then(|| (key.to_owned(), value.round()))
     });
@@ -1164,8 +1171,12 @@ fn add_brush<W: std::io::Write>(
         zip.add(&format!("{prefix}{ENGINE_DATA}"), &engine.data);
     }
     // the rows plugins add to the brush studio, as it keeps them
-    let rows: Vec<String> =
-        brush.extra.iter().filter(|(key, _)| key.starts_with("plugin:")).map(|(key, v)| format!("{key} {v}")).collect();
+    let rows: Vec<String> = brush
+        .extra
+        .iter()
+        .filter(|(key, _)| key.starts_with("plugin:") || OWN_ROWS.contains(&key.as_str()))
+        .map(|(key, v)| format!("{key} {v}"))
+        .collect();
     if !rows.is_empty() {
         zip.add(&format!("{prefix}{PLUGIN_ROWS}"), rows.join("\n").as_bytes());
     }
@@ -1478,6 +1489,8 @@ mod tests {
         let mut brush = Brush::round_pen();
         brush.set_setting("plugin:org.example.fill:fill", 1.0);
         brush.set_setting("plugin:org.example.sounds:sound", 7.0);
+        brush.set_setting("wet_body", 1.0);
+        brush.set_setting("wet_thins", 0.35);
         let pictures = Pictures {
             shape_png: b"s",
             grain_png: None,
@@ -1495,11 +1508,13 @@ mod tests {
         }
         assert_eq!(again.setting("plugin:org.example.fill:fill"), 1.0);
         assert_eq!(again.setting("plugin:org.example.sounds:sound"), 7.0);
+        assert_eq!((again.setting("wet_body"), again.setting("wet_thins")), (1.0, 0.35));
         // a brush with none writes none
         let plain = write(&Brush::round_pen(), "", &pictures);
         assert!(!crate::zip::ZipReader::new(&plain).unwrap().names().any(|n| n.ends_with(PLUGIN_ROWS)));
         // lines that aren't a plugin's row, or a value past its choices, are left out
-        let text = b"plugin:a:b 3\nnot_a_row 1\nplugin:a:c 300\nplugin:a:d x\nplugin:a:e -1\n  plugin:a:f 2  \n";
+        let text =
+            b"plugin:a:b 3\nnot_a_row 1\nwet_body 2\nplugin:a:c 300\nplugin:a:d x\nplugin:a:e -1\n  plugin:a:f 2  \n";
         assert_eq!(plugin_rows(text), [("plugin:a:b".to_owned(), 3.0), ("plugin:a:f".to_owned(), 2.0)]);
     }
 

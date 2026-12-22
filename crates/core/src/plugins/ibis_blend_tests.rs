@@ -1,5 +1,5 @@
 //! Blending QR code brushes (#627): Watercolor brushes that mix in the colour under them, drawn
-//! through the bundled plugin on each kind of GPU the app draws with.
+//! through the bundled plugin and as the app reads them itself, on each kind of GPU the app draws with.
 
 use std::sync::Arc;
 
@@ -68,16 +68,19 @@ fn choose(s: &crate::CanvasSession, picture: Vec<u8>) {
 }
 
 /// The chosen brush drawn in `colour` across a new layer, red paint on its left half and blue on
-/// its right if `painted`, else empty; its samples coming a few at a time as a pen's do: the
+/// its right as `halves` says, else empty; its samples coming a few at a time as a pen's do: the
 /// stroke's row (premultiplied, with its alpha).
-fn drawn(s: &crate::CanvasSession, colour: [f32; 3], painted: bool) -> Vec<[u8; 4]> {
+fn drawn(s: &crate::CanvasSession, colour: [f32; 3], halves: [bool; 2]) -> Vec<[u8; 4]> {
     let layer = s.add_layer();
-    if painted {
+    {
         let mut st = s.shared.lock();
         let id = procraft_engine::document::LayerId(layer);
         let half = |c: [u8; 3]| [c[0], c[1], c[2], 255].repeat(100 * 120);
-        st.rewrite_layer(id, procraft_engine::geom::IRect::new(0, 0, 100, 120), half(RED));
-        st.rewrite_layer(id, procraft_engine::geom::IRect::new(100, 0, 200, 120), half(BLUE));
+        for (painted, colour, x) in [(halves[0], RED, 0), (halves[1], BLUE, 100)] {
+            if painted {
+                st.rewrite_layer(id, procraft_engine::geom::IRect::new(x, 0, x + 100, 120), half(colour));
+            }
+        }
     }
     s.set_color(colour[0], colour[1], colour[2]);
     let at = |x: f32| crate::PenSample {
@@ -118,33 +121,96 @@ fn blending_faults(what: &str, mix: f32, row: &[[u8; 4]]) -> Vec<String> {
 /// Colour mixes, wetnesses and draggings of blending brushes.
 const BLENDING: [(f32, f32, f32); 4] = [(1.0, 0.0, 0.5), (1.0, 0.0, 0.9), (1.0, 0.5, 0.8), (0.8, 0.2, 0.9)];
 
-/// Blending brushes (#627) drawn through the plugin carry the red they pick up into the blue and,
-/// mixing in all of it, lay none of their own black; on an empty layer, with nothing to pick up,
-/// they lay their colour. On a GPU with compute passes and on one without them.
-#[test]
-fn a_blending_qr_code_brush_carries_the_paint_it_picks_up() {
-    let dir = std::env::temp_dir().join(format!("procraft-qr-blending-{}", std::process::id()));
+/// What is wrong with the chosen blending brush of colour mix, wetness and dragging `brush`: from red
+/// into blue (see [`blending_faults`]), on an empty layer, where it lays its own colour, and from red
+/// into the clear, where it draws the red out and mixing in all it picks up lays none of its own.
+fn faults_of(s: &crate::CanvasSession, kind: &str, brush: (f32, f32, f32)) -> Vec<String> {
+    let (mix, wet, drag) = brush;
+    let what = format!("{kind}, mix {mix} wetness {wet} dragging {drag}");
+    let mut faults = blending_faults(&what, mix, &drawn(s, [0.0; 3], [true; 2]));
+    let empty = drawn(s, [0.9, 0.5, 0.2], [false; 2]);
+    let out = drawn(s, [0.0; 3], [true, false]);
+    println!(
+        "{what}: on an empty layer {:?} {:?}, into the clear {:?} {:?}",
+        empty[60], empty[150], out[104], out[130]
+    );
+    for at in [60, 150] {
+        let [r, g, b, a] = empty[at].map(f32::from);
+        if a < 180.0 || (r / a - 0.9).abs() > 0.05 || (g / a - 0.5).abs() > 0.05 || (b / a - 0.2).abs() > 0.05 {
+            faults.push(format!("{what}: not its colour on an empty layer, {:?}", empty[at]));
+        }
+    }
+    let [r, _, _, a] = out[104].map(f32::from);
+    if mix >= 1.0 && (a < 60.0 || r / a < 0.7) {
+        faults.push(format!("{what}: drew no red out into the clear, {:?}", out[104]));
+    }
+    faults
+}
+
+/// The bundled plugin that reads QR code brushes, installed under `name` and off, its folder and its
+/// number.
+fn plugin(name: &str) -> (std::path::PathBuf, Arc<crate::Plugins>, String) {
+    let dir = std::env::temp_dir().join(format!("procraft-qr-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
     let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
     assert_eq!(plugins.install(packed.to_vec()), None);
     let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+    (dir, plugins, id)
+}
+
+/// Blending brushes (#627) drawn through the plugin carry the paint they pick up and lay their own
+/// colour where there is none, on a GPU with compute passes and on one without them.
+#[test]
+fn a_blending_qr_code_brush_carries_the_paint_it_picks_up() {
+    let (dir, plugins, id) = plugin("blending");
     assert!(plugins.set_on(id, true));
     crate::plugin_migrate_tests::settled(&plugins);
     let mut faults = Vec::new();
     for kind in ["compute", "fragments"] {
         let Some(s) = session(kind, Some(&plugins)) else { return };
-        for (mix, wet, drag) in BLENDING {
-            let what = format!("{kind}, mix {mix} wetness {wet} dragging {drag}");
-            choose(&s, blending(mix, wet, drag));
-            faults.extend(blending_faults(&what, mix, &drawn(&s, [0.0; 3], true)));
-            let empty = drawn(&s, [0.9, 0.5, 0.2], false);
-            println!("{what}: on an empty layer, at 60 {:?}, 150 {:?}", empty[60], empty[150]);
-            if empty[60][3] < 180 || empty[150][3] < 180 {
-                faults.push(format!("{what}: faint on an empty layer, {:?} {:?}", empty[60], empty[150]));
-            }
+        for brush in BLENDING {
+            choose(&s, blending(brush.0, brush.1, brush.2));
+            faults.extend(faults_of(&s, &format!("plugin, {kind}"), brush));
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// The same with the plugin off, as it comes (#627: they painted their colour plainly): the app's own
+/// reading of the code blends. A brush all water and no mix washes out what it goes over.
+#[test]
+fn a_blending_qr_code_brush_read_by_the_app_blends() {
+    let mut faults = Vec::new();
+    for kind in ["compute", "fragments"] {
+        let Some(s) = session(kind, None) else { return };
+        for brush in BLENDING {
+            choose(&s, blending(brush.0, brush.1, brush.2));
+            faults.extend(faults_of(&s, &format!("app, {kind}"), brush));
+        }
+        choose(&s, blending(0.0, 1.0, 0.0));
+        let (over, empty) = (drawn(&s, [0.0; 3], [true; 2])[60], drawn(&s, [0.0; 3], [false; 2])[60]);
+        println!("app, {kind}, water only: over red {over:?}, on an empty layer {empty:?}");
+        if over[3] > 200 || empty[3] > 20 {
+            faults.push(format!("app, {kind}: water left {over:?} of the red and {empty:?} on an empty layer"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A blending brush brought in while the plugin is off blends, and goes on blending once it is on.
+#[test]
+fn a_blending_qr_code_brush_blends_before_and_after_the_plugin_is_turned_on() {
+    let (dir, plugins, id) = plugin("later");
+    let Some(s) = session("compute", Some(&plugins)) else { return };
+    let brush = BLENDING[1];
+    choose(&s, blending(brush.0, brush.1, brush.2));
+    let mut faults = faults_of(&s, "brought in with the plugin off", brush);
+    assert!(plugins.set_on(id, true));
+    crate::plugin_migrate_tests::settled(&plugins);
+    s.wait_for_look();
+    faults.extend(faults_of(&s, "the plugin turned on since", brush));
     let _ = std::fs::remove_dir_all(&dir);
     assert!(faults.is_empty(), "{faults:#?}");
 }

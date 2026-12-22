@@ -553,6 +553,10 @@ pub struct StrokeStyle {
     pub grade: f32,
     pub blur: f32,
     pub wet_jitter: f32,
+    /// Wet mix: a stamp keeps its body where little or nothing lies under it, as opaque as this
+    /// (0..1), its own paint mixed into what it lays and not into what it carries; none thins it
+    /// out there, as water does.
+    pub body: Option<f32>,
     /// How the stroke blends into its layer: a blend mode's number (0 is Normal, in the order of
     /// `BlendMode`).
     pub blend: u32,
@@ -649,6 +653,7 @@ impl StrokeStyle {
             grade: 0.0,
             blur: 0.0,
             wet_jitter: 0.0,
+            body: None,
             blur_jitter: 0.0,
             ..self
         }
@@ -698,6 +703,7 @@ impl StrokeStyle {
             grade: 0.0,
             blur: 0.0,
             wet_jitter: 0.0,
+            body: None,
             blend: 0,
             blur_jitter: 0.0,
             grain_blend: MULTIPLY_MODE,
@@ -770,6 +776,8 @@ impl StrokeStyle {
             grade: if wet { brush.setting("wet_grade").clamp(-1.0, 1.0) } else { 0.0 },
             blur: if blurs { brush.setting("wet_blur").clamp(0.0, 1.0) } else { 0.0 },
             wet_jitter: if wet { brush.setting("wet_jitter").clamp(0.0, 1.0) } else { 0.0 },
+            body: (wet && brush.setting("wet_body") >= 0.5)
+                .then(|| 1.0 - brush.setting("wet_thins").clamp(0.0, 1.0).powi(3)),
             blend: brush.setting("blend_mode").round().clamp(0.0, BRUSH_BEHIND as f32) as u32,
             blur_jitter: if blurs { brush.setting("wet_blur_jitter").clamp(0.0, 1.0) } else { 0.0 },
             grain_blend: brush.setting("grain_blend").round().clamp(0.0, GRAIN_LINEAR_HEIGHT as f32) as u32,
@@ -3147,6 +3155,10 @@ const SMUDGE_GRID: u32 = 256;
 const SMUDGE_REACH: i32 = SMUDGE_GRID as i32 / 2 - 1;
 const SMUDGE_UNIFORM_SIZE: u64 = std::mem::size_of::<SmudgeUniform>() as u64;
 
+/// How strongly a stamp keeping its body (see [`StrokeStyle::body`]) lays paint that is all its own; what
+/// it mixes in makes it stronger, up to 1.
+const BODY_STRENGTH: f32 = 0.3;
+
 /// A wet stamp's (mixture, pull) once the stroke has gone `length` canvas pixels: the fresh paint
 /// it mixes into what it carries is its charge (running out by the cube root of the length) and
 /// what its dilution leaves ((1 - dilution)^2.4, as far as the fall off has not run it out), at
@@ -3557,12 +3569,13 @@ const WET_STAMP_FLOATS: usize = 32;
 /// with (each as the plots read them); and what it lays by itself, as its own uniform has it (see
 /// the shader's `Dab`): its alpha, transfer, grain turn and shape; its grain's tile size and depth,
 /// press and bleed; where its moving grain is read from and its mirroring; its bounds (as integers);
-/// and whether its moving grain is read mirrored (1 or 0) and its dither key (as bits), with room
-/// for more.
+/// and whether its moving grain is read mirrored (1 or 0), its dither key (as bits), and
+/// whether it keeps its `body` (1 or 0) and how opaque that is.
 fn wet_stamp(
     u: &SmudgeUniform,
     [pull, mixture, final_mixture]: [f32; 3],
     [r, g, b]: [f32; 3],
+    body: Option<f32>,
 ) -> [f32; WET_STAMP_FLOATS] {
     let int = |v: i32| f32::from_bits(v.cast_unsigned());
     let [x0, y0, x1, y1] = u.bbox;
@@ -3597,8 +3610,8 @@ fn wet_stamp(
         int(y1),
         if u.grain_mirrored != 0 { 1.0 } else { 0.0 },
         f32::from_bits(u.dither),
-        0.0,
-        0.0,
+        if body.is_some() { 1.0 } else { 0.0 },
+        body.unwrap_or(0.0),
     ]
 }
 
@@ -13575,7 +13588,7 @@ impl Canvas {
                         ..smudge_uniform(s, style, bbox, size)
                     };
                     if let Some(slot) = list.stamps.get_mut(k) {
-                        *slot = wet_stamp(&uniform, [0.0; 3], [r, g, b]);
+                        *slot = wet_stamp(&uniform, [0.0; 3], [r, g, b], None);
                     }
                     own.push((uniform, bbox));
                 }
@@ -13709,15 +13722,23 @@ impl Canvas {
                             wet_mixture(style, paced.distance, jitter, s.more[3], dilution_by, charge_by);
                         let pull = pull * wet_pull_by;
                         let grade = (style.grade * grade_by).clamp(-1.0, 1.0);
-                        let final_mixture = final_mixture(mixture, pull, grade, (k, n), first);
+                        // (keeping its body, a stamp's own share of what it lays is the brush's
+                        // whatever the pressure, and it lays fainter the less it mixes in)
+                        let (mixture, final_mixture, strength) = if style.body.is_some() {
+                            let own = (1.0 - style.dilution).powf(2.4);
+                            (own, 1.0, 1.0 - own * (1.0 - BODY_STRENGTH))
+                        } else {
+                            (mixture, final_mixture(mixture, pull, grade, (k, n), first), 1.0)
+                        };
                         let [r, g, b] = stamp_paint(s, style);
                         let bbox = bbox_of(s);
-                        let uniform = SmudgeUniform {
+                        let mut uniform = SmudgeUniform {
                             dither: dither_key(carry.stamps),
                             ..wet(s, bbox, u32::try_from(k).unwrap_or(0))
                         };
+                        uniform.alpha *= strength;
                         if let Some(slot) = list.stamps.get_mut(k) {
-                            *slot = wet_stamp(&uniform, [pull, mixture, final_mixture], [r, g, b]);
+                            *slot = wet_stamp(&uniform, [pull, mixture, final_mixture], [r, g, b], style.body);
                         }
                         own.push((uniform, bbox));
                     }
