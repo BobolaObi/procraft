@@ -87,6 +87,10 @@ impl Format {
 /// Where the app keeps what it keeps between runs (palettes and the like): the platform's place
 /// for an app's data.
 pub fn app_dir() -> PathBuf {
+    // (a test's own: the files of the app installed here are its user's)
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("procraft-desktop-tests-{}", std::process::id()));
+    }
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home).join("ProCraft")
