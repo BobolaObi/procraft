@@ -1371,6 +1371,7 @@ procraft_key_buffer(len: i32) -> i32
 procraft_key_shortcut(len: i32) -> i64
 procraft_key_shortcut_keys(len: i32) -> i64
 procraft_key_shortcuts(len: i32)                 // if it exports it
+procraft_key_drags()                             // if it exports it: it hears of drags too
 ```
 
 A press is text: its modifiers, each with a `+` after it, then its key, as in `command+shift+z`,
@@ -1386,6 +1387,21 @@ A few presses are the view's own moves, which no keyboard sends: `view:zoom-in` 
 `view:pan-right`, `view:pan-up` and `view:pan-down` (the view moves that way, the canvas the other).
 They have no keys as the app comes, so a plugin gives them keys by taking presses as them, on every
 platform.
+
+A module that exports `procraft_key_drags` is asked about drags too. The mouse or a pen going down on
+the canvas with modifier keys held is then a press whose key is `drag`: `shift+drag`,
+`command+alt+drag`. Take it as one of the app's own drags, a press starting with `drag:`, and the drag
+does that until it is let go, painting nothing. Any other answer, and it paints as without a plugin.
+
+| Drag | What it does |
+|---|---|
+| `drag:brush-size` | Right makes the brush, smudge or eraser in hand bigger, left smaller, from the size it had, by as much on the screen as the pointer goes (finer when it is small). Up and down do nothing. Its outline shows where the drag began. |
+
+A drag ends as the pointer lifts or one of its keys is let go. The app asks only where a press would
+be the brush's: not in an editor, an adjustment, a selection or a transform, and never of a press with
+no modifier key, nor of the drags it keeps (Space or R held). It is the desktop's for now: the
+tablets' apps neither ask about drags nor list them. More drags may come: take only those the app
+lists. The export is never called, so a module without it is asked and told just what it was before.
 
 The app writes the press where `procraft_key_buffer` says `len` bytes go, then asks:
 
@@ -1408,7 +1424,8 @@ they may be rebound. A row of the list whose presses each do something of their 
 bigger) is a line for each press. The list is the platform's: a desktop's has its files, zooming and
 turning too. The view's own moves are lines of the `View` group, their presses those above (but the
 desktop's own zooming and fitting, which it has keys for): `view:turn:15` and `view:turn:-15` stand
-for turning either way.
+for turning either way. The app's drags (`drag:brush-size`) are lines as well, for a module that
+exports `procraft_key_drags`.
 
 The kit's `key_shortcut!` takes two functions, from a `&kit::keys::Press` to a `kit::keys::Taken`
 (`AsItIs`, `As(press)` or `Nothing`) and to an `Option<Vec<Press>>`; `key_shortcuts!` takes a
@@ -1697,13 +1714,15 @@ some words, or a button. The plugin describes the panel as JSON text and hands i
   a panel can hold the plugin's settings, as Infinite Plugins' Paper does, from its row in the
   Layers panel.
 - Done closes the panel. So does another action, or the plugin being turned off.
-- A panel with `"key_press": true` asks for the next key press: while it shows, that press goes to the
-  plugin rather than to the canvas, Escape too, as
-  `procraft_panel_key(len: i32) -> i32`, its text (as for the [`key_shortcut`](#key_shortcut) hook)
-  written where `procraft_key_buffer(len: i32) -> i32` says. It acts as a touch does. The panel asked
-  for that one press: to take another, show it again asking. A module whose panel asks needs both
-  functions, or the panel doesn't hold up. The kit's `panel_key!` writes the one, and
-  `key_shortcut!` or `key_buffer!` the other; `Panel::keys` and `Panel::key_press` write the JSON.
+- A panel with `"key_press": true` asks for the next key press: while it shows, that press goes to
+  the plugin rather than to the canvas, Escape too, as `procraft_panel_key(len: i32) -> i32`, its
+  text (as for the [`key_shortcut`](#key_shortcut) hook) written where `procraft_key_buffer(len:
+  i32) -> i32` says. It acts as a touch does. The panel asked for that one press: to take another,
+  show it again asking. A module whose panel asks needs both functions, or the panel doesn't hold
+  up. A module that exports `procraft_key_drags` is told modifier keys held and let go with no other
+  key as a press too, `shift+drag`: which to hold for a drag. The kit's `panel_key!` writes the one,
+  and `key_shortcut!` or `key_buffer!` the other; `Panel::keys` and `Panel::key_press` write the
+  JSON.
 
 The kit writes the JSON for you:
 
@@ -2538,37 +2557,38 @@ and have `Plugins::with_bundled` add none. What was added stays, as if imported.
 
 ## When the app changes
 
-`interface` in `compat` is the version of all this: the hooks and what they call, the template around
-a filter's function, what a filter is given, the kinds of control, and the app's functions. Interface
-2 added actions, permissions, panels, the picture of the `picker` hook and kinds of artwork; later,
-within it, the `key_shortcut` hook, panels that show keys or ask for a key press, and what a plugin
-keeps. Interface 3 added kinds of layer, interface 4 brush engines, the `brush.data` permission and
-the utilities, interface 5 several filters in one plugin, interface 6 up to sixteen controls, a
-picker's picture given its controls, a picker that goes quiet or picks the hue on a ring of its own,
-a switch under a switch, and the `interface_part_scale` and `floating_picker_only` hooks,
-interface 7 the `hide_notices` and `floating_panels` hooks, interface 8 the `gesture_lock`,
-`view_look`, `paper` and `reference_windows` hooks, the `view` permission and actions in the Canvas
-tab, interface 9 the `pressure` hook, interface 10 the `gesture_lock` hook's fit, the `brush_preview_colour` and `layer_label`
-hooks, layers' marks (`layer_mark`, `set_layer_mark`) and panels' rows of colours, and interface 11
-the recent colours and brushes (`recent_colour`, `recent_brush`, `current_brush`, `choose_brush`),
-actions at the pen, panels' rows of brushes and rings, the `interface_colour` hook's surround, the
-`surround_picture` and `slider_look` hooks and `file` controls of pictures, interface 12 the `stroke_fill` hook,
-the `paper` hook's tooth and picture, actions in the Layers panel, `set_control` and the
-`colour_panel` hook, interface 13 the `view_dim_others` hook, interface 14 sets of brushes a
-plugin comes with, interface 15 `texture` controls, panels' rows of a control and the `paper`
-hook's grain, interface 16 features (each running in a copy of the code of its own), a row in
-the brush studio kept as a plugin it takes the place of kept it (`from`), and the marks and picked
-files of a plugin it takes the place of, interface 17 filter layers, interface 18 filter
-layers' editors, interface 19 a feature taken from a plugin that stays (`takes`), a set of
-brushes under a switch and given as a plugin's it takes the place of (`brushes`), and an artwork's
-values kept for one it takes the place of, interface 20 the `panel_layout` hook, and interface 22
-`folder` controls (one the whole plugin's, in a plugin of features) and the `artwork_saved`,
-`video_exported` and `gallery_opened` hooks, and interface 23 the `view_smooth` hook. What comes under a switch at the top of the list (a menu and
-a row in the brush studio too), taking the place of other plugins, a menu of its own, and controls in
-the Canvas tab, on a key or kept with each artwork need no newer interface: an older app shows every
-control, leaves the others where they are, shows no menu and keeps every control with the plugin. What a
-hook calls stays as it's written here, and the app keeps every interface's template, so a plugin
-goes on working as it was written.
+`interface` in `compat` is the version of all this: the hooks and what they call, the template
+around a filter's function, what a filter is given, the kinds of control, and the app's functions.
+Interface 2 added actions, permissions, panels, the picture of the `picker` hook and kinds of
+artwork; later, within it, the `key_shortcut` hook, panels that show keys or ask for a key press,
+what a plugin keeps, and drags with keys held (`procraft_key_drags`). Interface 3 added kinds of
+layer, interface 4 brush engines, the `brush.data` permission and the utilities, interface 5 several
+filters in one plugin, interface 6 up to sixteen controls, a picker's picture given its controls, a
+picker that goes quiet or picks the hue on a ring of its own, a switch under a switch, and the
+`interface_part_scale` and `floating_picker_only` hooks, interface 7 the `hide_notices` and
+`floating_panels` hooks, interface 8 the `gesture_lock`, `view_look`, `paper` and
+`reference_windows` hooks, the `view` permission and actions in the Canvas tab, interface 9 the
+`pressure` hook, interface 10 the `gesture_lock` hook's fit, the `brush_preview_colour` and
+`layer_label` hooks, layers' marks (`layer_mark`, `set_layer_mark`) and panels' rows of colours, and
+interface 11 the recent colours and brushes (`recent_colour`, `recent_brush`, `current_brush`,
+`choose_brush`), actions at the pen, panels' rows of brushes and rings, the `interface_colour`
+hook's surround, the `surround_picture` and `slider_look` hooks and `file` controls of pictures,
+interface 12 the `stroke_fill` hook, the `paper` hook's tooth and picture, actions in the Layers
+panel, `set_control` and the `colour_panel` hook, interface 13 the `view_dim_others` hook, interface
+14 sets of brushes a plugin comes with, interface 15 `texture` controls, panels' rows of a control
+and the `paper` hook's grain, interface 16 features (each running in a copy of the code of its own),
+a row in the brush studio kept as a plugin it takes the place of kept it (`from`), and the marks and
+picked files of a plugin it takes the place of, interface 17 filter layers, interface 18 filter
+layers' editors, interface 19 a feature taken from a plugin that stays (`takes`), a set of brushes
+under a switch and given as a plugin's it takes the place of (`brushes`), and an artwork's values
+kept for one it takes the place of, interface 20 the `panel_layout` hook, and interface 22 `folder`
+controls (one the whole plugin's, in a plugin of features) and the `artwork_saved`, `video_exported`
+and `gallery_opened` hooks, and interface 23 the `view_smooth` hook. What comes under a switch at
+the top of the list (a menu and a row in the brush studio too), taking the place of other plugins, a
+menu of its own, and controls in the Canvas tab, on a key or kept with each artwork need no newer
+interface: an older app shows every control, leaves the others where they are, shows no menu and
+keeps every control with the plugin. What a hook calls stays as it's written here, and the app keeps
+every interface's template, so a plugin goes on working as it was written.
 
 Something that needs more uses a newer interface number, and an older app says it needs a newer
 ProCraft. So does an app that doesn't have a hook a plugin lists, or something `holds` names.

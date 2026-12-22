@@ -12,6 +12,11 @@
 //! The app tells it the view's own moves too (zooming, fitting, turning and panning the canvas),
 //! which have no keys as they come: each by a press no keyboard sends, which a key bound to it is
 //! taken as. A turn goes by a step it keeps, chosen where the turning shortcuts take their keys.
+//!
+//! So with the drags the app has (sizing the brush): each is taken from a drag on the canvas with the
+//! modifier keys given it held, which the app tells as a press of the key "drag". Sizing the brush
+//! comes with two of those here ([`SIZE_KEYS`]), as the app itself has none for it; its panel waits
+//! for modifier keys held and let go.
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -30,6 +35,10 @@ kit::actions!(|_| {
 kit::panel!(|row, value| state().touched(row, value));
 kit::panel_key!(|press| state().pressed(press));
 
+/// The app asks about drags with modifier keys held too, a plugin having this.
+#[unsafe(no_mangle)]
+pub extern "C" fn procraft_key_drags() {}
+
 /// The most shortcuts a page of the panel lists: with its group, Reset all and a note, a panel's 16
 /// rows.
 const PAGE: usize = 13;
@@ -41,20 +50,42 @@ const OPTION: usize = 24;
 const VIEW: &str = "view:";
 /// What the view's turning presses start with, the degrees after it (below 0: back).
 const TURN: &str = "view:turn:";
+/// What the presses of the app's drags start with (presses no keyboard sends either), the one sizing
+/// the brush, and the key a drag with modifier keys held is told as.
+const DRAGGED: &str = "drag:";
+const SIZE: &str = "drag:brush-size";
+const DRAG: &str = "drag";
+/// The drags that size the brush until it is bound anew: the app does nothing of its own with
+/// either's keys as it paints.
+const SIZE_KEYS: [&str; 2] = ["shift+drag", "command+alt+drag"];
 /// The steps a turn may go by (degrees), and the one it goes by as it comes.
 const TURN_STEPS: [u32; 6] = [5, 10, 15, 30, 45, 90];
 const TURN_STEP: u32 = 15;
 /// What the step is kept under, among what it binds: no press reads so.
 const STEP_KEPT: &str = "Turn step";
 
-/// Whether `press` is a view's own move: no keyboard sends it.
-fn is_view(press: &Press) -> bool {
-    press.key.starts_with(VIEW)
+/// Whether `press` is a view's own move, or a drag of the app's: no keyboard sends it.
+fn is_unsent(press: &Press) -> bool {
+    press.key.starts_with(VIEW) || press.key.starts_with(DRAGGED)
+}
+
+/// Whether `shortcut` is a drag, given modifier keys rather than a key press.
+fn is_drag(shortcut: &Shortcut) -> bool {
+    shortcut.presses.first().is_some_and(|p| p.key.starts_with(DRAGGED))
+}
+
+/// The keys `shortcut` has until it is bound anew: a keyboard's that the app has for it, or for
+/// sizing the brush, this plugin's own.
+fn as_it_came(shortcut: &Shortcut) -> Vec<Press> {
+    if shortcut.presses.first().is_some_and(|p| p.key == SIZE) {
+        return SIZE_KEYS.iter().filter_map(|keys| Press::read(keys)).collect();
+    }
+    sent(&shortcut.presses)
 }
 
 /// Those of `presses` a keyboard sends.
 fn sent(presses: &[Press]) -> Vec<Press> {
-    presses.iter().filter(|p| !is_view(p)).cloned().collect()
+    presses.iter().filter(|p| !is_unsent(p)).cloned().collect()
 }
 
 /// Whether the shortcut named `named` turns the canvas: back (true) if its degrees are below 0.
@@ -122,7 +153,7 @@ impl Bindings {
         let Some(shortcut) = self.shortcuts.get(at) else { return Vec::new() };
         match self.name_of(at).and_then(|n| self.bound_to(n)) {
             Some(presses) => presses.clone(),
-            None => sent(&shortcut.presses),
+            None => as_it_came(shortcut),
         }
     }
 
@@ -144,6 +175,13 @@ impl Bindings {
                 return self.done_by(named).map_or(Taken::AsItIs, Taken::As);
             }
         }
+        // a drag nothing is bound to: one still as it came, if it came with these keys
+        if press.key == DRAG {
+            let came = |s: &&Shortcut| is_drag(s) && as_it_came(s).contains(press);
+            let named = self.shortcuts.iter().find(came).and_then(name);
+            let as_before = named.filter(|named| self.bound_to(named).is_none());
+            return as_before.and_then(|named| self.done_by(&named)).map_or(Taken::AsItIs, Taken::As);
+        }
         let gone = |press: &Press| {
             self.came_with(press).is_some_and(|at| self.name_of(at).is_some_and(|n| self.bound_to(n).is_some()))
         };
@@ -156,7 +194,8 @@ impl Bindings {
     /// The keys that now do what `press` does as it came: none if it is as it came.
     fn keys_for(&self, press: &Press) -> Option<Vec<Press>> {
         let at = self.came_with(press)?;
-        self.bound_to(self.name_of(at)?).cloned()
+        let bound = self.bound_to(self.name_of(at)?).cloned();
+        bound.or_else(|| self.shortcuts.get(at).filter(|s| is_drag(s)).map(as_it_came))
     }
 
     /// `press` bound to shortcut `at`, in place of the keys it had: what it was taken from, if it
@@ -193,8 +232,9 @@ impl Bindings {
         let Some(shortcut) = self.shortcuts.get(at).cloned() else { return };
         let Some(named) = self.name_of(at).map(str::to_owned) else { return };
         self.bound.retain(|(n, _)| *n != named);
+        let came = as_it_came(&shortcut);
         for (_, presses) in &mut self.bound {
-            presses.retain(|p| !shortcut.presses.contains(p));
+            presses.retain(|p| !came.contains(p));
         }
         self.settle();
     }
@@ -213,7 +253,8 @@ impl Bindings {
         let (shortcuts, names) = (&self.shortcuts, &self.names);
         self.bound.retain(|(named, presses)| {
             let came = names.iter().position(|n| n.as_deref() == Some(named.as_str()));
-            came.and_then(|at| shortcuts.get(at)).is_none_or(|s| s.presses != *presses)
+            came.and_then(|at| shortcuts.get(at))
+                .is_none_or(|s| if is_drag(s) { as_it_came(s) != *presses } else { s.presses != *presses })
         });
     }
 
@@ -364,9 +405,13 @@ impl State {
     fn waiting_panel(&mut self, at: usize) -> Panel {
         let Some(shortcut) = self.bindings.shortcuts.get(at) else { return self.list_panel() };
         let mut panel = Panel::new(&short(&shortcut.does, LABEL))
-            .text(kit::message!("Press the new keys. Escape goes back."))
+            .text(if is_drag(shortcut) {
+                kit::message!("Hold Shift, Ctrl (⌘) or Alt (⌥), or some together, and let go. Escape goes back.")
+            } else {
+                kit::message!("Press the new keys. Escape goes back.")
+            })
             .keys(kit::message!("Now"), &self.bindings.now(at))
-            .keys(kit::message!("As it came"), &sent(&shortcut.presses))
+            .keys(kit::message!("As it came"), &as_it_came(shortcut))
             .button(kit::message!("No keys"))
             .button(kit::message!("Back"))
             .key_press();
@@ -439,6 +484,11 @@ impl State {
         if press == Press::new("escape") {
             self.waiting = None;
             self.note = None;
+            self.show();
+            return;
+        }
+        // a drag takes modifier keys alone, and nothing else does: it goes on asking
+        if self.bindings.shortcuts.get(at).is_some_and(|s| is_drag(s) != (press.key == DRAG)) {
             self.show();
             return;
         }
@@ -619,6 +669,68 @@ mod tests {
         let mut again = tablet();
         again.read(&b.written());
         assert_eq!(again.taken(&press("command+=")), Taken::As(press("view:zoom-in")));
+    }
+
+    /// A desktop's shortcuts, a few of them, with the drag that sizes the brush.
+    fn desktop() -> Bindings {
+        let told = "Edit\tUndo\tcommand+z\t0\n\
+                    Brush size\tBigger by 10%\tshift+]\t0\n\
+                    Brush size\tBrush size: drag\tdrag:brush-size\t0\n";
+        let mut bindings = Bindings::new();
+        bindings.told(kit::keys::read_shortcuts(told));
+        bindings
+    }
+
+    #[test]
+    fn the_drag_that_sizes_the_brush_comes_with_two_and_takes_the_one_bound() {
+        let mut b = desktop();
+        let size = at(&b, "Brush size: drag");
+        let sized = Taken::As(press("drag:brush-size"));
+        for keys in SIZE_KEYS {
+            assert_eq!(b.taken(&press(keys)), sized, "{keys}");
+        }
+        assert_eq!(b.now(size), [press("shift+drag"), press("command+alt+drag")]);
+        assert_eq!(b.keys_for(&press("drag:brush-size")), Some(b.now(size)));
+        for keys in ["command+drag", "alt+drag", "command+shift+drag"] {
+            assert_eq!(b.taken(&press(keys)), Taken::AsItIs, "{keys}");
+        }
+        assert!(b.written().is_empty());
+        // bound anew: that one alone, kept and read back
+        assert_eq!(b.bind(size, press("command+drag")), Ok(None));
+        assert_eq!(b.taken(&press("command+drag")), sized);
+        assert_eq!(b.taken(&press("shift+drag")), Taken::AsItIs, "it paints");
+        let mut again = desktop();
+        again.read(&b.written());
+        assert_eq!(again.taken(&press("command+drag")), sized);
+        assert_eq!(again.keys_for(&press("drag:brush-size")), Some(vec![press("command+drag")]));
+        // with none; and as it came
+        b.unbind(size);
+        assert_eq!(b.taken(&press("shift+drag")), Taken::AsItIs);
+        assert_eq!(b.keys_for(&press("drag:brush-size")), Some(Vec::new()));
+        b.reset(size);
+        assert_eq!(b.taken(&press("shift+drag")), sized);
+        assert!(b.bound.is_empty());
+        // an app with no such drag tells of none: every drag is as it is
+        assert_eq!(tablet().taken(&press("shift+drag")), Taken::AsItIs);
+    }
+
+    #[test]
+    fn a_drag_s_panel_takes_modifier_keys_alone_and_a_key_s_panel_none() {
+        let mut state = State { bindings: desktop(), ..State::new() };
+        let size = at(&state.bindings, "Brush size: drag");
+        state.waiting = Some(size);
+        let json = state.waiting_panel(size).json();
+        assert!(json.contains("and let go") && json.contains(r#""key_press":true"#), "{json}");
+        assert!(json.contains(r#""keys":["shift+drag","command+alt+drag"]"#), "{json}");
+        state.pressed(press("command+k"));
+        assert_eq!(state.waiting, Some(size), "still asking");
+        state.pressed(press("alt+drag"));
+        assert_eq!((state.waiting, state.bindings.now(size)), (None, vec![press("alt+drag")]));
+        let undo = at(&state.bindings, "Undo");
+        state.waiting = Some(undo);
+        state.pressed(press("shift+drag"));
+        assert_eq!(state.waiting, Some(undo));
+        assert_eq!(state.bindings.now(undo), [press("command+z")]);
     }
 
     #[test]

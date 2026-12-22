@@ -873,6 +873,13 @@ impl ApplicationHandler for App {
                 if self.input.on_event(&session, &event, response.consumed, over) {
                     redraw_paced(&screen.window, self.last_frame, self.gap, &mut self.input_frame);
                 }
+                // the brush sized, the mouse goes back where it shows (where the system lets it be
+                // moved; else it stays where it was let go)
+                if let Some((x, y)) = self.input.pointer_back.take()
+                    && screen.window.set_cursor_position(winit::dpi::PhysicalPosition::new(x, y)).is_ok()
+                {
+                    self.input.pointer_put((x, y));
+                }
             }
         }
     }

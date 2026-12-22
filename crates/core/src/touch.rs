@@ -1864,6 +1864,27 @@ impl CanvasSession {
         self.tell_touches(false, move |s| s.touches().transforming = transforming);
     }
 
+    /// Whether what goes down on the canvas now would be the brush's: no editor, adjustment,
+    /// selection, transform, recolour or layer opacity has it, and it picks no colour, moves no
+    /// snapped shape nor any picture.
+    pub(crate) fn touch_paints(&self) -> bool {
+        {
+            let t = self.touches();
+            if t.guide_editing
+                || t.cropping
+                || t.pick_next
+                || t.shape_editing
+                || t.selecting.is_some()
+                || t.transforming.is_some()
+                || t.layer_opacity.is_some()
+            {
+                return false;
+            }
+        }
+        let st = self.shared.lock();
+        st.adjust.open().is_none() && st.recolor.is_none() && !st.arranges()
+    }
+
     /// The guide editor open (or not): a touch drags the guide's handle it lands on, and a tap on
     /// one shows its menu; a tap elsewhere gives a perspective guide a point (up to three); two
     /// fingers move, zoom and turn the canvas as ever (a quick pinch in fitting it to the whole

@@ -213,6 +213,8 @@ pub struct Interface {
     filter_list: Option<crate::filter_list::FilterList>,
     /// A plugin's panel took Space as the key press it asked for: let go, it is no tap.
     space_to_panel: bool,
+    /// The modifier keys held while a plugin's panel asks for a key press.
+    drag_keys: DragKeys,
     layers: Layers,
     pub look: Look,
     side_bar: SideBar,
@@ -374,6 +376,7 @@ impl Interface {
             textures: None,
             filter_list: None,
             space_to_panel: false,
+            drag_keys: DragKeys::default(),
             layers: Layers::default(),
             look: Look::default(),
             side_bar: SideBar::default(),
@@ -737,6 +740,8 @@ impl Interface {
         self.shortcuts(&ctx, session, &info);
         self.overlays.cursor_style = self.prefs.cursor_style;
         input.hover_shown = false;
+        input.covered = !self.canvas_shown() || self.text.editing();
+        self.keep_brushes |= std::mem::take(&mut input.brush_sized);
         input.turns_model = self.model && !session.model_flat();
         session.set_touch_companion(match self.companion.mode {
             crate::companion::Mode::None => None,
@@ -1549,6 +1554,19 @@ impl Interface {
     /// isn't, and the system's pointer stays where the pen went down, so the outline or the cross
     /// go on through the stroke.
     fn hover_cursor(&mut self, ctx: &egui::Context, session: &CanvasSession, info: &CanvasInfo, input: &mut Input) {
+        // a drag sizes the brush: it shows where the drag began, as big as it now is, and the
+        // system's pointer gives way (drawn by the frame, that pointer being elsewhere)
+        if let Some((x, y)) = input.sizing() {
+            let ppp = ctx.pixels_per_point();
+            let at = egui::pos2(x, y) / ppp;
+            self.overlays.pointer_room = None;
+            self.overlays.hover(session, info, ppp, Some(at));
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+            if !self.overlays.outline_shown() {
+                hover_cross(ctx, at);
+            }
+            return;
+        }
         let shown = session.adjustment_shown();
         let painting = shown.adjustment.is_none() && !self.selection.on && !self.transform.on;
         let on_canvas = |at: egui::Pos2| {
@@ -4200,24 +4218,25 @@ impl Interface {
                 .collect()
         });
         let mut asking = self.prefs.plugins.panel().is_some_and(|panel| panel.key_press);
+        // the modifier keys held and let go by themselves: the keys to hold for a drag
+        let held = ctx.input(|i| i.modifiers);
+        if let Some(press) = self.drag_keys.next(asking, !keys.is_empty(), held) {
+            self.tell_panel_key(ctx, session, press);
+        }
         for (key, modifiers, repeat) in keys {
             let Some(name) = key_name(key) else { continue };
             let press =
                 KeyCombo { key: name.into(), command: modifiers.command, shift: modifiers.shift, alt: modifiers.alt };
             if asking {
                 if !repeat {
-                    // the one press it asked for, told on a thread of its own (it may take a while)
+                    // the one press it asked for
                     asking = false;
                     match key {
                         Key::Escape => _ = escape(ctx),
                         Key::Space => self.space_to_panel = true,
                         _ => {}
                     }
-                    let (plugins, session, ctx) = (Arc::clone(&self.prefs.plugins), Arc::clone(session), ctx.clone());
-                    std::thread::spawn(move || {
-                        plugins.panel_key(press, session);
-                        ctx.request_repaint();
-                    });
+                    self.tell_panel_key(ctx, session, press);
                 }
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
                 continue;
@@ -4241,6 +4260,16 @@ impl Interface {
                 ctx.input_mut(|i| i.consume_key(modifiers, key));
             }
         }
+    }
+
+    /// The plugin's panel asking for a key press is told `press`, on a thread of its own (it may take
+    /// a while).
+    fn tell_panel_key(&self, ctx: &egui::Context, session: &Arc<CanvasSession>, press: KeyCombo) {
+        let (plugins, session, ctx) = (Arc::clone(&self.prefs.plugins), Arc::clone(session), ctx.clone());
+        std::thread::spawn(move || {
+            plugins.panel_key(press, session);
+            ctx.request_repaint();
+        });
     }
 
     /// Does what `press` does (as a plugin rebinding keys took it): the desktop's own, else the
@@ -4399,6 +4428,37 @@ fn escape_untaken(ctx: &egui::Context) -> bool {
 
 fn escape_id() -> egui::Id {
     egui::Id::unique("escape taken")
+}
+
+/// The modifier keys held while a plugin's panel asks for a key press (the command key, Shift and
+/// Alt), to be told to it as the keys of a drag once let go with no other key pressed meanwhile.
+#[derive(Default)]
+struct DragKeys {
+    held: [bool; 3],
+    /// Another key was pressed with them: they were that press's.
+    spoiled: bool,
+}
+
+impl DragKeys {
+    /// A frame with `now` held, another key pressed in it if `pressed`: the press to tell a panel
+    /// `asking` for one, once they are all let go.
+    fn next(&mut self, asking: bool, pressed: bool, now: Modifiers) -> Option<KeyCombo> {
+        let now = [now.command, now.shift, now.alt];
+        let any = now.contains(&true);
+        if !asking || pressed {
+            *self = DragKeys { held: [false; 3], spoiled: any };
+            return None;
+        }
+        if any {
+            for (held, now) in self.held.iter_mut().zip(now) {
+                *held |= now;
+            }
+            return None;
+        }
+        let DragKeys { held, spoiled } = std::mem::take(self);
+        let [command, shift, alt] = held;
+        (held.contains(&true) && !spoiled).then(|| KeyCombo { key: "drag".into(), command, shift, alt })
+    }
 }
 
 /// The name the core's shortcuts know `key` by (keys.rs, as a plugin is told a press), if it has
@@ -5323,6 +5383,73 @@ mod tests {
         w.hover(to + vec2(5.0, 0.0));
         w.frame();
         assert!(w.ui.overlays.outline_shown(), "hovering again, it shows again");
+    }
+
+    /// A drag with the keys the Keyboard shortcuts plugin gives it: the brush's outline shows where it
+    /// began, bigger and bigger as the mouse goes right, and the size is kept as the side bar's is.
+    #[test]
+    fn a_drag_that_sizes_the_brush_shows_it_where_it_began() {
+        let dir = std::env::temp_dir().join(format!("procraft-drag-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = procraft_core::Plugins::with_bundled(dir.to_string_lossy().into_owned());
+        let id = plugins.plugins().into_iter().find(|p| p.id.ends_with(".keyboard-shortcuts")).unwrap().id;
+        assert!(plugins.set_on(id, true));
+        let style = crate::prefs::CursorStyle::Contrast;
+        let prefs = crate::prefs::Prefs { cursor_style: style, plugins, ..Default::default() };
+        let Some(mut w) = Window::open_with(vec2(1200.0, 800.0), prefs) else { return };
+        // (its code is made ready on a thread of its own)
+        let started = std::time::Instant::now();
+        while w.session.key_drag_held(false, true, false).is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(60), "the plugin never started");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            w.session.use_plugins(Arc::clone(&w.ui.prefs.plugins));
+        }
+        w.session.set_brush_size(0.6);
+        let from = pos2(500.0, 400.0);
+        w.hover(from);
+        let keys = winit::keyboard::ModifiersState::SHIFT;
+        w.canvas_hears(&WindowEvent::ModifiersChanged(keys.into()));
+        let button = |w: &mut Window, state: ElementState| {
+            w.canvas_hears(&WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button: MouseButton::Left });
+            w.frame();
+        };
+        w.ui.keep_brushes = false;
+        button(&mut w, ElementState::Pressed);
+        let mut shown = Vec::new();
+        for k in 0..=6 {
+            w.hover(from + vec2(20.0 * k as f32, 5.0));
+            shown.push(w.ui.overlays.shown_at().expect("the outline shows"));
+        }
+        assert!(shown.iter().all(|(at, _)| (*at - from).length() < 0.5), "{shown:?}");
+        assert!(shown.windows(2).all(|w| w[1].1 > w[0].1), "{shown:?}");
+        assert!(!w.ui.keep_brushes, "not before it is let go");
+        button(&mut w, ElementState::Released);
+        assert!(w.ui.keep_brushes);
+        // as much wider as the mouse went right: its edges go out half as far each
+        let grown = shown.last().unwrap().1 - shown[0].1;
+        assert!((grown - 60.0).abs() < 0.1, "{shown:?}");
+        assert_eq!(w.session.undo(), None, "nothing painted");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn modifier_keys_held_and_let_go_alone_are_a_drag_s_keys_for_a_panel_asking() {
+        let (shift, alt) = (Modifiers::SHIFT, Modifiers::ALT);
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        let told = |frames: &[(bool, bool, Modifiers)]| -> Vec<(bool, bool, bool)> {
+            let mut keys = DragKeys::default();
+            let said = frames.iter().filter_map(|&(asking, pressed, now)| keys.next(asking, pressed, now));
+            said.inspect(|p| assert_eq!(p.key, "drag")).map(|p| (p.command, p.shift, p.alt)).collect()
+        };
+        let none = Modifiers::NONE;
+        assert_eq!(told(&[(true, false, shift), (true, false, none), (true, false, none)]), [(false, true, false)]);
+        // let go one after the other
+        let both = Modifiers { alt: true, ..ctrl };
+        let frames = [(true, false, ctrl), (true, false, both), (true, false, alt), (true, false, none)];
+        assert_eq!(told(&frames), [(true, false, true)]);
+        // a key pressed with them, or no panel asking: no drag's
+        assert_eq!(told(&[(true, false, shift), (true, true, shift), (true, false, shift), (true, false, none)]), []);
+        assert_eq!(told(&[(false, false, shift), (true, false, shift), (true, false, none)]), []);
     }
 
     /// The reporter's strokes (#603): a brush of several small shapes, drawn with the pen pressed

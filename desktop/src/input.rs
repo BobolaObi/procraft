@@ -230,6 +230,15 @@ pub struct Input {
     control: bool,
     alt: bool,
     shift: bool,
+    /// The brush being sized by a drag with modifier keys held.
+    sizing: Option<Sizing>,
+    /// Such a drag ended since the interface last looked: the brush's size is to be kept.
+    pub brush_sized: bool,
+    /// Where the mouse's pointer is to be put back (window pixels), such a drag of it over: where the
+    /// brush showed, so that it paints next where it was sized.
+    pub pointer_back: Option<(f32, f32)>,
+    /// A page or an editor is open over the artwork: no drag sizes the brush.
+    pub covered: bool,
     /// The interface takes the keys (text being edited, the hex keypad): R is typed, not a turn.
     pub keys_taken: bool,
     /// A model is shown (not its 2D texture): dragging the view turns it, as one finger does (the
@@ -257,6 +266,14 @@ pub struct Input {
     /// The time samples are read at in place of the clock's, milliseconds: a test's own.
     #[cfg(test)]
     test_clock: Option<f64>,
+}
+
+/// A drag sizing the brush: where it went down (window pixels), where the brush shows as it is
+/// sized, and the modifier keys it is held with.
+#[derive(Clone, Copy, Debug)]
+struct Sizing {
+    at: (f32, f32),
+    keys: [bool; 3],
 }
 
 /// Moves handed to the canvas: how many times, and how many samples in all.
@@ -293,6 +310,10 @@ impl Default for Input {
             control: false,
             alt: false,
             shift: false,
+            sizing: None,
+            brush_sized: false,
+            pointer_back: None,
+            covered: false,
             keys_taken: false,
             turns_model: false,
             waiting: Vec::new(),
@@ -315,13 +336,19 @@ impl Input {
         self.cursor
     }
 
+    /// The system put the mouse's pointer at `at` ([`Input::pointer_back`]).
+    pub fn pointer_put(&mut self, at: (f32, f32)) {
+        self.cursor = Some(at);
+    }
+
     /// Whether the mouse is over the window.
     pub fn inside(&self) -> bool {
         self.inside
     }
 
     pub fn hovering(&self) -> Option<(f32, f32)> {
-        self.cursor.filter(|_| self.inside && self.down.is_empty() && self.ignored.is_empty() && !self.moving_view())
+        let free = self.down.is_empty() && self.ignored.is_empty() && self.sizing.is_none();
+        self.cursor.filter(|_| self.inside && free && !self.moving_view())
     }
 
     /// Nothing is pressed on the canvas and the view isn't moving.
@@ -353,7 +380,54 @@ impl Input {
 
     /// Space or R is held, or the mouse moves the view.
     pub fn moving_view(&self) -> bool {
-        self.space || self.r_key.is_some() || self.panning || self.key_drag.is_some()
+        self.space || self.r_key.is_some() || self.panning || (self.key_drag.is_some() && self.sizing.is_none())
+    }
+
+    /// Where the brush shows while a drag sizes it (window pixels), if one does: where it began.
+    pub fn sizing(&self) -> Option<(f32, f32)> {
+        self.sizing.map(|s| s.at)
+    }
+
+    /// The modifier keys held as shortcuts name them: the command key (Ctrl, ⌘), Shift and Alt.
+    fn modifiers(&self) -> [bool; 3] {
+        [self.command_key, self.shift, self.alt]
+    }
+
+    /// The mouse or a pen went down on the canvas at `p`: with the modifier keys held a plugin gives
+    /// it, the drag sizes the brush and nothing is painted. True if it does. Fingers resting there
+    /// (the hand beside the pen) are let go; with anything else down it isn't begun.
+    fn begin_sizing(&mut self, session: &CanvasSession, p: (f32, f32)) -> bool {
+        let keys = self.modifiers();
+        // (a Mac's Control is no key a shortcut has)
+        let control = self.control && !self.command_key;
+        let fingers = |id: &u64| *id != MOUSE && crate::pen::is_pen(*id) == Some(false);
+        if !keys.contains(&true) || control || self.covered || self.panning || !self.down.iter().all(fingers) {
+            return false;
+        }
+        let [command, shift, alt] = keys;
+        let Some(how) = session.key_drag_held(command, shift, alt) else { return false };
+        for id in std::mem::take(&mut self.down) {
+            let out = session.touch_cancel_one(id);
+            self.take(out);
+        }
+        session.key_drag_begin(how, p.0, p.1);
+        self.key_drag = Some(how);
+        self.sizing = Some(Sizing { at: p, keys });
+        true
+    }
+
+    /// Whether `event`, coming while a drag sizes the brush, is another pointer's: it does nothing
+    /// until the drag is over (a mouse's button beside the one dragging too).
+    fn aside_of_sizing(&self, event: &WindowEvent) -> bool {
+        let pen = self.pen_panning;
+        self.sizing.is_some()
+            && match event {
+                WindowEvent::MouseInput { state: ElementState::Pressed, .. } => true,
+                WindowEvent::MouseInput { button, .. } => pen.is_some() || *button != MouseButton::Left,
+                WindowEvent::CursorMoved { .. } => pen.is_some(),
+                WindowEvent::Touch(touch) => pen != Some(touch.id),
+                _ => false,
+            }
     }
 
     /// The mouse zooms the view, or would if pressed.
@@ -403,6 +477,12 @@ impl Input {
     fn end_key_drag(&mut self, session: &CanvasSession) {
         if self.key_drag.take().is_some() {
             session.key_drag_end();
+        }
+        if let Some(sizing) = self.sizing.take() {
+            self.brush_sized = true;
+            // (a pen is where the hand holds it)
+            let mouse = self.pen_panning.is_none() && (self.read_mouse_pen)(sizing.at).is_none();
+            self.pointer_back = mouse.then_some(sizing.at);
         }
     }
 
@@ -605,6 +685,16 @@ impl Input {
         if !self.waits(event) {
             self.flush(session);
         }
+        if self.aside_of_sizing(event) {
+            // (a finger or pen landing now is kept aside until it lifts, as one on the interface)
+            if let WindowEvent::Touch(touch) = event {
+                self.ignored.retain(|i| *i != touch.id);
+                if matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved) {
+                    self.ignored.push(touch.id);
+                }
+            }
+            return false;
+        }
         match event {
             WindowEvent::ModifiersChanged(m) => {
                 let state = m.state();
@@ -612,6 +702,12 @@ impl Input {
                 self.control = state.control_key();
                 self.alt = state.alt_key();
                 let shift = std::mem::replace(&mut self.shift, state.shift_key());
+                // the brush is sized as long as the keys it began with are held
+                let held = self.modifiers();
+                if self.sizing.is_some_and(|s| s.keys.iter().zip(held).any(|(began, held)| *began && !held)) {
+                    self.end_key_drag(session);
+                    return true;
+                }
                 // a turn goes onto its steps as Shift goes down, and off them as it comes up
                 if let (Some(KeyDrag::Turn), Some(p), true) = (self.key_drag, self.cursor, shift != self.shift) {
                     session.key_drag_move(p.0, p.1, self.shift);
@@ -654,6 +750,8 @@ impl Input {
                 self.alt = false;
                 self.shift = false;
                 self.end_key_drag(session);
+                // (nor is the pointer this window's to move)
+                self.pointer_back = None;
                 // (the lift of a press moving the view, like a key's, may never come)
                 self.pen_panning = None;
                 self.panning = false;
@@ -697,8 +795,9 @@ impl Input {
                         false
                     }
                     (MouseButton::Left, ElementState::Released) if self.key_drag.is_some() => {
+                        let sized = self.sizing.is_some();
                         self.end_key_drag(session);
-                        false
+                        sized
                     }
                     (MouseButton::Left | MouseButton::Middle, ElementState::Pressed)
                         if self.down.is_empty() && !over(p) && (self.space || *button == MouseButton::Middle) =>
@@ -708,6 +807,9 @@ impl Input {
                         false
                     }
                     (MouseButton::Left, ElementState::Pressed) if !self.panning && !over(p) => {
+                        if self.begin_sizing(session, p) {
+                            return true;
+                        }
                         let (kind, pressure) = self.mouse_kind(p);
                         self.pen_pressure = (kind != PointerKind::Mouse).then_some(pressure);
                         self.unread_press = (kind == PointerKind::Mouse).then_some((p, 0));
@@ -839,10 +941,11 @@ impl Input {
             }
             TouchPhase::Moved => return self.pan_to(session, p),
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                let sized = self.sizing.is_some();
                 self.end_key_drag(session);
                 self.panning = false;
                 self.pen_panning = None;
-                return false;
+                return sized;
             }
             TouchPhase::Started => self.pen_panning = None,
         }
@@ -865,6 +968,13 @@ impl Input {
                 }
                 if self.held_lifts.iter().any(|(id, _)| *id == touch.id) {
                     self.lift_held(session);
+                }
+                // (a pen the system gives without saying it is one may size the brush; a finger paints)
+                if (pen.is_some() || crate::pen::is_pen(touch.id) != Some(false)) && self.begin_sizing(session, p) {
+                    self.fingers.clear();
+                    self.pen_panning = Some(touch.id);
+                    self.cursor = Some(p);
+                    return true;
                 }
                 self.pressed(session, touch.id, kind, p, pressure);
                 if pen.is_none() && self.hold_whole_touches {
@@ -1421,6 +1531,205 @@ mod tests {
         // the next stroke paints
         drag(&mut input, &session, 7004, (120.0, 100.0));
         assert!(painted(&input));
+    }
+
+    /// The canvas with Keyboard shortcuts, which comes with the app: on, a drag with Shift, or with
+    /// Ctrl and Alt, sizes the brush. And the folder it is kept in, to delete.
+    fn with_shortcuts(name: &str, on: bool) -> (Arc<CanvasSession>, std::path::PathBuf) {
+        let session = shown();
+        let dir = std::env::temp_dir().join(format!("procraft-key-drag-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let plugins = procraft_core::Plugins::with_bundled(dir.to_string_lossy().into_owned());
+        let card = plugins.plugins().into_iter().find(|p| p.id.ends_with(".keyboard-shortcuts")).unwrap();
+        assert!(!card.on, "it comes off");
+        if on {
+            assert!(plugins.set_on(card.id, true));
+        }
+        session.use_plugins(Arc::clone(&plugins));
+        // (its code is made ready on a thread of its own)
+        let started = Instant::now();
+        while on && session.key_drag_held(false, true, false).is_none() {
+            assert!(started.elapsed() < Duration::from_secs(60), "the plugin never started");
+            std::thread::sleep(Duration::from_millis(5));
+            session.use_plugins(Arc::clone(&plugins));
+        }
+        session.set_brush_size(0.5);
+        (session, dir)
+    }
+
+    fn hold(input: &mut Input, session: &CanvasSession, keys: winit::keyboard::ModifiersState) {
+        send(input, session, &WindowEvent::ModifiersChanged(keys.into()));
+    }
+
+    fn mouse_to(input: &mut Input, session: &CanvasSession, x: f64, y: f64) {
+        let position = PhysicalPosition::new(x, y);
+        send(input, session, &WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position });
+        input.flush(session);
+    }
+
+    fn mouse_button(input: &mut Input, session: &CanvasSession, button: MouseButton, state: ElementState) {
+        send(input, session, &WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button });
+    }
+
+    fn size(session: &CanvasSession) -> f32 {
+        session.info().size
+    }
+
+    use winit::keyboard::ModifiersState as Held;
+
+    #[test]
+    fn a_drag_with_the_plugin_s_keys_held_sizes_the_brush_paints_nothing_and_is_kept() {
+        let (session, dir) = with_shortcuts("sizes", true);
+        for keys in [Held::SHIFT, if cfg!(target_os = "macos") { Held::SUPER } else { Held::CONTROL } | Held::ALT] {
+            let mut input = Input { read_mouse_pen: |_| None, ..Input::default() };
+            session.set_brush_size(0.5);
+            hold(&mut input, &session, keys);
+            mouse_to(&mut input, &session, 300.0, 300.0);
+            mouse_button(&mut input, &session, MouseButton::Left, ElementState::Pressed);
+            assert_eq!(input.sizing(), Some((300.0, 300.0)));
+            mouse_to(&mut input, &session, 360.0, 310.0);
+            assert!(size(&session) > 0.5, "{}", size(&session));
+            // the brush shows where the drag began, nothing hovering at the mouse, the view still
+            assert_eq!(input.sizing(), Some((300.0, 300.0)));
+            assert!(input.hovering().is_none() && !input.moving_view() && !input.pressing() && !input.idle());
+            mouse_to(&mut input, &session, 240.0, 300.0);
+            let smaller = size(&session);
+            assert!(smaller < 0.5);
+            assert!(!input.brush_sized && input.pointer_back.is_none(), "kept once let go");
+            mouse_button(&mut input, &session, MouseButton::Left, ElementState::Released);
+            assert!(input.brush_sized && input.idle() && input.sizing().is_none());
+            assert_eq!(input.pointer_back.take(), Some((300.0, 300.0)), "the pointer goes back where it began");
+            mouse_to(&mut input, &session, 500.0, 300.0);
+            assert_eq!(size(&session), smaller, "let go, it stays");
+            assert!(input.commands.is_empty(), "{:?}", input.commands);
+            // and a pen
+            drag(&mut input, &session, 7101, (160.0, 100.0));
+            input.flush(&session);
+            let bigger = size(&session);
+            assert!(bigger > smaller && input.pointer_back.is_none());
+            assert!(input.commands.is_empty() && input.idle(), "{:?}", input.commands);
+            // no key held, it paints
+            hold(&mut input, &session, Held::empty());
+            send(&mut input, &session, &pen(7101, TouchPhase::Started, 100.0, 100.0));
+            send(&mut input, &session, &pen(7101, TouchPhase::Moved, 160.0, 100.0));
+            input.flush(&session);
+            assert!(painted(&input) && size(&session) == bigger);
+            send(&mut input, &session, &pen(7101, TouchPhase::Ended, 160.0, 100.0));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_keys_let_go_or_the_window_left_mid_drag_ends_the_sizing_with_no_line() {
+        let (session, dir) = with_shortcuts("ends", true);
+        for by_focus in [false, true] {
+            for by_pen in [false, true] {
+                let mut input = Input { read_mouse_pen: |_| None, ..Input::default() };
+                session.set_brush_size(0.5);
+                hold(&mut input, &session, Held::SHIFT);
+                let to = |input: &mut Input, x: f64, phase: TouchPhase| match phase {
+                    _ if by_pen => {
+                        send(input, &session, &pen(7102, phase, x, 300.0));
+                        input.flush(&session);
+                    }
+                    TouchPhase::Moved => mouse_to(input, &session, x, 300.0),
+                    _ => {
+                        mouse_to(input, &session, x, 300.0);
+                        let down = phase == TouchPhase::Started;
+                        let state = if down { ElementState::Pressed } else { ElementState::Released };
+                        mouse_button(input, &session, MouseButton::Left, state);
+                    }
+                };
+                to(&mut input, 300.0, TouchPhase::Started);
+                to(&mut input, 330.0, TouchPhase::Moved);
+                // another key beside them changes nothing
+                hold(&mut input, &session, Held::SHIFT | Held::ALT);
+                assert!(input.sizing().is_some());
+                if by_focus {
+                    send(&mut input, &session, &WindowEvent::Focused(false));
+                } else {
+                    hold(&mut input, &session, Held::empty());
+                }
+                assert!(input.sizing().is_none() && input.idle() && input.brush_sized);
+                let back = input.pointer_back.take().is_some();
+                assert_eq!(back, !by_focus && !by_pen, "focus {by_focus} pen {by_pen}");
+                let sized = size(&session);
+                assert!(sized > 0.5);
+                to(&mut input, 420.0, TouchPhase::Moved);
+                to(&mut input, 450.0, TouchPhase::Ended);
+                assert_eq!(size(&session), sized);
+                assert!(input.commands.is_empty(), "focus {by_focus} pen {by_pen}: {:?}", input.commands);
+                // the next press paints
+                to(&mut input, 300.0, TouchPhase::Started);
+                to(&mut input, 360.0, TouchPhase::Moved);
+                assert!(painted(&input) && size(&session) == sized);
+                to(&mut input, 360.0, TouchPhase::Ended);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_pointer_while_the_brush_is_sized_neither_paints_nor_takes_the_drag() {
+        let (session, dir) = with_shortcuts("second", true);
+        let mut input = Input { read_mouse_pen: |_| None, ..Input::default() };
+        hold(&mut input, &session, Held::SHIFT);
+        // the hand resting beside the pen
+        send(&mut input, &session, &finger(7103, TouchPhase::Started, 500.0, 500.0));
+        input.commands.clear();
+        send(&mut input, &session, &pen(7104, TouchPhase::Started, 100.0, 100.0));
+        assert!(input.sizing().is_some());
+        send(&mut input, &session, &pen(7104, TouchPhase::Moved, 130.0, 100.0));
+        let sized = size(&session);
+        assert!(sized > 0.5);
+        send(&mut input, &session, &finger(7105, TouchPhase::Started, 300.0, 300.0));
+        send(&mut input, &session, &finger(7105, TouchPhase::Moved, 400.0, 300.0));
+        mouse_to(&mut input, &session, 600.0, 100.0);
+        for button in [MouseButton::Left, MouseButton::Middle] {
+            mouse_button(&mut input, &session, button, ElementState::Pressed);
+            mouse_to(&mut input, &session, 650.0, 100.0);
+            mouse_button(&mut input, &session, button, ElementState::Released);
+        }
+        assert!(input.sizing().is_some() && size(&session) == sized, "{}", size(&session));
+        send(&mut input, &session, &pen(7104, TouchPhase::Moved, 160.0, 100.0));
+        send(&mut input, &session, &pen(7104, TouchPhase::Ended, 160.0, 100.0));
+        for id in [7103, 7105] {
+            send(&mut input, &session, &finger(id, TouchPhase::Moved, 420.0, 300.0));
+            send(&mut input, &session, &finger(id, TouchPhase::Ended, 420.0, 300.0));
+        }
+        input.flush(&session);
+        assert!(size(&session) > sized);
+        assert!(input.idle() && input.ignored.is_empty() && !painted(&input), "{:?}", input.commands);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn with_the_plugin_off_or_an_editor_open_a_drag_with_shift_does_what_it_does_without() {
+        // off: it paints
+        let (session, dir) = with_shortcuts("off", false);
+        let mut input = Input::default();
+        hold(&mut input, &session, Held::SHIFT);
+        send(&mut input, &session, &pen(7106, TouchPhase::Started, 100.0, 100.0));
+        send(&mut input, &session, &pen(7106, TouchPhase::Moved, 160.0, 100.0));
+        input.flush(&session);
+        assert!(painted(&input) && size(&session) == 0.5 && input.sizing().is_none());
+        send(&mut input, &session, &pen(7106, TouchPhase::Ended, 160.0, 100.0));
+        let _ = std::fs::remove_dir_all(dir);
+        // on, in an editor: the editor's
+        let (session, dir) = with_shortcuts("editor", true);
+        for editor in ["crop", "guide", "page"] {
+            let mut input = Input::default();
+            session.set_touch_cropping(editor == "crop");
+            session.set_touch_guide_editing(editor == "guide");
+            input.covered = editor == "page";
+            hold(&mut input, &session, Held::SHIFT);
+            send(&mut input, &session, &pen(7107, TouchPhase::Started, 100.0, 100.0));
+            assert!(input.sizing().is_none(), "{editor}");
+            send(&mut input, &session, &pen(7107, TouchPhase::Moved, 160.0, 100.0));
+            send(&mut input, &session, &pen(7107, TouchPhase::Ended, 160.0, 100.0));
+            assert_eq!(size(&session), 0.5, "{editor}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -2592,25 +2592,7 @@ pub fn plugin_panel(
                             }
                             // its label, and the keys at its end as a file control's name is
                             PanelRow::Keys { label, keys } => {
-                                text(
-                                    &painter,
-                                    label_at,
-                                    Align2::LEFT_CENTER,
-                                    label,
-                                    17.0,
-                                    Weight::Regular,
-                                    argb(ACTIONS_ROW),
-                                );
-                                let right = pos2(cell.right() - 16.0, cell.center().y);
-                                text(
-                                    &painter,
-                                    right,
-                                    Align2::RIGHT_CENTER,
-                                    keys,
-                                    15.0,
-                                    Weight::Regular,
-                                    argb(SLIDE_VALUE),
-                                );
+                                keys_row(&painter, cell, label, keys);
                                 if tapped(ui) {
                                     asked = Some(PanelTouch::Touch(row_at, 1.0));
                                 }
@@ -2948,6 +2930,21 @@ fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (
     set
 }
 
+/// A plugin panel's row of keys in `cell`: `keys` whole at its end, and `label` in the room they
+/// leave it but a gap, drawn smaller or cut short past that. Where each went.
+fn keys_row(painter: &Painter, cell: Rect, label: &str, keys: &str) -> (Rect, Rect) {
+    let y = cell.center().y;
+    let right = pos2(cell.right() - 16.0, y);
+    let keys = text(painter, right, Align2::RIGHT_CENTER, keys, 15.0, Weight::Regular, argb(SLIDE_VALUE));
+    let left = pos2(cell.left() + 16.0, y);
+    let room = (keys.left() - KEYS_GAP - left.x).max(0.0);
+    let ink = argb(ACTIONS_ROW);
+    (text_in(painter, left, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, room), keys)
+}
+
+/// The least room between a row's label and its keys, as on the tablet.
+const KEYS_GAP: f32 = 12.0;
+
 #[cfg(test)]
 mod tests {
     use egui::{Event, Modifiers, PointerButton, RawInput};
@@ -3033,6 +3030,38 @@ mod tests {
             output.textures_delta.clear();
         }
         asked
+    }
+
+    /// A plugin panel's long label beside two keys ends a gap before them, on its row; the keys show
+    /// whole, and a short label as it was.
+    #[test]
+    fn a_long_label_in_a_row_of_keys_never_runs_into_them() {
+        let ctx = egui::Context::default();
+        crate::look::install_fonts(&ctx);
+        let cell = Rect::from_min_size(pos2(100.0, 200.0), vec2(PANEL_WIDTH - 20.0, 44.0));
+        let raw =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 900.0))), ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+            let two = "Ctrl+Delete  Ctrl+Backspace";
+            for (label, keys, whole) in [
+                ("Clear the layer", two, false),
+                ("Eyedropper: the next touch picks a colour", two, false),
+                ("Eyedropper: the next touch picks a colour", "M", false),
+                ("Undo", "Ctrl+Z", true),
+            ] {
+                let (l, k) = keys_row(painter, cell, label, keys);
+                assert!(l.right() <= k.left() - KEYS_GAP + 0.5, "{label}: {l:?} {k:?}");
+                assert!(l.width() > 20.0 && l.top() >= cell.top() && l.bottom() <= cell.bottom(), "{label}: {l:?}");
+                let wide = |text: &str, size: f32| crate::look::text_width(painter, text, size, Weight::Regular);
+                assert!((k.width() - wide(keys, 15.0)).abs() < 0.5, "{keys} whole");
+                assert!((k.right() - (cell.right() - 16.0)).abs() < 0.5);
+                if whole {
+                    assert!((l.width() - wide(label, 17.0)).abs() < 0.5, "{label} whole");
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     /// Help ends with Share log, after Advanced settings in the second group, as on the tablet.

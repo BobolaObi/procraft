@@ -258,6 +258,12 @@ impl Overlays {
         (outline != 0).then_some((at, r, outline))
     }
 
+    /// Where the brush's outline shows this frame, and its radius.
+    #[cfg(test)]
+    pub fn shown_at(&self) -> Option<(Pos2, f32)> {
+        self.outline().map(|(at, r, _)| (at, r))
+    }
+
     /// Whether the brush's outline shows this frame (in place of the system's pointer).
     pub fn outline_shown(&self) -> bool {
         self.outline().is_some()

@@ -3312,9 +3312,18 @@ impl Plugins {
     /// The key `press` (its key named as [`crate::key_shortcut`] takes it) while the panel open asks
     /// for one: told to its plugin, on the artwork `session`, as a touch on it is (it may show the
     /// panel changed, or close it). The panel asked for that press alone, and asks again for another.
-    /// A long call, not for the main thread. False if no panel open asked for it.
+    /// A long call, not for the main thread. False if no panel open asked for it. The modifier keys
+    /// held and let go with no other key are a press too, for a drag's keys (its key "drag"), told
+    /// only to a plugin that hears of those: false otherwise, the panel still asking.
     pub fn panel_key(&self, press: KeyCombo, session: Arc<crate::CanvasSession>) -> bool {
         let press = KeyCombo::of(&press.key, press.command, press.shift, press.alt);
+        if crate::keys::is_drag(&press) {
+            // (looked at with the panel let go: its code may be at work, and shows it when it is done)
+            let running = self.open_panel().as_ref().map(|panel| Arc::clone(&panel.running));
+            if !running.is_some_and(|running| running.lock().unwrap_or_else(|e| e.into_inner()).takes_drags()) {
+                return false;
+            }
+        }
         let (id, running) = {
             let mut open = self.open_panel();
             let Some(panel) = open.as_mut().filter(|panel| panel.shows.key_press && press.named_plainly()) else {

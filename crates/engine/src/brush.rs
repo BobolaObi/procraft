@@ -1114,6 +1114,15 @@ impl Brush {
         (least + (most - least) * s.powf(SIZE_CURVE)).max(0.5)
     }
 
+    /// The size slider that makes its stamps `diameter` canvas pixels across ([`Brush::diameter`]
+    /// the other way round), held to 0..1; none for a brush of one size.
+    pub fn slider_at(&self, diameter: f32) -> Option<f32> {
+        let most = self.biggest();
+        let least = self.min_size.min(most);
+        let share = (diameter - least) / (most - least);
+        share.is_finite().then(|| share.clamp(0.0, 1.0).powf(1.0 / SIZE_CURVE))
+    }
+
     /// The most size drawn (canvas pixels): the brush's own, held to what its spacing allows.
     pub fn biggest(&self) -> f32 {
         self.max_size.min(self.most_size() * self.size_unit())

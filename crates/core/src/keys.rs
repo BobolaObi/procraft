@@ -89,6 +89,40 @@ pub enum KeyShortcut {
 /// `-right`, `-up` and `-down` move the view [`PAN_STEP`] that way.
 pub(crate) const VIEW_KEY: &str = "view:";
 
+/// The key of the press a drag on the canvas with modifier keys held is, as a plugin rebinding keys
+/// is asked about it: "shift+drag", "command+alt+drag". One with no modifier is never asked about.
+pub(crate) const DRAG_KEY: &str = "drag";
+
+/// What the presses of the drags the app has start with: presses no keyboard sends, which a plugin
+/// rebinding keys may take a drag with modifier keys held as (see [`dragged`]).
+pub(crate) const DRAGGED: &str = "drag:";
+
+/// The drag the press `press` names, if it names one: "drag:brush-size".
+fn dragged(press: &KeyCombo) -> Option<KeyDrag> {
+    match press.key.strip_prefix(DRAGGED)? {
+        "brush-size" => Some(KeyDrag::BrushSize),
+        _ => None,
+    }
+}
+
+/// A drag sizing the brush makes it as much wider on the screen as the pointer goes right, down to
+/// this width as it shows (points). Under it the size goes the slower the smaller it is, so that a
+/// point's move is a fine step there too.
+const FINE_SIZE: f32 = 16.0;
+/// Zoomed far out it goes slower: half the window's width is at least this many canvas pixels of
+/// size, or the brush's most if that is more.
+const SIZE_REACH: f32 = 1000.0;
+
+/// How far along a drag sizing the brush a brush showing `width` points wide is (points), and the
+/// width at `along`.
+fn along_of_size(width: f32) -> f32 {
+    if width >= FINE_SIZE { width } else { FINE_SIZE * (1.0 + (width.max(1e-3) / FINE_SIZE).ln()) }
+}
+
+fn size_at(along: f32) -> f32 {
+    if along >= FINE_SIZE { along } else { FINE_SIZE * (along / FINE_SIZE - 1.0).exp() }
+}
+
 /// How far the view's zooming keys zoom it each time, as the desktop's Ctrl with + and -.
 pub const KEY_ZOOM: f32 = 1.25;
 
@@ -206,10 +240,15 @@ pub enum KeyDrag {
     /// R: the canvas turns about the window's middle as the pointer goes round it; with Shift it
     /// lands on the nearest 15° (the step R tapped turns it).
     Turn,
+    /// The size of the brush, smudge or eraser in hand grows as the pointer goes right and shrinks
+    /// as it goes left, from what it was, by as much on the screen as the pointer goes. Only as a plugin gives it modifier keys
+    /// ([`CanvasSession::key_drag_held`]).
+    BrushSize,
 }
 
 /// A key drag under way: what it does, where it went down and last was (window pixels), and for a
-/// turn, the canvas's turn as it began and how far the pointer has gone round since (radians).
+/// turn, the canvas's turn as it began and how far the pointer has gone round since (radians). For
+/// the brush's size, `start` is the size slider as it began.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct KeyDragging {
     how: KeyDrag,
@@ -270,6 +309,19 @@ impl CanvasSession {
         true
     }
 
+    /// What a mouse or pen going down on the canvas with the command key, Shift and Alt held as said
+    /// does in place of painting, as a plugin rebinding keys takes that drag: the platform hands it
+    /// to [`CanvasSession::key_drag_begin`] then. None, and it does what it does without one: with
+    /// no key held, with no plugin saying, and wherever a touch isn't the brush's (an editor, an
+    /// adjustment, a selection or a transform open, a colour about to be picked).
+    pub fn key_drag_held(&self, command: bool, shift: bool, alt: bool) -> Option<KeyDrag> {
+        if !(command || shift || alt) || !self.touch_paints() {
+            return None;
+        }
+        let hooks = self.shared.lock().hooks.clone()?;
+        dragged(&hooks.key_shortcut(KeyCombo::of(DRAG_KEY, command, shift, alt))?)
+    }
+
     /// A mouse dragged with a key held goes down at (`x`, `y`) (window pixels): it does `how` until
     /// [`CanvasSession::key_drag_end`] (the platform sends it no touch, so it paints nothing).
     pub fn key_drag_begin(&self, how: KeyDrag, x: f32, y: f32) {
@@ -277,7 +329,10 @@ impl CanvasSession {
             return;
         }
         let mut st = self.shared.lock();
-        let start = st.view.map_or(0.0, |v| v.rotation());
+        let start = match how {
+            KeyDrag::BrushSize => st.shown_sliders().size,
+            KeyDrag::Zoom | KeyDrag::Turn => st.view.map_or(0.0, |v| v.rotation()),
+        };
         st.key_drag = Some(KeyDragging { how, from: (x, y), last: (x, y), start, turned: 0.0 });
     }
 
@@ -292,6 +347,17 @@ impl CanvasSession {
         let Some(mut d) = st.key_drag else { return };
         let scale = st.display_scale;
         let (pivot, zoom, turn) = match d.how {
+            KeyDrag::BrushSize => {
+                let (slider, stopped) = st.size_dragged(d.start, x - d.from.0);
+                // past the least size or the most, it turns round as soon as the pointer does
+                if stopped {
+                    (d.from, d.start) = ((x, y), slider);
+                    st.key_drag = Some(d);
+                }
+                drop(st);
+                self.set_brush_size(slider);
+                return;
+            }
             KeyDrag::Zoom => {
                 let along = (x - d.last.0) - (y - d.last.1);
                 d.last = (x, y);
@@ -326,6 +392,31 @@ impl CanvasSession {
         let ended = self.shared.lock().key_drag.take();
         if ended.is_some_and(|d| d.how == KeyDrag::Turn) {
             self.settle_turn();
+        }
+    }
+}
+
+impl crate::State {
+    /// The size slider `by` window pixels along a drag sizing the brush from slider `start` (see
+    /// [`FINE_SIZE`]), and whether that is past the least size or the most.
+    fn size_dragged(&self, start: f32, by: f32) -> (f32, bool) {
+        let brush = self.brush(self.tool);
+        // a canvas pixel of size as it shows, points
+        let zoom = self.view.map_or(1.0, |v| v.zoom()) * self.brush_scale();
+        let point = zoom / self.display_scale;
+        let half = self.window_size.0.max(1) as f32 / 2.0;
+        let pace = (zoom * brush.biggest().max(SIZE_REACH) / half).min(1.0);
+        if by == 0.0 || !(point > 0.0 && point.is_finite() && pace > 0.0) {
+            return (start, false);
+        }
+        let along = along_of_size(brush.diameter(start) * point) + by * pace / self.display_scale;
+        let diameter = size_at(along) / point;
+        let (least, most) = (brush.diameter(0.0), brush.diameter(1.0));
+        match brush.slider_at(diameter) {
+            _ if diameter <= least => (0.0, true),
+            _ if diameter >= most => (1.0, true),
+            Some(slider) => (slider, false),
+            None => (start, false),
         }
     }
 }
@@ -428,8 +519,8 @@ const fn command(key: &'static str) -> Press {
 /// something of their own (one smaller, one bigger), `each` says what, for a plugin to rebind each
 /// by itself; where the app's own work needs its keys as they are (held, they move the view), it is
 /// `fixed`, and no plugin rebinds it. A drag is fixed. `not_mac`: presses that do it too off Apple's
-/// platforms, after its own. A view's own move (`view`) has presses no keyboard sends
-/// ([`VIEW_KEY`]): it has keys only as a plugin gives it them, and is listed only then; one the
+/// platforms, after its own. A view's own move (`view`), or a drag a plugin may give modifier keys, has
+/// presses no keyboard sends ([`VIEW_KEY`], [`DRAGGED`]): it has keys only as a plugin gives it them, and is listed only then; one the
 /// desktop has keys of its own for is the platforms' but the desktop's (`not_desktop`).
 struct Entry {
     presses: &'static [Press],
@@ -479,6 +570,10 @@ impl Entry {
 
     const fn fixed(self) -> Entry {
         Entry { fixed: true, ..self }
+    }
+
+    const fn on_desktop(self) -> Entry {
+        Entry { desktop: true, ..self }
     }
 
     const fn not_desktop(self) -> Entry {
@@ -563,6 +658,9 @@ const SHORTCUTS: &[(&str, &[Entry])] = &[
                 .each(&[crate::message!("Smaller by 5%"), crate::message!("Bigger by 5%")]),
             entry(&[(false, true, false, "["), (false, true, false, "]")], crate::message!("By 10%"))
                 .each(&[crate::message!("Smaller by 10%"), crate::message!("Bigger by 10%")]),
+            // a drag, with modifier keys only as a plugin gives it them (the desktop's: its mouse and
+            // pen are asked about)
+            view(&[alone("drag:brush-size")], crate::message!("Brush size: drag")).on_desktop(),
         ],
     ),
     (
@@ -642,16 +740,21 @@ fn key_label(key: &str, mac: bool) -> String {
         ("=", _) => "+".into(),
         ("-", _) => "−".into(),
         ("plus", _) => "+".into(),
+        (DRAG_KEY, _) => crate::tr("drag").into(),
         _ => key.to_uppercase(),
     }
 }
 
 /// A press written out: "Ctrl+Shift+Z", or on a Mac "⇧⌘Z" (its modifiers in its own order).
 fn press_label(command: bool, shift: bool, alt: bool, key: &str, mac: bool) -> String {
+    let key_is_drag = key == DRAG_KEY;
     let key = key_label(key, mac);
     if mac {
         let mods = [(alt, "⌥"), (shift, "⇧"), (command, "⌘")];
         let mut s: String = mods.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect();
+        if key_is_drag {
+            s.push(' ');
+        }
         s.push_str(&key);
         s
     } else {
@@ -714,6 +817,11 @@ pub(crate) fn shortcut_list_now(
         .collect()
 }
 
+/// Whether `press` is a drag with modifier keys held, as a plugin rebinding keys is asked about it.
+pub(crate) fn is_drag(press: &KeyCombo) -> bool {
+    press.key == DRAG_KEY
+}
+
 /// Whether the app's shortcuts are the desktop's (its files, zooming and turning the view, which a
 /// plugin is told of too), as the platform this is built for has them.
 pub(crate) const DESKTOP: bool = !cfg!(any(target_os = "android", target_os = "ios"));
@@ -727,11 +835,13 @@ pub(crate) const MAC: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 /// desktop's own too if `desktop`. A row whose presses each do something of their own is a line for
 /// each press; a drag is the keys it holds, kept. A Mac's (or an iPad's) presses only, if `mac`.
 /// The view's own moves are told by the presses no keyboard sends that name them ([`VIEW_KEY`]):
-/// a plugin gives them keys by taking presses as those.
-pub(crate) fn shortcuts_told(desktop: bool, mac: bool) -> String {
+/// a plugin gives them keys by taking presses as those. The drags it may give modifier keys
+/// ([`DRAGGED`]) are told only if it hears of `drags`.
+pub(crate) fn shortcuts_told(desktop: bool, mac: bool, drags: bool) -> String {
     let mut told = String::new();
     for (heading, entries) in SHORTCUTS {
-        for e in entries.iter().filter(|e| e.on(desktop)) {
+        let drag = |e: &Entry| e.presses.iter().any(|p| p.3.starts_with(DRAGGED));
+        for e in entries.iter().filter(|e| e.on(desktop) && (drags || !drag(e))) {
             let mut line = |does: &str, presses: &[Press], fixed: bool| {
                 let presses: Vec<String> = presses.iter().map(|p| combo(p).text()).collect();
                 let heading = crate::tr(heading).replace(['\t', '\r', '\n'], " ");
@@ -803,8 +913,8 @@ mod tests {
         assert_eq!(other.keys, "Ctrl+Shift+Z  Ctrl+Y");
         assert_eq!(other.combos[1], KeyCombo::of("y", true, false, false));
         assert_eq!(redo(key_shortcut_list(true, true)).map(|r| r.keys).as_deref(), Some("⇧⌘Z"));
-        assert!(shortcuts_told(false, false).contains("Edit\tRedo\tcommand+shift+z command+y\t0\n"));
-        assert!(shortcuts_told(true, true).contains("Edit\tRedo\tcommand+shift+z\t0\n"));
+        assert!(shortcuts_told(false, false, false).contains("Edit\tRedo\tcommand+shift+z command+y\t0\n"));
+        assert!(shortcuts_told(true, true, false).contains("Edit\tRedo\tcommand+shift+z\t0\n"));
     }
 
     #[test]
@@ -882,7 +992,7 @@ mod tests {
         }
         // the key alone is no shortcut, and no plugin rebinds it: it stays the modify button
         assert_eq!(key(MODIFY_KEY, false, false, false), None);
-        let told = shortcuts_told(false, false);
+        let told = shortcuts_told(false, false, false);
         assert!(told.contains("Tools\tThe modify button □, as long as it is held\talt\t1\n"), "{told}");
         let list = shortcut_list_now(false, false, |press| {
             assert_ne!(press.key, MODIFY_KEY, "asked about the modify key");
@@ -913,7 +1023,7 @@ mod tests {
 
     #[test]
     fn a_plugin_is_told_each_shortcut_it_may_rebind_by_itself() {
-        let told = shortcuts_told(false, false);
+        let told = shortcuts_told(false, false, false);
         let lines: Vec<Vec<&str>> = told.lines().map(|l| l.split('\t').collect()).collect();
         assert!(lines.iter().all(|fields| fields.len() == 4), "{told}");
         let line = |does: &str| lines.iter().find(|f| f[1] == does).cloned();
@@ -926,18 +1036,40 @@ mod tests {
         assert_eq!(line("Smaller or bigger by 1%"), None);
         // the desktop's own only on the desktop, its turning keys and drags kept as they are
         assert_eq!(line("Save"), None);
-        let desktop = shortcuts_told(true, false);
+        let desktop = shortcuts_told(true, false, false);
         assert!(desktop.contains("Files\tSave as\tcommand+shift+s\t0\n"), "{desktop}");
         assert!(desktop.contains("View\tZoom in\tcommand+=\t0\n"), "{desktop}");
         assert!(desktop.contains("View\tTurn the canvas 15° (with Shift, back)\tr shift+r\t1\n"), "{desktop}");
         assert!(desktop.contains("View\tZoom\tcommand+space\t1\n"), "{desktop}");
         assert!(desktop.contains("View\tFull screen, or back to a window\tf11 alt+enter\t1\n"), "{desktop}");
-        let mac = shortcuts_told(true, true);
+        let mac = shortcuts_told(true, true, false);
         assert!(mac.contains("View\tFull screen, or back to a window\tf11\t1\n"), "{mac}");
         // each press told reads back as one
         for fields in desktop.lines().map(|l| l.split('\t').collect::<Vec<_>>()) {
             assert!(KeyCombo::read_all(fields[2]).is_some_and(|p| !p.is_empty()), "{fields:?}");
         }
+    }
+
+    #[test]
+    fn the_drag_sizing_the_brush_is_told_and_listed_on_the_desktop_as_a_plugin_gives_it_keys() {
+        let line = "Brush size\tBrush size: drag\tdrag:brush-size\t0\n";
+        assert!(shortcuts_told(true, false, true).contains(line));
+        for (desktop, drags) in [(true, false), (false, true), (false, false)] {
+            assert!(!shortcuts_told(desktop, false, drags).contains("drag:"), "{desktop} {drags}");
+        }
+        let row = |mac: bool, given: bool| {
+            let now = |press: &KeyCombo| {
+                (given && press.key == "drag:brush-size").then(|| vec![KeyCombo::read("shift+alt+drag").unwrap()])
+            };
+            let list = shortcut_list_now(true, mac, now);
+            list.iter().flat_map(|g| &g.rows).find(|r| r.does == "Brush size: drag").map(|r| r.keys.clone())
+        };
+        assert_eq!(row(false, true).as_deref(), Some("Alt+Shift+drag"));
+        assert_eq!(row(true, true).as_deref(), Some("⌥⇧ drag"));
+        assert_eq!(row(false, false), None);
+        // no key press is one
+        assert_eq!(key("drag:brush-size", false, false, false), None);
+        assert_eq!(key("drag", false, true, false), None);
     }
 
     #[test]
@@ -1164,7 +1296,7 @@ mod tests {
 
     #[test]
     fn a_plugin_is_told_the_view_s_moves_with_the_desktop_s_own_left_out() {
-        let tablet = shortcuts_told(false, false);
+        let tablet = shortcuts_told(false, false, false);
         for line in [
             "View\tZoom in\tview:zoom-in\t0\n",
             "View\tZoom out\tview:zoom-out\t0\n",
@@ -1177,7 +1309,7 @@ mod tests {
             assert!(tablet.contains(line), "{line:?} in {tablet}");
         }
         // the desktop zooms and fits by keys of its own, told as they are
-        let desktop = shortcuts_told(true, false);
+        let desktop = shortcuts_told(true, false, false);
         assert!(desktop.contains("View\tZoom in\tcommand+=\t0\n"));
         assert!(!desktop.contains("view:zoom") && !desktop.contains("view:fit"), "{desktop}");
         assert!(desktop.contains("View\tTurn the canvas a step\tview:turn:15\t0\n"));

@@ -2803,7 +2803,13 @@ pub(crate) mod tests {
         assert_eq!(plugins.key_press(combo("command+y")), Some(combo("command+y")));
         assert!(plugins.set_on(id.to_owned(), true));
         assert_eq!(plugins.key_press(combo("command+z")), Some(combo("command+z")));
-        assert_eq!(plugins.key_shortcut_list(true, false), crate::key_shortcut_list(true, false));
+        // (the list as it came, but for the drag it gives keys to)
+        let mut list = plugins.key_shortcut_list(true, false);
+        let sizes = "Brush size: drag";
+        let drag = if crate::keys::DESKTOP { Some("Shift+drag  Ctrl+Alt+drag") } else { None };
+        assert_eq!(keys_of(&list, sizes).as_deref(), drag);
+        list.iter_mut().for_each(|g| g.rows.retain(|r| r.does != sizes));
+        assert_eq!(list, crate::key_shortcut_list(true, false));
         // its action shows the list, a group a page
         let card = plugins.plugins().into_iter().find(|p| p.id == id).unwrap();
         assert!(plugins.run_action(card.actions[0].key.clone(), Arc::clone(&s)));
@@ -2845,6 +2851,134 @@ pub(crate) mod tests {
         assert!(plugins.set_on(id.to_owned(), true));
         assert_eq!(plugins.key_press(combo("command+z")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Keyboard shortcuts on, a canvas with it: a drag with Shift, or Ctrl and Alt, held sizes the tool
+    /// in hand from what it was; with other keys, none or the plugin off, it is the
+    /// app's as ever, and so wherever a touch isn't the brush's.
+    #[test]
+    fn a_drag_with_the_keys_the_keyboard_plugin_gives_it_sizes_the_tool_in_hand() {
+        use crate::{KeyDrag, ToolKind};
+        let s = crate::CanvasSession::new(400, 300);
+        s.show_in(800, 600);
+        s.set_display_scale(2.0);
+        let dir = store("key-drags");
+        let id = "io.github.artcraftandroid.keyboard-shortcuts";
+        let plugins = Plugins::with_store(dir.clone());
+        let (_, file) = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "keyboard-shortcuts").unwrap();
+        assert_eq!(plugins.install(file.to_vec()), None);
+        s.use_plugins(Arc::clone(&plugins));
+        assert_eq!(s.key_drag_held(false, true, false), None, "off");
+        assert!(plugins.set_on(id.to_owned(), true));
+        s.use_plugins(Arc::clone(&plugins));
+        let sizes = Some(KeyDrag::BrushSize);
+        assert_eq!(s.key_drag_held(false, true, false), sizes);
+        assert_eq!(s.key_drag_held(true, false, true), sizes);
+        for (command, shift, alt) in [(false, false, false), (true, false, false), (false, false, true)] {
+            assert_eq!(s.key_drag_held(command, shift, alt), None, "{command} {shift} {alt}");
+        }
+        for tool in [ToolKind::Paint, ToolKind::Smudge, ToolKind::Erase] {
+            s.set_tool(tool);
+            s.set_brush_size(0.6);
+            let start = s.info().size;
+            // how wide the brush shows (window pixels), where it began and with the pointer at x, y
+            let wide = || s.info().brush_diameter * s.info().zoom;
+            let first = wide();
+            s.key_drag_begin(KeyDrag::BrushSize, 300.0, 200.0);
+            assert_eq!(s.info().size, start, "as it was where it went down");
+            let at = |x: f32, y: f32| {
+                s.key_drag_move(x, y, false);
+                wide()
+            };
+            // as many pixels wider and narrower as the pointer goes right and left; up and down
+            // nothing
+            assert!((at(340.0, 500.0) - first - 40.0).abs() < 0.1, "{tool:?} {first} {}", wide());
+            assert!((at(290.0, 0.0) - first + 10.0).abs() < 0.1, "{tool:?} {first} {}", wide());
+            at(300.0, 0.0);
+            assert_eq!(s.info().size, start, "back where it began, as it was");
+            // small, a pixel's move is a small part of it: never a tenth, however small it gets
+            let widths: Vec<f32> = (0..400).map(|i| at(300.0 - i as f32, 200.0)).collect();
+            assert!(widths.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] <= w[0] * 0.1), "{widths:?}");
+            // past an end it turns round with the pointer
+            at(9000.0, 0.0);
+            assert_eq!(s.info().size, 1.0);
+            at(8960.0, 0.0);
+            assert!(s.info().size < 1.0);
+            at(-9000.0, 0.0);
+            assert_eq!(s.info().size, 0.0);
+            at(-8900.0, 0.0);
+            let kept = s.info().size;
+            assert!(kept > 0.0);
+            s.key_drag_end();
+            s.key_drag_move(900.0, 200.0, false);
+            assert_eq!(s.info().size, kept, "{tool:?}: let go, it stays");
+        }
+        // an editor, an adjustment, a transform or the eyedropper has the touch
+        let shift = || s.key_drag_held(false, true, false);
+        s.set_touch_cropping(true);
+        assert_eq!(shift(), None, "Crop and Resize");
+        s.set_touch_cropping(false);
+        s.set_touch_guide_editing(true);
+        assert_eq!(shift(), None, "the guide editor");
+        s.set_touch_guide_editing(false);
+        s.set_pick_next(true);
+        assert_eq!(shift(), None, "the eyedropper");
+        s.set_pick_next(false);
+        assert_eq!(shift(), sizes);
+        assert!(plugins.set_on(id.to_owned(), false));
+        s.use_plugins(Arc::clone(&plugins));
+        assert_eq!(shift(), None, "off again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The panel asking for a drag's keys takes modifier keys let go alone; a plugin that hears of no
+    /// drags is never told one, and goes on asking for its key.
+    #[test]
+    fn a_drag_s_keys_are_told_only_to_a_plugin_that_hears_of_drags() {
+        let Some(s) = session() else { return };
+        let dir = store("no-drags");
+        // (whatever it is asked about, it takes as the drag sizing the brush)
+        let json = r#"{"title":"Keys","key_press":true,"rows":[{"type":"button","label":"Go"}]}"#;
+        let hears = |drags: &str| {
+            wat::parse_str(format!(
+                r#"(module
+                    (import "procraft" "show_panel" (func $show (param i32 i32) (result i32)))
+                    (memory (export "memory") 1)
+                    (data (i32.const 0) "{}")
+                    (data (i32.const 512) "drag:brush-size")
+                    (func (export "procraft_action") (param i32) (result i32)
+                        (drop (call $show (i32.const 0) (i32.const {}))) (i32.const 0))
+                    (func (export "procraft_panel_event") (param i32 f32) (result i32) (i32.const 0))
+                    (func (export "procraft_key_buffer") (param i32) (result i32) (i32.const 1024))
+                    (func (export "procraft_panel_key") (param i32) (result i32) (i32.const 0))
+                    (func (export "procraft_key_shortcut") (param i32) (result i64)
+                        (i64.or (i64.shl (i64.const 15) (i64.const 32)) (i64.const 512)))
+                    (func (export "procraft_key_shortcut_keys") (param i32) (result i64) (i64.const 0))
+                    {drags})"#,
+                json.replace('"', "\\\""),
+                json.len()
+            ))
+            .unwrap()
+        };
+        for (drags, told) in [("", false), (r#"(func (export "procraft_key_drags"))"#, true)] {
+            let module = hears(drags);
+            let plugins = Plugins::with_store(dir.clone());
+            let mut manifest = coded(ID, &module);
+            manifest["compat"]["procraft"]["interface"] = json!(2);
+            manifest["hooks"] = json!(["key_shortcut"]);
+            manifest["permissions"] = json!(["panel"]);
+            manifest["actions"] = json!([{ "key": "paint", "label": "Paint" }]);
+            assert_eq!(plugins.install(file(&manifest, &module)), None);
+            assert!(plugins.set_on(ID.to_owned(), true));
+            s.use_plugins(Arc::clone(&plugins));
+            assert_eq!(s.key_drag_held(false, true, false).is_some(), told, "{drags}");
+            assert!(plugins.run_action(format!("{ID}.paint"), Arc::clone(&s)));
+            assert!(plugins.panel().is_some_and(|p| p.key_press));
+            assert_eq!(plugins.panel_key(combo("shift+drag"), Arc::clone(&s)), told);
+            assert_eq!(plugins.panel().is_some_and(|p| p.key_press), !told, "still asking");
+            assert_eq!(card(&plugins).problem, None);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// On the key hook: Q is taken as Ctrl+Z, N as nothing, X as something that is no press, and
