@@ -275,9 +275,13 @@ final class GalleryModel {
         changing { _ = Gallery.store.stackPicked(dirs: dirs) }
     }
 
-    /// The entries in `dirs` deleted, a stack with every artwork in it.
+    /// The entries in `dirs` deleted, a stack with every artwork in it; any that couldn't be stay,
+    /// told of once.
     func delete(dirs: [String]) {
-        changing { dirs.forEach { Gallery.store.delete(dir: $0) } }
+        changing { [weak self] in
+            guard let said = Gallery.store.deleteAll(dirs: dirs) else { return }
+            DispatchQueue.main.async { self?.message = said }
+        }
     }
 
     /// Each of the entries in `dirs` duplicated right after itself, a stack with a copy of each of
@@ -295,7 +299,7 @@ final class GalleryModel {
     }
 
     func delete(_ a: GalleryArtwork) {
-        changing { Gallery.store.delete(dir: a.dir) }
+        delete(dirs: [a.dir])
     }
 
     func duplicate(_ a: GalleryArtwork) {
@@ -553,7 +557,7 @@ final class GalleryModel {
                 if let session {
                     self.onOpen(OpenArtwork(session: session, dir: dir))
                 } else {
-                    Gallery.store.delete(dir: dir)
+                    Gallery.store.discard(dir: dir)
                     self.message = tr("This picture can't be opened.")
                 }
             }
@@ -677,7 +681,7 @@ final class GalleryModel {
             }
         case let .made(dir):
             if cancelled {
-                Gallery.store.delete(dir: dir)
+                Gallery.store.discard(dir: dir)
             } else if open {
                 do {
                     toOpen = try OpenArtwork(session: CanvasSession.open(dir: dir), dir: dir)
@@ -689,14 +693,14 @@ final class GalleryModel {
         case let .picture(session):
             let dir = Gallery.store.newFolder(folder: folder)
             if cancelled {
-                Gallery.store.delete(dir: dir)
+                Gallery.store.discard(dir: dir)
             } else if open {
                 toOpen = OpenArtwork(session: session, dir: dir)
             } else {
                 do {
                     try session.save(dir: dir)
                 } catch {
-                    Gallery.store.delete(dir: dir)
+                    Gallery.store.discard(dir: dir)
                     failed = (tr("This picture couldn't be kept in the gallery."), ImportProblem.reason(error))
                 }
             }
@@ -763,7 +767,7 @@ final class GalleryModel {
         if kind == .modelArtwork {
             let dir = Gallery.store.newFolder(folder: folder)
             guard unpackModelArtwork(path: copy.path, dir: dir) else {
-                Gallery.store.delete(dir: dir)
+                Gallery.store.discard(dir: dir)
                 return .failed(tr("This file can't be opened."))
             }
             return .made(dir)
@@ -785,7 +789,7 @@ final class GalleryModel {
             if unpackArtworkFile(path: copy.path, dir: dir) {
                 return .made(dir)
             }
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return bringPackage(copy, folder: folder)
         }
         let data: Data
@@ -868,16 +872,16 @@ final class GalleryModel {
         case .imported:
             return .made(dir)
         case let .tooManyLayers(most):
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This file has more layers than a canvas its size can hold ({0}).", most))
         case .tooLarge:
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This file's canvas is larger than this device can hold."))
         case .unsupported:
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This kind of PSD can't be opened."))
         case .unreadable:
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This file can't be opened."))
         }
     }
@@ -894,7 +898,7 @@ final class GalleryModel {
         do {
             try session.save(dir: dir)
         } catch {
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This artwork couldn't be kept in the gallery."), reason: ImportProblem.reason(error))
         }
         // its time-lapse: the settings, and its videos as they are
@@ -958,10 +962,10 @@ final class GalleryModel {
         case .imported:
             return .made(dir)
         case let .tooManyPages(most):
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This PDF has more pages than a canvas its size can hold as layers ({0}).", most))
         case .unreadable:
-            Gallery.store.delete(dir: dir)
+            Gallery.store.discard(dir: dir)
             return .failed(tr("This PDF can't be opened."))
         }
     }

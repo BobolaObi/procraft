@@ -805,3 +805,107 @@ fn only_a_folder_named_as_a_new_canvas_holding_its_time_lapse_is_taken_away() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+/// What the gallery's folder holds deleted and not removed yet.
+fn deleted_there(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root).unwrap().flatten().map(|e| e.path()).filter(|p| crate::gallery::is_deleted(p)).collect()
+}
+
+/// The app ended while an artwork or a stack is deleted: it is out of the gallery whole at once (not
+/// shown, not found as lost or damaged), what is left goes as the gallery next opens, and nothing
+/// else does, however alike its name.
+#[test]
+fn a_delete_the_app_ended_during_takes_all_of_it_and_nothing_else() {
+    let root = root("delete-ended");
+    let store = open(&root);
+    let kept = artwork(&store, "kept", None);
+    let lone = artwork(&store, "lone", None);
+    let (one, two) = (artwork(&store, "one", None), artwork(&store, "two", None));
+    let inside = Path::new(&one).file_name().unwrap().to_str().unwrap().to_owned();
+    let stack = store.stack(vec![one, two]);
+    let from_stack = artwork(&store, "three", Some(stack.clone()));
+    // names like the mark's that aren't it, and a file of that name
+    let name = crate::gallery::fresh_name;
+    let alike = [
+        ".My sketches.deleted".to_owned(),
+        format!("{}.deleted", name()),
+        format!(".{}.deleted", name().to_uppercase()),
+        format!(".{}.deleted.old", name()),
+        format!(".{}", name()),
+    ];
+    for n in &alike {
+        fs::create_dir_all(root.join(n)).unwrap();
+        fs::write(root.join(n).join("notes.txt"), "mine").unwrap();
+    }
+    let file = root.join(format!(".{}.deleted", name()));
+    fs::write(&file, "mine").unwrap();
+
+    for (n, dir) in [from_stack, lone, stack].into_iter().enumerate() {
+        cut_short::after(Some(0));
+        let ended = catch_unwind(AssertUnwindSafe(|| store.delete(dir.clone())));
+        cut_short::after(None);
+        assert!(ended.is_err(), "ended before anything was removed");
+        assert!(!Path::new(&dir).exists());
+        assert_eq!(deleted_there(&root).len(), n + 2, "in one place, with the file");
+    }
+    assert_eq!(all_shown(&store), ["kept"]);
+    assert!(store.unreadable().is_empty());
+    assert_eq!(store.recover_lost_artworks(), 0);
+    assert_eq!(crate::folders::find_artwork(&root, &inside), None);
+    // the last of them half removed, as a removal ended part way leaves it
+    let left = deleted_there(&root).into_iter().find(|p| p.join(&inside).exists()).unwrap();
+    fs::remove_file(left.join(&inside).join("artwork.json")).unwrap();
+    assert_eq!(all_shown(&store), ["kept"]);
+    assert_eq!(store.recover_lost_artworks(), 0);
+
+    // only reading takes nothing away; the app opening the gallery does
+    drop(ArtworkStore::for_reading(root.to_string_lossy().into_owned()));
+    assert_eq!(deleted_there(&root).len(), 4);
+    let store = open(&root);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while deleted_there(&root) != [file.clone()] {
+        assert!(std::time::Instant::now() < until, "never removed: {:?}", deleted_there(&root));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(all_shown(&store), ["kept"]);
+    assert!(Path::new(&kept).join("artwork.json").exists());
+    for n in &alike {
+        assert!(root.join(n).join("notes.txt").exists(), "{n}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// An artwork or a stack that can't be taken out of sight stays as it was, every file of it, and is
+/// told of once however many there are; those deleted, or gone already, aren't.
+#[test]
+fn what_cant_be_deleted_stays_whole_and_is_told_once() {
+    let root = root("delete-refused");
+    let store = open(&root);
+    let lone = artwork(&store, "lone", None);
+    fs::create_dir_all(Path::new(&lone).join("layers")).unwrap();
+    fs::write(Path::new(&lone).join("layers/1.png"), "paint").unwrap();
+    let (one, two) = (artwork(&store, "one", None), artwork(&store, "two", None));
+    let stack = store.stack(vec![one, two]);
+    let before = files_in(&root);
+    // (a store whose own folder is gone has nowhere to move them to)
+    let nowhere = ArtworkStore::reading(root.join("not there"));
+    assert!(!nowhere.delete(lone.clone()));
+    let said = nowhere.delete_all(vec![lone.clone(), stack.clone()]);
+    assert_eq!(said.as_deref(), Some(crate::tr("Couldn't be deleted")));
+    nowhere.discard(lone.clone());
+    assert_eq!(files_in(&root), before);
+    // a file of it open: Windows moves no folder then; the others go
+    #[cfg(windows)]
+    {
+        let held = fs::File::open(Path::new(&lone).join("layers/1.png")).unwrap();
+        let (other, whole) = (artwork(&store, "other", None), files_in(Path::new(&lone)));
+        assert!(store.delete_all(vec![lone.clone(), other.clone()]).is_some());
+        assert!(!Path::new(&other).exists(), "past the one kept");
+        assert_eq!(files_in(Path::new(&lone)), whole);
+        drop(held);
+    }
+    assert_eq!(store.delete_all(vec![lone.clone(), stack, lone.clone()]), None);
+    assert!(store.delete(lone), "gone already");
+    assert!(store.list(None).is_empty() && deleted_there(&root).is_empty());
+    let _ = fs::remove_dir_all(&root);
+}

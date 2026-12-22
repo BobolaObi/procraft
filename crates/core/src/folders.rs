@@ -1139,7 +1139,9 @@ pub(crate) fn find_artwork(root: &Path, id: &str) -> Option<PathBuf> {
     std::fs::read_dir(root)
         .ok()?
         .filter_map(Result::ok)
-        .map(|e| e.path().join(id))
+        .map(|e| e.path())
+        .filter(|d| !crate::gallery::is_deleted(d))
+        .map(|d| d.join(id))
         .find(|d| d.join("artwork.json").is_file())
 }
 

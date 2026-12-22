@@ -25,6 +25,9 @@ const UNSAVED_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The end of the name a folder the sweep takes away goes by while it is looked at once more and
 /// taken (see [`sweep_unsaved`]): `.<its name>.gone`, a name the gallery never gives a folder.
 const GONE: &str = ".gone";
+/// The end of the name something deleted goes by in the gallery's own folder while it is removed (see
+/// [`ArtworkStore::delete`]): `.<a fresh name>.deleted`, which the gallery never lists.
+const DELETED: &str = ".deleted";
 /// How long nothing in a folder an import noted (see [`MAKING`]) must have changed before the gallery
 /// takes it away half made, its note held by no run of the app (see [`sweep_imports`]): a day.
 const IMPORT_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -560,6 +563,30 @@ pub(crate) fn sweep_unsaved(root: &Path, now: SystemTime) {
     }
 }
 
+/// Whether `path` is named as something deleted is while it is removed (see [`DELETED`]).
+pub(crate) fn is_deleted(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix('.')?.strip_suffix(DELETED));
+    name.is_some_and(is_fresh_name)
+}
+
+/// What a run of the app that ended while it deleted something left of it in the gallery's folder
+/// `root` (see [`DELETED`]).
+fn deleted_left(root: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(root).into_iter().flatten().filter_map(Result::ok);
+    entries.map(|e| e.path()).filter(|p| is_deleted(p) && p.is_dir()).collect()
+}
+
+/// Removes `gone`, deleted already and out of sight; what can't be removed now goes as the gallery
+/// next opens.
+fn remove_deleted(gone: &Path) {
+    match fs::remove_dir_all(gone) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            log::warn!("something deleted not removed whole yet, tried again as the gallery next opens: {e}");
+        }
+        _ => {}
+    }
+}
+
 /// The folders in the gallery and in its stacks (named ones), none looked into through a link.
 fn gallery_folders(root: &Path) -> Vec<PathBuf> {
     let inside = |d: &PathBuf| if !is_link(d) && d.join(STACK_FILE).is_file() { folders(d) } else { Vec::new() };
@@ -778,10 +805,11 @@ fn made_whole(dir: &Path) -> bool {
     dir.join(STACK_FILE).is_file() || crate::project::whole_document(&dir.join(ARTWORK_FILE))
 }
 
+/// The folders in `at`, but those deleted (see [`DELETED`]).
 fn folders(at: &Path) -> Vec<PathBuf> {
     fs::read_dir(at).map_or_else(
         |_| Vec::new(),
-        |entries| entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect(),
+        |entries| entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| !is_deleted(p) && p.is_dir()).collect(),
     )
 }
 
@@ -1038,6 +1066,15 @@ impl ArtworkStore {
         let _ = fs::create_dir_all(&root);
         sweep_imports(&root, now);
         sweep_unsaved(&root, now);
+        let left = deleted_left(&root);
+        if !left.is_empty() {
+            log::info!("{} deleted before, removed now", left.len());
+            // (on a thread of its own: a long time-lapse's frames take a while)
+            let clear = move || left.iter().for_each(|gone| remove_deleted(gone));
+            if let Err(e) = std::thread::Builder::new().name("deleted".into()).spawn(clear) {
+                log::warn!("removing what was deleted before: {e}");
+            }
+        }
         ArtworkStore { root, keep_empty: false }
     }
 
@@ -1248,8 +1285,40 @@ impl ArtworkStore {
         dir.to_string_lossy().into_owned()
     }
 
-    pub fn delete(&self, dir: String) {
-        let _ = fs::remove_dir_all(dir);
+    /// Deletes the artwork or stack in `dir`, giving back whether it went. It is taken out of sight
+    /// in one step first (a name the gallery doesn't list), then removed: one that can't be moved
+    /// stays whole, and what is left when the app ends meanwhile goes as the gallery next opens.
+    pub fn delete(&self, dir: String) -> bool {
+        let path = Path::new(&dir);
+        // (in the gallery's own folder, out of a stack too: the one place looked in as it opens)
+        let gone = self.root.join(format!(".{}{DELETED}", fresh_name()));
+        let moved = {
+            let _keeping = keeping();
+            fs::rename(path, &gone)
+        };
+        if let Err(e) = moved {
+            if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                return true;
+            }
+            log::warn!("not deleted, kept as it was: {dir}: {e}");
+            return false;
+        }
+        crate::project::cut_short::step();
+        remove_deleted(&gone);
+        true
+    }
+
+    /// Deletes each of the artworks and stacks in `dirs` (see [`ArtworkStore::delete`]), going on past
+    /// one that can't be: what to tell the person then, once for all of them; none if all went.
+    pub fn delete_all(&self, dirs: Vec<String>) -> Option<String> {
+        let kept = dirs.into_iter().filter(|dir| !self.delete(dir.clone())).count();
+        (kept > 0).then(|| crate::tr("Couldn't be deleted").to_owned())
+    }
+
+    /// Takes away the folder `dir`, made for an artwork that didn't come to be (an import that failed
+    /// or was cancelled): nobody is told if it can't be, but the log says so.
+    pub fn discard(&self, dir: String) {
+        self.delete(dir);
     }
 
     /// When the version of the artwork in `dir` its folder held before was kept (milliseconds

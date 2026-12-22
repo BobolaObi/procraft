@@ -7,7 +7,7 @@
 //! its files ([`Deletes`]), then stays, and the gallery asks whether to erase it for good
 //! ([`for_good`], [`erase`]). Where the system asked that itself and was told no, it stays too.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use procraft_core::{tr, trf};
@@ -139,27 +139,14 @@ pub fn for_good(kept: &[Doomed]) -> (String, String) {
 }
 
 /// Erases the artwork or stack in `dir` for good, as the person chose; false if it is still there.
-/// It takes another name first, which nothing with a file of it open allows (on Windows): it goes
-/// whole or stays whole, never half erased.
+/// It goes whole or stays whole, never half erased (see [`procraft_core::ArtworkStore::delete`]:
+/// nothing with a file of it open lets it be moved out of sight, on Windows).
 pub fn erase(store: &procraft_core::ArtworkStore, dir: &str) -> bool {
-    let path = Path::new(dir);
-    if matches!(path.try_exists(), Ok(false)) {
-        return true;
+    let gone = store.delete(dir.to_owned());
+    if gone {
+        log::info!("an artwork's folder erased for good, as chosen");
     }
-    let aside = (0..100).map(|n| PathBuf::from(format!("{dir}.erased{n}"))).find(|p| !p.exists());
-    let Some(aside) = aside else { return false };
-    if let Err(e) = std::fs::rename(path, &aside) {
-        log::warn!("an artwork's folder couldn't be erased: {e}");
-        return false;
-    }
-    store.delete(aside.to_string_lossy().into_owned());
-    if aside.exists() {
-        log::warn!("an artwork's folder couldn't be erased whole");
-        let _ = std::fs::rename(&aside, path);
-        return false;
-    }
-    log::info!("an artwork's folder erased for good, as chosen");
-    true
+    gone
 }
 
 /// What the shell's delete came to, by the code it gave, whether anything of it was called off, and
@@ -303,6 +290,7 @@ fn deletion_date(at: std::time::SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     /// A folder put in the desktop's trash as the specification lays it out: moved whole into
     /// `files`, its note in `info` saying where it was (percent-encoded) and when; a second of the

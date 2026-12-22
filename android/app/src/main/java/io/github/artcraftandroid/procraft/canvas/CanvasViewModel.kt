@@ -2903,17 +2903,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** [entries] deleted, a stack with every artwork in it (Delete asks first). */
+    /** [entries] deleted, a stack with every artwork in it (Delete asks first); any that couldn't be stay, told of once. */
     fun deleteEntries(entries: List<io.github.artcraftandroid.procraft.gallery.GalleryEntry>) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                for (e in entries) {
-                    when (e) {
-                        is Artwork -> store.delete(e)
-                        is io.github.artcraftandroid.procraft.gallery.Stack -> store.deleteStack(e)
-                    }
-                }
-            }
+            withContext(Dispatchers.IO) { store.delete(entries) }?.let { message = it }
             refreshGallery()
         }
     }
@@ -3716,7 +3709,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             following.cancel()
             val made = withContext(Dispatchers.IO) { importMade.toList().filter { it.isDirectory } }
             if (importCancelled) {
-                withContext(Dispatchers.IO) { made.forEach { it.deleteRecursively() } }
+                withContext(Dispatchers.IO) { made.forEach { store.discard(it) } }
                 refreshGallery()
                 return null
             }
@@ -3817,7 +3810,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             // a model's artwork, whole
             val ok = withContext(Dispatchers.IO) {
                 val dir = importFolder()
-                io.github.artcraftandroid.procraft.core.unpackModelArtwork(zipFile.path, dir.path).also { if (!it) dir.deleteRecursively() }
+                io.github.artcraftandroid.procraft.core.unpackModelArtwork(zipFile.path, dir.path).also { if (!it) store.discard(dir) }
             }
             if (!ok) logRefused(from, uri, zipFile, name, listOf("a model's artwork"), "the model's artwork couldn't be unpacked")
             if (ok) refreshGallery() else message = tr("This file can't be opened.")
@@ -3850,7 +3843,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = importFolder()
                 val read = runCatching { zipFile.inputStream().use { io.github.artcraftandroid.procraft.gallery.ArtworkFile.read(it, dir) } }
                 failure = read.exceptionOrNull()
-                (read.getOrNull() == true || importPackage(zipFile, dir)).also { if (!it) dir.deleteRecursively() }
+                (read.getOrNull() == true || importPackage(zipFile, dir)).also { if (!it) store.discard(dir) }
             }
             if (!ok) logRefused(from, uri, zipFile, name, listOf("artworks of ours", "layered packages"), if (noRoom(fullBefore, failure)) "no room to keep it" else "neither read it${failure?.let { " ($it)" } ?: ""}")
             if (ok) refreshGallery() else message = if (noRoom(fullBefore, failure)) NO_ROOM_TO_IMPORT else tr("This file can't be opened.")
@@ -3911,7 +3904,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 io.github.artcraftandroid.procraft.core.PagesOutcome.Unreadable
             } finally {
                 pages.deleteRecursively()
-            }.also { if (it != io.github.artcraftandroid.procraft.core.PagesOutcome.Imported) dir.deleteRecursively() }
+            }.also { if (it != io.github.artcraftandroid.procraft.core.PagesOutcome.Imported) store.discard(dir) }
         }
         when (outcome) {
             io.github.artcraftandroid.procraft.core.PagesOutcome.Imported -> refreshGallery()
@@ -3939,7 +3932,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 io.github.artcraftandroid.procraft.core.PsdOutcome.Unreadable
             } finally {
                 temp.delete()
-            }.also { if (it != io.github.artcraftandroid.procraft.core.PsdOutcome.Imported) dir.deleteRecursively() }
+            }.also { if (it != io.github.artcraftandroid.procraft.core.PsdOutcome.Imported) store.discard(dir) }
         }
         when (outcome) {
             io.github.artcraftandroid.procraft.core.PsdOutcome.Imported -> refreshGallery()
@@ -4378,12 +4371,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteArtwork(a: Artwork) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { store.delete(a) }
-            refreshGallery()
-        }
-    }
+    fun deleteArtwork(a: Artwork) = deleteEntries(listOf(a))
 
     fun duplicateArtwork(a: Artwork) {
         viewModelScope.launch {
@@ -4393,12 +4381,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Stack [s] deleted, with every artwork in it. */
-    fun deleteStack(s: io.github.artcraftandroid.procraft.gallery.Stack) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { store.deleteStack(s) }
-            refreshGallery()
-        }
-    }
+    fun deleteStack(s: io.github.artcraftandroid.procraft.gallery.Stack) = deleteEntries(listOf(s))
 
     /** A copy of stack [s] right after it, each of its artworks copied. */
     fun duplicateStack(s: io.github.artcraftandroid.procraft.gallery.Stack) {

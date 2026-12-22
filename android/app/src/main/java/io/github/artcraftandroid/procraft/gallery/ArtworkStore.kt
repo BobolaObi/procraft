@@ -77,13 +77,14 @@ class ArtworkStore private constructor(val root: File, private val core: CoreArt
     /** What the [plugins] bring in from a folder of theirs as the gallery opens (a long call, not for the main thread). */
     fun bringIn(plugins: io.github.artcraftandroid.procraft.core.Plugins): io.github.artcraftandroid.procraft.core.FolderBroughtIn = plugins.galleryOpened(core)
 
-    fun delete(a: Artwork) = core.delete(a.dir.path)
+    /** [entries] deleted, a stack with every artwork in it: what to tell if any couldn't be (each such one kept whole), else none. */
+    fun delete(entries: List<GalleryEntry>): String? = core.deleteAll(entries.map { it.dir.path })
+
+    /** The folder [dir] of an artwork that didn't come to be taken away; the log says if it can't be. */
+    fun discard(dir: File) = core.discard(dir.path)
 
     /** A copy under the same name, right after the original. */
     fun duplicate(a: Artwork): File = File(core.duplicate(a.dir.path))
-
-    /** Stack [s] and every artwork in it gone. */
-    fun deleteStack(s: Stack) = core.delete(s.dir.path)
 
     /** A copy of stack [s], right after it: a copy of each of its artworks, in its order. */
     fun duplicateStack(s: Stack): File = File(core.duplicate(s.dir.path))

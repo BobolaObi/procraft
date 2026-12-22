@@ -2103,7 +2103,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 } ?: false
                 ImportKind.Package -> (zip ?: copyIn(context, uri))?.let { f -> try { importPackage(f, dir) } finally { if (f !== zip) f.delete() } } ?: false
             }
-            if (!ok) runCatching { store.delete(dir) }
+            if (!ok) runCatching { store.discard(dir) }
             return if (ok) FileKind.Artwork else null
         } finally {
             zip?.delete()
@@ -2217,7 +2217,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The gallery's artworks [dirs] go (after the delete dialog), the Deleting card showing meanwhile
-     * (at least [Deleting.SHOWN_MS]); or they are duplicated, or stacked together.
+     * (at least [Deleting.SHOWN_MS]), any that couldn't be deleted kept and told of once; or they are duplicated, or stacked together.
      */
     fun deleteArtworks(dirs: Collection<String>) {
         if (dirs.isEmpty()) return
@@ -2226,16 +2226,18 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val started = System.currentTimeMillis()
             deleting = Deleting(names[all.first()].orEmpty(), 0f)
+            var kept: String? = null
             items = withContext(Dispatchers.IO) {
                 all.forEachIndexed { i, dir ->
                     deleting = Deleting(names[dir].orEmpty(), i.toFloat() / all.size)
-                    runCatching { store.delete(dir) }.onFailure { Log.e(TAG, "deleting an artwork", it) }
+                    runCatching { store.deleteAll(listOf(dir))?.let { kept = it } }.onFailure { Log.e(TAG, "deleting an artwork", it) }
                 }
                 deleting = deleting?.copy(done = 1f)
                 listed()
             }
             delay((Deleting.SHOWN_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0L))
             deleting = null
+            kept?.let(::tell)
         }
     }
 
