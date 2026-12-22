@@ -16,7 +16,7 @@ use egui::{
     TextureHandle, TextureOptions, UiBuilder, Vec2, pos2, vec2,
 };
 use procraft_core::{
-    CanvasSession, TextAlignment, TextDraw, TextDrawn, TextInfo, TextRunInfo, TextSide, TextStyleChange,
+    CanvasSession, TextAlignment, TextDraw, TextDrawn, TextHandle, TextInfo, TextRunInfo, TextSide, TextStyleChange,
 };
 
 use crate::alert::{Alert, Answer, Asking};
@@ -41,6 +41,8 @@ const BOX_OUTLINE: u32 = 0xFF0184FF;
 /// (points).
 const SIDE_DOT: f32 = 7.5;
 const SIDE_REACH: f32 = 20.0;
+/// How near a press takes a handle of the letters chosen, or the caret (half a finger's target).
+const HANDLE_REACH: f32 = 22.0;
 const SLOP: f32 = 8.0;
 /// A design row's track, and the middle tick of one that runs both ways.
 const DESIGN_TRACK: Themed = Themed(0xFF5A5A5A, 0xFFE3E3E3);
@@ -176,11 +178,19 @@ type Picture = (TextureHandle, [f32; 4]);
 /// A name drawn in a face: the name, the family, the style and the size (pixels).
 type FaceKey = (String, String, String, u32);
 
-/// A press on a side's dot: which side, where it began (points), and whether it is dragging the
-/// side yet (past the slop).
+/// What a press took other than the text itself: a side's dot, or a handle of the letters chosen
+/// (or the caret).
 #[derive(Clone, Copy)]
-struct SidePress {
-    side: TextSide,
+enum Grip {
+    Side(TextSide),
+    Handle(TextHandle),
+}
+
+/// A press on a side's dot or a handle: which, where it began (points), and whether it is dragging
+/// it yet (past the slop). Let go before that, it was a click on the text.
+#[derive(Clone, Copy)]
+struct GripPress {
+    grip: Grip,
     from: Pos2,
     dragging: bool,
 }
@@ -228,8 +238,8 @@ pub struct TextEditor {
     dragging: Option<TextPress>,
     /// Letters chosen by clicks on the text, for the field to take next (first and last).
     clicked: Option<(usize, usize)>,
-    /// A press on a side's dot, dragged: the box's width.
-    side: Option<SidePress>,
+    /// A press on a side's dot or a handle, dragged: the box's width, or the letters chosen.
+    grip: Option<GripPress>,
     /// Names drawn in their faces (by name, family, style and pixel size): the picture and its
     /// size in points.
     faces: HashMap<FaceKey, Option<(TextureHandle, Vec2)>>,
@@ -290,6 +300,12 @@ impl TextEditor {
         self.info.is_some()
     }
 
+    /// The letters chosen now, first and last.
+    #[cfg(test)]
+    pub fn chosen(&self) -> (usize, usize) {
+        self.chosen
+    }
+
     /// Whether it asks now to rasterize the current text layer.
     #[cfg(test)]
     pub fn asks_rasterize(&self) -> bool {
@@ -305,7 +321,7 @@ impl TextEditor {
         self.ring = None;
         self.dragging = None;
         self.clicked = None;
-        self.side = None;
+        self.grip = None;
     }
 
     /// New text in the middle of where the canvas shows, all of it chosen for typing over, in
@@ -368,7 +384,7 @@ impl TextEditor {
         self.before_style = None;
         self.dragging = None;
         self.clicked = None;
-        self.side = None;
+        self.grip = None;
         self.drawer.forget();
         self.info = Some(info);
         self.draw(session);
@@ -458,7 +474,7 @@ impl TextEditor {
         self.ring = None;
         self.dragging = None;
         self.clicked = None;
-        if self.side.take().is_some_and(|s| s.dragging) {
+        if self.grip.take().is_some_and(|g| g.dragging) {
             session.text_side_end();
         }
     }
@@ -548,7 +564,8 @@ impl TextEditor {
     /// Over the canvas: the box, the caret or the letters chosen, the field typed into, and the
     /// touches (a press outside the box ends the edit, keeping it; a drag inside moves the text,
     /// a click there puts the caret at it, two choose the word and three all of it; a side's dot
-    /// dragged moves that side, the box's width).
+    /// dragged moves that side, the box's width, and a handle of the letters chosen, or the caret,
+    /// dragged that).
     fn canvas_part(&mut self, ctx: &egui::Context, session: &CanvasSession) -> Option<Said> {
         let info = self.info.clone()?;
         let ppp = ctx.pixels_per_point();
@@ -601,8 +618,15 @@ impl TextEditor {
                     && let Some(p) = at
                     && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
                 {
-                    if let Some(side) = session.text_side_at(p.x * ppp, p.y * ppp, SIDE_REACH * ppp) {
-                        self.side = Some(SidePress { side, from: p, dragging: false });
+                    // as near on the screen whatever the zoom, and no nearer in a smaller interface
+                    let point = ppp.max(ppp / ui.ctx().zoom_factor());
+                    let (x, y, side_reach) = (p.x * ppp, p.y * ppp, SIDE_REACH * point);
+                    let grip = session
+                        .text_handle_at(x, y, HANDLE_REACH * point, side_reach, 0.0)
+                        .map(Grip::Handle)
+                        .or_else(|| session.text_side_at(x, y, side_reach).map(Grip::Side));
+                    if let Some(grip) = grip {
+                        self.grip = Some(GripPress { grip, from: p, dragging: false });
                     } else if upright.contains(p) {
                         self.dragging = Some(TextPress { from: p, last: p, moving: false });
                     } else {
@@ -647,8 +671,9 @@ impl TextEditor {
             return None;
         }
         let (down, at) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
-        // a side's dot dragged past the slop: that side follows, the other staying put
-        if let Some(mut press) = self.side {
+        // a side's dot dragged past the slop: that side follows, the other staying put; a handle
+        // dragged: that end of the letters chosen follows, or the caret; the text stays where it is
+        if let Some(mut press) = self.grip {
             // moved first: the frame the button is let go in can carry the last move. It ends
             // where the button came up: the system moves the pointer again on letting go
             let let_go = ctx.input(|i| {
@@ -660,24 +685,35 @@ impl TextEditor {
                 })
             });
             if let Some(now) = let_go.or(at) {
+                let (from, to) = ((press.from.x * ppp, press.from.y * ppp), (now.x * ppp, now.y * ppp));
                 if !press.dragging && now.distance(press.from) > SLOP {
-                    press.dragging = session.text_side_begin(press.side, press.from.x * ppp, press.from.y * ppp);
+                    press.dragging = match press.grip {
+                        Grip::Side(side) => session.text_side_begin(side, from.0, from.1),
+                        Grip::Handle(handle) => session.text_handle_begin(handle, from.0, from.1),
+                    };
                 }
-                if press.dragging
-                    && let Some(info) = session.text_side_drag(now.x * ppp, now.y * ppp)
-                    && self.info.as_ref() != Some(&info)
-                {
-                    self.info = Some(info);
-                    self.draw(session);
+                match press.grip {
+                    _ if !press.dragging => {}
+                    Grip::Side(_) => {
+                        if let Some(info) = session.text_side_drag(to.0, to.1)
+                            && self.info.as_ref() != Some(&info)
+                        {
+                            self.info = Some(info);
+                            self.draw(session);
+                        }
+                    }
+                    Grip::Handle(_) => self.take_chosen(session.text_handle_drag(to.0, to.1)),
                 }
             }
             if down && at.is_some() {
-                self.side = Some(press);
+                self.grip = Some(press);
             } else {
-                if press.dragging {
-                    session.text_side_end();
+                match press.grip {
+                    Grip::Side(_) if press.dragging => session.text_side_end(),
+                    _ if press.dragging => {}
+                    _ => self.click_text(ctx, session, m, text_map, press.from),
                 }
-                self.side = None;
+                self.grip = None;
             }
         }
         // dragged past the slop, the text follows; let go before that, a click chooses letters
@@ -697,29 +733,8 @@ impl TextEditor {
                 self.dragging = Some(press);
             }
             (Some(press), _) => {
-                let taps = ctx.input(|i| {
-                    let button = egui::PointerButton::Primary;
-                    if i.pointer.button_triple_clicked(button) {
-                        3
-                    } else if i.pointer.button_double_clicked(button) {
-                        2
-                    } else {
-                        u32::from(i.pointer.button_clicked(button))
-                    }
-                });
-                // (the core takes the click on the canvas, where the text's map has it)
-                if !press.moving
-                    && taps > 0
-                    && let Some((x, y)) = to_canvas(m, ppp, press.from)
-                    && let Some([start, end]) = {
-                        let [a, b, c, d, e, f] = text_map;
-                        session.text_tap(a * x + c * y + e, b * x + d * y + f, taps)
-                    }
-                    .as_deref()
-                {
-                    self.chosen = (*start as usize, *end as usize);
-                    self.told = self.chosen;
-                    self.clicked = Some(self.chosen);
+                if !press.moving {
+                    self.click_text(ctx, session, m, text_map, press.from);
                 }
                 self.dragging = None;
             }
@@ -740,6 +755,38 @@ impl TextEditor {
             self.end(session, true);
         }
         None
+    }
+
+    /// The button let go at `at` (points), where it was pressed on the text: one click puts the
+    /// caret there, two choose the word, three all of it. `m` is the text's own space on the
+    /// window, `text_map` on the canvas.
+    fn click_text(&mut self, ctx: &egui::Context, session: &CanvasSession, m: [f32; 6], text_map: [f32; 6], at: Pos2) {
+        let taps = ctx.input(|i| {
+            let button = egui::PointerButton::Primary;
+            if i.pointer.button_triple_clicked(button) {
+                3
+            } else if i.pointer.button_double_clicked(button) {
+                2
+            } else {
+                u32::from(i.pointer.button_clicked(button))
+            }
+        });
+        // (the core takes the click on the canvas, where the text's map has it)
+        if taps > 0
+            && let Some((x, y)) = to_canvas(m, ctx.pixels_per_point(), at)
+        {
+            let [a, b, c, d, e, f] = text_map;
+            self.take_chosen(session.text_tap(a * x + c * y + e, b * x + d * y + f, taps));
+        }
+    }
+
+    /// The letters the core has chosen (first and last), if it has: the field takes them next.
+    fn take_chosen(&mut self, chosen: Option<Vec<u32>>) {
+        if let Some([start, end]) = chosen.as_deref() {
+            self.chosen = (*start as usize, *end as usize);
+            self.told = self.chosen;
+            self.clicked = Some(self.chosen);
+        }
     }
 
     /// The field the keys type into: unseen, at `at`. It has the keys unless the style sheet is

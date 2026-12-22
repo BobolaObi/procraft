@@ -486,7 +486,7 @@ pub use studio::{
     small_source, source_from_copy, source_from_picture, source_library, source_size, studio_library_image,
     studio_pages_named, studio_source_library,
 };
-pub use text::{TextAlignment, TextDraw, TextDrawn, TextInfo, TextRunInfo, TextSide};
+pub use text::{TextAlignment, TextDraw, TextDrawn, TextHandle, TextInfo, TextRunInfo, TextSide};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use text_draw::{InterfaceRun, InterfaceText, draw_interface_text};
 pub use text_draw::{

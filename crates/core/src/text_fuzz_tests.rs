@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use procraft_engine::document::{TEXT_SPACING_MOST, TextRun, text_offset_most};
 
-use crate::text::{TextAlignment, TextInfo, TextRunInfo, TextSide};
+use crate::text::{TextAlignment, TextHandle, TextInfo, TextRunInfo, TextSide};
 use crate::{CanvasSession, TextStyleChange};
 
 /// A small random source (xorshift64), the same run for the same seed.
@@ -353,7 +353,16 @@ fn step(rng: &mut Rng, s: &CanvasSession, id: &mut u64) -> Result<String, String
             } else {
                 s.text_box_redo();
             }
-            "dragged a side".to_owned()
+            let handle = rng.pick(&[TextHandle::Start, TextHandle::End, TextHandle::Caret]);
+            s.text_handle_at(point(rng), point(rng), 22.0, 20.0, 5.0);
+            if s.text_handle_begin(handle, point(rng), point(rng))
+                && let Some(chosen) = s.text_handle_drag(point(rng), point(rng))
+                && (chosen.len() != 2 || chosen.iter().any(|i| *i as usize > count))
+            {
+                return Err(format!("a handle dragged chose {chosen:?} of {count}"));
+            }
+            s.text_keep_in_sight(point(rng), point(rng));
+            "dragged a side and a handle".to_owned()
         }
         11 => {
             s.set_color(rng.number(), rng.number(), rng.number());

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.RoundRect
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -77,12 +80,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.TextAlignment
+import io.github.artcraftandroid.procraft.core.TextHandle
 import io.github.artcraftandroid.procraft.core.TextInfo
+import io.github.artcraftandroid.procraft.core.TextSide
 import io.github.artcraftandroid.procraft.core.TextStyleChange
 import io.github.artcraftandroid.procraft.core.textBox
 import io.github.artcraftandroid.procraft.core.textCaret
 import io.github.artcraftandroid.procraft.core.textIndexFromUtf16
 import io.github.artcraftandroid.procraft.ui.PcIcons
+import io.github.artcraftandroid.procraft.ui.TouchedText
+import io.github.artcraftandroid.procraft.ui.fingerDensity
+import io.github.artcraftandroid.procraft.ui.textTouches
 
 /** The text editor's colours: the light ones as measured on the phone, the dark ones Pocket's dark sheets'. */
 data class TextColors(
@@ -111,14 +119,10 @@ val TextDark = TextColors(
 @Composable
 fun textColors(): TextColors = if (LocalPocketColors.current.light) TextLight else TextDark
 
-/** A side's dot (a white ring round a blue middle), how near a finger takes it, and a run of taps' reach. */
+/** A side's dot (a white ring round a blue middle), and how near (dp) a finger takes it. */
 private val DotOuter = 4.75.dp
 private val DotInner = 3.4.dp
-private val SideReach = 22.dp
-private val TapsReach = 100.dp
-
-/** Fingers tapped outside the box this quickly (ms) undo (two) or redo (three), as on the canvas. */
-private const val EditTapMs = 300L
+private const val SIDE_REACH_DP = 22f
 
 /**
  * Text being edited, over the canvas: its box (a thin blue line, a dot at each side's middle that
@@ -138,89 +142,41 @@ fun TextEditLayer(vm: PocketViewModel) {
     val boxNow by rememberUpdatedState(box)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val taps = remember { IntArray(1) }
-    val lastUp = remember { LongArray(1) }
-    val lastAt = remember { arrayOf(Offset.Zero) }
     fun touchedText() {
         if (t.styleOpen) return
         t.keyboard = true
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
-    Box(
-        Modifier.fillMaxSize().pointerInput(t) {
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                fun tapped(upAt: Long) {
-                    if (upAt - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) return
-                    taps[0] = tapsInRow(taps[0], lastUp[0], lastAt[0], down.uptimeMillis, down.position, viewConfiguration.doubleTapTimeoutMillis, TapsReach.toPx())
-                    lastUp[0] = upAt
-                    lastAt[0] = down.position
-                    t.tap(down.position, taps[0], matrix)
-                }
-                t.sideAt(down.position, SideReach.toPx())?.let { side ->
-                    down.consume()
-                    var dragging = false
-                    var upAt: Long? = null
-                    while (true) {
-                        val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!dragging && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) dragging = t.beginSide(side, down.position)
-                        if (dragging) t.dragSide(ch.position)
-                        ch.consume()
-                        if (!ch.pressed) {
-                            upAt = ch.uptimeMillis
-                            break
-                        }
-                    }
-                    if (dragging) t.endSide() else {
-                        touchedText()
-                        upAt?.let { tapped(it) }
-                    }
-                    return@awaitEachGesture
-                }
-                val b = boxNow
-                if (b == null || !b.contains(down.position)) {
-                    var most = 1
-                    var moved = false
-                    var last = down.uptimeMillis
-                    val from = mutableMapOf(down.id to down.position)
-                    while (true) {
-                        val e = awaitPointerEvent()
-                        most = maxOf(most, e.changes.count { it.pressed })
-                        for (ch in e.changes) {
-                            val at = from.getOrPut(ch.id) { ch.position }
-                            moved = moved || (ch.position - at).getDistance() > viewConfiguration.touchSlop
-                            last = maxOf(last, ch.uptimeMillis)
-                        }
-                        if (e.changes.none { it.pressed }) break
-                    }
-                    val quick = !moved && last - down.uptimeMillis <= EditTapMs
-                    when {
-                        most == 1 -> t.end(true)
-                        most == 2 && quick -> vm.undo()
-                        most >= 3 && quick -> vm.redo()
-                    }
-                    return@awaitEachGesture
-                }
-                touchedText()
-                var at = down.position
-                var moving = false
-                while (true) {
-                    val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!ch.pressed) {
-                        if (!moving) tapped(ch.uptimeMillis)
-                        break
-                    }
-                    moving = moving || (ch.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    if (moving) {
-                        t.move(at, ch.position, matrix)
-                        at = ch.position
-                    }
-                    ch.consume()
-                }
-            }
-        },
-    )
+    val density = LocalDensity.current
+    val handleDot by rememberUpdatedState(with(density) { TextHandleSize.Dot.toPx() })
+    val showKeyboard by rememberUpdatedState(::touchedText)
+    val touches = remember(t) {
+        object : TouchedText {
+            override fun handleAt(at: Offset, reach: Float, sideReach: Float) = t.handleAt(at, reach, sideReach, handleDot)
+            override fun beginHandle(handle: TextHandle, from: Offset) = t.beginHandle(handle, from)
+            override fun dragHandle(to: Offset) = t.dragHandle(to)
+            override fun sideAt(at: Offset, reach: Float) = t.sideAt(at, reach)
+            override fun beginSide(side: TextSide, from: Offset) = t.beginSide(side, from)
+            override fun dragSide(to: Offset) = t.dragSide(to)
+            override fun endSide() = t.endSide()
+            override fun holds(at: Offset) = boxNow?.contains(at) == true
+            override fun move(from: Offset, to: Offset) = t.move(from, to, matrix)
+            override fun touched() = showKeyboard()
+            override fun tap(at: Offset, taps: Int) = t.tap(at, taps, matrix)
+            override fun end() = t.end(true)
+            override fun undo() = vm.undo()
+            override fun redo() = vm.redo()
+        }
+    }
+    // text the keyboard covers is brought up over it, also as lines are typed
+    var tall by remember { mutableIntStateOf(0) }
+    val keys = WindowInsets.ime.getBottom(density)
+    val underBar = WindowInsets.statusBars.getTop(density)
+    LaunchedEffect(tall, keys, info.text) {
+        if (keys > 0 && tall > 0 && t.keepInSight(underBar.toFloat(), (tall - keys).toFloat())) vm.refreshView()
+    }
+    Box(Modifier.fillMaxSize().onSizeChanged { tall = it.height }.textTouches(touches, fingerDensity(), SIDE_REACH_DP))
     TextBoxDrawing(info, t.field.selection.min, t.field.selection.max, m, c.accent)
     // the hidden field stands under the status bar's foot: the window pans to bring a focused field's
     // caret into view, and one at the window's top would push the whole screen down by the bar; its
@@ -240,8 +196,7 @@ fun TextEditLayer(vm: PocketViewModel) {
         }
     }
     if (t.menu && !t.styleOpen && box != null) {
-        val density = LocalDensity.current.density
-        val dp = androidx.compose.ui.geometry.Rect(box.left / density, box.top / density, box.right / density, box.bottom / density)
+        val dp = with(density) { androidx.compose.ui.geometry.Rect(box.left / this.density, box.top / this.density, box.right / this.density, box.bottom / this.density) }
         val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
             val (x, y) = textMenuOrigin(dp, maxWidth, safeTop)

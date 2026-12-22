@@ -61,6 +61,7 @@ import io.github.artcraftandroid.procraft.core.GuideSettings
 import io.github.artcraftandroid.procraft.core.Interpolation
 import io.github.artcraftandroid.procraft.core.LayerInfo
 import io.github.artcraftandroid.procraft.core.TextAlignment
+import io.github.artcraftandroid.procraft.core.TextHandle
 import io.github.artcraftandroid.procraft.core.TextInfo
 import io.github.artcraftandroid.procraft.core.TextRunInfo
 import io.github.artcraftandroid.procraft.core.TextSide
@@ -7025,7 +7026,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun tapText(at: Offset, taps: Int) {
         val p = windowToCanvas(at) ?: return
-        val chosen = session?.textTap(p.x, p.y, taps.coerceAtLeast(1).toUInt()) ?: return
+        chooseText(session?.textTap(p.x, p.y, taps.coerceAtLeast(1).toUInt()) ?: return)
+    }
+
+    /** The letters the core has [chosen] (first and last), the field's too. */
+    private fun chooseText(chosen: List<UInt>) {
         val text = textField.text
         val (start, end) = chosen.map { textIndexToUtf16(text, it).toInt() }.takeIf { it.size == 2 } ?: return
         changeTextField(TextFieldValue(text, TextRange(start, end)))
@@ -7090,6 +7095,25 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val (dx, dy) = (b.x - a.x) to (b.y - a.y)
         val (tx, ty) = if (kotlin.math.abs(det) > 1e-12f) ((m[3] * dx - m[2] * dy) / det) to ((m[0] * dy - m[1] * dx) / det) else dx to dy
         changeText { it.copy(x = it.x + tx, y = it.y + ty) }
+    }
+
+    /**
+     * The handle of the letters chosen (or the caret) a finger at window point [p] takes, within
+     * [reach] pixels of it, unless a side's dot within [sideReach] is nearer.
+     */
+    fun textHandleAt(p: Offset, reach: Float, sideReach: Float): TextHandle? = session?.textHandleAt(p.x, p.y, reach, sideReach, 0f)
+
+    /** A drag of [handle] begins at window point [from]. */
+    fun beginTextHandle(handle: TextHandle, from: Offset): Boolean = session?.textHandleBegin(handle, from.x, from.y) == true
+
+    /** The handle being dragged follows the drag to window point [to]: the letters chosen change. */
+    fun dragTextHandle(to: Offset) {
+        chooseText(session?.textHandleDrag(to.x, to.y) ?: return)
+    }
+
+    /** The text being edited brought up over [bottom] (window pixels), where the keyboard or the sheet covers it; [top] is the bar's foot. */
+    fun keepTextInSight(top: Float, bottom: Float) {
+        if (session?.textKeepInSight(top, bottom) == true) refreshView()
     }
 
     /** The side of the text box whose dot is within [reach] pixels of window point [p], if any. */

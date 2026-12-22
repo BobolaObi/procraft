@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.TextHandle
 import io.github.artcraftandroid.procraft.core.TextInfo
 import io.github.artcraftandroid.procraft.core.TextRunInfo
 import io.github.artcraftandroid.procraft.core.TextSide
@@ -216,13 +217,38 @@ class PocketTextEdit(private val scope: CoroutineScope, private val app: Applica
         val t = matrix
         val c = Offset(t[0] * p.x + t[2] * p.y + t[4], t[1] * p.x + t[3] * p.y + t[5])
         val picked = s.textTap(c.x, c.y, taps.coerceAtLeast(1).toUInt()) ?: return
-        val text = field.text
-        val (a, b) = picked.map { textIndexToUtf16(text, it).toInt() }.takeIf { it.size == 2 } ?: return
-        val same = field.selection == TextRange(a, b)
-        changeField(TextFieldValue(text, TextRange(a, b)))
+        val before = field.selection
+        choose(picked)
+        val same = field.selection == before
         menu = menuAfterTap(taps, same, menu)
         menuPage = 0
     }
+
+    /** The letters the core has [picked] (first and last) chosen, the field's too. */
+    private fun choose(picked: List<UInt>) {
+        val text = field.text
+        val (a, b) = picked.map { textIndexToUtf16(text, it).toInt() }.takeIf { it.size == 2 } ?: return
+        changeField(TextFieldValue(text, TextRange(a, b)))
+    }
+
+    /**
+     * The handle of the letters chosen (or the caret) a finger at window pixel [p] takes, within
+     * [reach] of it (its dot [dot] past its line's end), unless a side's dot within [sideReach] is
+     * nearer.
+     */
+    fun handleAt(p: Offset, reach: Float, sideReach: Float, dot: Float): TextHandle? = session?.textHandleAt(p.x, p.y, reach, sideReach, dot)
+
+    fun beginHandle(handle: TextHandle, from: Offset): Boolean = session?.textHandleBegin(handle, from.x, from.y) == true
+
+    /** The handle being dragged follows the drag to window pixel [to]: the letters chosen change. */
+    fun dragHandle(to: Offset) {
+        val picked = session?.textHandleDrag(to.x, to.y) ?: return
+        menu = false
+        choose(picked)
+    }
+
+    /** The text brought up over window pixel [bottom], where the keyboard covers it ([top] the status bar's foot): whether the view moved. */
+    fun keepInSight(top: Float, bottom: Float): Boolean = info != null && session?.textKeepInSight(top, bottom) == true
 
     /**
      * A drag inside the box from window pixel [from] to [to] moves the text ([m] the text's own
@@ -337,13 +363,6 @@ fun pocketTypefaces(all: List<TextTypeface>): List<TextTypeface> = all.filter { 
 
 /** Whether the edit menu shows after [taps] on the text: two or three show it; one at the same place toggles it, elsewhere hides it. */
 fun menuAfterTap(taps: Int, samePlace: Boolean, shown: Boolean): Boolean = if (taps >= 2) true else samePlace && !shown
-
-/**
- * How many taps in a row a tap pressed at [downAt] (ms) at [at] makes after [before] of them, the
- * last let go at [lastUp] at [lastAt]: one more within [timeout] ms and [reach] pixels, else one.
- */
-fun tapsInRow(before: Int, lastUp: Long, lastAt: Offset, downAt: Long, at: Offset, timeout: Long, reach: Float): Int =
-    if (before in 1..2 && downAt - lastUp in 0..timeout && (at - lastAt).getDistance() <= reach) before + 1 else 1
 
 /**
  * The map [text] (a text's own space onto the canvas), then the view [view]: both

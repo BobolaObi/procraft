@@ -191,6 +191,15 @@ pub enum TextSide {
     Right,
 }
 
+/// What a drag takes of the letters chosen: the handle at their start (on its line's top) or at
+/// their end (on its line's foot), or with none chosen the caret's line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TextHandle {
+    Start,
+    End,
+    Caret,
+}
+
 /// The name of a change to the box's width, undone inside the edit.
 const WIDTH_STEP: &str = "Transform";
 /// The narrowest a side's drag makes the box: a letter or so (the text's size).
@@ -205,6 +214,7 @@ pub(crate) struct TextEdit {
     steps: Vec<WidthStep>,
     undone: Vec<WidthStep>,
     side: Option<SideDrag>,
+    handle: Option<HandleDrag>,
     typing: Typing,
 }
 
@@ -232,6 +242,36 @@ struct SideDrag {
     x: f32,
     laid: f32,
     kept: f32,
+}
+
+/// A handle being dragged: which, how far from the point pressed to the middle of the line it
+/// stands on (the text's own space: the letters are found from there, not under the finger), and
+/// the end of the letters chosen that stays.
+#[derive(Clone, Copy, Debug)]
+struct HandleDrag {
+    handle: TextHandle,
+    off: Vec2,
+    fixed: usize,
+}
+
+/// The caret's line at place `index` of `info`: its top and foot, in the text's own space.
+fn caret_line(info: &TextInfo, index: usize) -> Option<(Vec2, Vec2)> {
+    let [x, top, foot] = <[f32; 3]>::try_from(crate::text_draw::text_caret(info.clone(), index as u32)).ok()?;
+    Some((Vec2::new(x, top), Vec2::new(x, foot)))
+}
+
+/// How far `p` is from the line between `a` and `b`.
+fn off_line(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let (along, to) = (b - a, p - a);
+    let long = along.x * along.x + along.y * along.y;
+    let t = if long > 0.0 { ((to.x * along.x + to.y * along.y) / long).clamp(0.0, 1.0) } else { 0.0 };
+    p.distance(Vec2::new(a.x + along.x * t, a.y + along.y * t))
+}
+
+/// How the text being edited's own space lies on the window: where a transform has it, then
+/// through the view.
+fn text_on_window(st: &State, layer: LayerId) -> Affine {
+    text_matrix(st, layer).then(st.view.map_or(Affine::IDENTITY, |v| v.to_screen()))
 }
 
 /// Window pixel (`x`, `y`) on the canvas, through the view (as [`CanvasSession::view_matrix`]
@@ -369,7 +409,8 @@ impl CanvasSession {
         // all of it chosen as it begins; what is typed takes the colour chosen now
         let count = st.doc.layer(layer).and_then(|l| l.text.as_ref()).map_or(0, |t| t.text.chars().count());
         let typing = Typing { chosen: (0, count), picked: None, colour: Some(st.color) };
-        st.text_edit = Some(TextEdit { layer, before, steps: Vec::new(), undone: Vec::new(), side: None, typing });
+        st.text_edit =
+            Some(TextEdit { layer, before, steps: Vec::new(), undone: Vec::new(), side: None, handle: None, typing });
         // a new layer is clear: its first drawing needn't wipe the rest of it
         st.text_drawn = id.is_none().then_some(IRect::EMPTY);
         st.revision += 1;
@@ -577,18 +618,114 @@ impl CanvasSession {
     /// The side of the text box being edited whose dot is within `reach` window pixels of window
     /// pixel (`x`, `y`), the nearer if both are; none when no text is being edited.
     pub fn text_side_at(&self, x: f32, y: f32, reach: f32) -> Option<TextSide> {
+        self.text_side_off(x, y).filter(|(_, d)| *d <= reach).map(|(side, _)| side)
+    }
+
+    /// What of the letters chosen in the text being edited a press at window pixel (`x`, `y`)
+    /// takes, before the box itself: the nearer of their two handles within `reach` window pixels
+    /// (whatever the zoom; their dots' middles stand `dot` beyond their lines' ends), or with none
+    /// chosen the caret, by its line. None when a side's dot within `side_reach` is nearer (see
+    /// [`CanvasSession::text_side_at`]), when no text is being edited, or for vertical text, which
+    /// shows neither. The caret takes at most a quarter of the box either way, so that small text
+    /// can still be moved by the rest of it.
+    pub fn text_handle_at(&self, x: f32, y: f32, reach: f32, side_reach: f32, dot: f32) -> Option<TextHandle> {
+        let side = self.text_side_off(x, y).map(|(_, d)| d).filter(|d| *d <= side_reach);
         let st = self.shared.lock();
         let (layer, info) = edited(&st)?;
-        // the text's own space on the window: where a transform has it, then through the view
-        let m = text_matrix(&st, layer).then(st.view.map_or(Affine::IDENTITY, |v| v.to_screen()));
-        let [left, top, width, height] = <[f32; 4]>::try_from(crate::text_draw::text_box(info)).ok()?;
+        let m = text_on_window(&st, layer);
         let at = Vec2::new(x, y);
-        [(TextSide::Left, left), (TextSide::Right, left + width)]
-            .into_iter()
-            .map(|(side, sx)| (side, m.apply(Vec2::new(sx, top + height / 2.0)).distance(at)))
-            .filter(|(_, d)| *d <= reach)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(side, _)| side)
+        let count = info.text.chars().count();
+        let (start, end) = st.text_edit.as_ref()?.typing.chosen;
+        let (start, end) = (start.min(count), end.min(count));
+        let line = |i: usize| caret_line(&info, i).map(|(top, foot)| (m.apply(top), m.apply(foot)));
+        if start == end {
+            let (top, foot) = line(start)?;
+            let wide = crate::text_draw::text_box(info.clone()).get(2).copied()? * m.a.hypot(m.b);
+            let off = off_line(at, top, foot);
+            // on a side's dot (the caret's line runs through it at a line's end) the side is meant
+            return (off <= reach.min(wide / 4.0) && side.is_none_or(|d| off + side_reach / 2.0 < d))
+                .then_some(TextHandle::Caret);
+        }
+        // a dot stands past its line's end, on along the line
+        let past = |from: Vec2, to: Vec2| {
+            let long = from.distance(to);
+            if long > 0.0 { to + (to - from) * (dot / long) } else { to }
+        };
+        let ((start_top, start_foot), (end_top, end_foot)) = (line(start)?, line(end)?);
+        let (to_start, to_end) = (at.distance(past(start_foot, start_top)), at.distance(past(end_top, end_foot)));
+        let (handle, off) = if to_start < to_end { (TextHandle::Start, to_start) } else { (TextHandle::End, to_end) };
+        (off <= reach && side.is_none_or(|d| off <= d)).then_some(handle)
+    }
+
+    /// Starts dragging `handle` of the letters chosen from window pixel (`x`, `y`): it moves as
+    /// far as the drag does, wherever on it the press was. False when no text is being edited, or
+    /// for vertical text.
+    pub fn text_handle_begin(&self, handle: TextHandle, x: f32, y: f32) -> bool {
+        let mut guard = self.shared.lock();
+        let st = &mut *guard;
+        end_side(st);
+        let (Some(from), Some((_, info))) = (on_text(st, x, y), edited(st)) else { return false };
+        let Some(edit) = st.text_edit.as_mut() else { return false };
+        let count = info.text.chars().count();
+        let (start, end) = (edit.typing.chosen.0.min(count), edit.typing.chosen.1.min(count));
+        let (moved, fixed) = if handle == TextHandle::Start { (start, end) } else { (end, start) };
+        let Some((top, foot)) = caret_line(&info, moved) else { return false };
+        let off = Vec2::new((top.x + foot.x) / 2.0 - from.x, (top.y + foot.y) / 2.0 - from.y);
+        edit.handle = Some(HandleDrag { handle, off, fixed });
+        true
+    }
+
+    /// The handle being dragged follows the drag to window pixel (`x`, `y`): the letters now
+    /// chosen, first and last, as the core counts (the caret: the same twice). At least one letter
+    /// stays chosen: a handle stops beside the other. They are what is chosen from then on (as
+    /// [`CanvasSession::text_select`] tells). None when no handle is being dragged.
+    pub fn text_handle_drag(&self, x: f32, y: f32) -> Option<Vec<u32>> {
+        let mut guard = self.shared.lock();
+        let st = &mut *guard;
+        let HandleDrag { handle, off, fixed } = st.text_edit.as_ref()?.handle?;
+        let p = on_text(st, x, y)?;
+        let (_, info) = edited(st)?;
+        let at = crate::text_draw::index_at(&info, p.x + off.x, p.y + off.y)?;
+        let (start, end) = match handle {
+            TextHandle::Caret => (at, at),
+            TextHandle::Start => (at.min(crate::text_draw::letter_before(&info.text, fixed)), fixed),
+            TextHandle::End => (fixed, at.max(crate::text_draw::letter_after(&info.text, fixed))),
+        };
+        st.text_edit.as_mut()?.typing.choose(start, end);
+        Some(vec![start as u32, end as u32])
+    }
+
+    /// Keeps the text being edited in sight between window pixels `top` and `bottom` down (under
+    /// the bar above, over the keyboard or the sheet below): where its box goes below `bottom` the
+    /// canvas moves up until it doesn't, or, for a box taller than the room, until the line the
+    /// letters chosen end on is over it. Never down, and never further than that. Whether the view
+    /// moved.
+    pub fn text_keep_in_sight(&self, top: f32, bottom: f32) -> bool {
+        let mut guard = self.shared.lock();
+        let st = &mut *guard;
+        let Some((layer, info)) = edited(st) else { return false };
+        let m = text_on_window(st, layer);
+        let Ok([x, y, w, h]) = <[f32; 4]>::try_from(crate::text_draw::text_box(info.clone())) else { return false };
+        // how high and low on the window these points lie
+        let span = |points: &[Vec2]| {
+            points.iter().map(|p| m.apply(*p).y).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)))
+        };
+        let (box_top, box_foot) = span(&[(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(x, y)| Vec2::new(x, y)));
+        let room = bottom - top;
+        let last = st.text_edit.as_ref().map_or(0, |e| e.typing.chosen.1);
+        let foot = match caret_line(&info, last) {
+            Some((a, b)) if box_foot - box_top > room => span(&[a, b]).1,
+            _ => box_foot,
+        };
+        let up = foot - bottom;
+        if !up.is_finite() || room <= 0.0 || up < 0.5 {
+            return false;
+        }
+        let Some(view) = st.view.as_mut() else { return false };
+        view.gesture(Vec2::new(0.0, 0.0), Vec2::new(0.0, -up), 1.0, 0.0);
+        st.view_motion = None;
+        self.shared.frame(st);
+        true
     }
 
     /// Starts dragging `side` of the text box being edited from window pixel (`x`, `y`): the side
@@ -695,6 +832,20 @@ impl CanvasSession {
         self.text_restyle(start as u32, end as u32, TextStyleChange::Colour { r, g, b }).is_some()
     }
 
+    /// The side of the text box being edited whose dot is nearer window pixel (`x`, `y`), and how
+    /// far that is (window pixels); none when no text is being edited.
+    fn text_side_off(&self, x: f32, y: f32) -> Option<(TextSide, f32)> {
+        let st = self.shared.lock();
+        let (layer, info) = edited(&st)?;
+        let m = text_on_window(&st, layer);
+        let [left, top, width, height] = <[f32; 4]>::try_from(crate::text_draw::text_box(info)).ok()?;
+        let at = Vec2::new(x, y);
+        [(TextSide::Left, left), (TextSide::Right, left + width)]
+            .into_iter()
+            .map(|(side, sx)| (side, m.apply(Vec2::new(sx, top + height / 2.0)).distance(at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// A width change inside the edit undone (`undo`) or redone: the side it moved goes back (or
     /// again) by as much, wherever the text has since been moved.
     fn text_box_step(&self, undo: bool) -> Option<String> {
@@ -796,7 +947,7 @@ mod tests {
     use super::{TextAlignment, TextInfo, TextSide};
     use crate::CanvasSession;
     use crate::TextStyleChange;
-    use crate::TransformHandle;
+    use crate::{TextHandle, TransformHandle};
 
     /// A session on a headless GPU, its canvas shown through `view`; none without a GPU.
     fn session(view: Affine) -> Option<std::sync::Arc<CanvasSession>> {
@@ -924,6 +1075,141 @@ mod tests {
         assert!(!s.text_side_begin(TextSide::Left, 0.0, 0.0));
         assert_eq!(s.text_side_drag(10.0, 0.0), None);
         assert_eq!(s.text_side_at(0.0, 0.0, 1.0e6), None);
+    }
+
+    /// Where the handles of characters `a`..`b` of `info` stand on the window through `m`: the
+    /// first's line's top, the last's line's foot.
+    fn dots(info: &TextInfo, m: Affine, a: u32, b: u32) -> (Vec2, Vec2) {
+        let (first, last) = (crate::text_caret(info.clone(), a), crate::text_caret(info.clone(), b));
+        (m.apply(Vec2::new(first[0], first[1])), m.apply(Vec2::new(last[0], last[2])))
+    }
+
+    #[test]
+    fn a_handle_of_the_letters_chosen_is_taken_before_the_box_at_any_zoom() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let (sin, cos) = 0.6f32.sin_cos();
+        let turned = |z: f32| Affine { a: z * cos, b: z * sin, c: -z * sin, d: z * cos, e: 300.0, f: 20.0 };
+        let plain = |z: f32| Affine { a: z, b: 0.0, c: 0.0, d: z, e: 0.0, f: 0.0 };
+        for view in [plain(1.0), plain(0.4), plain(6.0), turned(3.0), turned(0.5)] {
+            let Some(s) = session(view) else { return };
+            let id = s.text_begin(None, TextInfo { size: 40.0, width: 0.0, ..text("some words here") }).unwrap();
+            let info = s.layer_text(id).unwrap();
+            // a word, and a letter alone
+            for (a, b) in [(5, 10), (6, 7)] {
+                s.text_select(a, b);
+                let (first, last) = dots(&info, view, a, b);
+                // the finger off the dot, by less than its reach: outwards, where nothing else is
+                let out = (last - first) * (1.0 / last.distance(first));
+                assert_eq!(s.text_handle_at(first.x, first.y, 22.0, 20.0, 0.0), Some(TextHandle::Start), "{view:?}");
+                assert_eq!(s.text_handle_at(last.x, last.y, 22.0, 20.0, 0.0), Some(TextHandle::End), "{view:?}");
+                let near = last + out * 21.0;
+                assert_eq!(s.text_handle_at(near.x, near.y, 22.0, 20.0, 0.0), Some(TextHandle::End), "{view:?}");
+                // further than a finger's reach on the window, whatever the zoom: not taken
+                let far = last + out * 23.0;
+                assert_eq!(s.text_handle_at(far.x, far.y, 22.0, 20.0, 0.0), None, "{view:?}");
+            }
+            // vertical text shows no handles
+            s.set_text(TextInfo { vertical: true, ..info.clone() }).unwrap();
+            let (first, _) = dots(&info, view, 6, 7);
+            assert_eq!(s.text_handle_at(first.x, first.y, 22.0, 20.0, 0.0), None);
+            s.text_end(true);
+            assert_eq!(s.text_handle_at(first.x, first.y, 22.0, 20.0, 0.0), None);
+        }
+    }
+
+    #[test]
+    fn a_handle_dragged_moves_its_end_as_far_as_the_finger_and_stops_at_the_other() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let view = Affine { a: 0.0, b: 2.0, c: -2.0, d: 0.0, e: 700.0, f: 10.0 };
+        let Some(s) = session(view) else { return };
+        let id = s.text_begin(None, TextInfo { size: 30.0, width: 0.0, ..text("one two\nthree e\u{301}") }).unwrap();
+        let info = s.layer_text(id).unwrap();
+        s.text_select(4, 7);
+        let ((_, last), off) = (dots(&info, view, 4, 7), Vec2::new(9.0, -12.0));
+        // pressed beside the dot: the press alone changes nothing
+        let press = last + off;
+        assert!(s.text_handle_begin(TextHandle::End, press.x, press.y));
+        assert_eq!(s.text_handle_drag(press.x, press.y), Some(vec![4, 7]));
+        // to each place after the start, on the next line too: the same way off the dot
+        for i in [5, 6, 10, 13] {
+            let to = dots(&info, view, 4, i).1 + off;
+            assert_eq!(s.text_handle_drag(to.x, to.y), Some(vec![4, i]), "{i}");
+        }
+        // past the start it keeps a letter; the box hasn't moved
+        let to = dots(&info, view, 4, 0).1 + off;
+        assert_eq!(s.text_handle_drag(to.x, to.y), Some(vec![4, 5]));
+        assert_eq!(s.layer_text(id).unwrap(), info);
+        // what is chosen is what a look picked changes
+        assert_eq!(s.text_look(4, 5).map(|l| l.len), Some(1));
+        // the start, past the end: a whole letter kept, one made of two characters too
+        s.text_select(8, 16);
+        let first = dots(&info, view, 8, 16).0;
+        assert!(s.text_handle_begin(TextHandle::Start, first.x, first.y));
+        assert_eq!(s.text_handle_drag(first.x, first.y + 4000.0), Some(vec![14, 16]));
+        // the caret goes where it is dragged
+        s.text_select(2, 2);
+        let caret = dots(&info, view, 2, 2).0;
+        assert!(s.text_handle_begin(TextHandle::Caret, caret.x, caret.y));
+        let to = dots(&info, view, 6, 6).0;
+        assert_eq!(s.text_handle_drag(to.x, to.y), Some(vec![6, 6]));
+        s.text_end(true);
+        assert!(!s.text_handle_begin(TextHandle::Caret, 0.0, 0.0));
+        assert_eq!(s.text_handle_drag(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_handle_a_sides_dot_and_the_box_each_keep_their_own_place() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let id = s.text_begin(None, TextInfo { size: 40.0, width: 0.0, ..text("some words here") }).unwrap();
+        let info = s.layer_text(id).unwrap();
+        let [x, y, w, h] = crate::text_box(info.clone())[..] else { panic!() };
+        let at = |s: &CanvasSession, x: f32, y: f32| s.text_handle_at(x, y, 22.0, 20.0, 0.0);
+        // all of it chosen: the left side's dot is right under the start's
+        assert_eq!(at(&s, x, y + 2.0), Some(TextHandle::Start));
+        assert_eq!(at(&s, x, y + h / 2.0 - 2.0), None, "the side's");
+        assert_eq!(s.text_side_at(x, y + h / 2.0 - 2.0, 20.0), Some(TextSide::Left));
+        assert_eq!(at(&s, x + w / 2.0, y + h / 2.0), None, "the box's");
+        // the caret by its line; elsewhere the box
+        s.text_select(5, 5);
+        let caret = crate::text_caret(info.clone(), 5);
+        assert_eq!(at(&s, caret[0] + 10.0, caret[1] + 5.0), Some(TextHandle::Caret));
+        assert_eq!(at(&s, caret[0] + 40.0, caret[1] + 5.0), None);
+        // at the text's end the side's dot wins on the dot
+        s.text_select(15, 15);
+        assert_eq!(at(&s, x + w, y + h / 2.0), None);
+        // small text with the caret in it still moves by the rest of it
+        let small = s.set_text(TextInfo { size: 8.0, ..info }).unwrap();
+        s.text_select(2, 2);
+        let (caret, w) = (crate::text_caret(small.clone(), 2), crate::text_box(small)[2]);
+        assert!(w < 88.0);
+        assert_eq!(at(&s, caret[0], caret[1]), Some(TextHandle::Caret));
+        assert_eq!(at(&s, caret[0] + w / 4.0 + 1.0, caret[1]), None);
+        s.text_end(true);
+    }
+
+    #[test]
+    fn text_under_the_keyboard_is_brought_over_it() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        assert!(!s.text_keep_in_sight(0.0, 100.0));
+        let id = s.text_begin(None, TextInfo { y: 300.0, ..text("low") }).unwrap();
+        let b = crate::text_box(s.layer_text(id).unwrap());
+        // in sight already: nothing moves
+        assert!(!s.text_keep_in_sight(40.0, 390.0));
+        assert!(s.text_keep_in_sight(40.0, 200.0));
+        let m = s.view_matrix();
+        assert!((m[5] + b[1] + b[3] - 200.0).abs() < 0.01 && m[4] == 0.0 && m[0] == 1.0, "{m:?}");
+        assert!(!s.text_keep_in_sight(40.0, 200.0), "once is enough");
+        // taller than the room: the line the letters chosen end on
+        let tall = s
+            .set_text(TextInfo { text: "a\nb\nc\nd\ne\nf\ng\nh\ni\nj".to_owned(), ..s.layer_text(id).unwrap() })
+            .unwrap();
+        s.text_select(8, 8);
+        let foot = crate::text_caret(tall, 8)[2];
+        assert!(s.text_keep_in_sight(150.0, 200.0));
+        assert!((s.view_matrix()[5] + foot - 200.0).abs() < 0.01);
+        s.text_end(true);
     }
 
     #[test]

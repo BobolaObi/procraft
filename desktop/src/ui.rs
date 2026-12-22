@@ -6021,4 +6021,81 @@ mod tests {
         w.ctrl_key(Key::Z, false);
         assert_ne!(w.session.edits(), edits, "nothing over the canvas");
     }
+
+    /// A phone's tester: a finger on a handle of the letters chosen moved the text instead. By a
+    /// finger (an own touch the interface takes as the pointer) and by the mouse.
+    #[test]
+    fn a_handle_of_the_letters_chosen_is_dragged_and_the_box_from_elsewhere() {
+        for finger in [true, false] {
+            let Some(mut w) = Window::open(vec2(1180.0, 820.0), true) else { return };
+            let ctx = w.ctx.clone();
+            assert!(w.ui.text.add(&ctx, &w.session, [0.0; 3]));
+            w.frame();
+            w.events.push(Event::Text("one two three".to_owned()));
+            for _ in 0..3 {
+                w.frame();
+            }
+            let info = |w: &Window| w.session.layer_text(w.session.editing_text().unwrap()).unwrap();
+            assert_eq!(info(&w).text, "one two three");
+            // where the caret at `i` shows: its line's top and foot
+            let line = |w: &Window, i: u32| {
+                let (c, m) = (procraft_core::text_caret(info(w), i), w.session.view_matrix());
+                let on = |y: f32| pos2(m[0] * c[0] + m[2] * y + m[4], m[1] * c[0] + m[3] * y + m[5]);
+                (on(c[1]), on(c[2]))
+            };
+            let button = |w: &mut Window, phase: TouchPhase, at: Pos2| {
+                if finger {
+                    let location = PhysicalPosition::new(f64::from(at.x), f64::from(at.y));
+                    w.egui_touch(&Touch { device_id: DeviceId::dummy(), phase, location, force: None, id: 5 });
+                } else {
+                    w.events.push(Event::PointerMoved(at));
+                    if phase != TouchPhase::Moved {
+                        w.events.push(Event::PointerButton {
+                            pos: at,
+                            button: egui::PointerButton::Primary,
+                            pressed: phase == TouchPhase::Started,
+                            modifiers: Modifiers::NONE,
+                        });
+                    }
+                }
+                w.frame();
+            };
+            let drag = |w: &mut Window, from: Pos2, to: Pos2| {
+                button(w, TouchPhase::Started, from);
+                for k in 1..=5 {
+                    button(w, TouchPhase::Moved, from.lerp(to, k as f32 / 5.0));
+                }
+                button(w, TouchPhase::Ended, to);
+                // clicks after it don't count on from it
+                w.time += 1.0;
+                w.frame();
+                w.frame();
+            };
+            // a word chosen, its handles dragged from beside their dots: the end, then the start
+            let before = info(&w);
+            let (a, b) = line(&w, 5);
+            let word = a.lerp(b, 0.5);
+            for _ in 0..2 {
+                button(&mut w, TouchPhase::Started, word);
+                button(&mut w, TouchPhase::Ended, word);
+            }
+            w.time += 1.0;
+            w.frame();
+            w.frame();
+            assert_eq!(w.ui.text.chosen(), (4, 7), "finger {finger}");
+            let off = vec2(4.0, 9.0);
+            let (from, to) = (line(&w, 7).1 + off, line(&w, 11).1 + off);
+            drag(&mut w, from, to);
+            assert_eq!(w.ui.text.chosen(), (4, 11), "finger {finger}");
+            let (from, to) = (line(&w, 4).0 - off, line(&w, 1).0 - off);
+            drag(&mut w, from, to);
+            assert_eq!(w.ui.text.chosen(), (1, 11), "finger {finger}");
+            assert_eq!(info(&w), before, "the text stayed where it is");
+            // what is typed takes their place
+            w.events.push(Event::Text("X".to_owned()));
+            w.frame();
+            w.frame();
+            assert_eq!(info(&w).text, "oXee");
+        }
+    }
 }

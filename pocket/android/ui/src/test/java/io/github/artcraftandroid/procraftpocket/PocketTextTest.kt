@@ -198,13 +198,6 @@ class PocketTextTest {
         assertTrue(menuAfterTap(1, samePlace = true, shown = false))
         assertFalse(menuAfterTap(1, samePlace = true, shown = true))
         assertFalse(menuAfterTap(1, samePlace = false, shown = true))
-        // taps in a row: near and quick count on, up to three
-        val at = Offset(100f, 100f)
-        assertEquals(2, tapsInRow(1, 1000L, at, 1200L, Offset(110f, 100f), 300L, 50f))
-        assertEquals(3, tapsInRow(2, 1000L, at, 1200L, at, 300L, 50f))
-        assertEquals(1, tapsInRow(3, 1000L, at, 1200L, at, 300L, 50f))
-        assertEquals(1, tapsInRow(1, 1000L, at, 1400L, at, 300L, 50f))
-        assertEquals(1, tapsInRow(1, 1000L, at, 1200L, Offset(300f, 100f), 300L, 50f))
     }
 
     @Test

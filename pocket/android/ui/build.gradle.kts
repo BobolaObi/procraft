@@ -68,6 +68,8 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/StrokeSound.kt",
     // a sound picked for a plugin's file control, read into the one kind the plugins take
     "io/github/artcraftandroid/procraft/canvas/SoundDecode.kt",
+    // the touches on a text being edited
+    "io/github/artcraftandroid/procraft/ui/TextTouches.kt",
     // what a selection being made and a transform's nodes show over the canvas
     "io/github/artcraftandroid/procraft/ui/SelectionMarks.kt",
 )

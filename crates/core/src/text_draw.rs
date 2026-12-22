@@ -1271,6 +1271,28 @@ pub(crate) fn word_at(text: &str, index: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// The place before the letter just before place `index` of `text` (as the core counts): a letter
+/// as read, however many characters it is made of; the text's start with none before.
+pub(crate) fn letter_before(text: &str, index: usize) -> usize {
+    letter_places(text).take_while(|p| *p < index).last().unwrap_or(0)
+}
+
+/// The place after the letter just after place `index` of `text`, as [`letter_before`]; the
+/// text's end with none after.
+pub(crate) fn letter_after(text: &str, index: usize) -> usize {
+    letter_places(text).find(|p| *p > index).unwrap_or_else(|| text.chars().count())
+}
+
+/// The places between the letters of `text`, its start and end among them.
+fn letter_places(text: &str) -> impl Iterator<Item = usize> + '_ {
+    use unicode_segmentation::UnicodeSegmentation;
+    let ends = text.graphemes(true).scan(0, |at, letter| {
+        *at += letter.chars().count();
+        Some(*at)
+    });
+    std::iter::once(0).chain(ends)
+}
+
 /// Whose ring goes round chosen letters: each app's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChosenRing {
