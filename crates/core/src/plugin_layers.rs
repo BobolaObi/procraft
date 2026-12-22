@@ -2322,7 +2322,14 @@ impl State {
                     doc.set_plugin_data(id, Some(Arc::clone(&after)));
                     moved.push((id, before, Some(after)));
                 }
-                Some(None) => {}
+                // (one with no items is noted as it is: the step is then known to leave its data
+                // alone, and a saved history keeps it and the steps before it)
+                Some(None) => {
+                    let data = self.doc.layer(id).and_then(|l| l.plugin.as_ref()).and_then(|p| p.data.clone());
+                    if self.layer_items(id).is_some_and(|items| items.is_empty()) {
+                        moved.push((id, data.clone(), data));
+                    }
+                }
                 None => {
                     doc.rasterize(id);
                 }

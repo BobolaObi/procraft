@@ -404,6 +404,34 @@ fn a_step_read_back_waits_until_undo_reaches_it_and_one_that_does_not_hold_up_is
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A canvas flipped with an empty vector layer on it: the flip changes the layer's pixels and leaves
+/// its data alone, which the step is known for, so a save keeps the flip and the steps before it
+/// (it kept none from the flip on back), and opened again each gives back what it did.
+#[test]
+fn a_flip_with_an_empty_vector_layer_keeps_the_steps_before_it() {
+    let Some((s, plugins, dir)) = vector_session(120, "undo-whole-flip") else { return };
+    let gpu = s.shared.lock().gpu.clone().unwrap();
+    stroke_across(&s, 30.0, 10.0, 110.0);
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.flip_canvas(true);
+    s.select_layer(vector);
+    stroke_across(&s, 60.0, 10.0, 110.0);
+    let folder = Path::new(&dir).join("artwork");
+    s.save(text(&folder)).unwrap();
+    let made = trail(&s);
+    assert!(made.len() >= 9, "{} looks of the session", made.len());
+    assert_eq!(undo_files(&folder).len() * 2 + 1, made.len(), "every step kept, the flip and those before it");
+    let o = opened(&folder, Some(&plugins), &gpu, 120);
+    let back = trail(&o);
+    assert_eq!(back.len(), made.len(), "steps offered");
+    for (n, (made, back)) in made.iter().zip(&back).enumerate() {
+        assert!(made == back, "after {n} steps it differs from the session that made it");
+    }
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    drop(o);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A hundred strokes on a vector layer, saved every ten: the history stays small (each step keeps
 /// what its stroke changed of the layer's data, not the data again), and it all comes back. And a
 /// canvas without such a layer is saved as quickly as before steps named what they give back (the
