@@ -2371,7 +2371,7 @@ pub(crate) struct Shared {
     input_queued: std::sync::atomic::AtomicBool,
     /// The lag of the stroke being drawn, told in its line of the log as it ends (see
     /// `stroke_lag.rs`). Taken after `state` where both are held, never before it.
-    pub(crate) stroke_lag: parking_lot::Mutex<stroke_lag::StrokeLag>,
+    pub(crate) stroke_lag: Box<parking_lot::Mutex<stroke_lag::StrokeLag>>,
     /// A render thread of the session's own draws its frames (the tablets', see
     /// [`CanvasSession::attach_window`]), and a stroke is open (begun, not yet ended or called
     /// off): together, the stroke's pen input waits for the frames (see
@@ -3881,7 +3881,7 @@ impl CanvasSession {
                 studio_waits: std::sync::atomic::AtomicBool::new(false),
                 queued: parking_lot::Mutex::new(QueuedInput::default()),
                 input_queued: std::sync::atomic::AtomicBool::new(false),
-                stroke_lag: parking_lot::Mutex::new(stroke_lag::StrokeLag::default()),
+                stroke_lag: Box::default(),
                 frames_take_pen: std::sync::atomic::AtomicBool::new(false),
                 stroke_open: std::sync::atomic::AtomicBool::new(false),
                 turn_queued: std::sync::atomic::AtomicBool::new(false),
