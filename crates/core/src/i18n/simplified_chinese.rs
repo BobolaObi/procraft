@@ -462,6 +462,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "绘图辅助已关闭"),
     ("Drawing Assist on", "绘图辅助已开启"),
     ("Drawing Guide", "绘图辅助线"),
+    ("Drawing Guide off", "绘图辅助线已关闭"),
+    ("Drawing Guide on", "绘图辅助线已开启"),
     ("Drawing Guides", "绘图辅助线"),
     ("Drawing Pad", "试画区"),
     ("Duplicate", "复制"),

@@ -519,6 +519,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Usaidizi wa kuchora umezimwa"),
     ("Drawing Assist on", "Usaidizi wa kuchora umewashwa"),
     ("Drawing Guide", "Mwongozo wa kuchora"),
+    ("Drawing Guide off", "Mwongozo wa kuchora umezimwa"),
+    ("Drawing Guide on", "Mwongozo wa kuchora umewashwa"),
     ("Drawing Guides", "Miongozo ya kuchora"),
     ("Drawing Pad", "Ubao wa kuchorea"),
     ("Duplicate", "Tengeneza nakala"),

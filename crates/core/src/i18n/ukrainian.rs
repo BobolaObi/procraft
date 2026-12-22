@@ -510,6 +510,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Малювання за напрямними вимкнено"),
     ("Drawing Assist on", "Малювання за напрямними ввімкнено"),
     ("Drawing Guide", "Напрямні"),
+    ("Drawing Guide off", "Напрямні вимкнено"),
+    ("Drawing Guide on", "Напрямні ввімкнено"),
     ("Drawing Guides", "Напрямні"),
     ("Drawing Pad", "Поле для проби"),
     ("Duplicate", "Дублювати"),

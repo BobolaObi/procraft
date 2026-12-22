@@ -522,6 +522,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Bantuan Menggambar nonaktif"),
     ("Drawing Assist on", "Bantuan Menggambar aktif"),
     ("Drawing Guide", "Panduan Gambar"),
+    ("Drawing Guide off", "Panduan Gambar nonaktif"),
+    ("Drawing Guide on", "Panduan Gambar aktif"),
     ("Drawing Guides", "Panduan Gambar"),
     ("Drawing Pad", "Bidang Uji Kuas"),
     ("Duplicate", "Gandakan"),

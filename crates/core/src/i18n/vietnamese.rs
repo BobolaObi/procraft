@@ -501,6 +501,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Tắt trợ vẽ"),
     ("Drawing Assist on", "Bật trợ vẽ"),
     ("Drawing Guide", "Hướng dẫn vẽ"),
+    ("Drawing Guide off", "Tắt hướng dẫn vẽ"),
+    ("Drawing Guide on", "Bật hướng dẫn vẽ"),
     ("Drawing Guides", "Hướng dẫn vẽ"),
     ("Drawing Pad", "Vùng thử cọ"),
     ("Duplicate", "Nhân bản"),

@@ -9,8 +9,10 @@
 
 use procraft_engine::document::{LayerKind, canvas_edge_most};
 use procraft_engine::geom::Vec2;
+use procraft_engine::view::View;
 
-use crate::CanvasSession;
+use crate::editor_steps::{Change, EditorSteps, going, once};
+use crate::{CanvasSession, State};
 
 /// The canvas fitted to the screen and shrunk this much while cropping, so the frame's handles are
 /// clear of the edges.
@@ -207,6 +209,40 @@ pub struct CropReadout {
     pub y: f32,
 }
 
+/// What an undo step of Crop and Resize keeps: the frame, its turn, the size and the DPI, and how the
+/// canvas showed (the turn turns it, Reset fits it) in a window how big.
+#[derive(Clone, Copy)]
+struct CropStep {
+    rect: [f32; 4],
+    angle: f32,
+    resample: bool,
+    size: (u32, u32),
+    dpi: f32,
+    view: Option<View>,
+    window: (u32, u32),
+}
+
+/// The canvas moved is no change of the crop's.
+impl PartialEq for CropStep {
+    fn eq(&self, o: &CropStep) -> bool {
+        (self.rect, self.angle, self.resample, self.size, self.dpi) == (o.rect, o.angle, o.resample, o.size, o.dpi)
+    }
+}
+
+#[derive(Default)]
+struct CropSteps {
+    steps: EditorSteps<CropStep>,
+    /// The crop as the touch dragging the frame found it.
+    pressed: Option<CropStep>,
+}
+
+/// What the steps are called: the frame moved or a size typed, and the settings as their rows are.
+const FRAME_STEP: &str = crate::message!("Crop and Resize");
+const RESET_STEP: &str = crate::message!("Reset");
+const DPI_STEP: &str = crate::message!("DPI");
+const TURN_STEP: &str = crate::message!("Rotation");
+const RESAMPLE_STEP: &str = crate::message!("Resample canvas");
+
 #[derive(Default)]
 pub(crate) struct CropEdit {
     /// Left, top, right, bottom; none outside Crop and Resize.
@@ -226,6 +262,8 @@ pub(crate) struct CropEdit {
     /// how far (canvas pixels) the frame snaps; and where the touch is now (window pixels).
     drag: Option<(Grab, [f32; 4], Vec2, f32)>,
     touch: Vec2,
+    /// Its undo steps, while it is open.
+    steps: Option<Box<CropSteps>>,
     /// Why the last crop couldn't be made, until the app takes it to tell, and whether the GPU's
     /// device being lost was told.
     pub(crate) failure: Option<String>,
@@ -236,6 +274,13 @@ impl CropEdit {
     /// Whether Crop and Resize is open.
     pub(crate) fn open(&self) -> bool {
         self.rect.is_some()
+    }
+
+    /// The slider dragged, or the field typed into, was let go: a step.
+    pub(crate) fn let_go(&mut self) {
+        if let Some(s) = self.steps.as_mut() {
+            s.steps.let_go();
+        }
     }
 
     /// The frame's corners in canvas pixels, turned with the crop.
@@ -448,7 +493,84 @@ impl CropEdit {
     }
 }
 
-impl crate::State {
+impl State {
+    /// The crop as a step keeps it; none outside Crop and Resize.
+    fn crop_step(&self) -> Option<CropStep> {
+        let e = &self.crop_edit;
+        Some(CropStep {
+            rect: e.rect?,
+            angle: e.angle,
+            resample: e.resample,
+            size: e.size,
+            dpi: e.dpi,
+            // (moving into place, where it goes)
+            view: self.view_motion.as_ref().map(|m| m.to).or(self.view),
+            window: self.window_size,
+        })
+    }
+
+    /// The crop was `before` and is now as it is, by `change`: an undo step of Crop and Resize's.
+    fn crop_changed(&mut self, before: Option<CropStep>, change: Change) {
+        let (Some(before), Some(now)) = (before, self.crop_step()) else { return };
+        if let Some(s) = self.crop_edit.steps.as_mut() {
+            s.steps.note(before, &now, change);
+        }
+    }
+
+    /// Whether Crop and Resize has a step to undo, and one to redo.
+    pub(crate) fn crop_steps_left(&self) -> (bool, bool) {
+        let (Some(now), Some(s)) = (self.crop_step(), self.crop_edit.steps.as_ref()) else { return (false, false) };
+        (s.pressed.is_some_and(|p| p != now) || s.steps.left(true, &now), s.steps.left(false, &now))
+    }
+
+    /// Crop and Resize goes to its step before (`undo`) or after, the canvas shown as it was then;
+    /// the step's name. A drag still held goes back first.
+    pub(crate) fn step_crop(&mut self, undo: bool) -> Option<&'static str> {
+        let now = self.crop_step()?;
+        let held = self.crop_edit.steps.as_mut()?.pressed.take();
+        self.crop_edit.drag = None;
+        if let Some(pressed) = held.filter(|p| *p != now) {
+            // (a redo under a held drag drops what could be redone, as the drag let go would)
+            if undo {
+                self.crop_put(pressed);
+                return Some(FRAME_STEP);
+            }
+            self.crop_changed(Some(pressed), once(FRAME_STEP));
+        }
+        let (to, name) = self.crop_edit.steps.as_mut()?.steps.step(undo, now)?;
+        self.crop_put(to);
+        Some(name)
+    }
+
+    fn crop_put(&mut self, to: CropStep) {
+        if to.window == self.window_size && to.view.is_some() {
+            self.view = to.view;
+            self.view_motion = None;
+            if let Some(c) = self.canvas.as_mut() {
+                c.invalidate();
+            }
+        } else {
+            // the window is another size now: the canvas stays where it shows, turned as the crop is
+            self.turn_crop(to.angle);
+        }
+        let e = &mut self.crop_edit;
+        e.rect = Some(to.rect);
+        e.angle = to.angle;
+        e.resample = to.resample;
+        e.size = to.size;
+        e.dpi = to.dpi;
+    }
+
+    /// The crop turned to `radians`: the picture turns under the frame, which stays as it shows.
+    fn turn_crop(&mut self, radians: f32) {
+        let by = radians - self.crop_edit.angle;
+        self.crop_edit.angle = radians;
+        let Some([l, t, r, b]) = self.crop_edit.rect else { return };
+        // (a canvas shown mirrored turns the other way)
+        let mirrored = self.view.is_some_and(|v| v.to_screen().determinant() < 0.0);
+        self.turn_view_about(Vec2::new((l + r) / 2.0, (t + b) / 2.0), if mirrored { by } else { -by });
+    }
+
     /// Turns the view by `by` radians on the screen about canvas point `about`, which keeps its
     /// place there; and so where a move of the view under way goes, and goes from.
     fn turn_view_about(&mut self, about: Vec2, by: f32) {
@@ -507,24 +629,18 @@ impl CanvasSession {
     /// the window and shrunk so the frame's handles are clear, snapping off. Aspect lock stays as
     /// it was.
     pub fn crop_begin(&self) {
-        self.crop_reset();
+        self.crop_as_it_starts();
         let e = &mut self.shared.lock().crop_edit;
         e.snapping = false;
         e.picture = None;
+        e.steps = Some(Box::default());
     }
 
     /// Reset in Crop and Resize: as it starts, but snapping stays as it is.
     pub fn crop_reset(&self) {
-        self.fit_canvas_scaled(CROP_SCALE);
-        let mut st = self.shared.lock();
-        let (w, h, dpi) = (st.doc.width(), st.doc.height(), st.doc.dpi);
-        let e = &mut st.crop_edit;
-        e.rect = Some([0.0, 0.0, w as f32, h as f32]);
-        e.angle = 0.0;
-        e.resample = false;
-        e.size = (w, h);
-        e.dpi = dpi;
-        e.drag = None;
+        let before = self.shared.lock().crop_step();
+        self.crop_as_it_starts();
+        self.shared.lock().crop_changed(before, once(RESET_STEP));
     }
 
     /// The crop as it stands; none outside Crop and Resize.
@@ -629,6 +745,11 @@ impl CanvasSession {
         let snap = st.window_to_canvas(x + SNAP * st.display_scale, y).map_or(0.0, |p| (p - from).length());
         st.crop_edit.drag = Some((grab, rect, from, snap));
         st.crop_edit.touch = at;
+        let now = st.crop_step();
+        if let Some(s) = st.crop_edit.steps.as_mut() {
+            s.steps.let_go();
+            s.pressed = now;
+        }
     }
 
     /// The drag on the frame reached window point (`x`, `y`).
@@ -645,8 +766,12 @@ impl CanvasSession {
         }
     }
 
+    /// The touch dragging the frame lifted: the drag is an undo step.
     pub fn crop_release(&self) {
-        self.shared.lock().crop_edit.drag = None;
+        let mut st = self.shared.lock();
+        st.crop_edit.drag = None;
+        let pressed = st.crop_edit.steps.as_mut().and_then(|s| s.pressed.take());
+        st.crop_changed(pressed, once(FRAME_STEP));
     }
 
     /// The drag on the frame taken back (a second finger came down, to move the canvas): the
@@ -657,12 +782,16 @@ impl CanvasSession {
         if let Some((_, start, ..)) = e.drag.take() {
             e.set_rect(start);
         }
+        if let Some(s) = e.steps.as_mut() {
+            s.pressed = None;
+        }
     }
 
     /// A width or height typed in: resampling, it is the new size; otherwise the kept
     /// rectangle's. A locked aspect keeps the other in step.
     pub fn crop_set_size(&self, width: Option<u32>, height: Option<u32>) {
         let mut st = self.shared.lock();
+        let before = st.crop_step();
         let e = &mut st.crop_edit;
         let Some([l, t, _, _]) = e.rect else { return };
         let (w0, h0) = e.size;
@@ -680,11 +809,15 @@ impl CanvasSession {
         if !e.resample {
             e.rect = Some([l, t, l + w as f32, t + h as f32]);
         }
+        st.crop_changed(before, going(FRAME_STEP));
     }
 
     pub fn crop_set_dpi(&self, dpi: f32) {
         if dpi.is_finite() && dpi >= 1.0 {
-            self.shared.lock().crop_edit.dpi = dpi.min(9999.0);
+            let mut st = self.shared.lock();
+            let before = st.crop_step();
+            st.crop_edit.dpi = dpi.min(9999.0);
+            st.crop_changed(before, going(DPI_STEP));
         }
     }
 
@@ -696,23 +829,25 @@ impl CanvasSession {
         }
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        let by = radians - st.crop_edit.angle;
-        st.crop_edit.angle = radians;
-        let Some([l, t, r, b]) = st.crop_edit.rect else { return };
-        // (a canvas shown mirrored turns the other way)
-        let mirrored = st.view.is_some_and(|v| v.to_screen().determinant() < 0.0);
-        st.turn_view_about(Vec2::new((l + r) / 2.0, (t + b) / 2.0), if mirrored { by } else { -by });
+        if st.crop_edit.rect.is_none() {
+            return;
+        }
+        let before = st.crop_step();
+        st.turn_crop(radians);
+        st.crop_changed(before, going(TURN_STEP));
         self.shared.frame(st);
     }
 
     /// Resampling on: what is kept is scaled to the size; off, the canvas is the rectangle's size.
     pub fn crop_set_resample(&self, on: bool) {
         let mut st = self.shared.lock();
+        let before = st.crop_step();
         let e = &mut st.crop_edit;
         e.resample = on;
         if let Some([l, t, r, b]) = e.rect {
             e.size = ((r - l).round() as u32, (b - t).round() as u32);
         }
+        st.crop_changed(before, once(RESAMPLE_STEP));
     }
 
     /// Snapping on or off; on, the frame snaps onto the canvas's sides and middle and those of
@@ -739,6 +874,7 @@ impl CanvasSession {
             let e = &mut st.crop_edit;
             let Some(rect) = e.rect.take() else { return false };
             e.drag = None;
+            e.steps = None;
             (rect, e.angle, e.resample, e.size, e.dpi)
         };
         if !keep {
@@ -769,6 +905,22 @@ impl CanvasSession {
             self.set_dpi(dpi);
         }
         cropped
+    }
+}
+
+impl CanvasSession {
+    /// The crop as it starts: the whole canvas, unturned, at its size, shown shrunk.
+    fn crop_as_it_starts(&self) {
+        self.fit_canvas_scaled(CROP_SCALE);
+        let mut st = self.shared.lock();
+        let (w, h, dpi) = (st.doc.width(), st.doc.height(), st.doc.dpi);
+        let e = &mut st.crop_edit;
+        e.rect = Some([0.0, 0.0, w as f32, h as f32]);
+        e.angle = 0.0;
+        e.resample = false;
+        e.size = (w, h);
+        e.dpi = dpi;
+        e.drag = None;
     }
 }
 

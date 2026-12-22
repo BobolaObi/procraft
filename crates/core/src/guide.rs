@@ -8,7 +8,30 @@ use procraft_engine::stroke::Stamp;
 use procraft_engine::view::View;
 use procraft_gpu::{LiquifyMode, LiquifyStamp};
 
+use crate::editor_steps::{Change, EditorSteps, GuideSteps, going, once};
 use crate::{CanvasSession, State, ViewCurve, ViewMotion};
+
+/// What the guide editor's undo steps are called: a handle moved or a point added, and its rows as
+/// they are.
+const PLACE_STEP: &str = crate::message!("Drawing Guide");
+const DELETE_STEP: &str = crate::message!("Delete");
+const RESET_STEP: &str = crate::message!("Reset");
+const OPACITY_STEP: &str = crate::message!("Opacity");
+const THICKNESS_STEP: &str = crate::message!("Thickness");
+const SIZE_STEP: &str = crate::message!("Grid size");
+const COLOUR_STEP: &str = crate::message!("Color");
+const SYMMETRY_STEP: &str = crate::message!("Type of Symmetry");
+const ASSISTED_STEP: &str = crate::message!("Assisted Drawing");
+
+/// A guide's kind chosen, by the kind's name.
+fn kind_step(kind: GuideType) -> &'static str {
+    match kind {
+        GuideType::Grid => crate::message!("2D Grid"),
+        GuideType::Isometric => crate::message!("Isometric"),
+        GuideType::Perspective => crate::message!("Perspective"),
+        GuideType::Symmetry => crate::message!("Symmetry"),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum GuideType {
@@ -336,6 +359,23 @@ impl State {
         (kind == GuideKind::Symmetry && !text) || on_entry
     }
 
+    /// The guide (and perhaps the layer's Drawing Assist) changed since `before`: an undo step of
+    /// the artwork called `name`. What the layers show is the same, so their caches are kept.
+    fn record_guide(&mut self, before: procraft_engine::document::Document, name: &str) {
+        if let Some(canvas) = self.canvas.as_mut() {
+            canvas.name_next_step(name);
+            canvas.record_chosen(before);
+        }
+    }
+
+    /// The guide editor, open, was `before` and is now as it is, by `change`: a step of its own.
+    fn guide_changed(&mut self, before: crate::editor_steps::GuideStep, change: Change) {
+        let now = self.guide_step();
+        if let Some(s) = self.guide_steps.as_mut() {
+            s.steps.note(before, &now, change);
+        }
+    }
+
     /// The current layer's Drawing Assist set to `on`, one step named as measured ("Undo
     /// Drawing Assist on"); nothing where it already is.
     fn set_layer_assisted(&mut self, on: bool) {
@@ -366,30 +406,62 @@ impl CanvasSession {
         self.shared.read_seen(crate::State::guide_info, |seen| &mut seen.guide)
     }
 
+    /// The guide shown or hidden: an undo step of the artwork.
     pub fn set_guide_on(&self, on: bool) -> GuideInfo {
-        self.change_guide(|g| g.on = on)
+        let mut guard = self.shared.lock();
+        let st = &mut *guard;
+        // (something being transformed or adjusted goes on: no step can be made in the middle of it)
+        let steps = st.guide_before.is_none() && st.transform.is_none() && !st.adjusting;
+        if steps && st.doc.guide.on != on {
+            st.finish_stroke();
+            st.settle();
+            let before = st.doc.clone();
+            st.doc.guide.on = on;
+            st.doc.guide.set_up |= on;
+            st.record_guide(
+                before,
+                if on { crate::message!("Drawing Guide on") } else { crate::message!("Drawing Guide off") },
+            );
+        } else {
+            st.doc.guide.on = on;
+            st.doc.guide.set_up |= on;
+        }
+        st.revision += 1;
+        self.shared.frame(st);
+        st.guide_info()
     }
 
     /// The guide's kind. In the guide editor, choosing Symmetry turns its Assisted Drawing on
     /// for the current layer (any but a text layer), given at Done; another kind puts back what
     /// the layer had as the editor opened.
     pub fn set_guide_kind(&self, kind: GuideType) -> GuideInfo {
-        {
-            let mut guard = self.shared.lock();
-            let st = &mut *guard;
+        self.edit_guide(once(kind_step(kind)), |st| {
             if let Some(a) = st.guide_assist {
                 let for_done = st.assist_for_kind(kind_of(kind), a.on_entry);
                 st.guide_assist = Some(EditorAssist { for_done, ..a });
             }
-        }
-        self.change_guide(|g| g.kind = kind_of(kind))
+            st.doc.guide.kind = kind_of(kind);
+        })
     }
 
     /// The shown kind's opacity and thickness (0..1), grid size (canvas pixels) and colour (0..1
     /// along the colour bar).
     pub fn set_guide_look(&self, opacity: f32, thickness: f32, size: f32, hue: f32) -> GuideInfo {
-        let span = self.shared.lock().size_span();
-        self.change_guide(|g| {
+        let (span, now) = {
+            let st = self.shared.lock();
+            (st.size_span(), st.doc.guide.look())
+        };
+        // (the apps give all four, each but the one changed as it was)
+        let name = if opacity != now.opacity {
+            OPACITY_STEP
+        } else if thickness != now.thickness {
+            THICKNESS_STEP
+        } else if hue != now.color {
+            COLOUR_STEP
+        } else {
+            SIZE_STEP
+        };
+        self.change_guide(going(name), |g| {
             let k = g.kind as usize;
             if let Some(look) = g.looks.get_mut(k) {
                 let unit = |v: f32, old: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { old };
@@ -413,7 +485,7 @@ impl CanvasSession {
         };
         let unit = length_unit(unit);
         let px = typed.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| unit.to_pixels(v, dpi));
-        self.change_guide(|g| {
+        self.change_guide(going(SIZE_STEP), |g| {
             let k = g.kind as usize;
             if let Some(look) = g.looks.get_mut(k) {
                 look.unit = unit;
@@ -432,7 +504,7 @@ impl CanvasSession {
             return self.shared.lock().guide_info();
         }
         let at = at.clamp(0.0, 1.0);
-        self.change_guide(|g| {
+        self.change_guide(going(SIZE_STEP), |g| {
             let k = g.kind as usize;
             if let Some(look) = g.looks.get_mut(k) {
                 look.size = kept_size(at.powi(3) * span, span);
@@ -441,7 +513,7 @@ impl CanvasSession {
     }
 
     pub fn set_guide_symmetry(&self, kind: SymmetryType, rotational: bool) -> GuideInfo {
-        self.change_guide(|g| {
+        self.change_guide(once(SYMMETRY_STEP), |g| {
             g.symmetry = match kind {
                 SymmetryType::Vertical => SymmetryKind::Vertical,
                 SymmetryType::Horizontal => SymmetryKind::Horizontal,
@@ -464,8 +536,12 @@ impl CanvasSession {
     pub fn set_guide_assisted(&self, assisted: bool) -> GuideInfo {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        let before = st.guide_step();
         match st.guide_assist.as_mut() {
-            Some(a) => a.for_done = assisted,
+            Some(a) => {
+                a.for_done = assisted;
+                st.guide_changed(before, once(ASSISTED_STEP));
+            }
             None => st.set_layer_assisted(assisted),
         }
         st.revision += 1;
@@ -485,7 +561,7 @@ impl CanvasSession {
     /// The guide's centre dragged to window point (`x`, `y`).
     pub fn move_guide_centre(&self, x: f32, y: f32) -> GuideInfo {
         let to = self.shared.lock().to_canvas_point(x, y);
-        self.change_guide(|g| {
+        self.change_guide(going(PLACE_STEP), |g| {
             if let Some(p) = to {
                 g.centre = [p.x, p.y];
             }
@@ -495,7 +571,7 @@ impl CanvasSession {
     /// The guide's turn handle dragged to window point (`x`, `y`): it turns about its centre.
     pub fn turn_guide(&self, x: f32, y: f32) -> GuideInfo {
         let to = self.shared.lock().to_canvas_point(x, y);
-        self.change_guide(|g| {
+        self.change_guide(going(PLACE_STEP), |g| {
             if let Some(p) = to {
                 let d = p - Vec2::new(g.centre[0], g.centre[1]);
                 if d.length() > 1.0 {
@@ -512,7 +588,7 @@ impl CanvasSession {
     }
     pub fn move_vanishing_point(&self, index: u32, x: f32, y: f32) -> GuideInfo {
         let to = self.shared.lock().to_canvas_point(x, y);
-        self.change_guide(|g| {
+        self.change_guide(going(PLACE_STEP), |g| {
             if let (Some(p), Some(v)) = (to, g.vanishing.get_mut(index as usize)) {
                 *v = [p.x, p.y];
             }
@@ -520,7 +596,7 @@ impl CanvasSession {
     }
 
     pub fn remove_vanishing_point(&self, index: u32) -> GuideInfo {
-        self.change_guide(|g| {
+        self.change_guide(once(DELETE_STEP), |g| {
             if (index as usize) < g.vanishing.len() {
                 g.vanishing.remove(index as usize);
             }
@@ -534,7 +610,7 @@ impl CanvasSession {
             let st = self.shared.lock();
             [st.doc.width() as f32 / 2.0, st.doc.height() as f32 / 2.0]
         };
-        self.change_guide(|g| {
+        self.change_guide(once(RESET_STEP), |g| {
             g.centre = middle;
             g.angle = 0.0;
         })
@@ -557,6 +633,7 @@ impl CanvasSession {
         if st.doc.guide.centre == [0.0, 0.0] {
             st.doc.guide.centre = [st.doc.width() as f32 / 2.0, st.doc.height() as f32 / 2.0];
         }
+        st.guide_steps = Some(Box::new(GuideSteps { start: st.doc.guide.clone(), steps: EditorSteps::default() }));
         let (w, h) = (st.window_size.0 as f32, st.window_size.1 as f32);
         let (side, band) = (w * (1.0 - EDITOR_FIT) / 2.0, h * (1.0 - EDITOR_FIT) / 2.0);
         let fitted = View::fit_inside((st.doc.width(), st.doc.height()), st.window_size, [side, band, side, band]);
@@ -565,16 +642,31 @@ impl CanvasSession {
         st.guide_info()
     }
 
-    /// Closes the guide editor: `keep` keeps the changes (the current layer's Drawing Assist as
-    /// its switch was left, a step if it changed), otherwise the guide goes back. The view goes
-    /// back as it was either way, as it came.
+    /// Closes the guide editor: `keep` keeps the changes as one undo step of the artwork (the
+    /// current layer's Drawing Assist as its switch was left with them; that alone changed, a step
+    /// named for it), otherwise the guide goes back. The view goes back as it was either way, as it
+    /// came.
     pub fn guide_edit_end(&self, keep: bool) -> GuideInfo {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        if let Some(a) = st.guide_assist.take().filter(|_| keep) {
-            st.set_layer_assisted(a.for_done);
-        }
+        let assist = st.guide_assist.take().filter(|_| keep);
+        let start = st.guide_steps.take().map(|s| s.start);
         if let Some((guide, view)) = st.guide_before.take() {
+            let radial = st.doc.guide.radial;
+            let edited = start.is_some_and(|start| Guide { radial, ..start } != st.doc.guide);
+            if keep && edited {
+                st.finish_stroke();
+                st.settle();
+                let mut before = st.doc.clone();
+                before.guide = Guide { radial, ..guide.clone() };
+                if let Some(a) = assist {
+                    let owner = st.assist_owner();
+                    st.doc.set_assisted(owner, a.for_done);
+                }
+                st.record_guide(before, crate::message!("Edit Drawing Guide"));
+            } else if let Some(a) = assist {
+                st.set_layer_assisted(a.for_done);
+            }
             if !keep {
                 st.doc.guide = guide;
             }
@@ -621,7 +713,9 @@ impl CanvasSession {
         if !add || st.doc.guide.vanishing.len() >= 3 {
             return None;
         }
+        let before = st.guide_step();
         st.doc.guide.vanishing.push([p.x, p.y]);
+        st.guide_changed(before, once(PLACE_STEP));
         st.revision += 1;
         self.shared.frame(st);
         Some(st.doc.guide.vanishing.len() as u32 - 1)
@@ -681,12 +775,19 @@ impl CanvasSession {
 }
 
 impl CanvasSession {
-    fn change_guide(&self, f: impl FnOnce(&mut Guide)) -> GuideInfo {
+    fn change_guide(&self, change: Change, f: impl FnOnce(&mut Guide)) -> GuideInfo {
+        self.edit_guide(change, |st| f(&mut st.doc.guide))
+    }
+
+    /// The guide changed by `f`: in the guide editor, `change` is an undo step there.
+    fn edit_guide(&self, change: Change, f: impl FnOnce(&mut State)) -> GuideInfo {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
-        f(&mut st.doc.guide);
+        let before = st.guide_step();
+        f(st);
         // once on, it stays set up
         st.doc.guide.set_up |= st.doc.guide.on;
+        st.guide_changed(before, change);
         st.revision += 1;
         self.shared.frame(st);
         st.guide_info()

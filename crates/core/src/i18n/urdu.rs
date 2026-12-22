@@ -501,6 +501,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "ڈرائنگ کی مدد بند"),
     ("Drawing Assist on", "ڈرائنگ کی مدد چالو"),
     ("Drawing Guide", "ڈرائنگ کا رہنما"),
+    ("Drawing Guide off", "ڈرائنگ کا رہنما بند"),
+    ("Drawing Guide on", "ڈرائنگ کا رہنما چالو"),
     ("Drawing Guides", "ڈرائنگ کے رہنما"),
     ("Drawing Pad", "آزمائشی جگہ"),
     ("Duplicate", "نقل بنائیں"),

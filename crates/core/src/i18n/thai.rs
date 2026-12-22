@@ -462,6 +462,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "ปิดตัวช่วยวาด"),
     ("Drawing Assist on", "เปิดตัวช่วยวาด"),
     ("Drawing Guide", "เส้นช่วยวาด"),
+    ("Drawing Guide off", "ปิดเส้นช่วยวาด"),
+    ("Drawing Guide on", "เปิดเส้นช่วยวาด"),
     ("Drawing Guides", "เส้นช่วยวาด"),
     ("Drawing Pad", "พื้นที่ลองแปรง"),
     ("Duplicate", "ทำสำเนา"),

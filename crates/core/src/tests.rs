@@ -11126,9 +11126,11 @@ fn symmetry_chosen_in_the_guide_editor_assists_the_current_layer_at_done() {
     dot(20.0, 20.0);
     assert!(pixel(&s, 80, 20)[0] < 128 && pixel(&s, 80, 80)[0] < 128, "mirrored");
     assert_eq!(s.undo().as_deref(), Some("Paint stroke"));
-    assert_eq!(s.undo().as_deref(), Some("Drawing Assist on"));
-    assert!(!assisted(first));
+    // the guide and the layer's Drawing Assist, one step
+    assert_eq!(s.undo().as_deref(), Some("Edit Drawing Guide"));
+    assert!(!assisted(first) && s.guide().kind == GuideType::Grid);
     s.redo();
+    assert!(assisted(first) && s.guide().kind == GuideType::Symmetry);
     // a new layer: the editor opened on Symmetry shows it on; Cancel leaves the layer without it
     let new = s.add_layer();
     assert!(!s.guide().assisted);

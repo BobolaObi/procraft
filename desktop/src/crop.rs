@@ -57,6 +57,15 @@ impl Crop {
         (self.readout, self.readout_gone) = (None, None);
     }
 
+    /// The settings shown, on a window `screen`: where the turn's bar is.
+    #[cfg(test)]
+    pub fn settings_shown(&mut self, screen: Rect) -> Rect {
+        self.settings_open = true;
+        let foot = screen.top() + 66.0 + SETTINGS_HEIGHT - 10.0 - 8.0;
+        let left = screen.right() - 9.0 - SETTINGS_WIDTH + 20.0;
+        Rect::from_min_size(pos2(left, foot - 22.0), vec2(SETTINGS_WIDTH - 40.0, 22.0))
+    }
+
     /// Shows it while it is open; returns true when it ends.
     pub fn show(&mut self, ctx: &egui::Context, look: &mut Look, session: &CanvasSession) -> bool {
         if !self.open {
@@ -89,6 +98,10 @@ impl Crop {
         }
         if self.settings_open && !ended {
             self.settings(ctx, look, session, &shown);
+        }
+        // a slider dragged is one undo step there, and what comes after it another
+        if ctx.input(|i| i.pointer.any_released()) {
+            session.editor_let_go();
         }
         if ended {
             session.set_touch_cropping(false);

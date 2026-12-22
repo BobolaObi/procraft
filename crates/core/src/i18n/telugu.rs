@@ -477,6 +477,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "గీతల సహాయం ఆఫ్"),
     ("Drawing Assist on", "గీతల సహాయం ఆన్"),
     ("Drawing Guide", "డ్రాయింగ్ మార్గదర్శి"),
+    ("Drawing Guide off", "డ్రాయింగ్ మార్గదర్శి ఆఫ్"),
+    ("Drawing Guide on", "డ్రాయింగ్ మార్గదర్శి ఆన్"),
     ("Drawing Guides", "డ్రాయింగ్ మార్గదర్శులు"),
     ("Drawing Pad", "డ్రాయింగ్ ప్యాడ్"),
     ("Duplicate", "నకలు సృష్టించు"),

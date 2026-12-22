@@ -239,6 +239,23 @@ private fun WarpOverlay(vm: CanvasViewModel, box: TransformBox) {
     }
 }
 
+/**
+ * Tells as the last finger (or the pen, or the mouse's button) on it lifts, whatever took the touch
+ * on it: a slider dragged has its last change by then.
+ */
+@Composable
+internal fun Modifier.onLetGo(act: () -> Unit): Modifier {
+    val now by rememberUpdatedState(act)
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Release && e.changes.none { it.pressed }) now()
+            }
+        }
+    }
+}
+
 /** A tap target without a ripple. */
 internal fun Modifier.tap(onClick: () -> Unit): Modifier = composed {
     clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)

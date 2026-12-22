@@ -483,6 +483,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "আঁকার সহায়তা বন্ধ"),
     ("Drawing Assist on", "আঁকার সহায়তা চালু"),
     ("Drawing Guide", "আঁকার গাইড"),
+    ("Drawing Guide off", "আঁকার গাইড বন্ধ"),
+    ("Drawing Guide on", "আঁকার গাইড চালু"),
     ("Drawing Guides", "আঁকার গাইড"),
     ("Drawing Pad", "আঁকার প্যাড"),
     ("Duplicate", "অনুলিপি তৈরি করুন"),

@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -190,13 +192,30 @@ fun CardBar(title: String, k: CardColors, f: CardFrame, onTall: (Boolean) -> Uni
 }
 
 /**
+ * Tells as the last finger (or the pen, or the mouse's button) on it lifts, whatever took the touch
+ * on it: a slider dragged has its last change by then.
+ */
+@Composable
+internal fun Modifier.onLetGo(act: () -> Unit): Modifier {
+    val now by rememberUpdatedState(act)
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Release && e.changes.none { it.pressed }) now()
+            }
+        }
+    }
+}
+
+/**
  * The card pulled up: its grabber, the [header] (the title with Cancel and Done, by [CardHeader])
  * and the page's [content], placed from the card's top.
  */
 @Composable
-fun ToolCard(k: CardColors, f: CardFrame, onTall: (Boolean) -> Unit, header: @Composable BoxScope.() -> Unit, content: @Composable BoxScope.() -> Unit) {
+fun ToolCard(k: CardColors, f: CardFrame, onTall: (Boolean) -> Unit, header: @Composable BoxScope.() -> Unit, onLetGo: () -> Unit = {}, content: @Composable BoxScope.() -> Unit) {
     val shape = SmoothCornerShape(CardSize.Corner)
-    Box(Modifier.offset(f.x, f.y).size(f.width, f.height).shadow(12.dp, shape).clip(shape).background(k.card).pointerInput(Unit) { detectTapGestures { } }) {
+    Box(Modifier.offset(f.x, f.y).size(f.width, f.height).shadow(12.dp, shape).clip(shape).background(k.card).pointerInput(Unit) { detectTapGestures { } }.onLetGo(onLetGo)) {
         Grab(k, f.width, CardSize.HeadTop, CardSize.GrabberWidth, CardSize.GrabberHeight, Modifier.cardGrab(onTall))
         // the title's row drags the card as its grabber does (its buttons still take taps)
         Box(Modifier.offset(y = CardSize.HeadTop).fillMaxWidth().height(CardSize.HeadButton).cardGrab(onTall), content = header)

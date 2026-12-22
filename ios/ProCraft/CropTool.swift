@@ -133,6 +133,11 @@ final class CropTool {
         read()
     }
 
+    /// The turn's slider let go, or another row touched: what was changed is one undo step.
+    func letGo() {
+        model.session.editorLetGo()
+    }
+
     func change(_ apply: (CanvasSession) -> Void) {
         apply(model.session)
         read()
@@ -433,7 +438,7 @@ private struct CropSettings: View {
                 }
                 .background(group.fill(groupFill))
                 .clipShape(group)
-                RotationSlider(radians: shown.angle) { v in tool.turn(v) }
+                RotationSlider(radians: shown.angle, onLetGo: tool.letGo) { v in tool.turn(v) }
                     .frame(height: 64)
                     .background(group.fill(groupFill))
             }
@@ -441,6 +446,7 @@ private struct CropSettings: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {}
+        .simultaneousGesture(TapGesture().onEnded { tool.letGo() })
     }
 }
 
@@ -494,6 +500,7 @@ private struct NumberField: View {
 /// The turn, -180 to 180 degrees, dragged anywhere along the bar; a tick marks no turn.
 private struct RotationSlider: View {
     let radians: Float
+    let onLetGo: () -> Void
     let onChange: (Float) -> Void
 
     var body: some View {
@@ -520,7 +527,7 @@ private struct RotationSlider: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                     let turn = Float(min(max(drag.location.x / max(w, 1), 0), 1)) * 360 - 180
                     onChange((abs(turn) < 2 ? 0 : turn) * .pi / 180)
-                })
+                }.onEnded { _ in onLetGo() })
             }
             .frame(height: 22)
         }

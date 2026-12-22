@@ -507,6 +507,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Çizim desteğini kapat"),
     ("Drawing Assist on", "Çizim desteğini aç"),
     ("Drawing Guide", "Çizim Kılavuzu"),
+    ("Drawing Guide off", "Çizim kılavuzunu kapat"),
+    ("Drawing Guide on", "Çizim kılavuzunu aç"),
     ("Drawing Guides", "Çizim kılavuzları"),
     ("Drawing Pad", "Deneme alanı"),
     ("Duplicate", "Çoğalt"),

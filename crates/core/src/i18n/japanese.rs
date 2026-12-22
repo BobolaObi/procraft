@@ -510,6 +510,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "描画アシストをオフ"),
     ("Drawing Assist on", "描画アシストをオン"),
     ("Drawing Guide", "描画ガイド"),
+    ("Drawing Guide off", "描画ガイドをオフ"),
+    ("Drawing Guide on", "描画ガイドをオン"),
     ("Drawing Guides", "描画ガイド"),
     ("Drawing Pad", "描画パッド"),
     ("Duplicate", "複製"),

@@ -914,7 +914,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         if (text.editing) text.reread()
         // drawing assist is the current layer's
         session?.let { s ->
-            if (guideEditing || guide?.on == true) guide = s.guide()
+            // (and showing or hiding the guide is a step undone and redone)
+            if (guide != null) guide = s.guide()
             readAnimation(s)
         }
         // a stroke held still snapped to a shape, or the shape went (kept, undone)
@@ -1252,8 +1253,14 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                 // nothing typed: the grid goes to its smallest
                 if (!guideTypedAny) changeGuide { it.setGuideSizeSlider(0f) }
                 guideKeypad = false
+                editorLetGo()
             }
         }
+    }
+
+    /** A slider of the guide editor or of Crop & Resize let go: what it changed is one undo step there. */
+    fun editorLetGo() {
+        session?.editorLetGo()
     }
 
     /** The view moved (a gesture, the window): what is drawn over the canvas follows it. */
@@ -1954,6 +1961,11 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** An undo or redo the touches or a button did: its message, as the phone shows it (unless a plugin hides it). */
     fun step(name: String?, verb: String) {
         changed()
+        // the guide editor's or Crop & Resize's own step: what is over the canvas read again
+        if (guideEditing || crop != null) {
+            guideNode = null
+            refreshView()
+        }
         if (name == null || !noticeShows(plugins.plugins, io.github.artcraftandroid.procraft.core.NoticeKind.STEP)) return
         message = verb to name
         messageJob?.cancel()

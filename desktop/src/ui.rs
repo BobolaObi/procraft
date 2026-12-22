@@ -813,6 +813,7 @@ impl Interface {
         if self.crop.open {
             self.canvas_rect = Rect::EVERYTHING;
             self.crop.show(&ctx, &mut self.look, session);
+            self.overlays.show(ui, &mut self.look, colour, false);
             session.set_backdrops(Vec::new());
             self.popover_open = false;
             return;
@@ -823,6 +824,7 @@ impl Interface {
             guide_lines(ui.painter(), session);
             let mut glass = Vec::new();
             self.guide_editor.show(&ctx, &mut self.look, session, &mut glass);
+            self.overlays.show(ui, &mut self.look, colour, false);
             session.set_backdrops(glass);
             // a handle's menu takes a press on the canvas, to close
             self.popover_open = self.guide_editor.menu_open();
@@ -1785,6 +1787,9 @@ impl Interface {
     /// Undo (recoloring, the core takes back the open fill first).
     fn undo(&mut self, session: &CanvasSession) {
         self.feedback();
+        if self.step_editor(session, true) {
+            return;
+        }
         // transforming, the transform's last change goes back, the box with it
         if self.transform.on {
             self.transform.moved(session.transform_apply(procraft_core::TransformAction::Undo));
@@ -1818,6 +1823,21 @@ impl Interface {
         self.layers.follow_channel(session, &mut self.colours);
     }
 
+    /// Undo (`undo`) or redo with Crop and Resize or the guide editor open: the core steps the
+    /// editor's own changes, the artwork under it staying as it is. False with neither open.
+    fn step_editor(&mut self, session: &CanvasSession, undo: bool) -> bool {
+        if !self.crop.open && !self.guide_editor.open {
+            return false;
+        }
+        // (a handle's menu goes with the handle)
+        self.guide_editor.touched();
+        let name = if undo { session.undo() } else { session.redo() };
+        if name.is_some() {
+            self.step_notice(session, undo, name);
+        }
+        true
+    }
+
     /// The notice an undo (`undo`) or a redo of the step `name` shows, unless a plugin hides it.
     fn step_notice(&mut self, session: &CanvasSession, undo: bool, name: Option<String>) {
         if let Some(text) = session.step_notice(undo, name) {
@@ -1827,6 +1847,9 @@ impl Interface {
 
     fn redo(&mut self, session: &CanvasSession) {
         self.feedback();
+        if self.step_editor(session, false) {
+            return;
+        }
         // transforming, nothing is redone until it ends
         if self.transform.on {
             return;
@@ -5062,6 +5085,7 @@ mod tests {
     fn ctrl_z_in_crop_and_the_guide_editor_leaves_the_artwork_alone() {
         for crop in [true, false] {
             let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            w.session.set_guide_on(!crop);
             for _ in 0..3 {
                 w.stroke();
             }
@@ -5069,7 +5093,6 @@ mod tests {
             if crop {
                 w.ui.crop.begin(&w.session);
             } else {
-                w.session.set_guide_on(true);
                 w.ui.guide_editor.begin(&w.session);
             }
             w.frame();
@@ -5090,6 +5113,44 @@ mod tests {
             assert_eq!(redone, ["Paint stroke"], "crop {crop}");
             let undone = left(&|| w.session.undo());
             assert_eq!(undone.iter().filter(|n| *n == "Paint stroke").count(), 3, "crop {crop}: {undone:?}");
+        }
+    }
+
+    /// In Crop and Resize the turn's slider dragged is one step, however many moves, and another drag
+    /// another; Ctrl+Z takes them back one at a time and Ctrl+Shift+Z makes them again. So in the
+    /// guide editor with its colour bar.
+    #[test]
+    fn ctrl_z_in_crop_and_the_guide_editor_steps_its_sliders_drags() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        for crop in [true, false] {
+            let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            let shown = |w: &Window| {
+                if crop { w.session.crop_shown().map_or(9.0, |c| c.angle) } else { w.session.guide().hue }
+            };
+            let bar = if crop {
+                w.ui.crop.begin(&w.session);
+                w.ui.crop.settings_shown(Rect::from_min_size(Pos2::ZERO, w.size))
+            } else {
+                w.session.set_guide_on(true);
+                w.ui.guide_editor.begin(&w.session);
+                Rect::from_min_size(pos2(0.0, 84.0), vec2(w.size.x, 10.0))
+            };
+            for _ in 0..3 {
+                w.frame();
+            }
+            let start = shown(&w);
+            let drag = |w: &mut Window, from: f32, to: f32| {
+                let at = pos2(bar.left() + bar.width() * from, bar.center().y);
+                w.mouse_slide(at, vec2(bar.width() * (to - from), 0.0), 5);
+                shown(w)
+            };
+            let first = drag(&mut w, 0.6, 0.7);
+            let second = drag(&mut w, 0.7, 0.9);
+            assert!(!near(first, start) && !near(second, first), "crop {crop}: {start} {first} {second}");
+            for (shift, now) in [(false, first), (false, start), (false, start), (true, first), (true, second)] {
+                w.ctrl_key(Key::Z, shift);
+                assert!(near(shown(&w), now), "crop {crop} shift {shift}: {} for {now}", shown(&w));
+            }
         }
     }
 

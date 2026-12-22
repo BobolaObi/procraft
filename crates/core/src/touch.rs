@@ -1852,8 +1852,8 @@ impl CanvasSession {
     /// The guide editor open (or not): a touch drags the guide's handle it lands on, and a tap on
     /// one shows its menu; a tap elsewhere gives a perspective guide a point (up to three); two
     /// fingers move, zoom and turn the canvas as ever (a quick pinch in fitting it to the whole
-    /// window), and nothing else: nothing paints, and fingers tapped, held, scrubbed or swiped do
-    /// nothing.
+    /// window), and tapped undo the editor's last change (three redo it). Nothing else: nothing
+    /// paints, and fingers held, scrubbed or swiped do nothing.
     pub fn set_touch_guide_editing(&self, editing: bool) {
         self.tell_touches(false, move |s| {
             let mut t = s.touches();
@@ -1865,8 +1865,9 @@ impl CanvasSession {
     /// Crop and Resize open (or not): a touch drags the part of the frame it lands on (a corner,
     /// a side or the whole frame, see [`CanvasSession::crop_press`]); a second finger takes the
     /// frame back to where that touch found it, and two fingers move, zoom and turn the canvas
-    /// with the frame on it. Nothing else: nothing paints, no quick pinch fits the canvas and no
-    /// turn settles onto a right angle, and fingers tapped, held, scrubbed or swiped do nothing.
+    /// with the frame on it, and tapped undo the crop's last change (three redo it). Nothing else:
+    /// nothing paints, no quick pinch fits the canvas and no turn settles onto a right angle, and
+    /// fingers held, scrubbed or swiped do nothing.
     pub fn set_touch_cropping(&self, cropping: bool) {
         self.tell_touches(false, move |s| s.touches().cropping = cropping);
     }
@@ -2935,6 +2936,8 @@ impl CanvasSession {
             t.stroke_pointer = id;
             t.mode = Mode::Guide;
             t.guide_moved = false;
+            // (each drag is an undo step of its own)
+            self.editor_let_go();
             t.guide_grab = self.guide_grab(at.0, at.1, t.handle_scale);
             out.push(TouchCommand::GuideTouched);
             return;
@@ -4100,15 +4103,14 @@ impl CanvasSession {
         lifted - t.tap_start <= TAP_MS && t.tap_moved < FINGERS_TAP_SLOP * t.scale && !t.tap_done
     }
 
-    /// The fingers were a tap: two undo, three redo, four do what Four-finger tap is set to (none
-    /// of them in the guide editor). Those left down do nothing more until all are up.
+    /// The fingers were a tap: two undo, three redo, four do what Four-finger tap is set to (not in
+    /// the guide editor or Crop and Resize, whose own steps two and three take). Those left down do nothing more until all are up.
     fn fingers_did_tap(&self, t: &mut Touches, out: &mut Vec<TouchCommand>) {
         let undo_taps = self.undo_taps_allowed(t);
         match t.tap_pointers {
-            _ if t.guide_editing || t.cropping => {}
             2 if undo_taps => out.push(TouchCommand::Undo),
             3 if undo_taps => out.push(TouchCommand::Redo),
-            4 => {
+            4 if !(t.guide_editing || t.cropping) => {
                 if let Some(a) = t.settings.four_tap {
                     // in the middle of the screen, not under the fingers
                     t.pick_pen &= a != GestureAction::Eyedropper;
@@ -6587,13 +6589,14 @@ mod tests {
         s.touch_up(1, at(260.0, 230.0, 132.0));
         assert!(s.shared.lock().stroke.is_none());
         assert_eq!(s.guide().centre, centre);
-        // two fingers held still don't undo again and again, nor tapped once
+        // two fingers held still don't undo again and again
         s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 1000.0));
         s.touch_down(2, PointerKind::Finger, at(300.0, 100.0, 1010.0));
         assert_eq!(s.touch_deadline(), None);
         let mut out = s.touch_up(2, at(300.0, 100.0, 1080.0));
         out.extend(s.touch_up(1, at(100.0, 100.0, 1090.0)));
-        assert!(!out.contains(&TouchCommand::Undo), "{out:?}");
+        // (a tap asks once: the editor's own last change goes back)
+        assert_eq!(out.iter().filter(|c| **c == TouchCommand::Undo).count(), 1, "{out:?}");
         // a slow pinch zooms the canvas out, and it stays so
         let before = zoom(&s);
         let out = pinch(&s, -1.0, 450.0, 0.0);
@@ -6658,12 +6661,12 @@ mod tests {
         assert_eq!(frame(&s), narrower, "the frame stays on the canvas");
         let after = s.crop_shown().unwrap().corners;
         assert!(after[0] - before[0] > 30.0 && (after[1] - before[1]).abs() < 5.0, "{before:?} {after:?}");
-        // two fingers tapped undo nothing; a quick pinch in doesn't fit the canvas
+        // two fingers tapped undo the frame's last change; a quick pinch in doesn't fit the canvas
         s.touch_down(1, PointerKind::Finger, at(100.0, 100.0, 1000.0));
         s.touch_down(2, PointerKind::Finger, at(300.0, 100.0, 1010.0));
         let mut out = s.touch_up(2, at(300.0, 100.0, 1080.0));
         out.extend(s.touch_up(1, at(100.0, 100.0, 1090.0)));
-        assert!(!out.contains(&TouchCommand::Undo), "{out:?}");
+        assert_eq!(out.iter().filter(|c| **c == TouchCommand::Undo).count(), 1, "{out:?}");
         let out = pinch(&s, -5.0, 120.0, 0.0);
         assert!(!out.contains(&TouchCommand::Fit), "{out:?}");
         assert_eq!(frame(&s), narrower);

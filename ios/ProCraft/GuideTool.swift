@@ -80,6 +80,19 @@ final class GuideTool {
         info = model.session.guide()
     }
 
+    /// Showing, hiding and editing the guide are steps of the artwork: after an undo or redo, as it now is.
+    func followStep() {
+        let now = model.session.guide()
+        if now != info {
+            info = now
+        }
+    }
+
+    /// A slider let go (or the size's keypad closed): what it changed is one undo step of the editor's.
+    func letGo() {
+        model.session.editorLetGo()
+    }
+
     func setOn(_ on: Bool) {
         info = model.session.setGuideOn(on: on)
     }
@@ -286,7 +299,7 @@ struct GuideEditor: View {
         let hasGrid = g.kind == .grid || g.kind == .isometric
         ZStack(alignment: .topLeading) {
             header
-            ColorBar(hue: g.hue) { tool.setLook(hue: $0) }
+            ColorBar(hue: g.hue, onLetGo: tool.letGo) { tool.setLook(hue: $0) }
                 .offset(y: 84)
             if g.kind == .perspective, g.vanishing.isEmpty {
                 Text(verbatim: tr("Tap to create vanishing points"))
@@ -308,7 +321,10 @@ struct GuideEditor: View {
                     typed: k.typed, unit: k.unit, screenWidth: screen.width,
                     onUnit: { type("", unit: $0) },
                     onKey: { press($0, k) },
-                    onDone: { keypad = nil }
+                    onDone: {
+                        keypad = nil
+                        tool.letGo()
+                    }
                 )
                 .frame(width: screen.width, height: screen.height, alignment: .bottom)
             }
@@ -349,6 +365,7 @@ private struct GuideNodeMenuView: View {
 /// The colour bar: the guide's colour picked by dragging along it.
 private struct ColorBar: View {
     let hue: Float
+    let onLetGo: () -> Void
     let onChange: (Float) -> Void
 
     var body: some View {
@@ -366,7 +383,7 @@ private struct ColorBar: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 onChange(Float(min(max(drag.location.x / max(w, 1), 0), 1)))
-            })
+            }.onEnded { _ in onLetGo() })
         }
         .frame(height: 10)
     }
@@ -397,8 +414,8 @@ private struct GuideToolbar: View {
     private func look(_ width: CGFloat) -> some View {
         let g = tool.info
         return Group {
-            OptionSlider(label: tr("Opacity"), value: g.opacity, shown: reading(g.opacity, max: true), width: width) { tool.setLook(opacity: $0) }
-            OptionSlider(label: tr("Thickness"), value: g.thickness, shown: reading(g.thickness, max: true), width: width) { tool.setLook(thickness: $0) }
+            OptionSlider(label: tr("Opacity"), value: g.opacity, shown: reading(g.opacity, max: true), width: width, onLetGo: tool.letGo) { tool.setLook(opacity: $0) }
+            OptionSlider(label: tr("Thickness"), value: g.thickness, shown: reading(g.thickness, max: true), width: width, onLetGo: tool.letGo) { tool.setLook(thickness: $0) }
         }
     }
 
@@ -406,7 +423,7 @@ private struct GuideToolbar: View {
         let g = tool.info
         return OptionSlider(
             label: tr("Grid size"), value: g.sizeSlider, shown: g.sizeLabel, width: width, chip: true, onChip: onChip,
-            onChange: { tool.setSizeSlider($0) }
+            onLetGo: tool.letGo, onChange: { tool.setSizeSlider($0) }
         )
     }
 

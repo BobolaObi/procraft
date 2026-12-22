@@ -365,6 +365,10 @@ impl GuideEditor {
         {
             self.keypad = None;
         }
+        // a slider dragged is one undo step there, a size typed on the keypad another
+        if self.keypad.is_none() && ctx.input(|i| i.pointer.any_released()) {
+            session.editor_let_go();
+        }
         if let Some(keep) = ended {
             self.end(session, keep);
             return true;

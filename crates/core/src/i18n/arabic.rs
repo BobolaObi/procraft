@@ -489,6 +489,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "الرسم المساعد متوقف"),
     ("Drawing Assist on", "الرسم المساعد مفعّل"),
     ("Drawing Guide", "دليل الرسم"),
+    ("Drawing Guide off", "دليل الرسم متوقف"),
+    ("Drawing Guide on", "دليل الرسم مفعّل"),
     ("Drawing Guides", "أدلة الرسم"),
     ("Drawing Pad", "مساحة تجربة الفرشاة"),
     ("Duplicate", "تكرار"),

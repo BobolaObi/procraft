@@ -154,7 +154,7 @@ fun BoxWithConstraintsScope.CropOverlay(vm: PocketViewModel) {
 /** The card pulled up: the size (its aspect locked or not), DPI, Resample canvas, Snapping and the turn. */
 @Composable
 private fun CropCard(vm: PocketViewModel, crop: CropShown, k: CardColors, f: CardFrame) {
-    ToolCard(k, f, { vm.cropTall = it }, { CardHeader("Crop & Resize", k, f) { vm.endCrop(it) } }) {
+    ToolCard(k, f, { vm.cropTall = it }, { CardHeader("Crop & Resize", k, f) { vm.endCrop(it) } }, vm::editorLetGo) {
         val field = cropFieldWidth(f.width)
         Row(Modifier.offset(CropSize.FieldInset, CropSize.FieldsTop).height(CropSize.FieldHeight), verticalAlignment = Alignment.CenterVertically) {
             NumberField(k, "${crop.sizeWidth}", "px", Modifier.width(field).height(CropSize.FieldHeight)) { t -> t.toIntOrNull()?.let { v -> vm.changeCrop { it.cropSetSize(v.coerceAtLeast(1).toUInt(), null) } } }

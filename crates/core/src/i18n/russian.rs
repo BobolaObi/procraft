@@ -507,6 +507,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Ассистент рисования выключен"),
     ("Drawing Assist on", "Ассистент рисования включён"),
     ("Drawing Guide", "Направляющая рисования"),
+    ("Drawing Guide off", "Направляющая рисования выключена"),
+    ("Drawing Guide on", "Направляющая рисования включена"),
     ("Drawing Guides", "Направляющие рисования"),
     ("Drawing Pad", "Поле для проб"),
     ("Duplicate", "Дублировать"),

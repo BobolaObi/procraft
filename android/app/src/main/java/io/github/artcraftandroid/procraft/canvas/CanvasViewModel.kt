@@ -9334,6 +9334,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         // a dropped colour's fill still being made is undone once it is (the main thread not held)
         if (drops.pending > 0) return drops.afterFills { undo() }
         feedback()
+        if (guideEditing || cropRect != null) return stepEditor(undo = true)
         // a finished text's step goes back to editing that text first, as a step of its own
         if (textInfo == null && !transforming) session?.textUndoLayer()?.let { if (resumeText(it)) return }
         // editing text, a change to its box's width goes back a step at a time, still editing
@@ -9368,6 +9369,24 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         // the thumbnails of the layers it put back (only those) read again
         if (layersShown) refreshThumbnails()
         refreshModelThumbnails()
+    }
+
+    /**
+     * Undo ([undo]) or redo in the guide editor or Crop and Resize: the core steps the editor's own
+     * changes, the artwork under it staying as it is.
+     */
+    private fun stepEditor(undo: Boolean) {
+        val s = session ?: return
+        val name = if (undo) s.undo() else s.redo()
+        if (name != null) s.stepNotice(undo, name)?.let { showNotice(it) }
+        guideNodeMenu = null
+        refreshView()
+        refreshFlags()
+    }
+
+    /** A slider of the guide editor or of Crop and Resize let go: what it changed is one undo step there. */
+    fun editorLetGo() {
+        session?.editorLetGo()
     }
 
     /** After an undo or redo: the adjustment open as the core has it (Liquify may open or close). */
@@ -9434,6 +9453,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun redo() {
         if (drops.pending > 0) return drops.afterFills { redo() }
         feedback()
+        if (guideEditing || cropRect != null) return stepEditor(undo = false)
         if (transforming) return
         if (textInfo != null && stepTextBox(undo = false)) return
         // text being edited is kept first

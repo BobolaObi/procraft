@@ -528,6 +528,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Naka-off ang pagsunod sa gabay"),
     ("Drawing Assist on", "Naka-on ang pagsunod sa gabay"),
     ("Drawing Guide", "Gabay sa pagguhit"),
+    ("Drawing Guide off", "Naka-off ang gabay sa pagguhit"),
+    ("Drawing Guide on", "Naka-on ang gabay sa pagguhit"),
     ("Drawing Guides", "Mga gabay sa pagguhit"),
     ("Drawing Pad", "Lugar ng pagsubok"),
     ("Duplicate", "Gumawa ng duplikado"),

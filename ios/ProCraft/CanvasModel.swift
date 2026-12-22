@@ -1850,8 +1850,25 @@ final class CanvasModel {
 
     // MARK: undo and redo
 
+    /// Undo (`undo`) or redo in the guide editor or Crop and Resize: the core steps the editor's own
+    /// changes, the artwork under it staying as it is. False with neither open.
+    private func stepEditor(undo: Bool) -> Bool {
+        guard guide.editing || crop.shown != nil else { return false }
+        let name = undo ? session.undo() : session.redo()
+        if let name, let said = session.stepNotice(undo: undo, name: name) {
+            showNotice(said)
+        }
+        guide.nodeMenu = nil
+        refreshView()
+        refreshFlags()
+        return true
+    }
+
     func undo() {
         feedback()
+        if stepEditor(undo: true) {
+            return
+        }
         // a finished text's step goes back to editing that text first, as a step of its own
         if text.info == nil, !transforming, let id = session.textUndoLayer(), text.resume(id) {
             return
@@ -1897,6 +1914,9 @@ final class CanvasModel {
 
     func redo() {
         feedback()
+        if stepEditor(undo: false) {
+            return
+        }
         if transforming {
             return
         }
@@ -1953,6 +1973,7 @@ final class CanvasModel {
         }
         layers = session.layers()
         followMaskColour()
+        guide.followStep()
         background = session.background()
         // the strokes a selection takes on a plugin's layer may have moved, or be others now
         if selecting {

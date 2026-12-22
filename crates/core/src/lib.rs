@@ -72,6 +72,7 @@ mod device;
 mod display_share_tests;
 mod documents;
 mod drawn_previews;
+mod editor_steps;
 #[cfg(test)]
 mod editor_undo_tests;
 #[cfg(test)]
@@ -1331,6 +1332,8 @@ pub(crate) struct State {
     /// The current layer's Drawing Assist as the guide editor opened and what its Done gives it,
     /// while it is open (see [`guide::EditorAssist`]).
     pub(crate) guide_assist: Option<guide::EditorAssist>,
+    /// The guide editor's own undo steps, while it is open.
+    pub(crate) guide_steps: Option<Box<editor_steps::GuideSteps>>,
     /// Opened for its picture or its layers alone, shown in no window (see
     /// [`CanvasSession::prepare_offscreen`]): its canvas holds a layer or two at a time.
     pub(crate) picture_only: bool,
@@ -3812,6 +3815,7 @@ impl CanvasSession {
             assist_angle: None,
             guide_before: None,
             guide_assist: None,
+            guide_steps: None,
             picture_only: false,
             opening: None,
             turn: None,
@@ -5274,10 +5278,9 @@ impl CanvasSession {
             trail::note(trail::Act::UndoRefused, [0; 3]);
             return None;
         }
-        // Crop and Resize or the guide editor open: the artwork under it stays as it is
-        if self.shared.lock().editor_open() {
-            trail::note(trail::Act::UndoRefused, [0; 3]);
-            return None;
+        // Crop and Resize or the guide editor open: its own steps, the artwork under it staying as it is
+        if let Some(name) = self.step_editor(true) {
+            return name;
         }
         // a freehand selection being drawn: its last stretch or point goes back first, the path
         // still open
@@ -5365,10 +5368,9 @@ impl CanvasSession {
             trail::note(trail::Act::UndoRefused, [0; 3]);
             return None;
         }
-        // Crop and Resize or the guide editor open: the artwork under it stays as it is
-        if self.shared.lock().editor_open() {
-            trail::note(trail::Act::UndoRefused, [0; 3]);
-            return None;
+        // Crop and Resize or the guide editor open: its own steps, the artwork under it staying as it is
+        if let Some(name) = self.step_editor(false) {
+            return name;
         }
         // a freehand selection being drawn: what of it was taken back comes back first
         if let Some(name) = self.step_freehand(false) {
@@ -5481,7 +5483,7 @@ impl CanvasSession {
         let (path_undo, path_redo) = self.freehand_steps_left();
         let st = self.shared.lock();
         let sliders = st.shown_sliders();
-        let editing = st.editor_open();
+        let editing = st.editor_steps_left();
         CanvasInfo {
             width: st.doc.width(),
             dpi: st.doc.dpi,
@@ -5493,22 +5495,26 @@ impl CanvasSession {
             // an open shape is kept, then undone; a plugin's artwork goes by its own steps
             // Liquify open: its first step undone closes it
             // a freehand selection being drawn: its own stretches and points first
-            // (nothing of the artwork's under Crop and Resize or the guide editor)
-            can_undo: !editing
-                && (path_undo
-                    || st.plugin_steps().is_some_and(|(undo, _)| undo)
-                    || st.liquify_open()
-                    || st.canvas_can_step(true)
-                    || st.has_crop_undo()
-                    || st.shape.is_some()
-                    || st.adjust.touched()
-                    || st.text_edit.as_ref().is_some_and(|e| e.has_step(true))),
+            // (Crop and Resize or the guide editor open: its own steps alone)
+            can_undo: editing.map_or_else(
+                || {
+                    path_undo
+                        || st.plugin_steps().is_some_and(|(undo, _)| undo)
+                        || st.liquify_open()
+                        || st.canvas_can_step(true)
+                        || st.has_crop_undo()
+                        || st.shape.is_some()
+                        || st.adjust.touched()
+                        || st.text_edit.as_ref().is_some_and(|e| e.has_step(true))
+                },
+                |(undo, _)| undo,
+            ),
             // an open shape has only its own drags to redo
             // Liquify open: only its own steps (and the step that kept it, once it came back by an
             // undo) to redo
             // (a freehand selection being drawn: what of it was taken back)
-            can_redo: if editing {
-                false
+            can_redo: if let Some((_, redo)) = editing {
+                redo
             } else if path_redo {
                 true
             } else if st.liquify_open() {

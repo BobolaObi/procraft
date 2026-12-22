@@ -507,6 +507,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "வரைதல் உதவி முடக்கப்பட்டது"),
     ("Drawing Assist on", "வரைதல் உதவி இயக்கப்பட்டது"),
     ("Drawing Guide", "வரைதல் வழிகாட்டி"),
+    ("Drawing Guide off", "வரைதல் வழிகாட்டி முடக்கப்பட்டது"),
+    ("Drawing Guide on", "வரைதல் வழிகாட்டி இயக்கப்பட்டது"),
     ("Drawing Guides", "வரைதல் வழிகாட்டிகள்"),
     ("Drawing Pad", "வரைவுப் பலகை"),
     ("Duplicate", "நகலாக்கு"),

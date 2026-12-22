@@ -534,6 +534,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Disegno assistito disattivato"),
     ("Drawing Assist on", "Disegno assistito attivato"),
     ("Drawing Guide", "Guida di disegno"),
+    ("Drawing Guide off", "Guida di disegno disattivata"),
+    ("Drawing Guide on", "Guida di disegno attivata"),
     ("Drawing Guides", "Guide di disegno"),
     ("Drawing Pad", "Area di prova"),
     ("Duplicate", "Duplica"),

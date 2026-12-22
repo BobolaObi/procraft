@@ -492,6 +492,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "ड्रॉइंग सहायता बंद"),
     ("Drawing Assist on", "ड्रॉइंग सहायता चालू"),
     ("Drawing Guide", "ड्रॉइंग गाइड"),
+    ("Drawing Guide off", "ड्रॉइंग गाइड बंद"),
+    ("Drawing Guide on", "ड्रॉइंग गाइड चालू"),
     ("Drawing Guides", "ड्रॉइंग गाइड"),
     ("Drawing Pad", "ड्रॉइंग पैड"),
     ("Duplicate", "डुप्लिकेट बनाएँ"),

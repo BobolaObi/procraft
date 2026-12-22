@@ -143,8 +143,13 @@ fun GuideEditor(vm: CanvasViewModel) {
     var keypad by remember { mutableStateOf<SizeKeypad?>(null) }
     // up while the kind has a grid
     val open = keypad?.takeIf { g.kind == GuideType.GRID || g.kind == GuideType.ISOMETRIC }
-    BackHandler(open != null) { keypad = null }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // (a size typed on the keypad is one undo step, however many keys)
+    val typed = {
+        keypad = null
+        vm.editorLetGo()
+    }
+    BackHandler(open != null) { typed() }
+    BoxWithConstraints(Modifier.fillMaxSize().onLetGo { if (open == null) vm.editorLetGo() }) {
         // the canvas: its touches passed on to it as they come, where the shared touches drag the
         // handles (a perspective tap adds a point) and move and zoom the view; nothing paints, and
         // nothing under the editor takes them
@@ -192,7 +197,7 @@ fun GuideEditor(vm: CanvasViewModel) {
                         t.length < 7 -> type(t + key)
                     }
                 },
-                onDone = { keypad = null },
+                onDone = typed,
             )
         }
     }

@@ -549,6 +549,8 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Drawing Assist off", "Zeichenhilfe aus"),
     ("Drawing Assist on", "Zeichenhilfe an"),
     ("Drawing Guide", "Zeichenhilfslinien"),
+    ("Drawing Guide off", "Zeichenhilfslinien aus"),
+    ("Drawing Guide on", "Zeichenhilfslinien an"),
     ("Drawing Guides", "Zeichenhilfslinien"),
     ("Drawing Pad", "Probefläche"),
     ("Duplicate", "Duplizieren"),

@@ -299,7 +299,7 @@ fun BoxWithConstraintsScope.GuideEditor(vm: PocketViewModel) {
             val safeTop = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val tall = if (vm.guideKeypad) maxHeight - footButtons() - CardSize.Bottom - safeTop - GuideKeypadSize.CardTop else CardSize.GuideHeight
             val f = cardFrame(maxWidth, maxHeight - footButtons(), tall)
-            ToolCard(k, f, { vm.guideTall = it }, { CardHeader(tr("Drawing Guide"), k, f) { vm.closeGuideEditor(it) } }) {
+            ToolCard(k, f, { vm.guideTall = it }, { CardHeader(tr("Drawing Guide"), k, f) { vm.closeGuideEditor(it) } }, vm::editorLetGo) {
                 GuideKinds(vm, g, k, f)
                 GuideRows(vm, g, k, f)
             }
