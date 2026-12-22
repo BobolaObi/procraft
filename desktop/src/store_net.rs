@@ -73,11 +73,23 @@ impl RegistryNetwork for CurlNetwork {
             curl.creation_flags(0x0800_0000);
         }
         let ran = curl.output();
-        let read = std::fs::read(&body).unwrap_or_default();
+        let read = std::fs::read(&body);
         let _ = std::fs::remove_file(&body);
         let out = match ran {
             Ok(out) => out,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return failed(NO_CURL),
+            Err(e) => return failed(e.to_string()),
+        };
+        // cut short (or out of time, or too big): its head came and part of its body, which kept with its
+        // ETag would never be asked for whole
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return failed(if why.is_empty() { format!("curl: {}", out.status) } else { why });
+        }
+        let read = match read {
+            Ok(read) => read,
+            // (an answer with no body leaves no file)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return failed(e.to_string()),
         };
         let printed = String::from_utf8_lossy(&out.stdout);
@@ -202,6 +214,20 @@ mod tests {
         let answer = net("redirect").fetch(get(&format!("{at}/x"), &[]));
         assert_eq!(answer.status, 302);
         assert!(answer.headers.iter().any(|h| h.name == "Location" && h.value == "https://example.com/x"));
+        // nothing changed: no body, and no failure
+        let (at, _) = serve(b"HTTP/1.1 304 Not Modified\r\nETag: \"a\"\r\n\r\n", 1);
+        let answer = net("same").fetch(get(&format!("{at}/x"), &[]));
+        assert_eq!((answer.status, answer.body.len(), answer.error), (304, 0, None));
+        // cut short, by its length or in pieces: no answer at all, though its head came whole
+        for short in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nETag: \"b\"\r\n\r\nhello"[..],
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nETag: \"b\"\r\n\r\n5\r\nhello\r\n"[..],
+        ] {
+            let (at, _) = serve(short, 1);
+            let answer = net("short").fetch(get(&format!("{at}/stats.json"), &[]));
+            assert_eq!((answer.status, answer.body.len()), (0, 0), "{:?}", answer.error);
+            assert!(answer.error.is_some_and(|e| !e.is_empty()));
+        }
         // nothing there: status 0 and why
         let answer = net("none").fetch(get("http://127.0.0.1:9/none", &[]));
         assert_eq!(answer.status, 0);
