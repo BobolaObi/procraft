@@ -2,7 +2,8 @@
 //! Windows, the Trash on a Mac, the desktop's trash on Linux), not erased: one deleted by mistake,
 //! or deleted because it looked lost (Discord, 12-02: an artwork whose layers a GPU had filled with
 //! garbage, deleted, gone for good though an earlier version of it was still on the disk), comes
-//! back from there. Where the trash won't take it, it is erased, as before, and the log says so.
+//! back from there. Where the trash won't take it, it is erased, as before, and the log says so; where
+//! the system asked whether to erase it for good and was told no, it stays.
 //! The gallery looks as before; its Delete asks saying where they go ([`DELETED_GO`]).
 
 use std::path::Path;
@@ -17,15 +18,53 @@ pub const DELETED_GO: &str = procraft_core::message!("Deleted artworks go to the
 #[cfg(all(unix, not(target_os = "macos")))]
 pub const DELETED_GO: &str = procraft_core::message!("Deleted artworks go to the trash, where you can get them back.");
 
+/// Why something didn't go to the trash.
+#[derive(Debug, PartialEq, Eq)]
+enum Refused {
+    /// The user, asked whether to erase it for good, said no (or it was left for want of an answer).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Kept,
+    /// The trash can't take it.
+    CantTake(String),
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Refused::CantTake(why.to_owned())
+    }
+}
+
 /// Deletes the artwork or stack in `dir` from `store`: into the system's trash, or erased where the
-/// trash won't take it.
+/// trash won't take it; left where it is if the user said no to erasing it.
 pub fn delete(store: &procraft_core::ArtworkStore, dir: String) {
+    delete_by(store, dir, to_trash);
+}
+
+/// [`delete`], put in the trash by `to_trash`.
+fn delete_by(store: &procraft_core::ArtworkStore, dir: String, to_trash: impl FnOnce(&Path) -> Result<(), Refused>) {
     match to_trash(Path::new(&dir)) {
         Ok(()) => log::info!("an artwork's folder put in the system's trash"),
-        Err(e) => {
+        Err(Refused::Kept) => log::info!("an artwork's folder kept: it wasn't to be erased for good"),
+        Err(Refused::CantTake(e)) => {
             log::warn!("the system's trash didn't take an artwork's folder ({e}): it is erased");
             store.delete(dir);
         }
+    }
+}
+
+/// What the shell's delete came to, by the code it gave, whether anything of it was called off, and
+/// whether what was deleted is still `there`. Only a failure of the shell's own lets the app erase:
+/// a no comes back as a success called off, or as one of two codes.
+#[cfg(any(test, windows))]
+fn shell_said(code: i32, called_off: bool, there: bool) -> Result<(), Refused> {
+    /// The shell's own code for a delete the user called off, and the system's.
+    const CALLED_OFF: [i32; 2] = [0x75, 1223];
+    if !there {
+        Ok(())
+    } else if code == 0 || called_off || CALLED_OFF.contains(&code) {
+        Err(Refused::Kept)
+    } else {
+        Err(Refused::CantTake(format!("the shell said {code:#x}")))
     }
 }
 
@@ -33,7 +72,7 @@ pub fn delete(store: &procraft_core::ArtworkStore, dir: String) {
 /// good without saying so (one too big for the bin is asked about, over the app's window).
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn to_trash(path: &Path) -> Result<(), String> {
+fn to_trash(path: &Path) -> Result<(), Refused> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::Shell::{
         FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW,
@@ -41,7 +80,7 @@ fn to_trash(path: &Path) -> Result<(), String> {
     };
     use windows::core::PCWSTR;
     if !path.exists() {
-        return Err("it isn't there".to_owned());
+        return Err("it isn't there".into());
     }
     // the path ended by two nulls (a list of one)
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
@@ -55,37 +94,31 @@ fn to_trash(path: &Path) -> Result<(), String> {
     };
     // SAFETY: `op` names one path, null-ended twice, alive for the call; the window (if any) is the
     // app's own, on this thread
-    let failed = unsafe { SHFileOperationW(&mut op) };
-    if failed != 0 {
-        return Err(format!("the shell said {failed:#x}"));
-    }
-    if op.fAnyOperationsAborted.as_bool() || path.exists() {
-        return Err("it was left where it was".to_owned());
-    }
-    Ok(())
+    let code = unsafe { SHFileOperationW(&mut op) };
+    shell_said(code, op.fAnyOperationsAborted.as_bool(), path.exists())
 }
 
 /// Moves the file or folder at `path` into the Trash.
 #[cfg(target_os = "macos")]
-fn to_trash(path: &Path) -> Result<(), String> {
+fn to_trash(path: &Path) -> Result<(), Refused> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, None)
-        .map_err(|e| e.localizedDescription().to_string())
+        .map_err(|e| Refused::CantTake(e.localizedDescription().to_string()))
 }
 
 /// Moves the file or folder at `path` into the desktop's trash, as the freedesktop.org trash
 /// specification lays it out: its note in `info` (written first, a name of its own), then it into
 /// `files` under the same name. Only within one file system (a move, never a copy).
 #[cfg(all(unix, not(target_os = "macos")))]
-fn to_trash(path: &Path) -> Result<(), String> {
+fn to_trash(path: &Path) -> Result<(), Refused> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .filter(|d| !d.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .ok_or("no home folder")?;
-    trash_into(&data.join("Trash"), path, std::time::SystemTime::now())
+    trash_into(&data.join("Trash"), path, std::time::SystemTime::now()).map_err(Refused::CantTake)
 }
 
 /// [`to_trash`] into the trash folder `trash`, deleted at `now`.
@@ -188,6 +221,28 @@ mod tests {
         assert_eq!(deletion_date(at), "2025-12-02T03:04:05");
         assert_eq!(deletion_date(std::time::UNIX_EPOCH), "1970-01-01T00:00:00");
         assert_eq!(percent_encoded("/home/ä b/x"), "/home/%C3%A4%20b/x");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// "No" to erasing an artwork for good leaves it whole; one the trash can't take is erased. (Neither
+    /// goes near the system's own trash.)
+    #[test]
+    fn an_artwork_the_user_said_no_to_erasing_stays() {
+        let root = std::env::temp_dir().join(format!("procraft-trash-no-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = procraft_core::ArtworkStore::open(root.join("gallery").to_string_lossy().into_owned());
+        let dir = root.join("gallery").join("1f2e");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("artwork.json"), "doc").unwrap();
+        let named = || dir.to_string_lossy().into_owned();
+        // each way the shell tells of a no: called off, or a code of its own
+        for (code, called_off) in [(0, true), (0, false), (0x75, false), (1223, false), (1223, true)] {
+            delete_by(&store, named(), |path| shell_said(code, called_off, path.exists()));
+            assert_eq!(std::fs::read_to_string(dir.join("artwork.json")).unwrap(), "doc", "{code:#x} {called_off}");
+        }
+        delete_by(&store, named(), |path| shell_said(0x78, false, path.exists()));
+        assert!(!dir.exists(), "what the trash can't take is erased, as before");
+        assert_eq!(shell_said(0, false, false), Ok(()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
