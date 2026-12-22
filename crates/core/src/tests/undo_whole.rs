@@ -448,9 +448,13 @@ fn a_vector_layers_history_is_small_and_a_plain_canvas_saves_as_quickly() {
     for n in 0..60u32 {
         stroke_across(&plain, 20.0 + n as f32 * 15.0, 50.0, 950.0);
     }
+    // (a run's first save is its slow one, whichever it is, and under load so is whichever of a pair
+    // goes first: one that isn't counted goes first, the two take turns after it, and the quicker
+    // of each is the one compared)
+    let before = Some(Off::StepLists);
     let mut took = Vec::new();
     for (name, off) in
-        [("with", None), ("before", Some(Off::StepLists)), ("with", None), ("before", Some(Off::StepLists))]
+        [("not counted, with", None), ("with", None), ("before", before), ("before", before), ("with", None)]
     {
         let to = Path::new(&dir).join(format!("plain-{}", took.len()));
         crate::project::tests_took::start();
@@ -465,15 +469,16 @@ fn a_vector_layers_history_is_small_and_a_plain_canvas_saves_as_quickly() {
             began.elapsed(),
             history_bytes(&to)
         );
-        took.push((began.elapsed(), held, history_bytes(&to)));
+        took.push((name, began.elapsed(), history_bytes(&to)));
     }
-    let (with, before) = (took[2], took[3]);
+    let quicker = |which: &str| took.iter().filter(|t| t.0 == which).min_by_key(|t| t.1).copied().unwrap();
+    let (with, before) = (quicker("with"), quicker("before"));
     assert!(with.2 <= before.2 + 4096, "the history takes {} B with the lists, {} B before", with.2, before.2);
     assert!(
-        with.0 < before.0 * 2 + std::time::Duration::from_millis(100),
+        with.1 < before.1 * 2 + std::time::Duration::from_millis(100),
         "{:?} with the lists, {:?} before",
-        with.0,
-        before.0
+        with.1,
+        before.1
     );
     assert_eq!(gpu.errors(), 0, "GPU validation errors");
     let _ = std::fs::remove_dir_all(&dir);
