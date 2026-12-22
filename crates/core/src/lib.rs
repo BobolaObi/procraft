@@ -4001,6 +4001,21 @@ impl CanvasSession {
         }
     }
 
+    /// Asks the render thread to stop drawing, and returns at once: for a window that is the
+    /// core's own to keep until the thread has let go of it (the iPad's layer, which it retains),
+    /// as its artwork is left. The thread is waited for by what comes next of the session
+    /// ([`CanvasSession::release_canvas`], off the app's thread there; another
+    /// [`CanvasSession::attach_window`]; [`CanvasSession::detach_window`]). Waited for on the app's
+    /// thread, a render thread still making its canvas (the pipelines being compiled, at a first
+    /// start) held the iPad's interface 3.5 s as an artwork was left (#633).
+    pub fn stop_window(&self) {
+        self.shared.set_frames_take_pen(false);
+        if self.shared.thread.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            self.shared.lock().stop = true;
+            self.shared.wake.notify_all();
+        }
+    }
+
     /// The screen's refresh was told by the app's display link (the iPad's `CADisplayLink`): the
     /// one that called at `at_ms`, the next at `next_ms`, both on the clock the touches are timed
     /// on (ms). The session's frames are timed to them (see `told_refreshes.rs`). Whether to go
@@ -5113,6 +5128,9 @@ impl CanvasSession {
     /// or not, and a model's), once the artwork is saved and left: a large artwork's memory is
     /// free at once rather than whenever this object is collected. Nothing is drawn after.
     pub fn release_canvas(&self) {
+        // (a render thread only asked to stop, see `stop_window`, is waited for first: it may
+        // still be making the canvas let go here)
+        self.detach_window();
         self.shared.left.store(true, std::sync::atomic::Ordering::Release);
         {
             let mut st = self.shared.lock();

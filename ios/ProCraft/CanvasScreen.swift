@@ -1204,7 +1204,10 @@ final class CanvasViewController: UIViewController, UIPencilInteractionDelegate 
         StrokeSound.shared.follow(nil, on: false)
         // the gallery zooms out of the artwork's cell, a picture of the canvas fading away over it
         GalleryZoomer.shared.close(session, dir: dir, pixels: canvas.window?.screen.scale ?? canvas.traitCollection.displayScale)
-        canvas.detach()
+        // its render thread asked to stop, and waited for off the main thread below (by the
+        // session's `releaseCanvas`): waited for here, one still making its canvas held the
+        // interface for seconds
+        let stopping = canvas.detachUnwaited()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers.removeAll()
         // the second display let go before the canvas is
@@ -1227,7 +1230,10 @@ final class CanvasViewController: UIViewController, UIPencilInteractionDelegate 
             session.releaseCanvas()
             // and the rest of it once nothing holds the session: the log says if anything does
             CanvasLife.lookAfterLeaving(session, model: left, canvases: canvases)
-            DispatchQueue.main.async { Gallery.artworkKept(failure: nil) }
+            DispatchQueue.main.async {
+                CanvasView.stopped(stopping)
+                Gallery.artworkKept(failure: nil)
+            }
         }
         then?()
     }
