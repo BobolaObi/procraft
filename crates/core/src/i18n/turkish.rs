@@ -1166,6 +1166,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Fiziksel genişlik"),
     ("Picked", "Seçili"),
     ("Picking color from canvas", "Tuvalden renk alınıyor"),
+    ("Picking color from active layer", "Etkin katmandan renk alınıyor"),
     ("Picking color from reference", "Referans görselinden renk alınıyor"),
     ("Picks the layer drawn under the pen", "Kalemin altında çizim bulunan katmanı seçer"),
     ("Picture", "Görsel"),

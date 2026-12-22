@@ -1088,6 +1088,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "ความกว้างจริง"),
     ("Picked", "เลือกอยู่"),
     ("Picking color from canvas", "กำลังดูดสีจากแคนวาส"),
+    ("Picking color from active layer", "กำลังดูดสีจากเลเยอร์ที่ใช้งาน"),
     ("Picking color from reference", "กำลังดูดสีจากภาพอ้างอิง"),
     ("Picks the layer drawn under the pen", "เลือกเลเยอร์ที่มีภาพตรงปลายปากกา"),
     ("Picture", "ภาพ"),

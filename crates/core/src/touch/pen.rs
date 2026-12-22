@@ -387,6 +387,9 @@ impl CanvasSession {
                             // the colour under the pen is taken
                             Some(h) if !cancelled => {
                                 t.pick_pen = true;
+                                if !s.picking {
+                                    self.pick_begins(&mut t);
+                                }
                                 out.push(TouchCommand::Pick { x: h.x, y: h.y });
                                 out.push(TouchCommand::PickDone);
                             }
@@ -497,8 +500,11 @@ impl CanvasSession {
         let near = hover.filter(PenHover::near);
         match (s.action, near) {
             (Some(GestureAction::Eyedropper), Some(h)) => {
-                s.picking = true;
+                let opens = !std::mem::replace(&mut s.picking, true);
                 t.pick_pen = true;
+                if opens {
+                    self.pick_begins(t);
+                }
                 out.push(TouchCommand::Pick { x: h.x, y: h.y });
             }
             (Some(GestureAction::Eyedropper), None) if s.picking => {

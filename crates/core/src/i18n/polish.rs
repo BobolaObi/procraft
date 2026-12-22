@@ -1205,6 +1205,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Szerokość wydruku"),
     ("Picked", "Wybrane"),
     ("Picking color from canvas", "Pobieranie koloru z płótna"),
+    ("Picking color from active layer", "Pobieranie koloru z aktywnej warstwy"),
     ("Picking color from reference", "Pobieranie koloru z okna referencji"),
     ("Picks the layer drawn under the pen", "Wybiera warstwę z rysunkiem pod końcówką rysika"),
     ("Picture", "Obraz"),

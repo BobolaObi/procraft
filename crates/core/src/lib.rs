@@ -2329,6 +2329,10 @@ pub(crate) struct Shared {
     pub(crate) previous_due: std::sync::atomic::AtomicU8,
     /// The canvas's touches (they call into the session, so they keep their own lock).
     pub(crate) touches: touch::TouchState,
+    /// The eyedropper open now reads the other of the canvas as shown and the current layer alone
+    /// than it began with: a second finger's tap flips it, the next pick begins as the settings
+    /// and plugins say (read without a lock, by the reads and the touches).
+    pub(crate) pick_flipped: std::sync::atomic::AtomicBool,
     /// The brush studio's pad being drawn again off the caller's thread (see
     /// [`CanvasSession::sync_pad`]).
     pub(crate) pad_sync: Mutex<studio::PadSync>,
@@ -3863,6 +3867,7 @@ impl CanvasSession {
                 found_full: std::sync::atomic::AtomicBool::new(false),
                 previous_due: std::sync::atomic::AtomicU8::new(previous::DUE_OPENED),
                 touches: Mutex::new(touch::Touches::default()),
+                pick_flipped: std::sync::atomic::AtomicBool::new(false),
                 pad_sync: Mutex::new(studio::PadSync::default()),
                 studio_previews: std::sync::atomic::AtomicU64::new(0),
                 studio_part_previews: Default::default(),

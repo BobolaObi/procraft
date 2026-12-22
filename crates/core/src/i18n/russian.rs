@@ -1187,6 +1187,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Ширина при печати"),
     ("Picked", "Выбрано"),
     ("Picking color from canvas", "Выбор цвета с холста"),
+    ("Picking color from active layer", "Выбор цвета с активного слоя"),
     ("Picking color from reference", "Выбор цвета с референса"),
     ("Picks the layer drawn under the pen", "Выбирает слой с рисунком под пером"),
     ("Picture", "Изображение"),

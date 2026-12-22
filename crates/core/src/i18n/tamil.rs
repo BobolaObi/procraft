@@ -1163,6 +1163,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "அச்சு அகலம்"),
     ("Picked", "தேர்ந்தெடுக்கப்பட்டது"),
     ("Picking color from canvas", "வரைதளத்திலிருந்து நிறம் எடுக்கிறது"),
+    ("Picking color from active layer", "செயலில் உள்ள அடுக்கிலிருந்து நிறம் எடுக்கிறது"),
     ("Picking color from reference", "மாதிரிக் காட்சியிலிருந்து நிறம் எடுக்கிறது"),
     ("Picks the layer drawn under the pen", "பேனாவின்கீழ் வரையப்பட்ட அடுக்கைத் தேர்ந்தெடுக்கும்"),
     ("Picture", "படம்"),

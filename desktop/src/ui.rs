@@ -121,6 +121,25 @@ impl BackgroundPick {
     }
 }
 
+/// The colour last named (Color Description Notifications): the one in use, or the one the
+/// eyedropper open would pick and whether it reads the current layer alone.
+#[derive(Clone, Copy, PartialEq)]
+struct Named {
+    rgb: u32,
+    picking: Option<bool>,
+}
+
+impl Named {
+    /// Whether it is said after `last`: a new colour, the eyedropper opening or switching what it
+    /// reads; not the eyedropper closing (what it picks was named).
+    fn said_after(self, last: Named) -> bool {
+        match self.picking {
+            Some(_) => self != last,
+            None => last.picking.is_none() && self.rgb != last.rgb,
+        }
+    }
+}
+
 pub struct Interface {
     pub actions: Vec<Action>,
     /// Where the canvas shows, clear of the bar (points).
@@ -290,7 +309,7 @@ pub struct Interface {
     model: bool,
     lighting: crate::lighting::LightingStudio,
     /// The colour last named (Color Description Notifications) and when.
-    named: Option<(u32, Instant)>,
+    named: Option<(Named, Instant)>,
     /// Text being added or edited.
     text: crate::text::TextEditor,
     /// A field had the keys as the last frame ended.
@@ -1447,22 +1466,30 @@ impl Interface {
     }
 
     /// With Color Description Notifications, the colour named in a message as it changes: at
-    /// once, or while it keeps changing, the latest at most every 150 ms.
+    /// once, or while it keeps changing, the latest at most every 150 ms. The eyedropper open, the
+    /// colour it would pick is named so, and again as what it reads is switched.
     fn name_colour(&mut self, ctx: &egui::Context) {
         const GAP: std::time::Duration = std::time::Duration::from_millis(150);
         if !self.prefs.colour_names {
             self.named = None;
             return;
         }
-        let rgb = to_hex(self.colours.rgb());
-        let (last, at) = *self.named.get_or_insert((rgb, Instant::now()));
-        if rgb == last {
+        let now = match &self.overlays.picking {
+            Some(p) => match p.rgb {
+                Some(rgb) => Named { rgb, picking: Some(p.from_layer) },
+                None => return,
+            },
+            None => Named { rgb: to_hex(self.colours.rgb()), picking: None },
+        };
+        let (last, at) = *self.named.get_or_insert((Named { picking: None, ..now }, Instant::now()));
+        if !now.said_after(last) {
+            self.named = Some((now, at));
             return;
         }
         let since = at.elapsed();
         if since >= GAP {
-            self.overlays.notice(procraft_core::colour_name(rgb), false);
-            self.named = Some((rgb, Instant::now()));
+            self.overlays.notice(procraft_core::colour_name(now.rgb), false);
+            self.named = Some((now, Instant::now()));
         } else {
             ctx.request_repaint_after(GAP - since);
         }
@@ -5019,6 +5046,19 @@ mod tests {
             assert!(plugins.set_slider(format!("{INTERFACE}.{key}"), scale).is_some(), "{key}");
         }
         (plugins, dir)
+    }
+
+    /// The eyedropper's colour is named as it opens, changes, or is read from the other of the
+    /// canvas and the current layer; let go or cancelled, nothing is said again.
+    #[test]
+    fn the_eyedroppers_colour_is_named_at_each_switch() {
+        let own = |rgb| Named { rgb, picking: None };
+        let pick = |rgb, layer| Named { rgb, picking: Some(layer) };
+        assert!(own(2).said_after(own(1)) && !own(1).said_after(own(1)));
+        assert!(pick(1, false).said_after(own(1)));
+        assert!(!pick(1, false).said_after(pick(1, false)));
+        assert!(pick(1, true).said_after(pick(1, false)) && pick(2, true).said_after(pick(1, true)));
+        assert!(!own(1).said_after(pick(1, true)) && !own(3).said_after(pick(1, true)));
     }
 
     #[test]

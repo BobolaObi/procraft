@@ -2,6 +2,8 @@ package io.github.artcraftandroid.procraft.ui
 
 import io.github.artcraftandroid.procraft.tr
 import android.graphics.BlurMaskFilter
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -35,14 +40,25 @@ import kotlin.math.roundToInt
 private val LoupeOuter = 69.dp
 private val LoupeInner = 53.5.dp
 
+/** The loupe's swell as what it reads is switched, as filmed: how big, how long out and back. */
+private const val LOUPE_SWELL = 1.17f
+private const val LOUPE_SWELLS_MS = 80
+private const val LOUPE_SETTLES_MS = 120
+
 /** Where the loupe's middle is for [pick] (window pixels, [density] of them a dp): [PickState.lift] above its point. */
 internal fun loupeMiddle(pick: PickState, density: Float) = IntOffset(pick.x.roundToInt(), pick.y.roundToInt() - (pick.lift * density).roundToInt())
 
+/** The notice's words: what the eyedropper reads, the reference window, the current layer alone or the canvas as shown. */
+internal fun pickingNotice(fromReference: Boolean, fromLayer: Boolean): String =
+    if (fromReference) tr("Picking color from reference") else if (fromLayer) tr("Picking color from active layer") else tr("Picking color from canvas")
+
+internal val PickingBarHeight = 24.dp
+
 /** The bar under the top bar while the eyedropper is open (on the canvas, or the reference window). */
 @Composable
-fun PickingBar(modifier: Modifier = Modifier, fromReference: Boolean = false) {
-    Box(modifier.fillMaxWidth().height(24.dp).background(Pc.MessageBar), contentAlignment = Alignment.Center) {
-        Text(if (fromReference) tr("Picking color from reference") else tr("Picking color from canvas"), color = Pc.MessageText, fontSize = 14.sp)
+fun PickingBar(modifier: Modifier = Modifier, fromReference: Boolean = false, fromLayer: Boolean = false) {
+    Box(modifier.fillMaxWidth().height(PickingBarHeight).background(Pc.MessageBar), contentAlignment = Alignment.Center) {
+        Text(pickingNotice(fromReference, fromLayer), color = Pc.MessageText, fontSize = 14.sp)
     }
 }
 
@@ -56,7 +72,16 @@ fun Loupe(pick: PickState, current: Color, modifier: Modifier) {
     val density = LocalDensity.current
     val side = with(density) { (LoupeOuter * 2 + 12.dp).roundToPx() }
     val middle = loupeMiddle(pick, density.density)
-    Canvas(modifier.offset { IntOffset(middle.x - side / 2, middle.y - side / 2) }.size(with(density) { side.toDp() })) {
+    // switched between the canvas and the current layer, it swells and settles back
+    val swell = remember { Animatable(1f) }
+    LaunchedEffect(pick.switched) {
+        if (pick.switched > 0) {
+            swell.animateTo(LOUPE_SWELL, tween(LOUPE_SWELLS_MS))
+            swell.animateTo(1f, tween(LOUPE_SETTLES_MS))
+        }
+    }
+    val swells = Modifier.graphicsLayer { scaleX = swell.value; scaleY = swell.value }
+    Canvas(modifier.offset { IntOffset(middle.x - side / 2, middle.y - side / 2) }.size(with(density) { side.toDp() }).then(swells)) {
         val c = center
         val outer = LoupeOuter.toPx()
         val inner = LoupeInner.toPx()

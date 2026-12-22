@@ -1154,6 +1154,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "حقیقی چوڑائی"),
     ("Picked", "منتخب"),
     ("Picking color from canvas", "کینوس سے رنگ لیا جا رہا ہے"),
+    ("Picking color from active layer", "فعال تہہ سے رنگ لیا جا رہا ہے"),
     ("Picking color from reference", "حوالے کی تصویر سے رنگ لیا جا رہا ہے"),
     ("Picks the layer drawn under the pen", "قلم کے نیچے بنی ہوئی تہہ چنتا ہے"),
     ("Picture", "تصویر"),

@@ -1088,6 +1088,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "實際寬度"),
     ("Picked", "已選取"),
     ("Picking color from canvas", "正在從畫布取色"),
+    ("Picking color from active layer", "正在從目前圖層取色"),
     ("Picking color from reference", "正在從參考視窗取色"),
     ("Picks the layer drawn under the pen", "選取筆尖下方有內容的圖層"),
     ("Picture", "圖片"),

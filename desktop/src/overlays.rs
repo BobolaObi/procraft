@@ -17,6 +17,8 @@ use crate::prefs::CursorStyle;
 
 const NOTICE_FILL: u32 = 0xC2424242;
 const NOTICE_INK: u32 = 0xFFD7D7D7;
+/// The eyedropper's band's height.
+const PICKING_BAR: f32 = 24.0;
 const NOTICE_IN: f32 = 0.3;
 const NOTICE_SHOWN: Duration = Duration::from_millis(750);
 const NOTICE_WARNING_SHOWN: Duration = Duration::from_millis(1500);
@@ -52,6 +54,10 @@ pub struct Picking {
     pub rgb: Option<u32>,
     /// On the reference window's picture, not the canvas.
     from_reference: bool,
+    /// Reading the current layer alone, not the canvas as shown (a second finger's tap).
+    pub from_layer: bool,
+    /// When that was last switched while it is open, if it was: the loupe swells and settles back.
+    switched: Option<Instant>,
     /// How far above `at` the loupe is centred (points): none on a pen's tip.
     lift: f32,
 }
@@ -273,6 +279,11 @@ impl Overlays {
             Some(p) => Some(loupe_texture(ctx, kept.as_ref(), p.side as usize, &p.pixels)),
             None => kept.as_ref().and_then(|k| k.image.clone()),
         };
+        let from_layer = seen.as_ref().map_or_else(|| kept.as_ref().is_some_and(|k| k.from_layer), |p| p.from_layer);
+        let switched = match &kept {
+            Some(k) if k.image.is_some() && k.from_layer != from_layer => Some(Instant::now()),
+            _ => kept.as_ref().and_then(|k| k.switched),
+        };
         let rgb = seen.and_then(|p| p.rgb);
         let ppp = ctx.pixels_per_point();
         // on a pen's tip, or clear above a mouse, as the touches say it was opened
@@ -282,6 +293,8 @@ impl Overlays {
             image,
             rgb: rgb.or_else(|| kept.and_then(|k| k.rgb)),
             from_reference: false,
+            from_layer,
+            switched,
             lift,
         });
     }
@@ -290,7 +303,15 @@ impl Overlays {
     /// `rgb`, the `side` x `side` pixels (RGBA) around it shown.
     pub fn pick_reference(&mut self, ctx: &egui::Context, at: Pos2, side: usize, rgba: &[u8], rgb: u32) {
         let image = Some(loupe_texture(ctx, self.picking.as_ref(), side, rgba));
-        self.picking = Some(Picking { at, image, rgb: Some(rgb), from_reference: true, lift: LOUPE_LIFT });
+        self.picking = Some(Picking {
+            at,
+            image,
+            rgb: Some(rgb),
+            from_reference: true,
+            from_layer: false,
+            switched: None,
+            lift: LOUPE_LIFT,
+        });
     }
 
     /// Draws them; `bar_shown` when the interface shows (the bands hang under the top bar).
@@ -324,7 +345,8 @@ impl Overlays {
                 if let Some(p) = &self.picking {
                     loupe(ui, p, current);
                     if bar_shown {
-                        let band = Rect::from_min_size(pos2(window.left(), under_bar), vec2(window.width(), 24.0));
+                        let band =
+                            Rect::from_min_size(pos2(window.left(), under_bar), vec2(window.width(), PICKING_BAR));
                         ui.painter().rect_filled(band, 0, argb(MESSAGE_BAR));
                         let ink = argb(MESSAGE_TEXT);
                         text(
@@ -333,6 +355,8 @@ impl Overlays {
                             Align2::CENTER_CENTER,
                             if p.from_reference {
                                 tr("Picking color from reference")
+                            } else if p.from_layer {
+                                tr("Picking color from active layer")
                             } else {
                                 tr("Picking color from canvas")
                             },
@@ -342,7 +366,9 @@ impl Overlays {
                         );
                     }
                 }
-                way = self.notice_band(ui, under_bar, window);
+                // (under the eyedropper's own band while that shows)
+                let picking_bar = if bar_shown && self.picking.is_some() { PICKING_BAR } else { 0.0 };
+                way = self.notice_band(ui, under_bar + picking_bar, window);
                 if self.shape_editing
                     && let Some(info) = &self.shape
                 {
@@ -670,15 +696,17 @@ fn loupe_texture(ctx: &egui::Context, before: Option<&Picking>, side: usize, rgb
 /// what is shown there at twice the size.
 fn loupe(ui: &Ui, p: &Picking, current: Color32) {
     let c = p.at - vec2(0.0, p.lift);
+    let swell = p.switched.map_or(1.0, |since| loupe_swell(since.elapsed().as_secs_f32()));
+    let (outer, inner) = (LOUPE_OUTER * swell, LOUPE_INNER * swell);
     let painter = ui.painter();
     let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(0x40) };
-    painter.add(shadow.as_shape(Rect::from_center_size(c, vec2(LOUPE_OUTER * 2.0, LOUPE_OUTER * 2.0)), LOUPE_OUTER));
+    painter.add(shadow.as_shape(Rect::from_center_size(c, vec2(outer * 2.0, outer * 2.0)), outer));
     let picked = p.rgb.map_or(current, |v| {
         let [_, r, g, b] = v.to_be_bytes();
         Color32::from_rgb(r, g, b)
     });
-    let mid = (LOUPE_OUTER + LOUPE_INNER) / 2.0;
-    let width = LOUPE_OUTER - LOUPE_INNER;
+    let mid = (outer + inner) / 2.0;
+    let width = outer - inner;
     half_ring(ui, c, mid, width, picked, true);
     half_ring(ui, c, mid, width, current, false);
     if let Some(t) = &p.image {
@@ -689,7 +717,7 @@ fn loupe(ui: &Ui, p: &Picking, current: Color32) {
         for k in 0..=steps {
             let a = k as f32 / steps as f32 * std::f32::consts::TAU;
             let (s, co) = a.sin_cos();
-            let at = c + vec2(co, s) * LOUPE_INNER;
+            let at = c + vec2(co, s) * inner;
             mesh.vertices.push(egui::epaint::Vertex {
                 pos: at,
                 uv: pos2(0.5 + co * 0.5, 0.5 + s * 0.5),
@@ -702,14 +730,20 @@ fn loupe(ui: &Ui, p: &Picking, current: Color32) {
         painter.add(egui::Shape::mesh(mesh));
     }
     let edge = egui::Stroke::new(0.5, argb(LOUPE_EDGE));
-    painter.circle_stroke(c, LOUPE_OUTER, edge);
-    painter.circle_stroke(c, LOUPE_INNER, edge);
+    painter.circle_stroke(c, outer, edge);
+    painter.circle_stroke(c, inner, edge);
     // the crosshair
     for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         let (w, h) = if dx != 0.0 { (2.0, 1.0) } else { (1.0, 2.0) };
         let at = c + vec2(dx * (1.75 + 1.0), dy * (1.75 + 1.0));
         painter.rect_filled(Rect::from_center_size(at, vec2(w, h)), 0, Color32::WHITE);
     }
+}
+
+/// How big the loupe is `t` seconds after what it reads was switched, as filmed: it swells by a sixth
+/// in 80 ms and is itself again 120 ms on.
+fn loupe_swell(t: f32) -> f32 {
+    1.0 + 0.17 * if t < 0.08 { ease(t / 0.08) } else { 1.0 - ease((t - 0.08) / 0.12) }
 }
 
 /// Half a ring round `c`: the top half, or the bottom.
@@ -829,6 +863,15 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, RawInput};
 
     use super::*;
+
+    /// Switched to the current layer alone, the loupe swells and is itself again.
+    #[test]
+    fn the_loupe_swells_as_what_it_reads_is_switched() {
+        assert_eq!(loupe_swell(0.0), 1.0);
+        assert!((loupe_swell(0.08) - 1.17).abs() < 1e-5);
+        assert!(loupe_swell(0.15) < 1.17 && loupe_swell(0.15) > 1.0);
+        assert_eq!((loupe_swell(0.2), loupe_swell(60.0)), (1.0, 1.0));
+    }
 
     /// The overlays over a window with a snapped shape, its bar shown.
     struct Shown {

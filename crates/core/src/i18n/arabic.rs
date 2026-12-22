@@ -1142,6 +1142,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "العرض الفعلي"),
     ("Picked", "مُختارة"),
     ("Picking color from canvas", "أخذ عينة لون من مساحة الرسم"),
+    ("Picking color from active layer", "أخذ عينة لون من الطبقة النشطة"),
     ("Picking color from reference", "أخذ عينة لون من نافذة المرجع"),
     ("Picks the layer drawn under the pen", "يحدد الطبقة المرسومة تحت القلم"),
     ("Picture", "صورة"),

@@ -1202,6 +1202,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Lebar fisik"),
     ("Picked", "Dipilih"),
     ("Picking color from canvas", "Mengambil warna dari kanvas"),
+    ("Picking color from active layer", "Mengambil warna dari lapisan aktif"),
     ("Picking color from reference", "Mengambil warna dari jendela referensi"),
     ("Picks the layer drawn under the pen", "Memilih lapisan yang terlihat di bawah ujung pena"),
     ("Picture", "Gambar"),

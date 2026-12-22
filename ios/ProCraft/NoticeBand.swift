@@ -61,7 +61,8 @@ struct NoticeBand: View {
         .frame(maxWidth: .infinity)
         .frame(height: noticeHeight)
         .clipped()
-        .offset(y: Pc.barShown)
+        // (under the eyedropper's own bar while that shows)
+        .offset(y: Pc.barShown + (model.picking != nil ? pickingBarHeight : 0))
         .opacity(shown > 0 ? 1 : 0)
         .allowsHitTesting(page != nil)
         .task(id: model.notice?.id) {

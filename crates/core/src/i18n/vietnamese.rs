@@ -1163,6 +1163,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Chiều rộng thực"),
     ("Picked", "Đã chọn"),
     ("Picking color from canvas", "Đang lấy màu từ khung vẽ"),
+    ("Picking color from active layer", "Đang lấy màu từ lớp đang chọn"),
     ("Picking color from reference", "Đang lấy màu từ ảnh tham chiếu"),
     ("Picks the layer drawn under the pen", "Chọn lớp có nét vẽ dưới đầu bút"),
     ("Picture", "Ảnh"),

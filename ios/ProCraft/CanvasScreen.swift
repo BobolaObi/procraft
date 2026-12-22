@@ -39,7 +39,7 @@ struct CanvasScreen: View {
                 if let pick = model.picking {
                     Loupe(pick: pick, current: CanvasSpace.shared.color(model.colorRgb()), pixels: model.pixels)
                     if !hidden {
-                        PickingBar(fromReference: pick.fromReference)
+                        PickingBar(fromReference: pick.fromReference, fromLayer: pick.fromLayer)
                             .offset(y: Pc.barShown)
                     }
                 }

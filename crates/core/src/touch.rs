@@ -43,6 +43,9 @@ const LIQUIFY_HELD_WAIT_MS: f64 = 110.0;
 const LIQUIFY_HELD_STEP_MS: f64 = 16.0;
 const LIQUIFY_HELD_SLOP: f32 = 3.0;
 const TAP_SLOP: f32 = 24.0;
+/// Another finger's tap switching what the eyedropper reads: down and up within this (GUESS: slower
+/// than a tap elsewhere may be, nothing else waiting on it, and shorter than a hand resting).
+const PICK_TAP_MS: f64 = 500.0;
 /// How far from an item (points) a tap of the selection tool on a plugin's layer still takes it.
 const TAP_REACH: f32 = 6.0;
 /// Each of the fingers tapped together stays short of this (points) from where it landed, and
@@ -777,6 +780,9 @@ pub(crate) struct Touches {
     pick_next: bool,
     /// The eyedropper open now was opened by a pen (its loupe on the pen's tip).
     pick_pen: bool,
+    /// Another finger landed while a touch holds the eyedropper: which, where and when. Lifted
+    /// soon and near there, it was a tap.
+    pick_tap: Option<(u64, (f32, f32), f64)>,
     modify_held: bool,
     modify_used: bool,
     /// The touch made while the modify button is held, and what it does.
@@ -961,6 +967,7 @@ impl Default for Touches {
             lift_wait: None,
             pick_next: false,
             pick_pen: false,
+            pick_tap: None,
             modify_held: false,
             modify_used: false,
             modify_pointer: None,
@@ -2294,6 +2301,10 @@ impl CanvasSession {
                 waiting if t.pen_pointer.is_some() || Self::pen_over(&t) => {
                     t.palms.extend(waiting.map(|(other, _, _)| other));
                     t.palms.push(id);
+                    // the pen holding the eyedropper, a finger may yet tap (a hand rests)
+                    if Self::pick_holder(&t).is_some() {
+                        t.pick_tap = Some((id, (first.x, first.y), first.time_ms));
+                    }
                 }
                 None => t.palm_wait = Some((id, kind, samples)),
                 Some((other, other_kind, other_samples)) => {
@@ -2410,7 +2421,8 @@ impl CanvasSession {
                 self.adjustment_clone_move(at.0 - gx, at.1 - gy);
                 out.push(TouchCommand::AdjustChanged);
             }
-            Mode::Pick => out.push(TouchCommand::Pick { x: at.0, y: at.1 }),
+            // only the touch holding the eyedropper moves it (another's tap switches what it reads)
+            Mode::Pick if id == t.stroke_pointer => out.push(TouchCommand::Pick { x: at.0, y: at.1 }),
             Mode::QuickMenu if id == t.stroke_pointer => out.push(TouchCommand::QuickMenuAim { x: at.0, y: at.1 }),
             Mode::Companion if id == t.stroke_pointer => {
                 let last = std::mem::replace(&mut t.companion_last, at);
@@ -2822,6 +2834,12 @@ impl CanvasSession {
                 let painting = t.mode == Mode::Finger;
                 let at = t.down_at;
                 t.mode = if purpose == GestureAction::Eyedropper { Mode::Pick } else { Mode::Idle };
+                if t.mode == Mode::Pick {
+                    self.pick_begins(&mut t);
+                    if let [held] = t.down.as_slice() {
+                        t.stroke_pointer = held.id;
+                    }
+                }
                 // the QuickMenu opened by the finger held: it goes on to aim at its buttons
                 if purpose == GestureAction::QuickMenu
                     && let [held] = t.down.as_slice()
@@ -2979,6 +2997,8 @@ impl CanvasSession {
         if t.pick_next || (is_pen(kind) && t.pen.squeeze_takes_touch()) {
             t.mode = Mode::Pick;
             t.pick_pen = is_pen(kind);
+            t.stroke_pointer = id;
+            self.pick_begins(t);
             out.push(TouchCommand::Pick { x: at.0, y: at.1 });
             return;
         }
@@ -3175,6 +3195,8 @@ impl CanvasSession {
                 Some(GestureAction::Eyedropper) => {
                     t.mode = Mode::Pick;
                     t.pick_pen = false;
+                    t.stroke_pointer = id;
+                    self.pick_begins(t);
                     out.push(TouchCommand::Pick { x: at.0, y: at.1 });
                     return;
                 }
@@ -3285,7 +3307,15 @@ impl CanvasSession {
         }
         // (a pen waiting for a panel is a pen: fingers landing leave it to draw)
         let pen_held = t.held.as_ref().is_some_and(|h| is_pen(h.kind));
-        if matches!(t.mode, Mode::Pen | Mode::Pick) || pen_held {
+        // while a touch holds the eyedropper another finger only taps (see `pick_tapped`): no pan,
+        // zoom, undo or QuickMenu
+        if Self::pick_holder(t).is_some() {
+            if kind == PointerKind::Finger {
+                t.pick_tap = t.down.last().map(|d| (d.id, d.at, now));
+            }
+            return;
+        }
+        if t.mode == Mode::Pen || pen_held {
             return;
         }
         t.held = None;
@@ -3419,6 +3449,10 @@ impl CanvasSession {
         }
         if let Some(i) = t.palms.iter().position(|palm| *palm == id) {
             t.palms.remove(i);
+            if !cancelled {
+                let last = last_of(&samples);
+                self.pick_tapped(&mut t, id, last.map(|s| (s.x, s.y)), last.map(|s| s.time_ms), &mut out);
+            }
             return out;
         }
         let Some(i) = t.down.iter().position(|d| d.id == id) else { return out };
@@ -3467,6 +3501,22 @@ impl CanvasSession {
             return out;
         }
         if !t.down.is_empty() {
+            // another finger's lift while a touch holds the eyedropper is a tap's or nothing; the
+            // holder's own ends it, and those left do nothing until they lift
+            if let Some(holder) = Self::pick_holder(&t) {
+                if id == holder {
+                    t.pick_next = false;
+                    t.pick_tap = None;
+                    t.mode = Mode::Idle;
+                    t.tap_done = true;
+                    t.pan_last = None;
+                    out.push(if cancelled { TouchCommand::PickCancel } else { TouchCommand::PickDone });
+                } else if !cancelled {
+                    let last = last_of(&samples);
+                    self.pick_tapped(&mut t, id, last.map(|s| (s.x, s.y)), last.map(|s| s.time_ms), &mut out);
+                }
+                return out;
+            }
             // the touches on the menu lift doing nothing; the QuickMenu's own lifting first, they
             // do nothing more until they lift
             if t.mode == Mode::QuickMenu {
@@ -3802,6 +3852,43 @@ impl CanvasSession {
         }
     }
 
+    /// The touch holding the eyedropper open on the canvas, if one does.
+    fn pick_holder(t: &Touches) -> Option<u64> {
+        match t.modify_pointer {
+            Some((pointer, GestureAction::Eyedropper)) => Some(pointer),
+            _ => (t.mode == Mode::Pick).then_some(t.stroke_pointer),
+        }
+    }
+
+    /// The eyedropper opens, reading what the settings and plugins say.
+    fn pick_begins(&self, t: &mut Touches) {
+        t.pick_tap = None;
+        self.shared.pick_flipped.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Finger `id` lifts at `at`: if it tapped while another touch holds the eyedropper, what that
+    /// reads switches, the canvas as shown or the current layer alone, and it is read again where
+    /// it is.
+    fn pick_tapped(
+        &self,
+        t: &mut Touches,
+        id: u64,
+        at: Option<(f32, f32)>,
+        now: Option<f64>,
+        out: &mut Vec<TouchCommand>,
+    ) {
+        let Some((_, from, since)) = t.pick_tap.take_if(|tap| tap.0 == id) else { return };
+        let Some(holder) = Self::pick_holder(t) else { return };
+        let still = at.is_none_or(|at| dist(at, from) <= TAP_SLOP * t.scale);
+        if !still || now.is_some_and(|now| now - since > PICK_TAP_MS) {
+            return;
+        }
+        if let Some(held) = t.down.iter().find(|d| d.id == holder) {
+            self.shared.pick_flipped.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+            out.push(TouchCommand::Pick { x: held.at.0, y: held.at.1 });
+        }
+    }
+
     /// The touch made while the modify button is held begins.
     fn modify_begins(
         &self,
@@ -3814,7 +3901,10 @@ impl CanvasSession {
         let at = (first.x, first.y);
         match purpose {
             GestureAction::Eyedropper => {
-                self.touches().pick_pen = is_pen(kind);
+                let mut t = self.touches();
+                t.pick_pen = is_pen(kind);
+                self.pick_begins(&mut t);
+                drop(t);
                 out.push(TouchCommand::Pick { x: at.0, y: at.1 });
             }
             GestureAction::Smudge | GestureAction::Erase | GestureAction::Assisted => {
@@ -6824,6 +6914,93 @@ mod tests {
     /// The window pixels a point takes in `s` (as its touches take them).
     fn per_point(s: &CanvasSession) -> f32 {
         s.shared.lock().display_scale
+    }
+
+    /// Discord: while a finger holds the eyedropper, another finger's tap switches what it reads
+    /// (the canvas as shown, the current layer alone) and back at each next; the eyedropper is read
+    /// again where the first finger is, and the second finger moves nothing: no view, no undo, no
+    /// pick at its own place. A new pick begins on the canvas again. Before, the tap did nothing.
+    #[test]
+    fn another_fingers_tap_switches_what_the_eyedropper_reads() {
+        let s = session();
+        let flipped = || s.shared.pick_flipped.load(std::sync::atomic::Ordering::Relaxed);
+        let here = TouchCommand::Pick { x: 200.0, y: 200.0 };
+        s.touch_down(1, PointerKind::Finger, at(200.0, 200.0, 0.0));
+        assert!(s.touch_tick(400.0).contains(&here), "held still, it picks");
+        assert!(!flipped());
+        // another lands: nothing yet, and its moves pick nothing (the first finger holds it)
+        let out = s.touch_down(2, PointerKind::Finger, at(320.0, 300.0, 500.0));
+        assert!(out.is_empty(), "{out:?}");
+        assert!(!flipped());
+        assert_eq!(s.touches().mode, Mode::Pick);
+        let out = s.touch_move(2, at(325.0, 305.0, 520.0));
+        assert!(
+            !out.iter().any(|c| matches!(c, TouchCommand::Pick { .. })),
+            "the second finger's move picks nothing: {out:?}"
+        );
+        // lifted, it tapped: read again where the first finger is, and nothing else
+        assert_eq!(s.touch_up(2, at(325.0, 305.0, 540.0)), std::slice::from_ref(&here));
+        assert!(flipped(), "the layer alone");
+        // the first finger still moves it
+        assert!(s.touch_move(1, at(210.0, 205.0, 600.0)).contains(&TouchCommand::Pick { x: 210.0, y: 205.0 }));
+        // the next tap, by the same finger or another, switches back
+        s.touch_down(3, PointerKind::Finger, at(320.0, 300.0, 700.0));
+        assert_eq!(s.touch_up(3, at(320.0, 300.0, 740.0)), [TouchCommand::Pick { x: 210.0, y: 205.0 }]);
+        assert!(!flipped(), "the canvas again");
+        // a finger dragged, or resting a while, is no tap
+        s.touch_down(2, PointerKind::Finger, at(320.0, 300.0, 750.0));
+        s.touch_move(2, at(320.0, 380.0, 760.0));
+        assert_eq!(s.touch_up(2, at(320.0, 380.0, 770.0)), []);
+        s.touch_down(2, PointerKind::Finger, at(320.0, 300.0, 1000.0));
+        assert_eq!(s.touch_up(2, at(320.0, 300.0, 1900.0)), []);
+        assert!(!flipped());
+        // and once more, then it lets go
+        s.touch_down(2, PointerKind::Finger, at(320.0, 300.0, 2000.0));
+        s.touch_up(2, at(320.0, 300.0, 2030.0));
+        assert!(flipped());
+        assert!(s.touch_up(1, at(210.0, 205.0, 2100.0)).contains(&TouchCommand::PickDone));
+        // a pick after begins on the canvas; the holder lifting with another finger down ends it,
+        // and that finger does nothing more
+        s.touch_down(1, PointerKind::Finger, at(200.0, 200.0, 4000.0));
+        assert!(s.touch_tick(4400.0).contains(&here));
+        assert!(!flipped(), "each pick begins as the settings say");
+        s.touch_down(2, PointerKind::Finger, at(320.0, 300.0, 4500.0));
+        assert_eq!(s.touch_up(1, at(200.0, 200.0, 4550.0)), [TouchCommand::PickDone]);
+        assert_eq!(s.touch_move(2, at(300.0, 300.0, 4600.0)), []);
+        let out = s.touch_up(2, at(300.0, 300.0, 4650.0));
+        assert!(out.iter().all(|c| *c == TouchCommand::CursorGone), "{out:?}");
+        assert!(!flipped());
+    }
+
+    /// The eyedropper the modify button held opens, and the pen's (whose fingers are the hand's,
+    /// resting), switch by a finger's tap too, undoing nothing; the next pick opened so begins on
+    /// the canvas.
+    #[test]
+    fn a_fingers_tap_switches_the_modify_buttons_and_the_pens_eyedropper() {
+        let s = session();
+        let flipped = || s.shared.pick_flipped.load(std::sync::atomic::Ordering::Relaxed);
+        for kind in [PointerKind::Finger, PointerKind::Stylus] {
+            for (round, held) in [true, false].into_iter().enumerate() {
+                let t0 = 10_000.0 * (round + 1) as f64;
+                if held {
+                    s.set_modify_held(true);
+                } else {
+                    s.set_pick_next(true);
+                }
+                let here = TouchCommand::Pick { x: 70.0, y: 80.0 };
+                assert!(s.touch_down(1, kind, at(70.0, 80.0, t0)).contains(&here), "{kind:?} {held}");
+                assert!(!flipped(), "{kind:?} {held}: begins on the canvas");
+                assert_eq!(s.touch_down(2, PointerKind::Finger, at(300.0, 300.0, t0 + 100.0)), []);
+                assert_eq!(s.touch_up(2, at(300.0, 300.0, t0 + 160.0)), [here], "{kind:?} {held}");
+                assert!(flipped(), "{kind:?} {held}");
+                // a hand resting switches nothing
+                assert_eq!(s.touch_down(3, PointerKind::Finger, at(300.0, 300.0, t0 + 200.0)), []);
+                assert_eq!(s.touch_up(3, at(300.0, 300.0, t0 + 1500.0)), []);
+                assert!(flipped(), "{kind:?} {held}");
+                assert!(s.touch_up(1, at(70.0, 80.0, t0 + 1600.0)).contains(&TouchCommand::PickDone));
+                s.set_modify_held(false);
+            }
+        }
     }
 
     /// A finger drawing small circles (2 points across, a turn every 200 ms, a sample every 8 ms)

@@ -170,7 +170,19 @@ enum class Panel { NONE, LAYERS, COLOR, BRUSHES, ACTIONS, ADJUSTMENTS }
  * The eyedropper while it is open: the window point (pixels), what is shown around it, the colour it would pick, and
  * how far above the point its loupe is centred (dp: none for a pen, so its middle is under the tip).
  */
-class PickState(val x: Float, val y: Float, val image: ImageBitmap?, val rgb: Int?, val fromReference: Boolean = false, val lift: Float = LOUPE_LIFT_DP)
+class PickState(val x: Float, val y: Float, val image: ImageBitmap?, val rgb: Int?, val fromReference: Boolean = false, val lift: Float = LOUPE_LIFT_DP, val fromLayer: Boolean = false, val switched: Int = 0) {
+    /**
+     * This once read at ([x], [y]): what is shown there, the colour (none read, the last stays) and whether the current
+     * layer alone was read. [switched] counts another finger's switches of that since it opened (not what it opened with).
+     */
+    internal fun read(x: Float, y: Float, image: ImageBitmap?, rgb: Int?, fromLayer: Boolean) = PickState(
+        x, y, image ?: this.image, rgb ?: this.rgb, lift = lift, fromLayer = fromLayer,
+        switched = if (this.image != null && fromLayer != this.fromLayer) switched + 1 else switched,
+    )
+
+    /** Whether the colour is named after [before] (Color Description Notifications): it changed, or what is read did. */
+    internal fun names(before: PickState) = rgb != null && (rgb != before.rgb || switched != before.switched)
+}
 
 /** How far above a finger the eyedropper's loupe is centred (dp), clear of it. */
 const val LOUPE_LIFT_DP = 40f
@@ -8646,11 +8658,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                         val argb = IntArray(n * n) { i ->
                             (0xFF shl 24) or ((bytes[i * 4].toInt() and 0xFF) shl 16) or ((bytes[i * 4 + 1].toInt() and 0xFF) shl 8) or (bytes[i * 4 + 2].toInt() and 0xFF)
                         }
-                        Bitmap.createBitmap(argb, n, n, Bitmap.Config.ARGB_8888).asImageBitmap() to p.rgb?.toInt()
+                        Triple(Bitmap.createBitmap(argb, n, n, Bitmap.Config.ARGB_8888).asImageBitmap(), p.rgb?.toInt(), p.fromLayer)
                     }
                 }
                 val now = picking ?: break
-                picking = PickState(px, py, seen?.first ?: now.image, seen?.second ?: now.rgb, lift = now.lift)
+                val read = now.read(px, py, seen?.first, seen?.second, seen?.third ?: now.fromLayer)
+                picking = read
+                if (colorNames && read.names(now)) read.rgb?.let { rgb -> nameColorSoon { rgb } }
             }
         }
     }
@@ -9266,13 +9280,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * Names the colour in a message as it changes (Color Description Notifications): at once, or,
      * while it keeps changing, the latest colour at most every [COLOR_NAME_GAP_MS].
      */
-    private fun nameColorSoon() {
+    private fun nameColorSoon(rgb: () -> Int = ::colorRgb) {
         naming?.cancel()
         val wait = (namedAt + COLOR_NAME_GAP_MS - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
         naming = viewModelScope.launch {
             kotlinx.coroutines.delay(wait)
             namedAt = android.os.SystemClock.uptimeMillis()
-            message = io.github.artcraftandroid.procraft.ui.colourName(colorRgb())
+            message = io.github.artcraftandroid.procraft.ui.colourName(rgb())
         }
     }
 

@@ -1151,6 +1151,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "실제 너비"),
     ("Picked", "선택됨"),
     ("Picking color from canvas", "캔버스에서 색 추출 중"),
+    ("Picking color from active layer", "활성 레이어에서 색 추출 중"),
     ("Picking color from reference", "참조 창에서 색 추출 중"),
     ("Picks the layer drawn under the pen", "펜촉 위치에 그려진 레이어 선택"),
     ("Picture", "이미지"),

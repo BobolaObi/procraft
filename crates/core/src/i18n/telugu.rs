@@ -1103,6 +1103,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "ముద్రణ వెడల్పు"),
     ("Picked", "ఎంచుకున్నది"),
     ("Picking color from canvas", "కాన్వాస్ నుంచి రంగు తీసుకుంటోంది"),
+    ("Picking color from active layer", "సక్రియ పొర నుంచి రంగు తీసుకుంటోంది"),
     ("Picking color from reference", "నమూనా వీక్షణ నుంచి రంగు తీసుకుంటోంది"),
     ("Picks the layer drawn under the pen", "పెన్ కింద గీసిన పొరను ఎంచుకుంటుంది"),
     ("Picture", "బొమ్మ"),

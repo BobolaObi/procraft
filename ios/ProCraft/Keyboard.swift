@@ -422,15 +422,16 @@ struct TouchCompanion: View {
 
 extension CanvasModel {
     /// Names the colour as it changes (Color Description Notifications): at once, or, while it keeps
-    /// changing, the latest colour at most every `colourNameGap`.
-    func nameColourSoon() {
+    /// changing, the latest colour at most every `colourNameGap`. `rgb` is the eyedropper's, before
+    /// it is taken.
+    func nameColourSoon(_ rgb: UInt32? = nil) {
         naming?.cancel()
         let wait = max(namedAt.timeIntervalSinceNow + colourNameGap, 0)
         naming = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard let self, !Task.isCancelled else { return }
             self.namedAt = Date()
-            self.showNotice(colourName(rgb: self.colorRgb() & 0xFFFFFF))
+            self.showNotice(colourName(rgb: (rgb ?? self.colorRgb()) & 0xFFFFFF))
         }
     }
 }

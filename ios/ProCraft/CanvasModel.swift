@@ -2798,7 +2798,11 @@ final class CanvasModel {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let now = self.picking {
-                    self.picking = PickState(x: x, y: y, image: image ?? now.image, rgb: seen?.rgb ?? now.rgb, lift: now.lift)
+                    let read = now.read(x: x, y: y, image: image, rgb: seen?.rgb, fromLayer: seen?.fromLayer ?? now.fromLayer)
+                    self.picking = read
+                    if self.colorNames, read.names(after: now) {
+                        self.nameColourSoon(read.rgb)
+                    }
                 }
                 self.readPick()
             }

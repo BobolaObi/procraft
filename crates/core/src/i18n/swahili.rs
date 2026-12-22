@@ -1214,6 +1214,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Upana wa chapa"),
     ("Picked", "Vilivyochaguliwa"),
     ("Picking color from canvas", "Inachukua rangi kutoka turubai"),
+    ("Picking color from active layer", "Inachukua rangi kutoka tabaka inayotumika"),
     ("Picking color from reference", "Inachukua rangi kutoka kwenye marejeo"),
     ("Picks the layer drawn under the pen", "Huchagua tabaka lililochorwa chini ya kalamu"),
     ("Picture", "Picha"),

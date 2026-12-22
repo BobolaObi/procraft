@@ -1181,6 +1181,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Фізична ширина"),
     ("Picked", "Вибрано"),
     ("Picking color from canvas", "Вибір кольору з полотна"),
+    ("Picking color from active layer", "Вибір кольору з активного шару"),
     ("Picking color from reference", "Вибір кольору зі зразка"),
     ("Picks the layer drawn under the pen", "Вибирає шар під пером"),
     ("Picture", "Зображення"),

@@ -16,17 +16,38 @@ struct PickState {
     let rgb: UInt32?
     var fromReference = false
     var lift = fingerLoupeLift
+    /// It reads the current layer alone (a second finger's tap switches), not the canvas as shown.
+    var fromLayer = false
+    /// How often that was switched since it opened: the loupe swells at each.
+    var switched = 0
+
+    /// This once read at (`x`, `y`): none read, the picture and the colour stay.
+    func read(x: Float, y: Float, image: UIImage?, rgb: UInt32?, fromLayer: Bool) -> PickState {
+        PickState(
+            x: x, y: y, image: image ?? self.image, rgb: rgb ?? self.rgb, lift: lift, fromLayer: fromLayer,
+            switched: self.image != nil && fromLayer != self.fromLayer ? switched + 1 : switched
+        )
+    }
+
+    /// Whether the colour is named after `before` (Color Description Notifications): it changed, or
+    /// what is read did.
+    func names(after before: PickState) -> Bool {
+        rgb != nil && (rgb != before.rgb || switched != before.switched)
+    }
 }
+
+let pickingBarHeight: CGFloat = 24
 
 /// The bar under the top bar while the eyedropper is open.
 struct PickingBar: View {
     var fromReference = false
+    var fromLayer = false
 
     var body: some View {
-        Text(verbatim: fromReference ? tr("Picking color from reference") : tr("Picking color from canvas"))
+        Text(verbatim: fromReference ? tr("Picking color from reference") : fromLayer ? tr("Picking color from active layer") : tr("Picking color from canvas"))
             .font(.system(size: 14))
             .foregroundStyle(Pc.messageText)
-            .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
+            .frame(maxWidth: .infinity, minHeight: pickingBarHeight, maxHeight: pickingBarHeight)
             .background(Pc.messageBar)
     }
 }
@@ -39,6 +60,7 @@ struct Loupe: View {
     let current: Color
     /// Window pixels to a point.
     let pixels: CGFloat
+    @State private var swell: CGFloat = 1
 
     var body: some View {
         let area = (loupeOuter + 6) * 2
@@ -79,6 +101,14 @@ struct Loupe: View {
             }
         }
         .frame(width: area, height: area)
+        // switched between the canvas and the current layer, it swells and settles back, as filmed
+        .scaleEffect(swell)
+        .onChange(of: pick.switched) { _, switched in
+            guard switched > 0 else { return }
+            withAnimation(.easeOut(duration: 0.08)) { swell = 1.17 } completion: {
+                withAnimation(.easeInOut(duration: 0.12)) { swell = 1 }
+            }
+        }
         .position(x: CGFloat(pick.x) / pixels, y: CGFloat(pick.y) / pixels - CGFloat(pick.lift))
         .allowsHitTesting(false)
     }

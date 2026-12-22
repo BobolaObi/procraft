@@ -189,7 +189,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             vm.picking?.let { pick ->
                 val pickingZ = if (pick.fromReference) 1f else 0f
                 Loupe(pick, CanvasSpace.color(vm.colorRgb()), Modifier.zIndex(pickingZ))
-                if (!vm.barsHidden) PickingBar(Modifier.offset(y = Pc.barShown).zIndex(pickingZ), pick.fromReference)
+                if (!vm.barsHidden) PickingBar(Modifier.offset(y = Pc.barShown).zIndex(pickingZ), pick.fromReference, pick.fromLayer)
             }
             // the bars fade out as the interface hides, and back
             val barsShown = androidx.compose.animation.core.animateFloatAsState(if (vm.barsHidden) 0f else 1f, Motion.bars(), label = "bars").value
@@ -832,7 +832,9 @@ private val BottomPanels = setOf(
  * down from where it is. Either way it stays its full time from the new message.
  */
 @Composable
-private fun NoticeBand(vm: CanvasViewModel) = NoticeBand(vm.notice, Pc.barShown, vm::noticeGone, vm::openGesturePage)
+private fun NoticeBand(vm: CanvasViewModel) =
+    // (under the eyedropper's own bar while that shows)
+    NoticeBand(vm.notice, Pc.barShown + if (vm.picking != null) PickingBarHeight else 0.dp, vm::noticeGone, vm::openGesturePage)
 
 /** The band with message [n], [top] down the screen; the way to a page of Gesture controls, if it has one, opens it by [onPage]. */
 @Composable

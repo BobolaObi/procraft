@@ -1226,6 +1226,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Larghezza fisica"),
     ("Picked", "Selezionato"),
     ("Picking color from canvas", "Campionamento del colore dalla tela"),
+    ("Picking color from active layer", "Campionamento del colore dal livello attivo"),
     ("Picking color from reference", "Campionamento del colore dalla finestra di riferimento"),
     ("Picks the layer drawn under the pen", "Seleziona il livello visibile sotto la punta della penna"),
     ("Picture", "Immagine"),

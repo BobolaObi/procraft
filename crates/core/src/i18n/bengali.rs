@@ -1124,6 +1124,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "ছাপার প্রস্থ"),
     ("Picked", "বাছাই করা"),
     ("Picking color from canvas", "ক্যানভাস থেকে রং তোলা হচ্ছে"),
+    ("Picking color from active layer", "সক্রিয় স্তর থেকে রং তোলা হচ্ছে"),
     ("Picking color from reference", "রেফারেন্স উইন্ডো থেকে রং তোলা হচ্ছে"),
     ("Picks the layer drawn under the pen", "কলমের নিচে আঁকা স্তরটি বেছে নেয়"),
     ("Picture", "ছবি"),

@@ -1175,6 +1175,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "幅（実寸）"),
     ("Picked", "選択中"),
     ("Picking color from canvas", "キャンバスから色を取得中"),
+    ("Picking color from active layer", "アクティブなレイヤーから色を取得中"),
     ("Picking color from reference", "基準ウィンドウから色を取得中"),
     ("Picks the layer drawn under the pen", "ペン先の位置に描画されているレイヤーを選択"),
     ("Picture", "画像"),

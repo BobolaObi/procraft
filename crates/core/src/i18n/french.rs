@@ -1235,6 +1235,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Physical width", "Largeur physique"),
     ("Picked", "Sélectionnés"),
     ("Picking color from canvas", "Prélèvement de couleur sur la toile"),
+    ("Picking color from active layer", "Prélèvement de couleur sur le calque actif"),
     ("Picking color from reference", "Prélèvement de couleur dans la fenêtre de référence"),
     ("Picks the layer drawn under the pen", "Sélectionne le calque dessiné sous le stylet"),
     ("Picture", "Image"),
