@@ -90,6 +90,14 @@ fun startPluginFilter(vm: PocketViewModel, session: CanvasSession, id: String, o
             runCatching { session.pluginFilterStart(vm.plugins.plugins, id, dir) }.getOrElse { tr("The filter couldn't start.") }
         }
         why?.let(vm::tell)
+        // (the canvas left meanwhile: the session is closed)
+        if (vm.session !== session) return@launch
+        // the panel closed while it started: nothing would show its card, so it ends, changing nothing
+        if (vm.panel != Panel.Adjustments && session.adjustmentShown().adjustment == Adjustment.PLUGIN) {
+            session.adjustmentEnd(false)
+            vm.changed()
+            return@launch
+        }
         if (session.adjustmentShown().adjustment == Adjustment.PLUGIN) opened() else session.takeFailure()?.let(vm::tell)
         vm.changed()
     }

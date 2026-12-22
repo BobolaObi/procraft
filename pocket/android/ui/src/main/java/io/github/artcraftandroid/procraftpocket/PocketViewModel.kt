@@ -183,6 +183,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.Default) { runCatching { plugins.plugins.runAction(key, s) } }
             plugins.ran()
+            // (left meanwhile: the session is closed)
+            if (session !== s) return@launch
             s.takeFailure()?.let { tell(it) }
             changed()
         }
@@ -194,6 +196,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.Default) { runCatching { plugins.plugins.panelTouched(row.toUInt(), value, s) } }
             plugins.ran()
+            if (session !== s) return@launch
             s.takeFailure()?.let { tell(it) }
             changed()
         }
