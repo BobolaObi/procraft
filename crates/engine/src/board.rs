@@ -95,7 +95,8 @@ pub fn kept_crop(crop: [f32; 4]) -> [f32; 4] {
     let [x, y, w, h] = crop;
     let side = |at: f32, len: f32| {
         let at = at.clamp(0.0, 1.0 - LEAST_CROP);
-        (at, len.clamp(LEAST_CROP, 1.0 - at))
+        // (at the far edge what is left rounds to just under the least)
+        (at, len.clamp(LEAST_CROP, ((((1.0 - at).max(LEAST_CROP)).max(LEAST_CROP)).max(LEAST_CROP)).max(LEAST_CROP)))
     };
     let ((x, w), (y, h)) = (side(x, w), side(y, h));
     [x, y, w, h]
@@ -457,6 +458,16 @@ mod tests {
         let after = &drag.to(Vec2::new(-10.0, 20.0))[0];
         let want = [0.2, 0.2, 0.8, 0.8];
         assert!(after.crop.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4), "{after:?}");
+        // either side dragged to the far edge or past it leaves the least there
+        let one = vec![picture(1, [100.0, 200.0], at(0.0, 0.0))];
+        for by in [Vec2::new(500.0, 500.0), Vec2::new(-500.0, -500.0), Vec2::new(99.0, 198.0)] {
+            for grip in 0..8 {
+                let [x, y, w, h] = Drag::begin(&one, &[1], Grip::Crop(grip), Vec2::ZERO).unwrap().to(by)[0].crop;
+                assert!(w >= LEAST_CROP && h >= LEAST_CROP, "{grip} {by:?}: {w} {h}");
+                assert!(x + w <= 1.0 + 1e-6 && y + h <= 1.0 + 1e-6, "{grip} {by:?}: {x} {y} {w} {h}");
+            }
+        }
+        assert_eq!(kept_crop([0.99, 0.99, 0.5, 0.0]), [0.99, 0.99, LEAST_CROP, LEAST_CROP]);
         // a crop is one picture's
         let two = vec![board[0].clone(), picture(2, [1.0, 1.0], at(0.0, 0.0))];
         assert!(Drag::begin(&two, &[1, 2], Grip::Crop(0), Vec2::ZERO).is_none());
