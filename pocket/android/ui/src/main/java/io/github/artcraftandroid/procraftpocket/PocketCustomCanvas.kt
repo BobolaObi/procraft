@@ -324,7 +324,7 @@ fun CustomCanvasPage(vm: PocketViewModel) {
             horizontalArrangement = Arrangement.spacedBy(cancelX - importX - InfoSize.CancelWidth), verticalAlignment = Alignment.CenterVertically,
         ) {
             if (tab == 1) {
-                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { importer.launch(arrayOf("*/*")) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(InfoSize.CancelWidth, InfoSize.CancelHeight).clickable { runCatching { importer.launch(arrayOf("*/*")) } }, contentAlignment = Alignment.Center) {
                     Icon(PcIcons.TabImport, tr("Import"), Modifier.size(24.dp), tint = if (c.light) Color.Black else k.ink)
                 }
             }

@@ -549,7 +549,9 @@ private fun BoxWithConstraintsScope.ReferenceWindowOf(vm: PocketViewModel, w: Po
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { w.importPicture(it) { vm.say(tr("Import"), tr("This picture can't be opened")) } }
     }
-    fun importImage() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    fun importImage() {
+        runCatching { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    }
     val shown = w.shown
     val width = shown.width.dp
     val tall = w.tall.dp

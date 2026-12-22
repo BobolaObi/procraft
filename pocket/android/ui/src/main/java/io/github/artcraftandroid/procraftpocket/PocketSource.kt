@@ -279,7 +279,7 @@ fun SourceEditor(session: CanvasSession, kind: SourceKind, close: (Boolean) -> U
         } else {
             Row(Modifier.offset(16.dp, below).width(side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((label, act) in listOf<Pair<String, () -> Unit>>(
-                    tr("Import a photo") to { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    tr("Import a photo") to { runCatching { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }; Unit },
                     tr("Source Library") to { library = true },
                     tr("Invert") to { working = invertGrey(working) },
                 )) {
