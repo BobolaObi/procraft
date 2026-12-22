@@ -923,6 +923,9 @@ pub(crate) struct State {
     /// The changes strokes made to plugins' layers' data, by the step each made, for undo and redo;
     /// and the data last cut in pieces for them, and its pieces.
     pub(crate) layer_steps: Vec<plugin_layers::LayerStep>,
+    /// Steps read back from an artwork's history that wait for their layers' data, each with its
+    /// canvas ([`State::ready_step`]).
+    pub(crate) steps_waiting: Vec<(u64, Arc<project::history_file::Waiting>)>,
     pub(crate) last_cut: Option<(procraft_engine::document::LayerId, Arc<Vec<u8>>, plugin_layers::Pieces)>,
     /// Plugins' layers as their items were last laid: where each item reached, so an edit lays
     /// again only what it changes.
@@ -3641,6 +3644,7 @@ impl CanvasSession {
             text_steps: Vec::new(),
             recording: None,
             layer_steps: Vec::new(),
+            steps_waiting: Vec::new(),
             last_cut: None,
             laid: std::collections::HashMap::new(),
             opened_laid: std::collections::HashMap::new(),
@@ -5603,7 +5607,10 @@ impl CanvasSession {
         // redo step through the canvas's steps and it stays open
         if st.adjusting && st.pencil {
             let before = ahead(st);
-            st.restart_painted_on(f);
+            // (a step read back from the artwork's history is taken only once it holds up)
+            if st.ready_step(undo) {
+                st.restart_painted_on(f);
+            }
             st.flush();
             let moved = ahead(st) != before;
             st.revision += 1;
@@ -5633,6 +5640,13 @@ impl CanvasSession {
         }
         let st = &mut *guard;
         st.flush();
+        // a step read back from the artwork's history is given the layers' data its file left out
+        // first, checked: where that doesn't hold up nothing is undone, and the step goes
+        if !st.ready_step(undo) {
+            st.revision += 1;
+            self.shared.frame(st);
+            return false;
+        }
         let before = st.canvas.as_ref().map(|c| (c.undo_step(), c.redo_step()));
         let counts = ahead(st);
         let held = st.layer_data_held(false);

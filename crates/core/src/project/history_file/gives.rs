@@ -7,8 +7,12 @@
 //! are, so the data it leans on is there whenever it is wanted, and its file never changes. Paint
 //! off the canvas is named by its hash: the artwork's own file has it, or one of the history's.
 //!
-//! Read back, each step is put together again in that order, checked against its hash; one that
-//! doesn't hold up goes, with those beyond it ([`resolve`]).
+//! Read back, a step's data stays as its file has it ([`Waiting`]) until undo or redo reaches the
+//! step: opening looks only at whether it can be put together ([`resolve`]: one that can't goes, with
+//! those beyond it), so an artwork with much of it opens without each step's data whole in memory.
+//! As the step is reached its data is put together from what the layers have then, which is what
+//! was in effect when it was written, and checked against its hash before any of it is given back
+//! ([`Waiting::built`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,8 +27,8 @@ use super::super::pixels_hash;
 use super::Steps;
 use crate::plugin_layers::Pieces;
 
-/// The most a layer's data put together from a step's file comes to, bytes.
-const DATA_MOST: usize = 1 << 30;
+/// The most a layer's data put together from a step's file comes to, bytes: what a layer may hold.
+const DATA_MOST: usize = crate::plugin_layers::MOST_DATA;
 
 /// What a step gives back, as its file names it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -170,14 +174,84 @@ fn rebuilt(
         }
         out.extend_from_slice(part);
     }
+    #[cfg(test)]
+    super::tests_only::BUILT.set(super::tests_only::BUILT.get() + out.len() as u64);
     (pixels_hash(&out) == *hash).then(|| Some(Arc::new(out)))
 }
+
+/// How long the data `kept` names is (none: the layer has none), put together from data so long
+/// `in_effect` nearer to now (none: not known), with so many bytes of the step's own taken off
+/// `here`; none where it can't be. What [`rebuilt`] looks at, the hash apart, with none of it built.
+fn length(kept: &DataKept, in_effect: Option<&Option<u64>>, here: &mut u64) -> Option<Option<u64>> {
+    let from = match kept {
+        DataKept::None => return Some(None),
+        DataKept::Same => return in_effect.copied(),
+        DataKept::Built { from, .. } => from,
+    };
+    let base = in_effect.copied().flatten().unwrap_or(0);
+    let mut all = 0u64;
+    for run in from {
+        let len = match *run {
+            Run::Same(start, len) => start.checked_add(len).is_some_and(|end| end <= base).then_some(len)?,
+            Run::Here(len) => {
+                *here = here.checked_sub(len)?;
+                len
+            }
+        };
+        all = all.checked_add(len).filter(|all| *all <= DATA_MOST as u64)?;
+    }
+    Some(Some(all))
+}
+
+/// Layers' data as a step gives it back, each by its layer (none: the layer has none).
+pub(crate) type Given = Vec<(LayerId, Option<Arc<Vec<u8>>>)>;
+
+/// What a step read back gives of its layers' data, as its file has it, until undo (or redo)
+/// reaches the step.
+pub(crate) struct Waiting {
+    /// The step's number on its canvas.
+    pub(crate) made: u64,
+    /// One of the steps to undo; else of those to redo.
+    pub(crate) undo: bool,
+    /// The step puts a document back, whose plugins' layers the data is for; else it changes
+    /// pixels, and the layers' data with them.
+    pub(crate) document: bool,
+    data: Vec<(LayerId, DataKept)>,
+    here: Vec<u8>,
+}
+
+impl Waiting {
+    /// Each layer's data as the step gives it back, put together from what the layers have now
+    /// (`in_effect`; none for one that isn't a plugin's layer now) and checked against its hash;
+    /// none if any of it doesn't hold up.
+    pub(crate) fn built(&self, in_effect: impl Fn(LayerId) -> Option<Option<Arc<Vec<u8>>>>) -> Option<Given> {
+        #[cfg(test)]
+        if super::tests_only::is_off(super::tests_only::Off::BuiltHolds) {
+            return None;
+        }
+        let mut here = self.here.as_slice();
+        let built = |(id, kept): &(LayerId, DataKept)| Some((*id, rebuilt(kept, in_effect(*id).as_ref(), &mut here)?));
+        self.data.iter().map(built).collect()
+    }
+
+    /// The bytes it holds.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        self.here.len()
+    }
+}
+
+/// The steps of a canvas that wait so, by their numbers and whether they are steps to undo.
+pub(super) type WaitingBy = HashMap<(u64, bool), Arc<Waiting>>;
 
 /// What a step gives back, in a session.
 #[derive(Clone, Default)]
 pub(super) struct Gives {
     pub(super) data: Vec<(LayerId, Option<Data>)>,
     pub(super) outside: Vec<(LayerId, Arc<Paint>)>,
+    /// Its layers' data as the step's file had it, in place of `data`: of a step read back that
+    /// undo hasn't reached.
+    pub(super) kept: Option<Arc<Waiting>>,
 }
 
 impl Gives {
@@ -190,11 +264,12 @@ impl Gives {
                 .filter_map(|l| Some((l.id, l.plugin.as_ref()?.data.clone().map(Data::whole))))
                 .collect(),
             outside: layers.filter_map(|l| Some((l.id, Arc::clone(l.outside.as_ref()?)))).collect(),
+            kept: None,
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.data.is_empty() && self.outside.is_empty()
+        self.data.is_empty() && self.outside.is_empty() && self.kept.is_none()
     }
 }
 
@@ -214,13 +289,15 @@ pub(super) type Changed = HashMap<u64, Vec<(LayerId, Option<Data>, Option<Data>)
 /// What the steps of `now`, a history of `doc`'s canvas, give back, and how many of each stack
 /// give back all they change, counted from the nearest to now: `documents` and `numbers` as the
 /// canvas tells them for its steps. A step with a document has it all there; one that changes a
-/// plugin's layer's pixels only where the change to the layer's data is known (`changed`).
+/// plugin's layer's pixels only where the change to the layer's data is known (`changed`). One
+/// read back that undo hasn't reached (`waiting`) gives what its file had.
 pub(super) fn of<'a>(
     doc: &'a Document,
     now: &HistoryNow,
     documents: [Vec<Option<&'a Document>>; 2],
     numbers: [Vec<u64>; 2],
     changed: &Changed,
+    waiting: &WaitingBy,
 ) -> (SideGives, Steps) {
     #[cfg(test)]
     {
@@ -238,11 +315,16 @@ pub(super) fn of<'a>(
     let mut count = |stack: &[StepNow], documents: Vec<Option<&'a Document>>, numbers: Vec<u64>, undo: bool| {
         let (mut in_effect, mut whole) = (doc, 0);
         for ((step, before), made) in stack.iter().zip(documents).zip(numbers).rev() {
+            let kept = waiting.get(&(made, undo)).cloned();
             let given = match before {
                 Some(before) => {
                     in_effect = before;
-                    Gives::of_document(before)
+                    // (its document has no data yet where the step waits for it)
+                    let held = Gives::of_document(before);
+                    let data = if kept.is_some() { Vec::new() } else { held.data };
+                    Gives { data, kept, ..held }
                 }
+                None if kept.is_some() => Gives { kept, ..Gives::default() },
                 None => {
                     let changes = changed.get(&made).into_iter().flatten();
                     let side = |(id, before, after): &(LayerId, Option<Data>, Option<Data>)| {
@@ -253,7 +335,7 @@ pub(super) fn of<'a>(
                     if step.changes.iter().filter(plugin).any(|id| !data.iter().any(|(layer, _)| layer == id)) {
                         break;
                     }
-                    Gives { data, outside: Vec::new() }
+                    Gives { data, ..Gives::default() }
                 }
             };
             gives.steps.insert(step.key, given);
@@ -277,6 +359,16 @@ impl InEffect {
     /// Past a step that gives `given` back, which is in effect from here on; to `write` it, the
     /// lists its file names it by.
     pub(super) fn pass(&mut self, given: &Gives, write: bool) -> Option<Read> {
+        if let Some(kept) = &given.kept {
+            // as its file had it: it leans on what the steps nearer give back, which is what they
+            // gave when it was written (a step is undone only once those nearer are, and those
+            // made since come after it). What it gives itself isn't known here
+            for (id, _) in &kept.data {
+                self.0.remove(id);
+            }
+            let lists = Lists { data: kept.data.clone(), outside: Vec::new() };
+            return write.then(|| Read { lists, here: kept.here.clone() });
+        }
         let mut read = Read::default();
         for (id, data) in &given.data {
             let mut data = data.clone();
@@ -287,26 +379,6 @@ impl InEffect {
         }
         write.then_some(read)
     }
-}
-
-/// A change to a plugin's layer's data a step read back makes, to follow it as it is undone and
-/// redone.
-#[derive(Clone)]
-pub(crate) struct KeptLayerStep {
-    pub(crate) made: u64,
-    pub(crate) layer: LayerId,
-    pub(crate) before: Option<Arc<Vec<u8>>>,
-    pub(crate) after: Option<Arc<Vec<u8>>>,
-}
-
-/// [`Changed`] of steps read back.
-pub(super) fn changed_kept(steps: &[KeptLayerStep]) -> Changed {
-    let mut changed = Changed::new();
-    for s in steps {
-        let data = |d: &Option<Arc<Vec<u8>>>| d.clone().map(Data::whole);
-        changed.entry(s.made).or_default().push((s.layer, data(&s.before), data(&s.after)));
-    }
-    changed
 }
 
 /// What an opened history's files hold by its hash (`bytes`), and the paint a document has.
@@ -341,15 +413,17 @@ impl<'a> Held<'a> {
 pub(super) struct Resolved {
     /// The steps that hold up, the nearest to now.
     pub(super) kept: Steps,
-    pub(super) layer_steps: Vec<KeptLayerStep>,
+    /// Those of them that wait for their layers' data.
+    pub(super) waiting: Vec<Arc<Waiting>>,
     /// The keys of those written before steps named what they give back.
     pub(super) unlisted: HashSet<u64>,
 }
 
 /// The steps of `history`, read back for `doc`'s canvas, given what their files leave out, from
 /// the lists they were `read` with and what is `held`: each stack from the nearest to now, as far
-/// as it holds up. A step written before there were lists is kept only if it leaves nothing out
-/// ([`super::whole_steps`]).
+/// as it holds up. A layer's data is only looked at for whether it can be put together (each run
+/// within what it is taken from): it waits as the file has it ([`Waiting`]). A step written before
+/// there were lists is kept only if it leaves nothing out ([`super::whole_steps`]).
 pub(super) fn resolve(
     history: &mut HistoryKept,
     doc: &Document,
@@ -359,8 +433,11 @@ pub(super) fn resolve(
     let now = history.now(doc);
     let plugins_of =
         |doc: &Document| doc.layers().iter().filter(|l| l.plugin.is_some()).map(|l| l.id).collect::<HashSet<_>>();
-    let top: HashMap<LayerId, Option<Arc<Vec<u8>>>> =
-        doc.layers().iter().filter_map(|l| Some((l.id, l.plugin.as_ref()?.data.clone()))).collect();
+    // (how long each layer's data in effect is)
+    let length_of = |l: &procraft_engine::document::Layer| {
+        Some((l.id, l.plugin.as_ref()?.data.as_ref().map(|data| data.len() as u64)))
+    };
+    let top: HashMap<LayerId, Option<u64>> = doc.layers().iter().filter_map(length_of).collect();
     let mut out = Resolved::default();
     for undo in [true, false] {
         let (stack, told) = if undo { (&mut history.undo, &now.undo) } else { (&mut history.redo, &now.redo) };
@@ -385,25 +462,23 @@ pub(super) fn resolve(
                 whole += 1;
                 continue;
             };
-            let mut here = read.here.as_slice();
+            let mut here = read.here.len() as u64;
             let mut given = Vec::with_capacity(read.lists.data.len());
             for (id, kept) in &read.lists.data {
-                let Some(data) = rebuilt(kept, in_effect.get(id), &mut here) else { break };
-                given.push((*id, data));
+                let Some(length) = length(kept, in_effect.get(id), &mut here) else { break };
+                given.push((*id, length));
             }
             if given.len() < read.lists.data.len() {
                 break;
             }
             let named = |id: &LayerId| given.iter().any(|(layer, _)| layer == id);
+            let document = step.doc.is_some();
             match &mut step.doc {
                 Some(before) => {
                     let ids = plugins_of(before);
                     let paint: Option<Vec<_>> =
                         read.lists.outside.iter().map(|(id, hash)| Some((*id, held.paint(*hash)?))).collect();
                     let Some(paint) = paint.filter(|_| ids.iter().all(named)) else { break };
-                    for (id, data) in &given {
-                        before.set_plugin_data(*id, data.clone());
-                    }
                     outside = !paint.is_empty();
                     for (id, paint) in paint {
                         before.set_outside(id, Some(paint));
@@ -411,18 +486,18 @@ pub(super) fn resolve(
                     plugins = ids;
                 }
                 None => {
-                    let steps: Option<Vec<KeptLayerStep>> = given
-                        .iter()
-                        .map(|(id, data)| {
-                            let there = in_effect.get(id)?.clone();
-                            let (before, after) = if undo { (data.clone(), there) } else { (there, data.clone()) };
-                            Some(KeptLayerStep { made: step.made, layer: *id, before, after })
-                        })
-                        .collect();
+                    // (a layer's data a step changes is known on both sides of it)
+                    let known = given.iter().all(|(id, _)| in_effect.contains_key(id));
                     let changed = told.changes.iter().filter(|id| plugins.contains(*id)).all(named);
-                    let Some(steps) = steps.filter(|_| changed) else { break };
-                    out.layer_steps.extend(steps);
+                    if !(known && changed) {
+                        break;
+                    }
                 }
+            }
+            // (a document as it was read has no data in its plugins' layers: nothing to give those)
+            let Read { lists, here } = read;
+            if lists.data.iter().any(|(_, kept)| !document || *kept != DataKept::None) {
+                out.waiting.push(Arc::new(Waiting { made: step.made, undo, document, data: lists.data, here }));
             }
             in_effect.extend(given);
             whole += 1;

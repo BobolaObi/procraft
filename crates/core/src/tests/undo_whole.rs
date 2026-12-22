@@ -343,6 +343,67 @@ fn every_step_comes_back_with_a_vector_layers_items_and_paint_kept_off_the_canva
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Strokes on a vector layer, another layer chosen (a step whose document holds the vector layer)
+/// and painted: opened again, the steps' layer data waits as their files have it, none of it put
+/// together as the artwork opens or its canvas is made, and each step gives back what it did as
+/// undo reaches it. One that doesn't hold up as undo reaches it is not undone: undo says so, the
+/// artwork stays as it was, pixels and items, the steps from it on go, those undone before are
+/// redone as they were made, and a save keeps the artwork whole.
+#[test]
+fn a_step_read_back_waits_until_undo_reaches_it_and_one_that_does_not_hold_up_is_not_undone() {
+    use crate::project::history_file::tests_only::BUILT;
+    let Some((s, plugins, dir)) = vector_session(120, "undo-whole-late") else { return };
+    let gpu = s.shared.lock().gpu.clone().unwrap();
+    let plain = s.layers().iter().map(|l| l.id).next().unwrap();
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.select_layer(vector);
+    for y in [20.0, 40.0, 60.0, 80.0] {
+        stroke_across(&s, y, 10.0, 110.0);
+    }
+    assert!(s.select_layer(plain));
+    stroke_across(&s, 100.0, 10.0, 110.0);
+    let folder = Path::new(&dir).join("artwork");
+    s.save(text(&folder)).unwrap();
+    let made = trail(&s);
+    let waiting = |o: &CanvasSession| o.shared.lock().steps_waiting.len();
+    BUILT.set(0);
+    let o = opened(&folder, Some(&plugins), &gpu, 120);
+    // the four strokes, and the choice of the other layer
+    let all = waiting(&o);
+    assert!(all >= 5, "{all} steps wait for their layers' data");
+    assert_eq!(BUILT.get(), 0, "none of it is put together as the artwork opens");
+    for (n, made) in made.iter().enumerate().take(4).skip(1) {
+        assert!(o.undo().is_some());
+        assert!(look(&o) == *made, "after {n} steps undone it differs from the session that made it");
+    }
+    assert_eq!(vector_items(&o, vector).len(), 3);
+    assert_eq!(waiting(&o), all - 2, "the choice and a stroke were given theirs as undo reached them");
+    assert!(BUILT.get() > 0);
+    // the next one doesn't hold up
+    let before = look(&o);
+    OFF.set(Some(Off::BuiltHolds));
+    let undone = o.undo();
+    OFF.set(None);
+    assert!(undone.is_none(), "a step that doesn't hold up is not undone");
+    assert!(look(&o) == before, "and the artwork is as it was");
+    assert_eq!(waiting(&o), 0, "the steps from it on go");
+    assert!(o.undo().is_none(), "nothing is left to undo");
+    assert!(look(&o) == before);
+    for n in (0..3).rev() {
+        assert!(o.redo().is_some());
+        assert!(look(&o) == made[n], "redone, {n} steps from the top");
+    }
+    o.save(text(&folder)).unwrap();
+    drop(o);
+    let o = opened(&folder, Some(&plugins), &gpu, 120);
+    assert!(look(&o) == made[0], "saved after that and opened again");
+    assert_eq!(vector_items(&o, vector).len(), 4);
+    assert_eq!(undo_all(&o), 3, "the steps redone are kept");
+    assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    drop(o);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A hundred strokes on a vector layer, saved every ten: the history stays small (each step keeps
 /// what its stroke changed of the layer's data, not the data again), and it all comes back. And a
 /// canvas without such a layer is saved as quickly as before steps named what they give back (the

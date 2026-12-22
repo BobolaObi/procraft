@@ -1913,31 +1913,34 @@ impl State {
         self.forget_layer_steps();
     }
 
-    /// The changes to layers' data the steps of `canvas` make, as an artwork's history read back
-    /// has them (see `history_file.rs`): followed as those are undone and redone, the layers laid
-    /// again whole.
-    pub(crate) fn take_layer_steps(&mut self, canvas: u64, steps: Vec<crate::project::history_file::KeptLayerStep>) {
-        // (a step's data before is the one before's after: cut once, and alike)
-        let mut cut: Vec<(Arc<Vec<u8>>, Pieces)> = Vec::new();
-        let mut pieces = |data: Option<Arc<Vec<u8>>>| {
-            let data = data?;
-            if let Some((_, pieces)) = cut.iter().find(|(known, _)| Arc::ptr_eq(known, &data)) {
-                return Some(pieces.clone());
-            }
-            let pieces = Pieces::cut(&data, cut.last().map(|(_, pieces)| pieces));
-            cut.push((data, pieces.clone()));
-            Some(pieces)
-        };
-        for step in steps {
-            let (before, after) = (pieces(step.before), pieces(step.after));
-            self.layer_steps.push(LayerStep { canvas, made: step.made, layer: step.layer, before, after, laid: None });
-        }
+    /// Steps of `canvas` read back from an artwork's history wait for their layers' data (see
+    /// `history_file/gives.rs`): each is given it as undo or redo reaches it
+    /// ([`State::ready_step`]), nothing of it put together before.
+    pub(crate) fn take_waiting_steps(&mut self, canvas: u64, steps: Vec<Arc<crate::project::history_file::Waiting>>) {
+        self.steps_waiting.extend(steps.into_iter().map(|step| (canvas, step)));
+        self.forget_layer_steps();
+    }
+
+    /// Keeps the change of `layer`'s data, from `before` to `after`, that step `made` of `canvas`
+    /// read back from an artwork's history makes, now that undo has reached it: followed as the
+    /// step is undone and redone, the layer laid again whole.
+    pub(crate) fn note_kept_layer_step(
+        &mut self,
+        canvas: u64,
+        made: u64,
+        layer: LayerId,
+        before: Option<Arc<Vec<u8>>>,
+        after: Option<Arc<Vec<u8>>>,
+    ) {
+        let before = before.map(|data| self.pieces_of(layer, &data));
+        let after = after.map(|data| self.pieces_of(layer, &data));
+        self.layer_steps.push(LayerStep { canvas, made, layer, before, after, laid: None });
         self.forget_layer_steps();
     }
 
     /// The changes to layers' data of steps no canvas can undo or redo any more go, and the data
     /// they held with them.
-    fn forget_layer_steps(&mut self) {
+    pub(crate) fn forget_layer_steps(&mut self) {
         let canvases = [
             self.canvas.as_ref(),
             self.crop_undo.as_ref().map(|(canvas, _)| canvas),
@@ -1947,6 +1950,9 @@ impl State {
             canvases.iter().flatten().any(|canvas| canvas.id() == s.canvas && canvas.keeps_step(s.made))
         };
         self.layer_steps.retain(keeps);
+        self.steps_waiting.retain(|(on, step)| {
+            canvases.iter().flatten().any(|canvas| canvas.id() == *on && canvas.keeps_step(step.made))
+        });
         let over = self.layer_steps.len().saturating_sub(STEPS_KEPT);
         self.layer_steps.drain(..over);
     }

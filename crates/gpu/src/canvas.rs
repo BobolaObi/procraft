@@ -5584,6 +5584,10 @@ pub struct Canvas {
     redo: Vec<Step>,
     /// What saves know the steps and the layers they hold by (see `history_file.rs`).
     keys: history_file::Keys,
+    /// Steps read back from an artwork's history that wait for what their files leave out, by
+    /// their numbers (true: of those to undo): none is applied until it is given that (see
+    /// [`Canvas::hold_steps`]).
+    held_back: HashSet<(u64, bool)>,
     /// The history's older pixels being packed (see [`Canvas::pack_history`]), and a count that
     /// goes up whenever its textures' pixels change (a step undone or redone).
     packing: Option<Packing>,
@@ -6133,6 +6137,7 @@ impl Canvas {
             undo: Vec::new(),
             redo: Vec::new(),
             keys: history_file::Keys::default(),
+            held_back: HashSet::new(),
             packing: None,
             history_generation: 0,
             packer: None,
@@ -6701,6 +6706,43 @@ impl Canvas {
         for dropped in std::mem::take(&mut self.redo) {
             self.keep_spare_snapshot(dropped);
         }
+    }
+
+    /// Drops what could be undone: the next step to undo can't be (one read back from an artwork's
+    /// history that doesn't hold up), and those before it lean on it.
+    pub fn forget_undo(&mut self) {
+        for dropped in std::mem::take(&mut self.undo) {
+            self.keep_spare_snapshot(dropped);
+        }
+    }
+
+    /// Steps of a history just put on the canvas ([`Canvas::restore_history`]) wait for what their
+    /// files leave out, each by its number (true: one of those to undo): undo and redo leave such a
+    /// step where it is until [`Canvas::give_step`] has given it that.
+    pub fn hold_steps(&mut self, steps: impl IntoIterator<Item = (u64, bool)>) {
+        self.held_back.extend(steps);
+    }
+
+    /// The next step to undo (`undo`), or to redo, has what its file left out, and may be applied:
+    /// `data` goes to the plugins' layers of the document it puts back, each by its layer.
+    pub fn give_step(&mut self, undo: bool, data: &[(LayerId, Option<Arc<Vec<u8>>>)]) {
+        let Some(step) = (if undo { self.undo.last_mut() } else { self.redo.last_mut() }) else { return };
+        self.held_back.remove(&(step.made, undo));
+        if let Some(doc) = step.doc.as_deref_mut() {
+            for (id, data) in data {
+                doc.set_plugin_data(*id, data.clone());
+            }
+        }
+    }
+
+    /// Whether the next step to undo (`undo`), or to redo, still waits for what its file left out.
+    fn step_held_back(&self, undo: bool) -> bool {
+        let next = if undo { self.undo.last() } else { self.redo.last() };
+        let held = next.is_some_and(|s| self.held_back.contains(&(s.made, undo)));
+        if held {
+            log::error!("a step read back without what its file leaves out is left as it is");
+        }
+        held
     }
 
     /// Names the next step made (what undo and redo call it), queued with the work that makes it.
@@ -11933,7 +11975,9 @@ impl Canvas {
                     }
                 }
                 Op::Undo => {
-                    if let Some(step) = self.undo.pop() {
+                    if !self.step_held_back(true)
+                        && let Some(step) = self.undo.pop()
+                    {
                         let step = self.unpacked(gpu, &mut encoder, step, &mut uploaded);
                         let inverse = self.apply_step(gpu, &mut encoder, doc, step);
                         self.redo.push(inverse);
@@ -11941,7 +11985,9 @@ impl Canvas {
                     }
                 }
                 Op::Redo => {
-                    if let Some(step) = self.redo.pop() {
+                    if !self.step_held_back(false)
+                        && let Some(step) = self.redo.pop()
+                    {
                         let step = self.unpacked(gpu, &mut encoder, step, &mut uploaded);
                         let inverse = self.apply_step(gpu, &mut encoder, doc, step);
                         self.undo.push(inverse);
