@@ -899,7 +899,7 @@ pub(crate) struct State {
     opened_crop: Option<project::history_file::CropHistory>,
     opened_history: Option<Arc<project::history_file::ProjectHistory>>,
     /// The steps the canvas has from the history the artwork opened with.
-    restored_steps: Option<project::history_file::RestoredSteps>,
+    restored_steps: Option<Box<project::history_file::RestoredSteps>>,
     /// The text layer being edited, the document as the edit began, and the width changes made
     /// inside it.
     text_edit: Option<text::TextEdit>,

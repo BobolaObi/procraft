@@ -933,7 +933,7 @@ impl State {
             log::warn!("opening undo history: {e}");
             return false;
         }
-        self.restored_steps = Some(restored);
+        self.restored_steps = Some(Box::new(restored));
         self.opened_crop = crop;
         self.pending_stores.clear();
         self.sync_selection();
