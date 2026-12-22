@@ -48,6 +48,7 @@ mod held_layers;
 mod icons;
 mod input;
 mod interface_pass;
+mod last_save;
 mod layer_choice;
 mod layers;
 mod library;
@@ -454,6 +455,8 @@ fn main() {
             if let Some(screen) = &app.screen {
                 screen.window.set_visible(false);
             }
+            // what was painted since the last autosave, or in a tool still open, kept
+            last_save::save(last_save::AFTER_PANIC);
             startup::stopped(procraft_gpu::panic_message(panic.as_ref()));
             // what the app held is let go by the system: a driver that panicked may not take it back
             std::process::exit(101);
@@ -908,6 +911,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // the artwork open, for a last save should the app end
+        let open = self.session.as_ref().zip(self.artwork.as_deref());
+        last_save::follow(open.filter(|_| self.opening.is_none()));
         // files opened from the Finder meanwhile come in as files dropped on the window do
         #[cfg(target_os = "macos")]
         {
@@ -952,6 +958,8 @@ impl ApplicationHandler for App {
                     "the interface's frames couldn't go up to the GPU {} times in a row",
                     interface_pass::MISSES_MOST
                 );
+                // (the device may be fine: the artwork is saved while it can be)
+                last_save::save(last_save::AFTER_PANIC);
                 self.gpu_lost(event_loop);
                 return;
             }

@@ -1034,8 +1034,10 @@ mod system {
     unsafe extern "system" fn pointer_messages(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         // Windows shutting down or signing out ends the app without the event loop's end: the run
         // ended all the same, so the next start keeps its graphics backend (else it would move on,
-        // as after a crash; the artwork open is autosaved)
+        // as after a crash). The artwork open is saved first, a tool still open in it too: the process
+        // ends as this returns
         if msg == WM_ENDSESSION && wparam.0 != 0 {
+            crate::last_save::save(crate::last_save::SIGNING_OUT);
             crate::startup::gpu_ended();
         }
         // a dialog of the window's (a file dialog, a message) opening over it disables it until it
