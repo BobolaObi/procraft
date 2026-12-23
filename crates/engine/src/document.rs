@@ -2221,6 +2221,20 @@ impl Document {
         self.layer_mut(id).map(|l| l.assisted = on).is_some()
     }
 
+    /// Whether `other` differs from this only in the drawing guide and in which layers' strokes
+    /// follow it, if at all: the two show the same picture.
+    pub fn differs_only_in_guide(&self, other: &Document) -> bool {
+        if self.layers.len() != other.layers.len() {
+            return false;
+        }
+        let mut like = self.clone();
+        like.guide = other.guide.clone();
+        for (l, o) in like.layers.iter_mut().zip(&other.layers) {
+            l.assisted = o.assisted;
+        }
+        like == *other
+    }
+
     /// Whether strokes on `id` follow the drawing guide: its Drawing Assist, or for a mask its
     /// layer's (as measured, a mask shows "Assisted" with its layer).
     pub fn is_assisted(&self, id: LayerId) -> bool {

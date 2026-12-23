@@ -384,3 +384,49 @@ fn showing_and_hiding_the_guide_are_steps_of_the_artwork() {
     assert!(!s.guide().on);
     assert_eq!(s.undo(), None);
 }
+
+/// Drawing Assist turned on and off changes no pixel: the pictures made of the other layers are
+/// kept, and none of them is drawn again.
+#[test]
+fn drawing_assist_turned_over_draws_no_layer_again() {
+    let Some(s) = session(100, 100) else { return };
+    s.set_brush_size(0.3);
+    for i in 0..12u8 {
+        s.add_layer();
+        dot(&s, 10.0 + 6.0 * f32::from(i), 50.0);
+    }
+    // (as a big artwork on a small device, which draws around what it keeps of the other layers)
+    s.shared.lock().canvas.as_mut().unwrap().set_resident_budget(5 * 100 * 100 * 4);
+    pixel(&s, 50, 50);
+    let middle = s.layers()[6].id;
+    s.select_layer(middle);
+    // (they are made a part a render)
+    let before = std::iter::repeat_with(|| {
+        let shown = pixel(&s, 50, 50);
+        (s.shared.lock().canvas.as_deref().unwrap().composites_cached(), shown)
+    })
+    .take(200)
+    .skip_while(|(made, _)| !made)
+    .map(|(_, shown)| shown)
+    .next()
+    .expect("made around pictures of the other layers");
+    let made = || {
+        let st = s.shared.lock();
+        let canvas = st.canvas.as_deref().unwrap();
+        canvas.layers_composited()
+    };
+    let mut drawn = Vec::new();
+    let mut step = |what: &dyn Fn()| {
+        let from = made();
+        what();
+        assert_eq!(pixel(&s, 50, 50), before);
+        drawn.push(made() - from);
+    };
+    step(&|| assert!(s.set_guide_assisted(true).assisted));
+    step(&|| assert_eq!(s.undo().as_deref(), Some("Drawing Assist on")));
+    assert!(!s.guide().assisted);
+    step(&|| assert_eq!(s.redo().as_deref(), Some("Drawing Assist on")));
+    assert!(s.guide().assisted);
+    eprintln!("layers drawn again: {drawn:?}");
+    assert!(drawn.iter().all(|n| *n <= 1), "layers drawn again: {drawn:?}");
+}

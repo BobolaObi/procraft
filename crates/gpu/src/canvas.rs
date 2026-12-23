@@ -5430,6 +5430,8 @@ pub struct Canvas {
     /// How many times a layer shown was left out of the composite, having no texture (see
     /// [`Canvas::layers_left_out`]), and how many of those the log has been told of.
     left_out: AtomicU64,
+    /// How many layers have been drawn into a composite or a cache, all told.
+    layers_composited: AtomicU64,
     left_out_told: AtomicU64,
     /// The part of the composite last redrawn.
     last_composited: IRect,
@@ -6064,6 +6066,7 @@ impl Canvas {
             composites: 0,
             composited: 0,
             left_out: AtomicU64::new(0),
+            layers_composited: AtomicU64::new(0),
             left_out_told: AtomicU64::new(0),
             last_composited: IRect::EMPTY,
             active: None,
@@ -6804,6 +6807,13 @@ impl Canvas {
     #[doc(hidden)]
     pub fn composited_pixels(&self) -> u64 {
         self.composited
+    }
+
+    /// The layers drawn into the composite and the pictures it is made around, each time one is, all
+    /// told: for tests of how many a change draws again.
+    #[doc(hidden)]
+    pub fn layers_composited(&self) -> u64 {
+        self.layers_composited.load(Ordering::Relaxed)
     }
 
     /// How many times a layer shown was left out of a composite because it had no texture (kept off
@@ -11423,7 +11433,7 @@ impl Canvas {
                 Op::Commit(_) | Op::Cancel => relay_until = None,
                 _ => {}
             }
-            if live.as_ref().is_some_and(|live| !self.keeps_caches(&op, live)) {
+            if live.as_ref().is_some_and(|live| !self.keeps_caches(&op, live, doc)) {
                 self.let_go_caches(true);
             }
             // on OpenGL (ES) a stroke painting in place, which starts by copying its layer, waits
@@ -16629,10 +16639,15 @@ impl Canvas {
     /// second cleared, let the caches go: on an artwork of more layers than fit on the GPU each such
     /// stroke remade them a part at a time, bringing back the layers kept compressed off it, a
     /// tablet's frames stalling for a second after every stroke.)
-    fn keeps_caches(&self, op: &Op, live: &HashSet<LayerId>) -> bool {
+    ///
+    /// Undoing or redoing a change of the guide or of the layers' Drawing Assist keeps them too:
+    /// `doc` as it is and as the step has it show the same.
+    fn keeps_caches(&self, op: &Op, live: &HashSet<LayerId>, doc: &Document) -> bool {
         let only_live = |step: Option<&Step>| {
             step.is_some_and(|s| {
-                s.doc.is_none() && s.flip.is_none() && s.pixels.iter().all(|p| live.contains(&p.layer))
+                s.doc.as_ref().is_none_or(|d| d.differs_only_in_guide(doc))
+                    && s.flip.is_none()
+                    && s.pixels.iter().all(|p| live.contains(&p.layer))
             })
         };
         let transformed_live = || self.transforming.iter().chain(&self.transform_more).all(|t| live.contains(&t.layer));
@@ -16948,6 +16963,7 @@ impl Canvas {
             self.left_out(layer.id);
             return;
         };
+        self.layers_composited.fetch_add(1, Ordering::Relaxed);
         let clip_view = clip.and_then(|id| self.layers.get(&id)).map_or(&self.stroke_view, |c| &c.view);
         // clipping follows the base as its mask shows it
         let clip_mask_view = clip

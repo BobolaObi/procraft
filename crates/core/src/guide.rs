@@ -385,14 +385,8 @@ impl State {
             self.settle();
             let before = self.doc.clone();
             self.doc.set_assisted(owner, on);
-            if let Some(canvas) = self.canvas.as_mut() {
-                canvas.name_next_step(if on {
-                    crate::message!("Drawing Assist on")
-                } else {
-                    crate::message!("Drawing Assist off")
-                });
-                canvas.record_document(before);
-            }
+            let name = if on { crate::message!("Drawing Assist on") } else { crate::message!("Drawing Assist off") };
+            self.record_guide(before, name);
         }
     }
 }
