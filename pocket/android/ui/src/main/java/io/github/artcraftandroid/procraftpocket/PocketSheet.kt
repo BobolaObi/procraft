@@ -208,7 +208,7 @@ fun GroupRow(name: String, enabled: Boolean = true, onClick: (() -> Unit)? = nul
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(name, Modifier.weight(1f), color = if (enabled) c.rowText else c.rowText.copy(alpha = 0.4f), fontSize = 17.sp, maxLines = 1)
+        Text(name, Modifier.weight(1f), color = if (enabled) c.rowText else c.rowText.copy(alpha = 0.4f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }
