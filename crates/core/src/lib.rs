@@ -510,9 +510,9 @@ pub use text_draw::{
 };
 pub use text_runs::TextStyleChange;
 pub use timelapse::{
-    SegmentPlan, TIME_LAPSE_FPS, TIME_LAPSE_INTRO_FRAMES, TimeLapse, TimeLapseSettings, time_lapse_bits_per_pixel,
-    time_lapse_intro, time_lapse_picks, time_lapse_setting_names, time_lapse_side, time_lapse_video_size,
-    time_lapse_wipe, time_lapse_wipe_blank,
+    SegmentPlan, TIME_LAPSE_FPS, TIME_LAPSE_INTRO_FRAMES, TimeLapse, TimeLapseClip, TimeLapseSettings,
+    time_lapse_bits_per_pixel, time_lapse_intro, time_lapse_picks, time_lapse_setting_names, time_lapse_side,
+    time_lapse_video_size, time_lapse_wipe, time_lapse_wipe_blank,
 };
 pub use touch::{
     COMPANION_ZOOM_DISTANCE, CompanionMode, Fill, GestureAction, HoverCursor, LOUPE_LIFT, PenHover, PenPreferred,

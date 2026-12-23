@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, Id, Order, Rect, Sense, TextureHandle, pos2, vec2};
 use procraft_core::{
-    CanvasSession, TIME_LAPSE_FPS, ThumbnailImage, TimeLapse, time_lapse_bits_per_pixel, time_lapse_intro,
-    time_lapse_picks, time_lapse_side,
+    CanvasSession, TIME_LAPSE_FPS, ThumbnailImage, TimeLapse, TimeLapseClip, time_lapse_bits_per_pixel,
+    time_lapse_intro, time_lapse_picks, time_lapse_side,
 };
 
 use crate::alert::{Alert, Answer, Asking};
@@ -297,6 +297,7 @@ It can't be brought back.")
                     TIME_LAPSE_FPS as f32,
                     settings.hevc,
                     time_lapse_bits_per_pixel(settings),
+                    None,
                     total,
                     |n, w, h| {
                         // cancelled, the frames stop (and the video is not made)
@@ -517,19 +518,40 @@ fn read_in_order(lapse: Arc<TimeLapse>, wanted: Vec<u32>, stop: Arc<AtomicBool>)
                 continue;
             };
             let end = clip.first + clip.frames;
-            let (mut at, mut gone) = (clip.first, false);
-            let read = crate::video::read_frames(std::path::Path::new(&clip.path), |rgba, width, height, _| {
-                let here = at;
-                at += 1;
-                if wanted.get(next) == Some(&here) {
-                    next += 1;
-                    if tx.send((here, ThumbnailImage { width, height, rgba })).is_err() {
-                        gone = true;
-                        return false;
+            let mut gone = false;
+            let read = (|| {
+                let mut reader = crate::video::Reader::open(std::path::Path::new(&clip.path))?;
+                // begun well into it: from the key frame there, not through every frame before (what
+                // it gives first is numbered by its time)
+                let mut at = Some(clip.first);
+                if i - clip.first > KEY_FRAMES_APART {
+                    reader.seek(i - clip.first)?;
+                    at = None;
+                }
+                while let Some((n, picture)) =
+                    reader.frame(|n| wanted.get(next) == Some(&at.unwrap_or(clip.first + n)))?
+                {
+                    let here = at.unwrap_or(clip.first + n);
+                    if at.is_none() && here > i {
+                        // (past the frame wanted: this video can't be sought in)
+                        reader.seek(0)?;
+                        at = Some(clip.first);
+                        continue;
+                    }
+                    at = Some(here + 1);
+                    if let Some((rgba, width, height)) = picture {
+                        next += 1;
+                        if tx.send((here, ThumbnailImage { width, height, rgba })).is_err() {
+                            gone = true;
+                            break;
+                        }
+                    }
+                    if stop.load(Ordering::Relaxed) || wanted.get(next).is_none_or(|&n| n >= end) {
+                        break;
                     }
                 }
-                !stop.load(Ordering::Relaxed) && wanted.get(next).is_some_and(|&n| n < end)
-            });
+                Ok::<(), String>(())
+            })();
             if gone || stop.load(Ordering::Relaxed) {
                 return;
             }
@@ -576,6 +598,7 @@ fn make_segment(
         TIME_LAPSE_FPS as f32,
         settings.hevc,
         time_lapse_bits_per_pixel(settings),
+        Some(KEY_FRAMES_APART),
         plan.frames.len(),
         |n, w, h| {
             // stopped: the frames stop (and the video is not made)
@@ -684,6 +707,210 @@ fn save_as(made: &std::path::Path) {
     }
 }
 
+/// The frames from one key frame to the next in the videos made here (a second of them).
+const KEY_FRAMES_APART: u32 = 30;
+/// How many frames before the one wanted are kept along with it while dragging back.
+const KEEP_BEHIND: u32 = 15;
+/// How long a drag reading towards a frame shows none of those it passes: ten new ones a second and
+/// some.
+const SHOW_PASSED: Duration = Duration::from_millis(80);
+/// The most bytes of pictures kept round the place dragged to (one picture at least): about 32 of
+/// 1280 × 960. They go as the drag ends.
+const DRAG_KEEPS: usize = 160 << 20;
+
+/// A drag across the replay: a reader of its own that always reads towards the newest place wanted,
+/// each frame it passes near there kept, so dragging back shows those before.
+struct Drag(Arc<Dragged>);
+
+#[derive(Default)]
+struct Dragged {
+    state: std::sync::Mutex<DragState>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct DragState {
+    want: u32,
+    ended: bool,
+    kept: Vec<(u32, Arc<egui::ColorImage>)>,
+    /// How many frames were decoded so far.
+    read: u32,
+}
+
+impl DragState {
+    fn has(&self, i: u32) -> bool {
+        self.kept.iter().any(|(n, _)| *n == i)
+    }
+}
+
+impl Dragged {
+    fn state(&self) -> std::sync::MutexGuard<'_, DragState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Frame `i` kept, and those farthest from the place wanted let go over [`DRAG_KEEPS`].
+    fn keep(&self, i: u32, frame: &ThumbnailImage) {
+        let size = [frame.width as usize, frame.height as usize];
+        // (video frames and the pictures are opaque)
+        let picture = Arc::new(egui::ColorImage::from_rgba_premultiplied(size, &frame.rgba));
+        let mut st = self.state();
+        if !st.has(i) {
+            st.kept.push((i, picture));
+        }
+        let want = st.want;
+        while st.kept.len() > 1
+            && st.kept.iter().map(|(_, p)| p.pixels.len() * 4).sum::<usize>() > DRAG_KEEPS
+            && let Some(far) = (0..st.kept.len()).max_by_key(|&k| st.kept.get(k).map(|(n, _)| n.abs_diff(want)))
+        {
+            st.kept.swap_remove(far);
+        }
+    }
+
+    /// The next frame to read, waited for: the newest wanted, unless it is kept or is `unread`
+    /// (it can't be read). None once the drag ended.
+    fn next(&self, unread: Option<u32>) -> Option<u32> {
+        let mut st = self.state();
+        while !st.ended && (st.has(st.want) || unread == Some(st.want)) {
+            st = self.changed.wait(st).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        (!st.ended).then_some(st.want)
+    }
+}
+
+impl Drag {
+    fn new(lapse: Arc<TimeLapse>, want: u32) -> Drag {
+        let dragged = Arc::new(Dragged::default());
+        dragged.state().want = want;
+        let reading = Arc::clone(&dragged);
+        std::thread::spawn(move || read_dragged(&lapse, &reading));
+        Drag(dragged)
+    }
+
+    /// Frame `want` is wanted now: the picture kept nearest to it, with its number.
+    fn nearest(&self, want: u32) -> Option<(u32, Arc<egui::ColorImage>)> {
+        let mut st = self.0.state();
+        if st.want != want {
+            st.want = want;
+            self.0.changed.notify_one();
+        }
+        st.kept.iter().min_by_key(|(n, _)| n.abs_diff(want)).cloned()
+    }
+}
+
+impl Drop for Drag {
+    fn drop(&mut self) {
+        let mut st = self.0.state();
+        st.ended = true;
+        log::debug!("a drag across the time-lapse read {} frames", st.read);
+        self.0.changed.notify_one();
+    }
+}
+
+/// A drag's reading, until it ends.
+fn read_dragged(lapse: &TimeLapse, dragged: &Dragged) {
+    let mut clips = lapse.clips();
+    let mut open: Option<OpenClip> = None;
+    let (mut before, mut unread, mut broken) = (0, None, None);
+    while let Some(want) = dragged.next(unread) {
+        let back = want < before;
+        before = want;
+        let clip = clips.iter().find(|c| want >= c.first && want - c.first < c.frames);
+        if let Some(clip) = clip.filter(|c| broken.as_ref() != Some(&c.path)) {
+            match OpenClip::read_to(&mut open, clip, want, back, dragged) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => {
+                    log::warn!("a time-lapse video can't be read here ({}): {e}", clip.path);
+                    broken = Some(clip.path.clone());
+                    open = None;
+                }
+            }
+        }
+        // its picture, where that is kept still
+        if let Some(frame) = lapse.frame(want) {
+            dragged.state().read += 1;
+            dragged.keep(want, &frame);
+            continue;
+        }
+        let again = lapse.clips();
+        if again.len() != clips.len() {
+            // gone meanwhile, into a video made in the background
+            clips = again;
+        } else {
+            unread = Some(want);
+        }
+    }
+}
+
+/// The video a drag is in, held open.
+struct OpenClip {
+    path: String,
+    reader: crate::video::Reader,
+    /// The frame it gives next (none: it is to seek), and how far apart its key frames are as far
+    /// as seen: a frame no farther on is read on to, not sought.
+    next: Option<u32>,
+    apart: u32,
+}
+
+impl OpenClip {
+    /// Frames read towards frame `want` of the time-lapse, in `clip`, or the place wanted by then
+    /// where that comes on the way, until it is kept; of those passed, the ones a drag going `back`
+    /// wants next are kept too, and one now and then to show. False if the video doesn't give the
+    /// frame.
+    fn read_to(
+        open: &mut Option<OpenClip>,
+        clip: &TimeLapseClip,
+        want: u32,
+        back: bool,
+        dragged: &Dragged,
+    ) -> Result<bool, String> {
+        if open.as_ref().is_none_or(|o| o.path != clip.path) {
+            // (the one before let go first)
+            *open = None;
+            let mut reader = crate::video::Reader::open(std::path::Path::new(&clip.path))?;
+            reader.skims();
+            *open = Some(OpenClip { path: clip.path.clone(), reader, next: None, apart: KEY_FRAMES_APART });
+        }
+        let Some(o) = open.as_mut() else { return Ok(false) };
+        let mut at = want - clip.first;
+        let behind = if back { KEEP_BEHIND } else { 0 };
+        let mut sought = None;
+        if o.next.is_none_or(|n| n > at || at - n > o.apart) {
+            // those kept along with it read too, where a seek gives the very frame
+            let to = at.saturating_sub(if crate::video::Reader::SEEKS_EXACTLY { behind } else { 0 });
+            o.next = None;
+            o.reader.seek(to)?;
+            sought = Some(to);
+        }
+        let mut kept = Instant::now();
+        loop {
+            let wanted = |n: u32| (n + behind >= at && n <= at) || kept.elapsed() >= SHOW_PASSED;
+            let Some((n, picture)) = o.reader.frame(wanted)? else { break };
+            if let Some(to) = sought.take() {
+                o.apart = o.apart.max(to.saturating_sub(n));
+            }
+            o.next = Some(n + 1);
+            if let Some((rgba, width, height)) = picture {
+                dragged.keep(clip.first + n, &ThumbnailImage { width, height, rgba });
+                kept = Instant::now();
+            }
+            let mut st = dragged.state();
+            st.read += 1;
+            if n >= at {
+                return Ok(n == at);
+            }
+            // dragged on meanwhile: on to there, if it comes soon; back past here: begun again
+            let now = st.want.checked_sub(clip.first).filter(|&now| now < clip.frames);
+            if st.ended || now.is_none_or(|now| now <= n) {
+                return Ok(true);
+            }
+            at = now.filter(|now| now - n <= o.apart).unwrap_or(at);
+        }
+        o.next = None;
+        Ok(false)
+    }
+}
+
 /// The time-lapse replayed over everything at its frame rate; dragging across the screen scrubs
 /// through it. A bar on top: the title, the time into the replay, and Done.
 struct Replay {
@@ -693,18 +920,17 @@ struct Replay {
     /// Dragged: where it began and the frame then.
     scrub: Option<(f32, u32)>,
     shown: Option<(u32, TextureHandle)>,
-    /// The frames from one on, read ahead (from its videos, decoded as they come), and when it
-    /// last began again elsewhere.
+    /// The frames from one on, read ahead (from its videos, decoded as they come).
     ahead: Option<Ahead>,
-    began: Instant,
+    /// The frames read while dragged.
+    drag: Option<Drag>,
 }
 
-/// Frames read ahead from `from`: the next to come, and one come before it was wanted.
+/// Frames read ahead from `from`, and the next to come.
 struct Ahead {
     from: u32,
     next: u32,
     frames: Receiver<(u32, ThumbnailImage)>,
-    waiting: Option<(u32, ThumbnailImage)>,
     /// The last frame taken out of it to be shown: neither that one nor any before comes again.
     given: Option<u32>,
     /// The reader is done: every frame it could read has come.
@@ -714,65 +940,51 @@ struct Ahead {
 
 impl Replay {
     fn new(count: u32) -> Replay {
-        Replay {
-            count,
-            index: 0,
-            stepped: Instant::now(),
-            scrub: None,
-            shown: None,
-            ahead: None,
-            began: Instant::now(),
-        }
+        Replay { count, index: 0, stepped: Instant::now(), scrub: None, shown: None, ahead: None, drag: None }
     }
 
-    /// The frame to show now, once read: frames read ahead from it, again from where it is when
-    /// it jumps back or far ahead (while scrubbing, at most every 0.1 s).
+    /// The frame to show now, once read. Dragged: the picture read nearest to it, until its own
+    /// comes. Playing: frames read ahead from it, again from where it is when it jumped back or far
+    /// ahead.
     fn fetch(&mut self, ctx: &egui::Context, lapse: &Arc<TimeLapse>) {
         let want = self.index;
+        if self.scrub.is_none() {
+            self.drag = None;
+        }
         if self.shown.as_ref().is_some_and(|(i, _)| *i == want) {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(16));
+        if self.scrub.is_some() {
+            let drag = self.drag.get_or_insert_with(|| Drag::new(Arc::clone(lapse), want));
+            if let Some((i, picture)) = drag.nearest(want)
+                && self.shown.as_ref().is_none_or(|(n, _)| i.abs_diff(want) < n.abs_diff(want))
+            {
+                self.shown = Some((i, ctx.load_texture("time-lapse", picture, egui::TextureOptions::LINEAR)));
+            }
             return;
         }
         let off = self.ahead.as_ref().is_none_or(|a| {
             want < a.from || a.given.is_some_and(|given| want <= given) || want > a.next + TIME_LAPSE_FPS
         });
-        if off && (self.scrub.is_none() || self.began.elapsed() >= Duration::from_millis(100)) {
+        if off {
             let stop = Arc::new(AtomicBool::new(false));
             let frames = read_in_order(Arc::clone(lapse), (want..self.count).collect(), Arc::clone(&stop));
-            self.ahead = Some(Ahead {
-                from: want,
-                next: want,
-                frames,
-                waiting: None,
-                given: None,
-                ended: false,
-                _stops: Stops(stop),
-            });
-            self.began = Instant::now();
+            self.ahead = Some(Ahead { from: want, next: want, frames, given: None, ended: false, _stops: Stops(stop) });
         }
-        ctx.request_repaint_after(Duration::from_millis(16));
         let Some(ahead) = self.ahead.as_mut() else { return };
         loop {
-            let read = match ahead.waiting.take() {
-                Some(read) => read,
-                None => match ahead.frames.try_recv() {
-                    Ok(read) => read,
-                    Err(e) => {
-                        ahead.ended = e == TryRecvError::Disconnected;
-                        break;
-                    }
-                },
+            let (i, frame) = match ahead.frames.try_recv() {
+                Ok(read) => read,
+                Err(e) => {
+                    ahead.ended = e == TryRecvError::Disconnected;
+                    break;
+                }
             };
-            let (i, frame) = read;
             ahead.next = i + 1;
-            if i <= want || self.scrub.is_none() {
-                ahead.given = Some(i);
-            }
+            ahead.given = Some(i);
             if i < want {
                 continue;
-            }
-            if i > want && self.scrub.is_some() {
-                ahead.waiting = Some((i, frame));
-                break;
             }
             // one left out (unreadable): the next shown in its place
             self.index = i;
@@ -993,3 +1205,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+pub(crate) mod scrub_tests;

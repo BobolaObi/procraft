@@ -243,6 +243,7 @@ impl AnimatedExport {
                         fps,
                         hevc,
                         4,
+                        None,
                         order.len(),
                         |i, w, h| {
                             video_done.store((i as f32 / order.len() as f32).to_bits(), Ordering::Relaxed);
@@ -703,7 +704,7 @@ fn turntable_file(
         Animated::Mp4 | Animated::Hevc => {
             let count = ((t.seconds * TURNTABLE_FPS).round() as u32).max(1);
             let hevc = format == Animated::Hevc;
-            crate::video::write_mp4(path, w, h, w.max(h), TURNTABLE_FPS, hevc, 4, count as usize, |i, vw, vh| {
+            crate::video::write_mp4(path, w, h, w.max(h), TURNTABLE_FPS, hevc, 4, None, count as usize, |i, vw, vh| {
                 video_done.store((i as f32 / count as f32).to_bits(), Ordering::Relaxed);
                 session.model_turntable_picture(i as u32, count, t, vw, vh, false).map(|p| p.rgba)
             })

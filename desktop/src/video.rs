@@ -38,6 +38,7 @@ mod system {
     use std::path::Path;
 
     use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::{GUID, HSTRING};
 
@@ -105,19 +106,21 @@ mod system {
             rate: FrameRate,
             hevc: bool,
             bits: u32,
+            key_every: Option<u32>,
         ) -> windows::core::Result<Writer> {
             let gpu = gpu_encoder_for(width, height);
-            match Self::with(out, width, height, rate, hevc, bits, gpu) {
+            match Self::with(out, width, height, rate, hevc, bits, key_every, gpu) {
                 // no encoder on the processor takes it (HEVC may have only a GPU's): a GPU's, as before
                 Err(e) if !gpu => {
                     log::info!("the processor's encoder doesn't take {width} x {height} ({e}): a GPU's may");
-                    Self::with(out, width, height, rate, hevc, bits, true)
+                    Self::with(out, width, height, rate, hevc, bits, key_every, true)
                 }
                 made => made,
             }
         }
 
         /// [`Self::new`], offered to a GPU's encoder or not (`gpu`).
+        #[allow(clippy::too_many_arguments)]
         fn with(
             out: &Path,
             width: u32,
@@ -125,6 +128,7 @@ mod system {
             rate: FrameRate,
             hevc: bool,
             bits: u32,
+            key_every: Option<u32>,
             gpu: bool,
         ) -> windows::core::Result<Writer> {
             let started = Started::new()?;
@@ -143,7 +147,19 @@ mod system {
             let input = video_type(&MFVideoFormat_RGB32, width, height, rate)?;
             unsafe {
                 input.SetUINT32(&MF_MT_DEFAULT_STRIDE, width * 4)?;
-                writer.SetInputMediaType(stream, &input, None)?;
+                // (the media type's own key frame spacing is passed over by every encoder tried)
+                let mut asked = None;
+                MFCreateAttributes(&mut asked, 1)?;
+                match asked.filter(|_| key_every.is_some()) {
+                    Some(asked) => {
+                        asked.SetUINT32(&CODECAPI_AVEncMPVGOPSize, key_every.unwrap_or(0))?;
+                        writer.SetInputMediaType(stream, &input, &asked).or_else(|e| {
+                            log::info!("the encoder places its key frames itself: {e}");
+                            writer.SetInputMediaType(stream, &input, None)
+                        })?;
+                    }
+                    None => writer.SetInputMediaType(stream, &input, None)?,
+                }
                 writer.BeginWriting()?;
             }
             Ok(Writer { writer, stream, width, height, rate, written: 0, _started: started })
@@ -217,70 +233,129 @@ mod system {
         }
     }
 
-    /// The frames of the video at `path`, each as straight RGBA rows to `each` with when it
-    /// shows (seconds), until it says to stop (false); how many.
-    pub fn read(path: &Path, each: &mut dyn FnMut(Vec<u8>, u32, u32, f64) -> bool) -> windows::core::Result<u32> {
-        let _started = Started::new()?;
-        let mut attributes = None;
-        unsafe { MFCreateAttributes(&mut attributes, 1)? };
-        if let Some(a) = &attributes {
-            unsafe { a.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
-        }
-        let url = HSTRING::from(path.as_os_str());
-        let reader = unsafe { MFCreateSourceReaderFromURL(&url, attributes.as_ref())? };
-        let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-        // out as 32-bit BGRX, the reader converting
-        let wanted = unsafe { MFCreateMediaType()? };
-        unsafe {
-            wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-            wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-            reader.SetCurrentMediaType(stream, None, &wanted)?;
-        }
-        let mut layout = Layout::of(&unsafe { reader.GetCurrentMediaType(stream)? }, None)?;
-        let mut frames = 0;
-        loop {
-            let (mut flags, mut sample) = (0u32, None);
-            unsafe { reader.ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut sample))? };
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                break;
+    /// A video's frames read in order, from any of them on.
+    pub struct Reader {
+        reader: IMFSourceReader,
+        layout: Layout,
+        /// The frames as the decoder gives them (else as 32-bit BGRX), and how they become RGB.
+        yuv: Option<super::Matrix>,
+        rate: f64,
+        // (last: Media Foundation stops once the reader is gone)
+        _started: Started,
+    }
+
+    /// The system's reader takes a video as BT.601 up to this height, as BT.709 above it.
+    const SD_HEIGHT: u32 = 576;
+
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+    impl Reader {
+        pub fn open(path: &Path) -> windows::core::Result<Reader> {
+            let started = Started::new()?;
+            let mut attributes = None;
+            unsafe { MFCreateAttributes(&mut attributes, 1)? };
+            if let Some(a) = &attributes {
+                unsafe { a.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)? };
             }
-            // the decoder settled on a frame of its own, padded perhaps (a width not a multiple of
-            // 16 comes out wider, with a longer stride): read from here on as it says
-            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
-                layout = Layout::of(&unsafe { reader.GetCurrentMediaType(stream)? }, Some(&layout))?;
+            let url = HSTRING::from(path.as_os_str());
+            let reader = unsafe { MFCreateSourceReaderFromURL(&url, attributes.as_ref())? };
+            let rate = unsafe { reader.GetNativeMediaType(VIDEO, 0)?.GetUINT64(&MF_MT_FRAME_RATE) }.unwrap_or(0);
+            let rate = (rate >> 32) as f64 / (rate & 0xFFFF_FFFF) as f64;
+            // out as 32-bit BGRX, the reader converting
+            let layout = Self::give(&reader, &MFVideoFormat_RGB32)?;
+            Ok(Reader { reader, layout, yuv: None, rate: super::rate_or_usual(rate), _started: started })
+        }
+
+        /// The frames out as `subtype` from here on, and how they lie.
+        fn give(reader: &IMFSourceReader, subtype: &GUID) -> windows::core::Result<Layout> {
+            unsafe {
+                let wanted = MFCreateMediaType()?;
+                wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                wanted.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                reader.SetCurrentMediaType(VIDEO, None, &wanted)?;
+                Layout::of(&reader.GetCurrentMediaType(VIDEO)?, None)
             }
-            let Layout { height, stride, x0, y0, w, h, .. } = layout;
-            let Some(sample) = sample else { continue };
+        }
+
+        /// Before the first frame: only the frames wanted are made RGB, here, as passing the others
+        /// is some six times as quick then. In the colours the reader's own conversion gives: it goes
+        /// by the height alone, whatever the video says of its colours.
+        pub fn skims(&mut self) {
+            match Self::give(&self.reader, &MFVideoFormat_NV12) {
+                Ok(layout) => {
+                    self.yuv = Some(super::Matrix { bt709: layout.h > SD_HEIGHT });
+                    self.layout = layout;
+                }
+                Err(e) => log::info!("a video's frames come converted only: {e}"),
+            }
+        }
+
+        /// Frames a second, as the video says.
+        pub fn rate(&self) -> f64 {
+            self.rate
+        }
+
+        /// The next frame is the key frame at or before frame `i` (which the frames after it are
+        /// decoded from).
+        pub fn seek(&mut self, i: u32) -> windows::core::Result<()> {
+            // (100 ns units; a little into the frame, which rounding may else put before it)
+            let at = ((f64::from(i) + 0.1) / self.rate * 10_000_000.0) as i64;
+            unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at)) }
+        }
+
+        /// When the next frame shows (seconds) and, if `wanted` says so of that, its picture; none
+        /// after the last.
+        pub fn frame(&mut self, wanted: impl FnOnce(f64) -> bool) -> windows::core::Result<Option<super::Read>> {
+            loop {
+                let (mut flags, mut sample) = (0u32, None);
+                unsafe { self.reader.ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))? };
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    return Ok(None);
+                }
+                // the decoder settled on a frame of its own, padded perhaps (a width not a multiple of
+                // 16 comes out wider, with a longer stride): read from here on as it says
+                if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                    self.layout = Layout::of(&unsafe { self.reader.GetCurrentMediaType(VIDEO)? }, Some(&self.layout))?;
+                }
+                let Some(sample) = sample else { continue };
+                // its time in 100 ns units
+                let at = unsafe { sample.GetSampleTime() }.unwrap_or(0) as f64 / 10_000_000.0;
+                return Ok(Some((at, if wanted(at) { Some(self.picture(&sample)?) } else { None })));
+            }
+        }
+
+        fn picture(&self, sample: &IMFSample) -> windows::core::Result<super::Picture> {
+            let Layout { height, stride, x0, y0, w, h } = self.layout;
             let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
             let mut rgba = vec![0u8; (w * h * 4) as usize];
             unsafe {
                 let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
                 buffer.Lock(&mut data, None, Some(&mut len))?;
                 let bytes = std::slice::from_raw_parts(data, len as usize);
-                for y in 0..h {
-                    // a negative stride: the rows bottom first
-                    let row = if stride < 0 { height - 1 - (y + y0) } else { y + y0 };
-                    let start = row as usize * stride.unsigned_abs() as usize + x0 as usize * 4;
-                    let (Some(src), Some(dst)) = (
-                        bytes.get(start..start + w as usize * 4),
-                        rgba.get_mut((y * w * 4) as usize..((y + 1) * w * 4) as usize),
-                    ) else {
-                        continue;
-                    };
-                    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-                        *d = [s[2], s[1], s[0], 255];
+                if let Some(matrix) = self.yuv {
+                    // the light's rows, then the colour's, half as many
+                    let stride = bytes.len() * 2 / 3 / (height as usize).max(1);
+                    matrix.rgba(bytes, stride, height as usize, (x0 as usize, y0 as usize), &mut rgba, w as usize);
+                } else {
+                    for y in 0..h {
+                        // a negative stride: the rows bottom first
+                        let row = if stride < 0 { height - 1 - (y + y0) } else { y + y0 };
+                        let start = row as usize * stride.unsigned_abs() as usize + x0 as usize * 4;
+                        let (Some(src), Some(dst)) = (
+                            bytes.get(start..start + w as usize * 4),
+                            rgba.get_mut((y * w * 4) as usize..((y + 1) * w * 4) as usize),
+                        ) else {
+                            continue;
+                        };
+                        for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                            *d = [s[2], s[1], s[0], 255];
+                        }
                     }
                 }
                 buffer.Unlock()?;
             }
-            // its time in 100 ns units
-            let at = unsafe { sample.GetSampleTime() }.unwrap_or(0);
-            frames += 1;
-            if !each(rgba, w, h, at as f64 / 10_000_000.0) {
-                break;
-            }
+            Ok((rgba, w, h))
         }
-        Ok(frames)
     }
 }
 
@@ -302,11 +377,12 @@ mod system {
         AVAssetWriterInputPixelBufferAdaptor, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaTypeVideo, AVURLAsset,
         AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264, AVVideoCodecTypeHEVC,
         AVVideoColorPrimaries_ITU_R_709_2, AVVideoColorPrimariesKey, AVVideoColorPropertiesKey,
-        AVVideoCompressionPropertiesKey, AVVideoHeightKey, AVVideoTransferFunction_ITU_R_709_2,
-        AVVideoTransferFunctionKey, AVVideoWidthKey, AVVideoYCbCrMatrix_ITU_R_709_2, AVVideoYCbCrMatrixKey,
+        AVVideoCompressionPropertiesKey, AVVideoHeightKey, AVVideoMaxKeyFrameIntervalKey,
+        AVVideoTransferFunction_ITU_R_709_2, AVVideoTransferFunctionKey, AVVideoWidthKey,
+        AVVideoYCbCrMatrix_ITU_R_709_2, AVVideoYCbCrMatrixKey,
     };
     use objc2_core_foundation::{CFRetained, CFString};
-    use objc2_core_media::CMTime;
+    use objc2_core_media::{CMTime, CMTimeRange, kCMTimePositiveInfinity};
     use objc2_core_video::{
         CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
         CVPixelBufferGetDataSize, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
@@ -376,6 +452,7 @@ mod system {
             rate: super::FrameRate,
             hevc: bool,
             bits: u32,
+            key_every: Option<u32>,
         ) -> Result<Writer, String> {
             // the writer won't write over a file
             let _ = std::fs::remove_file(out);
@@ -391,10 +468,11 @@ mod system {
                 // its index at the front, as players streaming it want
                 writer.setShouldOptimizeForNetworkUse(true);
                 let rate = NSNumber::new_u32(super::bit_rate(width, height, bits));
-                let compression = NSDictionary::<NSString, AnyObject>::from_slices(
-                    &[name(AVVideoAverageBitRateKey)?],
-                    &[rate.as_ref()],
-                );
+                let every = NSNumber::new_u32(key_every.unwrap_or(0));
+                let keys = [name(AVVideoAverageBitRateKey)?, name(AVVideoMaxKeyFrameIntervalKey)?];
+                let values: [&AnyObject; 2] = [rate.as_ref(), every.as_ref()];
+                let given = if key_every.is_some() { 2 } else { 1 };
+                let compression = NSDictionary::<NSString, AnyObject>::from_slices(&keys[..given], &values[..given]);
                 // HD video's colours (BT.709), as players take an untagged one
                 let colours = NSDictionary::from_slices(
                     &[name(AVVideoColorPrimariesKey)?, name(AVVideoTransferFunctionKey)?, name(AVVideoYCbCrMatrixKey)?],
@@ -561,59 +639,209 @@ mod system {
         }
     }
 
-    /// The frames of the video at `path`, each as straight RGBA rows to `each` with when it
-    /// shows (seconds), until it says to stop (false); how many.
-    pub fn read(path: &Path, each: &mut dyn FnMut(Vec<u8>, u32, u32, f64) -> bool) -> Result<u32, String> {
-        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&*file_url(path)?, None) };
-        let track = video_track(&asset)?;
-        // SAFETY: the asset and its track as the system made them; the output's settings are a
-        // pixel buffer's
-        unsafe {
-            let reader = AVAssetReader::assetReaderWithAsset_error(&asset).map_err(|e| said(Some(e), ""))?;
-            let output =
-                AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(&track, Some(&bgra(None)));
-            output.setAlwaysCopiesSampleData(false);
-            if !reader.canAddOutput(&output) {
-                return Err("the video's frames can't be read".into());
+    /// A video's frames read in order, from any of them on.
+    pub struct Reader {
+        asset: Retained<AVURLAsset>,
+        track: Retained<AVAssetTrack>,
+        rate: f64,
+        reading: Option<(Retained<AVAssetReader>, Retained<AVAssetReaderTrackOutput>)>,
+    }
+
+    impl Reader {
+        pub fn open(path: &Path) -> Result<Reader, String> {
+            // SAFETY: the asset and its track as the system makes them
+            unsafe {
+                let asset = AVURLAsset::URLAssetWithURL_options(&*file_url(path)?, None);
+                let track = video_track(&asset)?;
+                let rate = super::rate_or_usual(f64::from(track.nominalFrameRate()));
+                Ok(Reader { asset, track, rate, reading: None })
             }
-            reader.addOutput(&output);
-            if !reader.startReading() {
-                return Err(said(reader.error(), "the video can't be read"));
+        }
+
+        /// Frames a second, as the video says.
+        pub fn rate(&self) -> f64 {
+            self.rate
+        }
+
+        /// The next frame is frame `i`: a reader of its own from there on (the system decodes what
+        /// it needs before it).
+        pub fn seek(&mut self, i: u32) -> Result<(), String> {
+            self.stop();
+            // SAFETY: the asset and its track as the system made them; the output's settings are a
+            // pixel buffer's
+            unsafe {
+                let reader = AVAssetReader::assetReaderWithAsset_error(&self.asset).map_err(|e| said(Some(e), ""))?;
+                if i > 0 {
+                    // (a little into the frame, which rounding may else put before it)
+                    let from = CMTime::with_seconds((f64::from(i) + 0.1) / self.rate, 90_000);
+                    reader.setTimeRange(CMTimeRange::new(from, kCMTimePositiveInfinity));
+                }
+                let output = AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(
+                    &self.track,
+                    Some(&bgra(None)),
+                );
+                output.setAlwaysCopiesSampleData(false);
+                if !reader.canAddOutput(&output) {
+                    return Err("the video's frames can't be read".into());
+                }
+                reader.addOutput(&output);
+                if !reader.startReading() {
+                    return Err(said(reader.error(), "the video can't be read"));
+                }
+                self.reading = Some((reader, output));
             }
-            let mut frames = 0;
-            while let Some(sample) = output.copyNextSampleBuffer() {
-                let Some((rgba, w, h)) = sample.image_buffer().and_then(|image| rgba_of(&image)) else { continue };
-                frames += 1;
-                if !each(rgba, w, h, sample.presentation_time_stamp().seconds()) {
-                    reader.cancelReading();
-                    return Ok(frames);
+            Ok(())
+        }
+
+        /// (what is passed costs little here: the system decodes and converts on the GPU)
+        pub fn skims(&mut self) {}
+
+        /// When the next frame shows (seconds) and, if `wanted` says so of that, its picture; none
+        /// after the last.
+        pub fn frame(&mut self, wanted: impl FnOnce(f64) -> bool) -> Result<Option<super::Read>, String> {
+            if self.reading.is_none() {
+                self.seek(0)?;
+            }
+            let Some((reader, output)) = &self.reading else { return Ok(None) };
+            // SAFETY: the reader and its output are this one's own, reading since they were made
+            unsafe {
+                while let Some(sample) = output.copyNextSampleBuffer() {
+                    let Some(image) = sample.image_buffer() else { continue };
+                    let at = sample.presentation_time_stamp().seconds();
+                    let picture =
+                        if wanted(at) { Some(rgba_of(&image).ok_or("a frame's pixels can't be read")?) } else { None };
+                    return Ok(Some((at, picture)));
+                }
+                if reader.status() == AVAssetReaderStatus::Failed {
+                    return Err(said(reader.error(), "the video can't be read"));
                 }
             }
-            if reader.status() == AVAssetReaderStatus::Failed {
-                return Err(said(reader.error(), "the video can't be read"));
-            }
-            Ok(frames)
+            Ok(None)
         }
+
+        fn stop(&mut self) {
+            if let Some((reader, _)) = self.reading.take() {
+                // SAFETY: this one's own reader
+                unsafe { reader.cancelReading() };
+            }
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+}
+
+/// A decoded frame: straight RGBA rows, its width and height.
+pub type Picture = (Vec<u8>, u32, u32);
+
+/// When a frame shows (seconds), and its picture if it was wanted.
+type Read = (f64, Option<Picture>);
+
+/// How a video's YUV (a light for each pixel, a colour for each four, 16 to 235) becomes RGB: by
+/// BT.709 or BT.601.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+struct Matrix {
+    bt709: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Matrix {
+    /// The picture of `out`'s size, `w` wide, whose corner is at `from` in `nv12` (rows of `stride`
+    /// bytes: `height` of light, then the colour's), as RGBA into `out`.
+    fn rgba(self, nv12: &[u8], stride: usize, height: usize, from: (usize, usize), out: &mut [u8], w: usize) {
+        let (light, colour) = nv12.split_at((stride * height).min(nv12.len()));
+        // 16 bits of fraction
+        let (kr, kb) = if self.bt709 { (0.2126, 0.0722) } else { (0.299, 0.114) };
+        let (ys, cs) = (255.0 / 219.0, 255.0 / 224.0);
+        let fixed = |v: f64| (v * 65536.0).round() as i32;
+        let (ky, rv, bu) = (fixed(ys), fixed(2.0 * (1.0 - kr) * cs), fixed(2.0 * (1.0 - kb) * cs));
+        let kg = 1.0 - kr - kb;
+        let (gu, gv) = (fixed(2.0 * (1.0 - kb) * kb / kg * cs), fixed(2.0 * (1.0 - kr) * kr / kg * cs));
+        for (y, row) in out.chunks_exact_mut(w.max(1) * 4).enumerate() {
+            let (x0, y) = (from.0 & !1, y + from.1);
+            let (Some(light), Some(colour)) = (light.get(y * stride + x0..), colour.get(y / 2 * stride + x0..)) else {
+                return;
+            };
+            for ((two, light), uv) in row.chunks_mut(8).zip(light.chunks(2)).zip(colour.as_chunks::<2>().0) {
+                let (u, v) = (i32::from(uv[0]) - 128, i32::from(uv[1]) - 128);
+                let (r, g, b) = (rv * v, -gu * u - gv * v, bu * u);
+                for (pixel, l) in two.as_chunks_mut::<4>().0.iter_mut().zip(light) {
+                    let l = (i32::from(*l) - 16) * ky + 32768;
+                    let to = |c: i32| ((l + c) >> 16).clamp(0, 255) as u8;
+                    *pixel = [to(r), to(g), to(b), 255];
+                }
+            }
+        }
+    }
+}
+
+/// `rate` frames a second, or a time-lapse's where a video doesn't say.
+fn rate_or_usual(rate: f64) -> f64 {
+    if rate.is_finite() && rate > 0.0 { rate } else { f64::from(procraft_core::TIME_LAPSE_FPS) }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+use ffmpeg::Reader as SystemReader;
+#[cfg(any(windows, target_os = "macos"))]
+use system::Reader as SystemReader;
+
+/// A video's frames read in order with their numbers, from any of them on.
+pub struct Reader {
+    reader: SystemReader,
+}
+
+impl Reader {
+    pub fn open(path: &Path) -> Result<Reader, String> {
+        Ok(Reader { reader: SystemReader::open(path).map_err(|e| e.to_string())? })
+    }
+
+    /// The next frame is frame `i`, or on Windows the key frame before it: the frames between are
+    /// decoded on the way anyway.
+    pub fn seek(&mut self, i: u32) -> Result<(), String> {
+        self.reader.seek(i).map_err(|e| e.to_string())
+    }
+
+    /// Whether [`Self::seek`] gives the frame asked for first, none of those before it.
+    pub const SEEKS_EXACTLY: bool = !cfg!(windows);
+
+    /// Before the first frame: many will be passed and few wanted.
+    pub fn skims(&mut self) {
+        self.reader.skims();
+    }
+
+    /// The next frame's number (by when it shows) and, if `wanted` says so of it, its picture; none
+    /// after the last.
+    pub fn frame(&mut self, wanted: impl FnOnce(u32) -> bool) -> Result<Option<(u32, Option<Picture>)>, String> {
+        let rate = self.reader.rate();
+        let number = |at: f64| (at * rate).round().max(0.0) as u32;
+        let read = self.reader.frame(|at| wanted(number(at))).map_err(|e| e.to_string())?;
+        Ok(read.map(|(at, picture)| (number(at), picture)))
     }
 }
 
 /// The frames of the video at `path`, each as straight RGBA rows (`width`, `height`) to `each`
 /// with when it shows (seconds), until `each` says to stop (false); how many it was given.
 pub fn read_frames(path: &Path, mut each: impl FnMut(Vec<u8>, u32, u32, f64) -> bool) -> Result<u32, String> {
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        system::read(path, &mut each).map_err(|e| e.to_string())
+    let mut reader = SystemReader::open(path).map_err(|e| e.to_string())?;
+    let mut frames = 0;
+    while let Some((at, Some((rgba, w, h)))) = reader.frame(|_| true).map_err(|e| e.to_string())? {
+        frames += 1;
+        if !each(rgba, w, h, at) {
+            break;
+        }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        ffmpeg::read(path, &mut each)
-    }
+    Ok(frames)
 }
 
 #[allow(clippy::too_many_arguments)]
 /// `count` frames as an MP4 at `out`, H.264 (or HEVC) at `fps` frames a second (to a thousandth),
 /// the picture `width` × `height` fitted to `max_side`; `frame(i, w, h)` gives frame `i` as
-/// straight RGBA rows of `w` × `h`. Returns the size it was made at.
+/// straight RGBA rows of `w` × `h`. A key frame every `key_every` frames at most, for a video dragged
+/// through later (none: as the encoder has it). Returns the size it was made at.
 pub fn write_mp4(
     out: &Path,
     width: u32,
@@ -622,10 +850,11 @@ pub fn write_mp4(
     fps: f32,
     hevc: bool,
     bits_per_pixel: u32,
+    key_every: Option<u32>,
     count: usize,
     frame: impl Fn(usize, u32, u32) -> Option<Vec<u8>>,
 ) -> Result<(u32, u32), String> {
-    let made = write_mp4_whole(out, width, height, max_side, fps, hevc, bits_per_pixel, count, frame);
+    let made = write_mp4_whole(out, width, height, max_side, fps, hevc, bits_per_pixel, key_every, count, frame);
     if made.is_err() {
         let _ = std::fs::remove_file(out);
     }
@@ -641,6 +870,7 @@ fn write_mp4_whole(
     fps: f32,
     hevc: bool,
     bits_per_pixel: u32,
+    key_every: Option<u32>,
     count: usize,
     frame: impl Fn(usize, u32, u32) -> Option<Vec<u8>>,
 ) -> Result<(u32, u32), String> {
@@ -650,14 +880,16 @@ fn write_mp4_whole(
         let _ = std::fs::remove_file(out);
         // the largest size the encoder takes
         let mut writer = None;
-        fit(width, height, max_side, |w, h| match system::Writer::new(out, w, h, rate, hevc, bits_per_pixel) {
-            Ok(made) => {
-                writer = Some((made, w, h));
-                true
-            }
-            Err(e) => {
-                log::info!("the encoder doesn't take {w} x {h}: {e}");
-                false
+        fit(width, height, max_side, |w, h| {
+            match system::Writer::new(out, w, h, rate, hevc, bits_per_pixel, key_every) {
+                Ok(made) => {
+                    writer = Some((made, w, h));
+                    true
+                }
+                Err(e) => {
+                    log::info!("the encoder doesn't take {w} x {h}: {e}");
+                    false
+                }
             }
         });
         let Some((mut writer, w, h)) = writer else {
@@ -674,7 +906,7 @@ fn write_mp4_whole(
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let (w, h) = fit(width, height, max_side, |_, _| true).ok_or("no size fits")?;
-        ffmpeg::write(out, w, h, rate, hevc, bit_rate(w, h, bits_per_pixel), count, frame)?;
+        ffmpeg::write(out, w, h, rate, hevc, bit_rate(w, h, bits_per_pixel), key_every, count, frame)?;
         Ok((w, h))
     }
 }
@@ -684,8 +916,8 @@ fn write_mp4_whole(
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 mod ffmpeg {
     use std::io::{ErrorKind, Read, Write};
-    use std::path::Path;
-    use std::process::{Command, Stdio};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, ChildStdout, Command, Stdio};
 
     /// ffmpeg (or ffprobe) to run, its output to read; [`super::NO_FFMPEG`] if it isn't there.
     fn run(program: &str) -> Command {
@@ -763,6 +995,7 @@ mod ffmpeg {
         rate: super::FrameRate,
         hevc: bool,
         bit_rate: u32,
+        key_every: Option<u32>,
         count: usize,
         frame: impl Fn(usize, u32, u32) -> Option<Vec<u8>>,
     ) -> Result<(), String> {
@@ -777,6 +1010,7 @@ mod ffmpeg {
             .args(["-s", &format!("{width}x{height}"), "-r", &format!("{}/{}", rate.frames, rate.seconds), "-i", "-"])
             .args(["-vf", filter, "-c:v", codec])
             .args(["-b:v", &bit_rate.to_string(), "-movflags", "+faststart"])
+            .args(key_every.map_or(vec![], |every| vec!["-g".to_owned(), every.to_string()]))
             .args(if hevc { &["-tag:v", "hvc1"][..] } else { &[][..] })
             .arg(out)
             .stdin(Stdio::piped())
@@ -806,55 +1040,114 @@ mod ffmpeg {
         Ok(())
     }
 
-    /// The video at `path` frame by frame: `each(rgba, width, height, seconds)`, straight RGBA,
-    /// until it says to stop (false); how many frames it was given.
-    pub fn read(path: &Path, each: &mut dyn FnMut(Vec<u8>, u32, u32, f64) -> bool) -> Result<u32, String> {
-        let probe = run("ffprobe")
-            .args(["-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "csv=p=0"])
-            .arg(path)
-            .output()
-            .map_err(|e| missing(&e))?;
-        let text = String::from_utf8_lossy(&probe.stdout);
-        let mut fields = text.trim().split(',');
-        let mut number = || fields.next().map(str::trim).unwrap_or("");
-        let (width, height): (u32, u32) =
-            (number().parse().map_err(|_| "no video size")?, number().parse().map_err(|_| "no video size")?);
-        let fps = {
+    /// A video's frames read in order, from any of them on.
+    pub struct Reader {
+        path: PathBuf,
+        width: u32,
+        height: u32,
+        rate: f64,
+        /// ffmpeg giving the frames, and the number of the next.
+        reading: Option<(Child, ChildStdout)>,
+        next: u32,
+    }
+
+    impl Reader {
+        pub fn open(path: &Path) -> Result<Reader, String> {
+            let probe = run("ffprobe")
+                .args(["-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate"])
+                .args(["-of", "csv=p=0"])
+                .arg(path)
+                .output()
+                .map_err(|e| missing(&e))?;
+            let text = String::from_utf8_lossy(&probe.stdout);
+            let mut fields = text.trim().split(',');
+            let mut number = || fields.next().map(str::trim).unwrap_or("");
+            let (width, height): (u32, u32) =
+                (number().parse().map_err(|_| "no video size")?, number().parse().map_err(|_| "no video size")?);
             let rate = number();
             let (n, d) = rate.split_once('/').unwrap_or((rate, "1"));
-            let (n, d) = (n.parse::<f64>().unwrap_or(0.0), d.parse::<f64>().unwrap_or(1.0));
-            if n > 0.0 && d > 0.0 { n / d } else { 30.0 }
-        };
-        let mut child = run("ffmpeg")
-            .arg("-i")
-            .arg(path)
-            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| missing(&e))?;
-        let mut output = child.stdout.take().ok_or("ffmpeg gave no output")?;
-        let size = width as usize * height as usize * 4;
-        let mut count = 0u32;
-        loop {
-            let mut rgba = vec![0u8; size];
+            let rate = super::rate_or_usual(n.parse::<f64>().unwrap_or(0.0) / d.parse::<f64>().unwrap_or(1.0));
+            Ok(Reader { path: path.to_owned(), width, height, rate, reading: None, next: 0 })
+        }
+
+        /// Frames a second, as the video says.
+        pub fn rate(&self) -> f64 {
+            self.rate
+        }
+
+        /// The next frame is frame `i`: an ffmpeg of its own from there on (it decodes what it
+        /// needs before it).
+        pub fn seek(&mut self, i: u32) -> Result<(), String> {
+            self.stop();
+            let mut c = run("ffmpeg");
+            if i > 0 {
+                // (it gives the frames from this moment on: half a frame before, which rounding
+                // can't put after it)
+                c.args(["-ss", &format!("{:.6}", (f64::from(i) - 0.5) / self.rate)]);
+            }
+            let mut child = c
+                .arg("-i")
+                .arg(&self.path)
+                .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| missing(&e))?;
+            let output = child.stdout.take().ok_or("ffmpeg gave no output")?;
+            self.reading = Some((child, output));
+            self.next = i;
+            Ok(())
+        }
+
+        /// (ffmpeg hands over every frame converted)
+        pub fn skims(&mut self) {}
+
+        /// When the next frame shows (seconds) and, if `wanted` says so of that, its picture; none
+        /// after the last.
+        pub fn frame(&mut self, wanted: impl FnOnce(f64) -> bool) -> Result<Option<super::Read>, String> {
+            if self.reading.is_none() {
+                self.seek(0)?;
+            }
+            let Some((_, output)) = &mut self.reading else { return Ok(None) };
+            let mut rgba = vec![0u8; self.width as usize * self.height as usize * 4];
             match output.read_exact(&mut rgba) {
                 Ok(()) => {
-                    count += 1;
-                    if !each(rgba, width, height, f64::from(count - 1) / fps) {
-                        let _ = child.kill();
-                        break;
-                    }
+                    let at = f64::from(self.next) / self.rate;
+                    self.next += 1;
+                    Ok(Some((at, wanted(at).then_some((rgba, self.width, self.height)))))
                 }
-                Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
-                Err(e) => {
-                    let _ = child.kill();
-                    return Err(e.to_string());
-                }
+                Err(e) if e.kind() == ErrorKind::UnexpectedEof => Ok(None),
+                Err(e) => Err(e.to_string()),
             }
         }
-        let _ = child.wait();
+
+        fn stop(&mut self) {
+            if let Some((mut child, output)) = self.reading.take() {
+                drop(output);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+
+    /// The video at `path` frame by frame, as [`super::read_frames`] reads it.
+    #[cfg(test)]
+    fn read(path: &Path, each: &mut dyn FnMut(Vec<u8>, u32, u32, f64) -> bool) -> Result<u32, String> {
+        let mut reader = Reader::open(path)?;
+        let mut count = 0;
+        while let Some((at, Some((rgba, w, h)))) = reader.frame(|_| true)? {
+            count += 1;
+            if !each(rgba, w, h, at) {
+                break;
+            }
+        }
         Ok(count)
     }
 
@@ -876,7 +1169,7 @@ mod ffmpeg {
             let _ = std::fs::create_dir_all(&dir);
             let out = dir.join("slow.mp4");
             let rate = procraft_core::frame_rate(0.1);
-            let made = super::write(&out, 64, 48, rate, false, 1_000_000, 3, |i, w, h| {
+            let made = super::write(&out, 64, 48, rate, false, 1_000_000, None, 3, |i, w, h| {
                 Some([(i * 80) as u8, 90, 200, 255].repeat(w as usize * h as usize))
             });
             match made {
@@ -893,6 +1186,34 @@ mod ffmpeg {
             assert_eq!(times, [0.0, 10.0, 20.0]);
         }
 
+        /// Read from a frame part way on, that frame comes first, by its picture and its time.
+        #[test]
+        fn a_video_read_by_ffmpeg_from_a_frame_on_begins_with_it() {
+            use crate::timelapse::scrub_tests::{number_of, numbered};
+            let dir = std::env::temp_dir().join(format!("procraft-ffmpeg-seek-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let out = dir.join("seek.mp4");
+            let rate = procraft_core::frame_rate(30.0);
+            let made = super::write(&out, 320, 256, rate, false, 1_000_000, None, 90, |i, w, h| {
+                Some(numbered(i as u32, w, h))
+            });
+            match made {
+                Err(e) if e == super::super::NO_FFMPEG => return eprintln!("skipped: no ffmpeg"),
+                other => other.unwrap(),
+            }
+            let mut reader = super::Reader::open(&out).unwrap();
+            for i in [47, 0, 89, 30, 1] {
+                reader.seek(i).unwrap();
+                for i in i..(i + 2).min(90) {
+                    let (at, picture) = reader.frame(|_| true).unwrap().unwrap();
+                    let (rgba, w, h) = picture.unwrap();
+                    assert_eq!((number_of(&rgba, w, h), (at * 30.0).round() as u32), (i, i));
+                }
+            }
+            drop(reader);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
         #[test]
         fn frames_made_into_a_video_by_ffmpeg_come_back() {
             let dir = std::env::temp_dir().join(format!("procraft-ffmpeg-{}", std::process::id()));
@@ -901,7 +1222,7 @@ mod ffmpeg {
             // six frames, each a flat colour
             let colour = |i: usize| [(i * 40) as u8, 200 - (i * 30) as u8, 90, 255];
             let rate = procraft_core::frame_rate(6.0);
-            let made = super::write(&out, 64, 48, rate, false, 1_000_000, 6, |i, w, h| {
+            let made = super::write(&out, 64, 48, rate, false, 1_000_000, None, 6, |i, w, h| {
                 Some(colour(i).repeat(w as usize * h as usize))
             });
             match made {
@@ -942,7 +1263,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let out = dir.join("failed.mp4");
         let (w, h) = (64u32, 64u32);
-        let made = super::write_mp4(&out, w, h, w, 30.0, false, 4, 6, |i, w, h| {
+        let made = super::write_mp4(&out, w, h, w, 30.0, false, 4, None, 6, |i, w, h| {
             (i < 3).then(|| (0..w * h).flat_map(|_| [128u8, 128, 128, 255]).collect())
         });
         let left = out.exists();
@@ -962,7 +1283,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let out = dir.join("padded.mp4");
         let (w, h) = (850u32, 480u32);
-        let made = super::write_mp4(&out, w, h, w, 30.0, false, 4, 3, |_, w, h| {
+        let made = super::write_mp4(&out, w, h, w, 30.0, false, 4, None, 3, |_, w, h| {
             Some(
                 (0..w * h).flat_map(|i| if i % w < w / 2 { [20, 20, 20, 255] } else { [235, 235, 235, 255] }).collect(),
             )
@@ -1010,7 +1331,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("procraft-slow-video-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let out = dir.join("slow.mp4");
-        let made = super::write_mp4(&out, 64, 48, 64, 0.1, false, 4, 3, |i, w, h| {
+        let made = super::write_mp4(&out, 64, 48, 64, 0.1, false, 4, None, 3, |i, w, h| {
             Some([(i * 80) as u8, 90, 200, 255].repeat(w as usize * h as usize))
         });
         match made {
@@ -1027,5 +1348,51 @@ mod tests {
         for (i, at) in times.iter().enumerate() {
             assert!((at - 10.0 * i as f64).abs() < 1e-3, "frame {i} at {at}");
         }
+    }
+
+    /// A video skimmed (only the frames wanted made RGB, by [`super::Matrix`]) shows the colours it
+    /// does played, so a drag's end changes none: at heights on both sides of where the system's
+    /// reader takes other colours (576), made by the processor's encoder (those under 256 wide or
+    /// high) and by a GPU's, H.264 and HEVC.
+    #[test]
+    fn a_video_skimmed_shows_the_colours_it_does_played() {
+        let dir = std::env::temp_dir().join(format!("procraft-skimmed-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join("skimmed.mp4");
+        let colours = [[250, 250, 250], [8, 8, 8], [220, 40, 40], [40, 190, 60], [50, 70, 220], [230, 200, 40]];
+        let sizes = [(240u32, 200u32), (240, 576), (240, 578), (320, 256), (850, 576), (850, 578), (1280, 960)];
+        for (w, h, hevc) in sizes.into_iter().flat_map(|(w, h)| [(w, h, false), (w, h, true)]) {
+            let made = super::write_mp4(&out, w, h, w.max(h), 30.0, hevc, 4, Some(30), 3, |_, w, h| {
+                Some((0..w * h).flat_map(|n| colours[(n % w * 6 / w) as usize]).collect::<Vec<u8>>())
+                    .map(|rgb| rgb.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect())
+            });
+            match made {
+                Err(e) if e == super::NO_FFMPEG => return eprintln!("skipped: no ffmpeg"),
+                Err(e) if hevc => {
+                    eprintln!("no HEVC encoder here: {e}");
+                    continue;
+                }
+                other => assert_eq!(other.unwrap(), (w, h)),
+            }
+            let first = |skims: bool| {
+                let mut reader = super::Reader::open(&out).unwrap();
+                if skims {
+                    reader.skims();
+                }
+                reader.frame(|_| true).unwrap().unwrap().1.unwrap()
+            };
+            let (played, skimmed) = (first(false), first(true));
+            assert_eq!((played.1, played.2), (skimmed.1, skimmed.2));
+            let mut off = Vec::new();
+            for bar in 0..6 {
+                let at = ((h / 2 * w + (bar * 2 + 1) * w / 12) * 4) as usize;
+                off.push((&played.0[at..at + 3], &skimmed.0[at..at + 3]));
+            }
+            assert!(
+                off.iter().all(|(a, b)| a.iter().zip(*b).all(|(a, b)| a.abs_diff(*b) <= 3)),
+                "{w} x {h}, HEVC {hevc}: {off:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
