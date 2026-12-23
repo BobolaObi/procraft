@@ -55,17 +55,61 @@ pub fn open_elsewhere(dir: &str, locks: &Path) -> bool {
 pub struct Brushes {
     /// The folder it is read from and kept in.
     pub dir: PathBuf,
-    /// Another run has the library: this folder is a copy, let go of as the next run starts.
+    /// Another run has the library: this folder is a copy, which a later run takes away once this
+    /// one ended.
     pub copied: bool,
-    /// Held as long as the run lasts.
+    /// Held as long as the run lasts: the library's lock, or the copy's own.
     _lock: Option<File>,
 }
 
 /// How long a run that ends may still have the library as the one it started takes it.
 const ENDING: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What a copy of the brush library is called, before the number of the run it is for.
+/// What a copy of the brush library is called, before the number of the run it is for. Its lock is
+/// beside it, held while that run lasts.
 const COPY: &str = "procraft-brushes-";
+
+/// The lock of the copy `copy`, as the file it is and whether it could be locked.
+fn copy_lock(copy: &Path) -> std::io::Result<(File, Result<(), TryLockError>)> {
+    let path = copy.with_extension("lock");
+    let file = File::options().read(true).write(true).create(true).truncate(false).open(path)?;
+    let locked = file.try_lock();
+    Ok((file, locked))
+}
+
+/// Holds the copy `copy` for this run. A run clearing away old copies may have its lock for a moment,
+/// and take the file away: then it is made again.
+fn hold_copy(copy: &Path) -> std::io::Result<File> {
+    let until = std::time::Instant::now() + ENDING;
+    loop {
+        let (file, locked) = copy_lock(copy)?;
+        match locked {
+            Ok(()) if copy.with_extension("lock").exists() => return Ok(file),
+            Err(TryLockError::Error(e)) => return Err(e),
+            _ if std::time::Instant::now() >= until => return Err(std::io::ErrorKind::WouldBlock.into()),
+            _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+}
+
+/// Takes away the copies in `copies` of runs that ended: those whose lock no run holds. One whose
+/// lock can't be asked for stays.
+fn clear_copies(copies: &Path) {
+    let entries = std::fs::read_dir(copies).into_iter().flatten().flatten().map(|e| e.path());
+    // (its folder, its lock, or both may be left)
+    let left: std::collections::BTreeSet<PathBuf> = entries
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(COPY)))
+        .map(|p| p.with_extension(""))
+        .collect();
+    for copy in left {
+        let Ok((lock, Ok(()))) = copy_lock(&copy) else { continue };
+        let _ = std::fs::remove_dir_all(&copy);
+        drop(lock);
+        if !copy.exists() {
+            let _ = std::fs::remove_file(copy.with_extension("lock"));
+        }
+    }
+}
 
 impl Brushes {
     /// The library in folder `dir`, held for this run by its lock in `locks`; a copy of it made in
@@ -89,25 +133,24 @@ impl Brushes {
             Ok((Ok(()), f)) => Some(f),
             Ok((Err(TryLockError::WouldBlock), _)) => {
                 let copy = copies.join(format!("{COPY}{}", std::process::id()));
+                // (held before there is a folder for another run to find)
+                let own = std::fs::create_dir_all(copies).and_then(|()| hold_copy(&copy));
+                let own = own.inspect_err(|e| log::warn!("the brush library's copy couldn't be held: {e}")).ok();
                 let _ = std::fs::remove_dir_all(&copy);
                 if let Err(e) = copy_folder(&dir, &copy) {
                     log::warn!("the brush library couldn't be copied whole for this window: {e}");
                 }
                 log::info!("the brush library is another ProCraft's: this one paints with a copy of it");
-                return Self { dir: copy, copied: true, _lock: None };
+                return Self { dir: copy, copied: true, _lock: own };
             }
             Ok((Err(TryLockError::Error(e)), _)) | Err(e) => {
                 log::warn!("the brush library couldn't be held for this run alone: {e}");
                 None
             }
         };
-        // the only run, as far as the lock tells: the copies earlier ones left go
+        // the copies of runs that ended go; a second run's, still open, stays as this third one starts
         if lock.is_some() {
-            for e in std::fs::read_dir(copies).into_iter().flatten().flatten() {
-                if e.file_name().to_string_lossy().starts_with(COPY) {
-                    let _ = std::fs::remove_dir_all(e.path());
-                }
-            }
+            clear_copies(copies);
         }
         Self { dir, copied: false, _lock: lock }
     }
@@ -211,6 +254,32 @@ mod tests {
         assert!(!third.copied && third.dir == dir);
         assert_eq!(std::fs::read_dir(&copies).expect("the folder").count(), 0, "the copy is left");
         drop(third);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The first run ended and a third started while the second goes on: the third has the library, and
+    /// the second's copy is left whole; it goes once the second ended too. One a run that crashed left,
+    /// its lock gone or not, goes at once.
+    #[test]
+    fn a_third_run_leaves_the_copy_a_second_still_paints_with() {
+        let root = std::env::temp_dir().join(format!("procraft-held-third-{}", std::process::id()));
+        let (dir, locks, copies) = (root.join("brushes"), root.join("open"), root.join("copies"));
+        for made in [&dir, &copies.join(format!("{COPY}1")), &copies.join(format!("{COPY}2"))] {
+            std::fs::create_dir_all(made).expect("a folder");
+            std::fs::write(made.join("library.json"), "brushes").expect("a library");
+        }
+        std::fs::write(copies.join(format!("{COPY}2.lock")), "").expect("a lock left");
+        let first = Brushes::take(dir.clone(), &locks, &copies);
+        assert_eq!(std::fs::read_dir(&copies).expect("the folder").count(), 0, "those left stay");
+        let second = Brushes::take(dir.clone(), &locks, &copies);
+        assert!(second.copied);
+        drop(first);
+        let third = Brushes::take(dir.clone(), &locks, &copies);
+        assert!(!third.copied);
+        assert_eq!(std::fs::read(second.dir.join("library.json")).expect("the second's copy is gone"), b"brushes");
+        drop((second, third));
+        let _fourth = Brushes::take(dir.clone(), &locks, &copies);
+        assert_eq!(std::fs::read_dir(&copies).expect("the folder").count(), 0, "the copy is left");
         let _ = std::fs::remove_dir_all(&root);
     }
 
