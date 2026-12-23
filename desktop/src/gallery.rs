@@ -252,6 +252,10 @@ pub struct Gallery {
     locks: std::path::PathBuf,
     refused: Vec<crate::trash::Doomed>,
     refused_alert: crate::alert::Alert,
+    /// Those the question on that alert named: its answer is about them and no others.
+    asked_for_good: Vec<crate::trash::Doomed>,
+    /// Says that an artwork is open in another ProCraft. An alert of its own: its OK answers nothing.
+    elsewhere_alert: crate::alert::Alert,
     /// Held by each thread reading an artwork's files for Preview: a delete waits for them.
     in_hand: Arc<()>,
     new_open: bool,
@@ -443,6 +447,8 @@ impl Gallery {
             })),
             refused: Vec::new(),
             refused_alert: crate::alert::Alert::default(),
+            asked_for_good: Vec::new(),
+            elsewhere_alert: crate::alert::Alert::default(),
             in_hand: Arc::new(()),
             new_open: false,
             clipboard_picture: None,
@@ -739,6 +745,7 @@ impl Gallery {
         if let Some(answer) = self.refused_alert.show(ctx, look) {
             self.refused_answered(answer);
         }
+        let _ = self.elsewhere_alert.show(ctx, look);
         match self.restore_alert.show(ctx, look) {
             Some(crate::alert::Answer::Action) => {
                 if let Some(dir) = self.restoring.take() {
@@ -2089,7 +2096,7 @@ impl Gallery {
             dirs.into_iter().partition(|dir| crate::held_artwork::open_elsewhere(dir, &self.locks));
         if !open.is_empty() {
             let said = tr("It is open in another ProCraft window. Close it there first.");
-            self.refused_alert.tell(title, said, None);
+            self.elsewhere_alert.tell(title, said, None);
         }
         free
     }
@@ -2131,23 +2138,26 @@ impl Gallery {
             }
             self.refused.extend(refused);
         }
-        let asking = [&self.alert, &self.restore_alert, &self.pdf_alert, &self.refused_alert];
+        let asking = [&self.alert, &self.restore_alert, &self.pdf_alert, &self.refused_alert, &self.elsewhere_alert];
         if !self.refused.is_empty() && !asking.iter().any(|a| a.is_open()) {
-            let (title, message) = crate::trash::for_good(&self.refused);
+            self.asked_for_good = std::mem::take(&mut self.refused);
+            let (title, message) = crate::trash::for_good(&self.asked_for_good);
             self.refused_alert.open(&title, &message, tr("Delete"), Some(&icons::TRASH));
         }
     }
 
-    /// The question about those the trash didn't take answered: erased for good, or kept. One that
-    /// couldn't be erased either (a file of it in use) is told.
+    /// The question about those the trash didn't take answered: those it named erased for good, or
+    /// kept. One that couldn't be erased either (a file of it in use, or opened in another ProCraft
+    /// meanwhile) is told.
     fn refused_answered(&mut self, answer: crate::alert::Answer) {
-        let refused = std::mem::take(&mut self.refused);
+        let refused = std::mem::take(&mut self.asked_for_good);
         if answer != crate::alert::Answer::Action || refused.is_empty() {
             return;
         }
         let mut left = false;
         for d in refused {
-            left |= !crate::trash::erase(&self.store, &d.dir);
+            left |=
+                crate::held_artwork::open_elsewhere(&d.dir, &self.locks) || !crate::trash::erase(&self.store, &d.dir);
         }
         self.refresh();
         if left {
@@ -3059,11 +3069,61 @@ mod tests {
         assert!(other.take(&inside, &shown.gallery.locks));
         shown.gallery.delete(vec![stack.clone()]);
         assert!(!shown.gallery.deletes.under_way() && std::path::Path::new(&inside).exists());
-        assert!(shown.gallery.refused_alert.is_open(), "nothing is said");
-        shown.gallery.refused_answered(crate::alert::Answer::Action);
-        assert!(std::path::Path::new(&inside).exists());
+        assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
         other.keep_only(&[]);
         assert_eq!(shown.gallery.not_open_elsewhere(vec![stack.clone()], "").len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Of two deleted together one is open in another ProCraft and the trash refuses the other: OK to
+    /// the first being told erases neither. The other is asked about by name, and only that answer
+    /// erases it, and it alone; one refused while the question is up waits for its own.
+    #[test]
+    fn ok_to_an_artwork_open_elsewhere_never_erases_the_one_deleted_with_it() {
+        let (mut shown, stack, root) = with_a_stack("ok");
+        shown.gallery.locks = std::path::Path::new(&root).join("open");
+        let store = Arc::clone(&shown.gallery.store);
+        let more = |name: &str| {
+            let dir = store.new_folder(None);
+            let json = format!(r#"{{"name":"{name}","document":{{"width":64,"height":32}}}}"#);
+            std::fs::write(std::path::Path::new(&dir).join("artwork.json"), json).unwrap();
+            dir
+        };
+        let (c, d) = (more("C"), more("D"));
+        shown.gallery.refresh();
+        let there = |dir: &str| std::path::Path::new(dir).join("artwork.json").exists();
+        let mut other = crate::held_artwork::Held::default();
+        assert!(other.take(&c, &shown.gallery.locks));
+        shown.gallery.deletes =
+            crate::trash::Deletes::new(Box::new(|_| Err(crate::trash::Refused::CantTake("a test".into()))));
+        shown.gallery.delete(vec![c.clone(), d.clone()]);
+        let until = Instant::now() + Duration::from_secs(60);
+        while shown.gallery.deletes.under_way() {
+            assert!(Instant::now() < until, "never refused");
+            std::thread::sleep(Duration::from_millis(20));
+            shown.page(Vec::new());
+        }
+        // OK clicked, wherever under the middle it is
+        assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
+        let middle = shown.size / 2.0;
+        for y in 0..40 {
+            let at = pos2(middle.x, middle.y + y as f32 * 6.0);
+            if shown.gallery.elsewhere_alert.is_open() {
+                shown.page(vec![Event::PointerMoved(at), Shown::button(at, true)]);
+                shown.page(vec![Shown::button(at, false)]);
+            }
+        }
+        assert!(!shown.gallery.elsewhere_alert.is_open(), "OK wasn't found");
+        assert!(there(&c) && there(&d), "OK erased one");
+        // asked about by name
+        shown.page(Vec::new());
+        let asked = shown.gallery.refused_alert.asking().expect("asked about").message.clone();
+        assert!(asked.starts_with("\u{201c}D\u{201d} couldn't"), "{asked}");
+        assert!(there(&d));
+        // (another refused with the question up)
+        shown.gallery.refused.push(crate::trash::Doomed { dir: stack.clone(), name: "Pair".into() });
+        shown.gallery.refused_answered(crate::alert::Answer::Action);
+        assert!(!there(&d) && there(&c) && std::path::Path::new(&stack).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
