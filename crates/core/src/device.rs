@@ -25,7 +25,7 @@ mod driver_crashes;
 mod lost;
 mod start_crash;
 
-pub(crate) use driver_crashes::EndedRun;
+pub(crate) use driver_crashes::{EndedRun, last_run_updated};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) use lost::{canvas_failed, lost, recover};
 pub(crate) use lost::{canvas_made, canvas_retried};

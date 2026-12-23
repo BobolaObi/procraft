@@ -1316,8 +1316,8 @@ impl Plugins {
         let restricted = store.as_deref().and_then(v2::read_restricted).unwrap_or(false);
         // the plugins running in the foreground when the app last ended, held until it asks
         let live = store.as_deref().map(v2::read_live).unwrap_or_default();
-        let held: Vec<String> = live.iter().filter(|id| list.files.iter().any(|p| p.id == **id)).cloned().collect();
-        let safe = v2::SafeMode { offer: (!held.is_empty()).then_some(held), foreground: false, noted: live };
+        let updated = crate::device::last_run_updated();
+        let safe = v2::safe_at_start(live, updated, |id| list.files.iter().any(|p| p.id == id));
         let plugins = Arc::new_cyclic(|me| Plugins {
             list: Mutex::new(list),
             folders: crate::folders::Folders::new(me.clone(), Arc::clone(&hooks)),

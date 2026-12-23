@@ -1291,10 +1291,27 @@ impl Plugins {
     }
 }
 
+/// Safe mode as a start finds it: the plugins noted as running (`live`) that are `here` still are
+/// held until the app asks about them, unless it ended to be `updated`.
+pub(crate) fn safe_at_start(live: Vec<String>, updated: bool, here: impl Fn(&str) -> bool) -> SafeMode {
+    let held: Vec<String> = live.iter().filter(|id| !updated && here(id)).cloned().collect();
+    SafeMode { offer: (!held.is_empty()).then_some(held), foreground: false, noted: live }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use craft_plugin_host::trust::{LIVE_FILE, RESTRICTED_FILE};
+
+    #[test]
+    fn an_app_ended_to_be_updated_starts_its_plugins_without_asking() {
+        let live = || vec!["jane.grid".to_owned(), "bob.gone".to_owned()];
+        let here = |id: &str| id == "jane.grid";
+        assert_eq!(safe_at_start(live(), false, here).offer, Some(vec!["jane.grid".to_owned()]));
+        let after = safe_at_start(live(), true, here);
+        // (the note in the folder is still the old one, so it is written again)
+        assert_eq!((after.offer, after.noted), (None, live()));
+    }
 
     #[test]
     fn only_on_and_off_are_read_as_restricted_mode() {

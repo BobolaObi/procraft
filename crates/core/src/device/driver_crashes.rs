@@ -58,12 +58,33 @@ pub struct EndedRun {
 #[uniffi::export]
 pub fn gpu_last_runs(runs: Vec<EndedRun>, system: String) {
     super::start_log();
+    LAST_UPDATED.store(last_ended_updated(&runs), std::sync::atomic::Ordering::Relaxed);
     let Some((dir, build)) = record() else {
         return log::warn!("how the last runs ended came before the GPU record's folder: not looked at");
     };
     update_in(&dir, &build, &crate::app_log::build_commit(), &ended(&runs), system.trim(), Gpu::backends);
     // and what the layers' textures may take, by the runs that ended for their memory
     crate::memory_ceiling::update_in(&dir, &runs);
+}
+
+/// Whether the last run was ended to update the app (told by [`gpu_last_runs`]).
+static LAST_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the system ended the last run to update the app: it didn't close unexpectedly, though
+/// it was in front.
+pub(crate) fn last_run_updated() -> bool {
+    LAST_UPDATED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the newest of `runs` ended to update the app: Android 14 on has a reason for it; before,
+/// an app is stopped as if asked to (reason 10), the installer named in its description.
+fn last_ended_updated(runs: &[EndedRun]) -> bool {
+    const USER_REQUESTED: i32 = 10;
+    const PACKAGE_UPDATED: i32 = 16;
+    let installer = |said: &str| said.contains("installPackage") || said.contains("PackageUpdate");
+    runs.iter().max_by_key(|run| run.ended).is_some_and(|run| {
+        run.reason == PACKAGE_UPDATED || (run.reason == USER_REQUESTED && installer(&run.description))
+    })
 }
 
 /// How one of the last runs ended, as far as the record goes.
@@ -648,6 +669,23 @@ mod tests {
     /// none named, a crash in a graphics library is in the driver of the backend the run was on.
     /// The library's file never tells which: the Pixel 8's Vulkan crash is all in
     /// libGLES_mali.so, which builds before told as OpenGL ES's.
+    /// The descriptions are Android's own, from logs.
+    #[test]
+    fn a_run_ended_to_update_the_app_is_told_from_one_that_crashed_or_was_closed() {
+        let run =
+            |ended, reason, said: &str| EndedRun { ended, reason, description: said.into(), ..EndedRun::default() };
+        let updated = run(300, 16, "stop io.github.app due to installPackageLI");
+        assert!(last_ended_updated(&[updated.clone(), run(200, 5, "crash")]));
+        assert!(last_ended_updated(&[run(300, 10, "stop io.github.app due to installPackageLI")]));
+        assert!(last_ended_updated(&[run(300, 10, "stop io.github.app due to killDueToPackageUpdate")]));
+        // only the last run counts, whatever the order
+        assert!(!last_ended_updated(&[updated, run(400, 5, "crash")]));
+        for (reason, said) in [(5, "crash"), (6, "bg anr"), (3, ""), (10, "[REMOVE TASK] remove task"), (10, "")] {
+            assert!(!last_ended_updated(&[run(300, reason, said)]), "{reason} {said}");
+        }
+        assert!(!last_ended_updated(&[]));
+    }
+
     #[test]
     fn a_crash_is_told_by_the_outermost_graphics_api_function_its_thread_was_in() {
         assert_eq!(crash_of(&frames(VULKAN_CRASH)), Some(Crash::In(Driver::Vulkan)));
