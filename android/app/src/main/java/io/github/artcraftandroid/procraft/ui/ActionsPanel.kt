@@ -462,7 +462,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                             vm.pluginBrowse.closePage()
                             page = backFrom(ActionsPage.PLUGIN_PAGE)
                         },
-                        onTurn = { id, on -> vm.pluginList.firstOrNull { it.id == id }?.let { vm.setPluginOn(it, on) } },
                         onRemove = { id -> vm.pluginList.firstOrNull { it.id == id }?.let { removingPlugin = it } },
                     )
                     return@Column
@@ -958,7 +957,7 @@ private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted
 
 /**
  * A plugin: its head ([head] where it is held to drag it), its controls whatever they are, what it
- * does when tapped, and the rows that turn it on or off and remove it ([onRemove], which asks).
+ * does when tapped, and the rows that turn it on or off, say what it can do and remove it ([onRemove], which asks).
  */
 @Composable
 private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
@@ -1002,6 +1001,13 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifi
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
         ActionRowView(Act(if (plugin.on) tr("Turn off") else tr("Turn on")) { vm.setPluginOn(plugin, !plugin.on) })
         if (plugin.source == PluginSource.FILE) {
+            WhatItCanDo(
+                { vm.plugins.whatItCanDo(plugin.id) },
+                row = { label, onTap ->
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
+                    ActionRowView(Act(label, onClick = onTap))
+                },
+            ) { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
             ActionRowView(Act(tr("Remove"), onClick = onRemove))
         }

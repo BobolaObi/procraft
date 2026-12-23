@@ -7,12 +7,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,23 +24,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,11 +50,15 @@ import io.github.artcraftandroid.procraft.canvas.StorePicture
 import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.canvas.StorePictures
 import io.github.artcraftandroid.procraft.core.ReadmeBlock
+import io.github.artcraftandroid.procraft.core.ReadmeRun
 import io.github.artcraftandroid.procraft.core.RegistryLine
 
-/** The https page [url] (a plugin's repository) opened in the system's browser; nothing if none can. */
+/** Whether [url] is a web page's address, http or https: all a plugin's page opens. */
+fun isWebPage(url: String): Boolean = listOf("https://", "http://").any { url.startsWith(it, ignoreCase = true) && url.length > it.length }
+
+/** The web page [url] opened in the system's browser; nothing if it isn't one ([isWebPage]), or none can. */
 fun openWebPage(context: android.content.Context, url: String) {
-    if (!url.startsWith("https://")) return
+    if (!isWebPage(url)) return
     runCatching {
         context.startActivity(
             android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -63,75 +69,82 @@ fun openWebPage(context: android.content.Context, url: String) {
 /**
  * A plugin's README (or its release's notes) as the plugin store's page shows it, in both
  * interfaces: headings, paragraphs, list items, quotes, code and rules, as the core read them
- * from its Markdown, and its pictures from [pictures] (none: words only). Nothing in it is followed
- * or run. [ink] for its words, [title] for headings, [faint] for quotes' bars, rules and captions,
- * [codeFill] behind code and where a picture is on its way.
+ * from its Markdown, with bold, italic and code words and links (web pages alone, opened in the
+ * system's browser), and its pictures from [pictures] (none: words only). Nothing in it is run.
+ * [ink] for its words, [faint] for quotes' bars, rules and captions, [link] for links, [codeFill]
+ * behind code and where a picture is on its way.
  */
 @Composable
-fun ReadmeView(blocks: List<ReadmeBlock>, ink: Color, title: Color, faint: Color, codeFill: Color, modifier: Modifier = Modifier, pictures: StorePictures? = null) {
+fun ReadmeView(blocks: List<ReadmeBlock>, ink: Color, faint: Color, link: Color, codeFill: Color, modifier: Modifier = Modifier, pictures: StorePictures? = null) {
+    val context = LocalContext.current
+    val said = { words: List<ReadmeRun> -> readmeWords(words, link, codeFill) { openWebPage(context, it) } }
     Column(modifier.fillMaxWidth()) {
         for (block in blocks) {
             when (block) {
-                is ReadmeBlock.Heading -> Text(
-                    block.text,
-                    color = title,
-                    fontSize = when (block.level.toInt()) { 1 -> 22.sp; 2 -> 19.sp; else -> 17.sp },
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
-                )
-                is ReadmeBlock.Paragraph -> Text(block.text, color = ink, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
-                is ReadmeBlock.Item -> Row(Modifier.padding(start = (block.depth.toInt() * 16).dp, bottom = 4.dp)) {
-                    Text(block.number?.let { "$it." } ?: "•", color = ink, fontSize = 15.sp, modifier = Modifier.width(24.dp))
-                    Text(block.text, color = ink, fontSize = 15.sp)
+                is ReadmeBlock.Heading -> {
+                    val size = when (block.level.toInt()) { 1 -> 25; 2 -> 21; 3 -> 18; else -> 16 }
+                    Text(said(block.words), color = ink, fontSize = size.sp, lineHeight = (size * 1.25f).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 10.dp))
                 }
-                is ReadmeBlock.Quote -> Row(Modifier.padding(bottom = 8.dp)) {
-                    Box(Modifier.width(3.dp).height(20.dp).background(faint))
-                    Text(block.text, color = ink, fontSize = 15.sp, modifier = Modifier.padding(start = 10.dp))
+                is ReadmeBlock.Paragraph -> Words(said(block.words), ink, Modifier.padding(bottom = 12.dp))
+                is ReadmeBlock.Item -> Row(Modifier.padding(start = (block.depth.toInt() * 22).dp, bottom = 6.dp)) {
+                    Words(AnnotatedString(block.number?.let { "$it." } ?: "•"), if (block.number == null) faint else ink, Modifier.widthIn(min = 22.dp).padding(end = 6.dp))
+                    Words(said(block.words), ink)
+                }
+                is ReadmeBlock.Quote -> Row(Modifier.padding(bottom = 12.dp).height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(faint))
+                    Words(said(block.words), ink, Modifier.padding(start = 12.dp))
                 }
                 is ReadmeBlock.Code -> Box(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(8.dp)).background(codeFill)
-                        .horizontalScroll(rememberScrollState()).padding(10.dp),
+                    Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 14.dp).clip(RoundedCornerShape(8.dp)).background(codeFill)
+                        .horizontalScroll(rememberScrollState()).padding(12.dp),
                 ) {
-                    Text(block.text, color = ink, fontSize = 13.sp, fontFamily = FontFamily.Monospace, softWrap = false)
+                    Text(block.text, color = ink, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = FontFamily.Monospace, softWrap = false)
                 }
-                ReadmeBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(faint))
+                ReadmeBlock.Rule -> Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp).height(1.dp).background(faint.copy(alpha = 0.3f)))
                 is ReadmeBlock.Picture -> pictures?.let { ReadmePicture(block, it, faint, codeFill) }
             }
         }
     }
 }
 
-/** A README's picture, no wider than the page or than it is, and its caption under it; tapped, it shows over the window. One that can't be had isn't there. */
+@Composable
+private fun Words(words: AnnotatedString, ink: Color, modifier: Modifier = Modifier) = Text(words, color = ink, fontSize = 15.sp, lineHeight = 23.sp, modifier = modifier)
+
+/** A README's [words] in their styles: links in [link], underlined, each given to [onOpen] when tapped; code on [codeFill]. */
+fun readmeWords(words: List<ReadmeRun>, link: Color, codeFill: Color, onOpen: (String) -> Unit): AnnotatedString = buildAnnotatedString {
+    for (run in words) {
+        val style = SpanStyle(
+            fontWeight = if (run.bold) FontWeight.Bold else null,
+            fontStyle = if (run.italic) FontStyle.Italic else null,
+            fontFamily = if (run.code) FontFamily.Monospace else null,
+            background = if (run.code) codeFill else Color.Unspecified,
+        )
+        val address = run.link?.takeIf(::isWebPage)
+        if (address == null) {
+            withStyle(style) { append(run.text) }
+        } else {
+            val shown = style.merge(SpanStyle(color = link, textDecoration = TextDecoration.Underline))
+            withLink(LinkAnnotation.Clickable(address, TextLinkStyles(shown)) { onOpen(address) }) { append(run.text) }
+        }
+    }
+}
+
+/** A README's picture, as wide as the page if it is that large, and its caption under it; tapped, it shows over the window. One that can't be had isn't there. */
 @Composable
 private fun ReadmePicture(block: ReadmeBlock.Picture, pictures: StorePictures, faint: Color, fill: Color) {
     LaunchedEffect(block.address) { pictures.want(block.address, StorePictureSize.PAGE) }
-    val shape = RoundedCornerShape(10.dp)
     when (val picture = pictures.at(block.address, StorePictureSize.PAGE)) {
         StorePicture.Missing -> return
-        StorePicture.Coming -> Box(Modifier.padding(top = 4.dp).fillMaxWidth().aspectRatio(1.6f).clip(shape).background(fill))
+        StorePicture.Coming -> Box(Modifier.padding(top = 4.dp).fillMaxWidth().aspectRatio(1.6f).background(fill))
         is StorePicture.Here -> Image(
             picture.image,
             contentDescription = block.caption.ifBlank { null },
-            modifier = Modifier.padding(top = 4.dp).widthIn(max = picture.image.width.dp).heightIn(max = 420.dp)
-                .aspectRatio(picture.image.width.toFloat() / picture.image.height).clip(shape).clickable { pictures.open(block.address) },
+            modifier = Modifier.padding(top = 4.dp).widthIn(max = picture.image.width.dp).fillMaxWidth()
+                .aspectRatio(picture.image.width.toFloat() / picture.image.height).clickable { pictures.open(block.address) },
         )
     }
-    Text(block.caption, color = faint, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-}
-
-/** The picture on a plugin's card in Browse, filling its place ([fill] until it is here), asked for once the card is in sight. */
-@Composable
-fun StoreCardPicture(address: String, pictures: StorePictures, fill: Color, modifier: Modifier = Modifier) {
-    var seen by remember(address) { mutableStateOf(false) }
-    LaunchedEffect(address, seen) { if (seen) pictures.want(address, StorePictureSize.CARD) }
-    Box(
-        modifier.size(112.dp, 70.dp).clip(RoundedCornerShape(10.dp)).background(fill)
-            .onGloballyPositioned { if (!seen && !it.boundsInWindow().isEmpty) seen = true },
-    ) {
-        (pictures.at(address, StorePictureSize.CARD) as? StorePicture.Here)?.let {
-            Image(it.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-        }
-    }
+    if (block.caption.isNotBlank()) Text(block.caption, color = faint, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    Spacer(Modifier.height(16.dp))
 }
 
 /** The picture opened on a plugin's page, as large as the window takes it; a tap or Back closes it. */
@@ -151,8 +164,9 @@ fun StorePictureOver(pictures: StorePictures) {
     }
 }
 
-/** A line of a plugin's page as it reads: its label in [ink], and what it says after it in [link], if it opens a page. */
-internal fun pageLine(line: RegistryLine, ink: Color, link: Color?): AnnotatedString = buildAnnotatedString {
+/** A line of a plugin's page as it reads: its label in [ink], and what it says after it in [link], underlined, if it opens a page. */
+fun pageLine(line: RegistryLine, ink: Color, link: Color?): AnnotatedString = buildAnnotatedString {
     withStyle(SpanStyle(color = ink)) { append(line.label) }
-    withStyle(SpanStyle(color = link ?: ink)) { append(line.value) }
+    withStyle(if (link != null) SpanStyle(color = link, textDecoration = TextDecoration.Underline) else SpanStyle(color = ink)) { append(line.value) }
+    withStyle(SpanStyle(color = ink)) { append(line.after) }
 }

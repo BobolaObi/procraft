@@ -28,7 +28,7 @@ import kotlin.coroutines.CoroutineContext
 /** The plugin store as both interfaces browse it: the list kept then read again, search, a download offered on the import screen before anything is kept, and what Remove and Check for updates tell the store. */
 class PluginBrowseTest {
     private fun card(id: String) = RegistryCard(
-        id = id, name = id, author = "Jane", authorLine = "By Jane", description = "Does a thing.", repo = "jane/$id", picture = null,
+        id = id, name = id, author = "Jane", authorLine = "By Jane", description = "Does a thing.", repo = "jane/$id",
         downloads = 1234uL, downloadsCount = "1,234", downloadsText = "1,234 downloads", updatedText = "Updated 3 days ago",
         tags = emptyList(), installed = null, update = false, badge = null,
     )
@@ -39,8 +39,9 @@ class PluginBrowseTest {
     )
 
     private fun page(id: String) = RegistryPage(
-        card = card(id), versionLine = RegistryLine("Version: ", "1.0.0"), repoLine = RegistryLine("Repository: ", "github.com/jane/$id"), repoUrl = "https://github.com/jane/$id",
-        updatedLine = null, updatedUrl = null, authorUrl = null, fundingUrl = null, on = null, canDo = null, restrictedNote = null, readme = emptyList(), noReadme = null, notes = emptyList(), note = null,
+        card = card(id), versionLine = RegistryLine("Version: ", "1.0.0"), authorLine = RegistryLine("By ", "Jane"), authorUrl = null,
+        repoLine = RegistryLine("Repository: ", "https://github.com/jane/$id"), repoUrl = "https://github.com/jane/$id",
+        updatedLine = null, updatedUrl = null, restrictedNote = null, readme = emptyList(), notes = emptyList(), note = null,
     )
 
     /** A store answering as [answer] says by method name, noting each call. */
@@ -106,7 +107,9 @@ class PluginBrowseTest {
         fun colours(of: androidx.compose.ui.text.AnnotatedString) = of.spanStyles.map { of.text.substring(it.start, it.end) to it.item.color }
         val said = io.github.artcraftandroid.procraft.ui.pageLine(line, ink, link)
         assertEquals("Last update: 3 days ago", said.text)
-        assertEquals(listOf("Last update: " to ink, "3 days ago" to link), colours(said))
+        assertEquals(listOf("Last update: " to ink, "3 days ago" to link), colours(said).filter { it.first.isNotEmpty() })
+        val version = RegistryLine("Version: ", "1.0.1", " (currently installed: 1.0.0)")
+        assertEquals("Version: 1.0.1 (currently installed: 1.0.0)", io.github.artcraftandroid.procraft.ui.pageLine(version, ink, null).text)
         assertEquals(setOf(ink), colours(io.github.artcraftandroid.procraft.ui.pageLine(line, ink, null)).map { it.second }.toSet())
     }
 

@@ -1,17 +1,16 @@
-//! The pictures on the plugin store's cards and pages (`docs/plugin-store.md`): read one after the
+//! The pictures on the plugin store's pages (`docs/plugin-store.md`): read one after the
 //! other on a thread of their own once they are to show, so the words are there first, and one shown
 //! over the whole window when it is clicked.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use egui::{Color32, Id, Key, Order, Rect, Sense, TextureHandle, Ui, vec2};
+use egui::{Color32, Id, Key, Order, Rect, Sense, TextureHandle, Ui};
 use procraft_core::PluginRegistry;
 
-/// Where a picture shows: a card, a plugin's page, the whole window.
+/// Where a picture shows: a plugin's page, the whole window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Size {
-    Card,
     Page,
     Window,
 }
@@ -20,7 +19,6 @@ impl Size {
     /// The most pixels along a side it is read at.
     fn side(self) -> u32 {
         match self {
-            Size::Card => 480,
             Size::Page => 1600,
             Size::Window => 4096,
         }
@@ -75,7 +73,7 @@ impl Pictures {
     pub fn poll(&mut self, ctx: &egui::Context, registry: impl FnOnce() -> Arc<PluginRegistry>) {
         for (key, picture) in std::mem::take(&mut *self.came.lock().unwrap_or_else(|e| e.into_inner())) {
             self.reading = None;
-            if key.1 == Size::Card || !std::mem::take(&mut self.left) {
+            if !std::mem::take(&mut self.left) {
                 self.pictures.insert(key, picture);
             }
         }
@@ -120,22 +118,12 @@ impl Pictures {
         }
     }
 
-    /// Whether the picture at `address` can't be had, as far as is known.
-    pub(super) fn missing(&self, address: &str, size: Size) -> bool {
-        matches!(self.pictures.get(&(address.to_owned(), size)), Some(None))
-    }
-
-    /// Browse opened again: what couldn't be had is asked for again.
-    pub fn ask_again(&mut self) {
-        self.pictures.retain(|_, p| p.is_some());
-    }
-
     /// A plugin's page left: its pictures go.
     pub fn leave_page(&mut self) {
         self.opened = None;
         self.left = self.reading.is_some();
-        self.wanted.retain(|k| k.1 == Size::Card);
-        self.pictures.retain(|k, _| k.1 == Size::Card);
+        self.wanted.clear();
+        self.pictures.clear();
     }
 
     pub(super) fn open(&mut self, address: &str) {
@@ -171,7 +159,7 @@ impl Pictures {
             if let Some(picture) = picture {
                 let room = area.shrink(40.0);
                 let size = fitted(picture.size_vec2(), room.size());
-                draw(ui, &picture, Rect::from_center_size(room.center(), size), 0, whole());
+                draw(ui, &picture, Rect::from_center_size(room.center(), size));
             }
         });
         if close {
@@ -182,34 +170,20 @@ impl Pictures {
     }
 }
 
-fn whole() -> Rect {
-    Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
-}
-
 /// `size` made to fit in `room`, keeping its shape; never larger than it is.
 pub(super) fn fitted(size: egui::Vec2, room: egui::Vec2) -> egui::Vec2 {
     size * (room.x / size.x).min(room.y / size.y).min(1.0)
 }
 
-fn draw(ui: &Ui, picture: &TextureHandle, at: Rect, round: u8, part: Rect) {
-    egui::Image::new((picture.id(), at.size())).corner_radius(round).uv(part).paint_at(ui, at);
-}
-
-/// `picture` filling `at`, its middle, in round corners: a card's.
-pub(super) fn draw_filling(ui: &Ui, picture: &TextureHandle, at: Rect) {
-    let size = picture.size_vec2();
-    let scale = (at.width() / size.x).max(at.height() / size.y);
-    let part = vec2(at.width() / (size.x * scale), at.height() / (size.y * scale));
-    draw(ui, picture, at, 10, Rect::from_center_size(egui::pos2(0.5, 0.5), part));
-}
-
-/// `picture` whole at `at`, in round corners: a page's.
-pub(super) fn draw_whole(ui: &Ui, picture: &TextureHandle, at: Rect) {
-    draw(ui, picture, at, 10, whole());
+/// `picture` whole at `at`.
+pub(super) fn draw(ui: &Ui, picture: &TextureHandle, at: Rect) {
+    egui::Image::new((picture.id(), at.size())).paint_at(ui, at);
 }
 
 #[cfg(test)]
 mod tests {
+    use egui::vec2;
+
     use super::*;
 
     fn file(picture: &image::RgbaImage, format: image::ImageFormat) -> Vec<u8> {

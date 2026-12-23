@@ -13,8 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Where a picture of the plugin store shows, and the most pixels along a side it is read at for that: a card, a plugin's page, the whole window. */
-enum class StorePictureSize(val side: Int) { CARD(480), PAGE(1600), WINDOW(3072) }
+/** Where a picture of the plugin store shows, and the most pixels along a side it is read at for that: a plugin's page, the whole window. */
+enum class StorePictureSize(val side: Int) { PAGE(1600), WINDOW(3072) }
 
 /** A picture of the plugin store: still on its way, here, or not to be had. */
 sealed interface StorePicture {
@@ -24,7 +24,7 @@ sealed interface StorePicture {
 }
 
 /**
- * The pictures on the plugin store's cards and pages (docs/plugin-store.md), read one after the other
+ * The pictures on the plugin store's pages (docs/plugin-store.md), read one after the other
  * on [io] once they are to show ([want]), so the words are there first. [read] is the core's: the
  * picture at an address checked, from its copy kept or the network. A page's go as it is left
  * ([leavePage]). Everything else here is the main thread's.
@@ -64,7 +64,7 @@ class StorePictures(
         scope.launch {
             val image = withContext(io) { runCatching { read(key.address)?.let { decode(it, key.size.side) } }.getOrNull() }
             reading = null
-            if (key.size == StorePictureSize.CARD || page == pages) pictures[key] = image?.let(StorePicture::Here) ?: StorePicture.Missing
+            if (page == pages) pictures[key] = image?.let(StorePicture::Here) ?: StorePicture.Missing
             next()
         }
     }
@@ -84,11 +84,8 @@ class StorePictures(
     fun leavePage() {
         pages++
         opened = null
-        drop { it.size != StorePictureSize.CARD }
+        drop { true }
     }
-
-    /** Browse opened again: cards whose picture couldn't be had ask for it again. */
-    fun askAgain() = drop { pictures[it] == StorePicture.Missing }
 
     private fun drop(which: (Key) -> Boolean) {
         wanted.removeAll(which)

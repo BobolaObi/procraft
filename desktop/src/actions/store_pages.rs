@@ -9,17 +9,17 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
-    PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, RegistryCard, RegistryLine,
-    RegistryList, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, RegistrySources, plugin_byline,
-    registry_show_names, registry_sort_names,
+    PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, ReadmeRun, RegistryCard,
+    RegistryLine, RegistryList, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, RegistrySources,
+    plugin_byline, registry_show_names, registry_sort_names,
 };
 
 use super::store_pictures::{self, At, Pictures, Size};
 use super::{
-    ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Act, Actions, GROUP_GAP, PLUGIN_INSET, Page,
-    ROW_HEIGHT, SLIDE_VALUE, TAB_IDLE, Tapped,
+    ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Actions, PLUGIN_INSET, Page, ROW_HEIGHT,
+    SLIDE_VALUE, TAB_IDLE, Tapped,
 };
-use crate::look::{Look, TextLayout, Weight, argb, pc, text, text_width, wrapped, wrapped_labelled};
+use crate::look::{Look, Span, Weight, argb, pc, text, text_width, wrapped, wrapped_spans};
 use crate::panel::PANEL_TITLE;
 use crate::scroll::ScrollArea;
 use procraft_core::tr;
@@ -55,6 +55,8 @@ pub(crate) struct CardExtra {
     pub update: bool,
     /// A download is under way: the row says so and does nothing.
     pub busy: bool,
+    /// What it can do, while its row has it shown.
+    pub can_do: Option<String>,
 }
 
 /// What a thread of the store's came back with.
@@ -108,7 +110,9 @@ pub(crate) struct StoreUi {
     away: bool,
     /// The plugin whose link was copied from its page, which then says so.
     pub copied: Option<String>,
-    /// The pictures on the cards and on the page open.
+    /// The plugin whose card on the Plugins page says what it can do, and those words.
+    can_do: Option<(String, String)>,
+    /// The pictures on the page open.
     pub pictures: Pictures,
     /// The updates known have been counted, once the Plugins page first showed.
     pub counted: bool,
@@ -218,7 +222,14 @@ impl StoreUi {
             note: self.notes.get(&plugin.id).cloned(),
             update: !restricted && self.update_ids.contains(&plugin.id),
             busy: self.fetching || self.updating,
+            can_do: self.can_do.as_ref().filter(|(id, _)| *id == plugin.id).map(|(_, words)| words.clone()),
         }
+    }
+
+    /// What plugin `id` can do shown under its row on its card, or no more.
+    pub fn show_can_do(&mut self, plugins: &Plugins, id: String) {
+        let shown = self.can_do.take().is_some_and(|(shown, _)| shown == id);
+        self.can_do = plugins.what_it_can_do(id.clone()).filter(|_| !shown).map(|words| (id, words));
     }
 
     /// Whether the store's card has Update all.
@@ -348,7 +359,6 @@ impl StoreUi {
 
     /// Browse opened: the list kept at once, then read again if it's over an hour old.
     pub fn open(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>) {
-        self.pictures.ask_again();
         let list = self.registry(plugins).list();
         self.shown(list);
         self.refresh(ctx, plugins, false);
@@ -502,20 +512,16 @@ impl StoreUi {
     }
 }
 
-/// The lines of a plugin's page under its name, in their order: each its label, what it says after
-/// it, and the page that opens in the browser, if it opens one.
-fn page_lines(page: &RegistryPage) -> Vec<(&str, &str, Option<&str>)> {
-    fn line(line: &Option<RegistryLine>) -> Option<(&str, &str)> {
-        line.as_ref().map(|l| (l.label.as_str(), l.value.as_str()))
-    }
-    let by = Some(("", page.card.author_line.as_str()));
+/// The lines of a plugin's page under its name, in their order, each with the page it opens in the
+/// browser, if it opens one.
+fn page_lines(page: &RegistryPage) -> Vec<(&RegistryLine, Option<&str>)> {
     let lines = [
-        (line(&page.version_line), None),
-        (by, page.author_url.as_deref()),
-        (line(&page.repo_line), page.repo_url.as_deref()),
-        (line(&page.updated_line), page.updated_url.as_deref()),
+        (page.version_line.as_ref(), None),
+        (Some(&page.author_line), page.author_url.as_deref()),
+        (page.repo_line.as_ref(), page.repo_url.as_deref()),
+        (page.updated_line.as_ref(), page.updated_url.as_deref()),
     ];
-    lines.into_iter().filter_map(|(said, url)| said.map(|(label, value)| (label, value, url))).collect()
+    lines.into_iter().filter_map(|(line, url)| line.map(|line| (line, url))).collect()
 }
 
 /// A row of Browse's controls.
@@ -541,15 +547,15 @@ pub(super) fn section(ui: &mut Ui, title: &str) {
     );
 }
 
-/// A card of rows of blue words (red for Remove), a line between; which was clicked.
-fn button_rows(ui: &mut Ui, rows: &[(&str, bool, bool)], id: &str) -> Option<usize> {
+/// A card of rows of blue words, each with whether it can be clicked, a line between; which was.
+fn button_rows(ui: &mut Ui, rows: &[(&str, bool)], id: &str) -> Option<usize> {
     let width = ui.available_width();
     let height = rows.len() as f32 * (ROW_HEIGHT + 1.0) - 1.0;
     let (area, _) = ui.allocate_exact_size(vec2(width, height.max(0.0)), Sense::hover());
     let painter = ui.painter().clone();
     painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
     let mut clicked = None;
-    for (i, (label, red, enabled)) in rows.iter().enumerate() {
+    for (i, (label, enabled)) in rows.iter().enumerate() {
         let top = area.top() + i as f32 * (ROW_HEIGHT + 1.0);
         if i > 0 {
             painter.rect_filled(
@@ -559,13 +565,7 @@ fn button_rows(ui: &mut Ui, rows: &[(&str, bool, bool)], id: &str) -> Option<usi
             );
         }
         let row = Rect::from_min_size(pos2(area.left(), top), vec2(width, ROW_HEIGHT));
-        let ink = if !enabled {
-            argb(ACTIONS_DISABLED)
-        } else if *red {
-            Color32::from_rgb(0xFF, 0x45, 0x3A)
-        } else {
-            argb(pc::ACCENT)
-        };
+        let ink = if *enabled { argb(pc::ACCENT) } else { argb(ACTIONS_DISABLED) };
         text(
             &painter,
             pos2(row.left() + PLUGIN_INSET, row.center().y),
@@ -727,38 +727,19 @@ fn clear_mark(painter: &egui::Painter, at: Pos2) {
     painter.line_segment([at + vec2(d, -d), at + vec2(-d, d)], cut);
 }
 
-/// The room a card gives its picture, at its right.
-const CARD_PICTURE: egui::Vec2 = vec2(112.0, 70.0);
-
-/// A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was
-/// updated and what it does, and its picture at the right if it has one; an update's badge at its
-/// corner. Whether it was clicked.
-fn store_card(ui: &mut Ui, card: &RegistryCard, pictures: &mut Pictures) -> bool {
-    let picture = card.picture.as_deref().filter(|p| !pictures.missing(p, Size::Card));
+/// A plugin's card in Browse: its name (and Installed), by whom, its downloads, when it was updated
+/// and what it does; an update's badge at its corner. Whether it was clicked.
+fn store_card(ui: &mut Ui, card: &RegistryCard) -> bool {
     let width = ui.available_width();
     let inside = width - 2.0 * PLUGIN_INSET;
     let said = wrapped(ui.painter(), &card.description, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
     let lines = 1 + u8::from(card.downloads_count.is_some()) + u8::from(card.updated_text.is_some());
-    let mut head = 24.0 + f32::from(lines) * 18.0;
-    if picture.is_some() {
-        head = head.max(CARD_PICTURE.y);
-    }
-    let height = 12.0 + head + 6.0 + said.size().y + 12.0;
+    let height = 12.0 + 24.0 + f32::from(lines) * 18.0 + 6.0 + said.size().y + 12.0;
     let (area, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let painter = ui.painter().clone();
     painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
     let left = area.left() + PLUGIN_INSET;
     let mut y = area.top() + 12.0;
-    if let Some(address) = picture {
-        let place = Rect::from_min_size(pos2(area.right() - PLUGIN_INSET - CARD_PICTURE.x, y), CARD_PICTURE);
-        ui.painter().rect_filled(place, 10, code_fill());
-        // (asked for once the card is in sight)
-        if ui.is_rect_visible(place)
-            && let At::Here(picture) = pictures.at(ui.ctx(), address, Size::Card)
-        {
-            store_pictures::draw_filling(ui, &picture, place);
-        }
-    }
     let name = text(&painter, pos2(left, y), Align2::LEFT_TOP, &card.name, 17.0, Weight::SemiBold, argb(PANEL_TITLE));
     if card.installed.is_some() {
         installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
@@ -782,7 +763,6 @@ fn store_card(ui: &mut Ui, card: &RegistryCard, pictures: &mut Pictures) -> bool
         text(&painter, pos2(left, y), Align2::LEFT_TOP, updated, 13.0, Weight::Regular, argb(TAB_IDLE));
         y += 18.0;
     }
-    let y = y.max(area.top() + 12.0 + head);
     crate::look::draw_layout(&painter, pos2(left, y + 6.0), said, argb(ACTIONS_ROW));
     response.clicked()
 }
@@ -805,10 +785,7 @@ pub(super) fn readme_rule() -> Color32 {
     argb(TAB_IDLE).gamma_multiply(0.3)
 }
 
-/// The tallest a README's picture shows on its page.
-const TALLEST_PICTURE: f32 = 420.0;
-
-/// A README's picture, no wider than the page or than it is, and its caption under it; clicked, it
+/// A README's picture, as wide as the page if it is that large, and its caption under it; clicked, it
 /// shows over the window. One that can't be had isn't there.
 fn readme_picture(ui: &mut Ui, caption: &str, address: &str, pictures: &mut Pictures) {
     let width = ui.available_width();
@@ -818,7 +795,7 @@ fn readme_picture(ui: &mut Ui, caption: &str, address: &str, pictures: &mut Pict
         At::Here(picture) => Some(picture),
     };
     let size = match &picture {
-        Some(picture) => store_pictures::fitted(picture.size_vec2(), vec2(width, TALLEST_PICTURE)),
+        Some(picture) => store_pictures::fitted(picture.size_vec2(), vec2(width, f32::INFINITY)),
         None => vec2(width, width / 1.6),
     };
     ui.add_space(4.0);
@@ -826,99 +803,171 @@ fn readme_picture(ui: &mut Ui, caption: &str, address: &str, pictures: &mut Pict
     let place = Rect::from_min_size(area.min, size);
     match &picture {
         Some(picture) => {
-            store_pictures::draw_whole(ui, picture, place);
-            let shown = ui.interact(place, ui.scope_id().with(("picture", address)), Sense::click());
+            store_pictures::draw(ui, picture, place);
+            let shown = ui.interact(place, ui.auto_id_with("picture"), Sense::click());
             if shown.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 pictures.open(address);
             }
         }
         None => {
-            ui.painter().rect_filled(place, 10, code_fill());
+            ui.painter().rect_filled(place, 0, code_fill());
         }
     }
     let said = wrapped(ui.painter(), caption, 13.0, Weight::Regular, argb(TAB_IDLE), width);
     let h = if caption.is_empty() { 0.0 } else { said.size().y };
-    let (under, _) = ui.allocate_exact_size(vec2(width, 4.0 + h + 12.0), Sense::hover());
+    let (under, _) = ui.allocate_exact_size(vec2(width, 4.0 + h + 14.0), Sense::hover());
     crate::look::draw_layout(ui.painter(), pos2(under.left(), under.top() + 4.0), said, argb(TAB_IDLE));
 }
+
+/// Whether `url` is a web page's address, http or https: all a plugin's page opens.
+fn is_web_page(url: &str) -> bool {
+    ["https://", "http://"].iter().any(|scheme| {
+        url.len() > scheme.len() && url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
+}
+
+/// The web page `url` opened in the system's browser; nothing if it isn't one.
+fn open_web_page(ctx: &egui::Context, url: &str) {
+    if is_web_page(url) {
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
+/// Words in runs of a style each, `indent` in, their links blue and underlined, each opening its page
+/// when clicked; `gap` left under them. Where they are.
+fn runs(ui: &mut Ui, words: &[ReadmeRun], (size, line): (f32, f32), bold: bool, indent: f32, gap: f32) -> Rect {
+    let (ink, blue) = (argb(PANEL_TITLE), argb(pc::ACCENT));
+    let leads = |run: &ReadmeRun| run.link.as_deref().is_some_and(is_web_page);
+    let styled = words.iter().map(|run| Span {
+        italic: run.italic,
+        underline: leads(run),
+        code: run.code.then(code_fill),
+        ..Span::new(
+            &run.text,
+            if bold || run.bold { Weight::Bold } else { Weight::Regular },
+            if leads(run) { blue } else { ink },
+        )
+    });
+    let spans: Vec<Span> = styled.collect();
+    let width = ui.available_width();
+    let laid = wrapped_spans(ui.painter(), &spans, size, line, width - indent);
+    let (area, _) = ui.allocate_exact_size(vec2(width, laid.size().y + gap), Sense::hover());
+    let place = Rect::from_min_size(area.min + vec2(indent, 0.0), laid.size());
+    let links: Vec<&ReadmeRun> = words.iter().filter(|run| leads(run)).collect();
+    if !links.is_empty() {
+        let over = ui.interact(place, ui.auto_id_with("links"), Sense::click());
+        let at = |pointer: Pos2| match laid.char_at(pointer - place.min) {
+            Some(mut at) => words.iter().find(|run| {
+                let within = at < run.text.chars().count();
+                at = at.saturating_sub(if within { 0 } else { run.text.chars().count() });
+                within
+            }),
+            // (words drawn by the system's shaping don't say where each is: a lone link is all of them)
+            None if matches!(laid, crate::look::TextLayout::Shaped { .. }) && links.len() == 1 => {
+                links.first().copied()
+            }
+            None => None,
+        };
+        let link = over.hover_pos().and_then(at).filter(|run| leads(run)).and_then(|run| run.link.as_deref());
+        if let Some(link) = link {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if over.clicked() {
+                open_web_page(ui.ctx(), link);
+            }
+        }
+    }
+    crate::look::draw_layout(ui.painter(), place.min, laid, ink);
+    place
+}
+
+/// A README's words: their size, and how far apart their lines are.
+const README: (f32, f32) = (15.0, 23.0);
 
 /// A README's blocks, as the page shows them, with its pictures.
 fn readme(ui: &mut Ui, blocks: &[ReadmeBlock], pictures: &mut Pictures) {
     let width = ui.available_width();
+    let ink = argb(PANEL_TITLE);
     for block in blocks {
-        if let ReadmeBlock::Picture { caption, address } = block {
-            readme_picture(ui, caption, address, pictures);
-            continue;
-        }
-        let (size, weight, ink, indent, mark, gap) = match block {
-            ReadmeBlock::Heading { level, .. } => (
-                match level {
-                    1 => 22.0,
-                    2 => 19.0,
-                    _ => 17.0,
-                },
-                Weight::Bold,
-                argb(PANEL_TITLE),
-                0.0,
-                None,
-                12.0,
-            ),
-            ReadmeBlock::Paragraph { .. } => (15.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0),
-            ReadmeBlock::Item { depth, number, .. } => (
-                15.0,
-                Weight::Regular,
-                argb(ACTIONS_ROW),
-                f32::from(*depth) * 16.0 + 24.0,
-                Some(number.map_or_else(|| "\u{2022}".to_owned(), |n| format!("{n}."))),
-                4.0,
-            ),
-            ReadmeBlock::Quote { .. } => (15.0, Weight::Regular, argb(ACTIONS_ROW), 13.0, None, 8.0),
-            ReadmeBlock::Code { .. } | ReadmeBlock::Rule | ReadmeBlock::Picture { .. } => {
-                (13.0, Weight::Regular, argb(ACTIONS_ROW), 0.0, None, 8.0)
-            }
-        };
         match block {
-            ReadmeBlock::Picture { .. } => {}
+            ReadmeBlock::Picture { caption, address } => readme_picture(ui, caption, address, pictures),
             ReadmeBlock::Rule => {
-                let (area, _) = ui.allocate_exact_size(vec2(width, 17.0), Sense::hover());
-                ui.painter().rect_filled(
-                    Rect::from_min_size(pos2(area.left(), area.center().y), vec2(width, 1.0)),
-                    0,
-                    argb(TAB_IDLE).gamma_multiply(0.4),
-                );
+                let (area, _) = ui.allocate_exact_size(vec2(width, 29.0), Sense::hover());
+                let line = Rect::from_min_size(area.min + vec2(0.0, 8.0), vec2(width, 1.0));
+                ui.painter().rect_filled(line, 0, readme_rule());
             }
             ReadmeBlock::Code { text: code } => {
-                let galley = ui.painter().layout(code.clone(), egui::FontId::monospace(13.0), ink, width - 20.0);
-                let (area, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 20.0 + gap), Sense::hover());
-                let fill = Rect::from_min_size(area.min, vec2(width, galley.size().y + 20.0));
+                let galley = ui.painter().layout(code.clone(), egui::FontId::monospace(13.0), ink, width - 24.0);
+                let (area, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 40.0), Sense::hover());
+                let fill = Rect::from_min_size(area.min + vec2(0.0, 2.0), vec2(width, galley.size().y + 24.0));
                 ui.painter().rect_filled(fill, 8, code_fill());
-                ui.painter().galley(fill.min + vec2(10.0, 10.0), galley, ink);
+                ui.painter().galley(fill.min + vec2(12.0, 12.0), galley, ink);
             }
-            ReadmeBlock::Heading { text: words, .. }
-            | ReadmeBlock::Paragraph { text: words }
-            | ReadmeBlock::Item { text: words, .. }
-            | ReadmeBlock::Quote { text: words } => {
-                let laid = wrapped(ui.painter(), words, size, weight, ink, width - indent);
-                let h = laid.size().y;
-                let (area, _) = ui.allocate_exact_size(vec2(width, h + gap), Sense::hover());
-                if let Some(mark) = &mark {
-                    text(
-                        ui.painter(),
-                        pos2(area.left() + indent - 24.0, area.top()),
-                        Align2::LEFT_TOP,
-                        mark,
-                        size,
-                        weight,
-                        ink,
-                    );
-                }
-                if matches!(block, ReadmeBlock::Quote { .. }) {
-                    ui.painter().rect_filled(Rect::from_min_size(area.min, vec2(3.0, h)), 0, argb(TAB_IDLE));
-                }
-                crate::look::draw_layout(ui.painter(), pos2(area.left() + indent, area.top()), laid, ink);
+            ReadmeBlock::Heading { level, words } => {
+                let size = match level {
+                    1 => 25.0,
+                    2 => 21.0,
+                    3 => 18.0,
+                    _ => 16.0,
+                };
+                ui.add_space(12.0);
+                runs(ui, words, (size, size * 1.25), true, 0.0, 10.0);
+            }
+            ReadmeBlock::Paragraph { words } => {
+                runs(ui, words, README, false, 0.0, 12.0);
+            }
+            ReadmeBlock::Item { depth, number, words } => {
+                let indent = f32::from(*depth) * 22.0 + 24.0;
+                let place = runs(ui, words, README, false, indent, 6.0);
+                let (mark, faint) = match number {
+                    Some(number) => (format!("{number}."), ink),
+                    None => ("\u{2022}".to_owned(), argb(TAB_IDLE)),
+                };
+                let at = pos2(place.left() - 6.0, place.top() + README.1 / 2.0);
+                text(ui.painter(), at, Align2::RIGHT_CENTER, &mark, README.0, Weight::Regular, faint);
+            }
+            ReadmeBlock::Quote { words } => {
+                let place = runs(ui, words, README, false, 15.0, 12.0);
+                let bar = Rect::from_min_size(pos2(place.left() - 15.0, place.top()), vec2(3.0, place.height()));
+                ui.painter().rect_filled(bar, 0, argb(TAB_IDLE));
             }
         }
     }
+}
+
+/// A button of a plugin's page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageButton {
+    /// Install, or Update: its newest release downloaded for the import screen.
+    Get,
+    Remove,
+    CopyLink,
+}
+
+/// A plugin's page's buttons, each its words and their ink on a fill, side by side and on more lines
+/// where they don't fit; which was clicked (one whose last is false does nothing).
+fn page_buttons(ui: &mut Ui, buttons: &[(PageButton, &str, Color32, Color32, bool)]) -> Option<PageButton> {
+    let (width, tall, between) = (ui.available_width(), 34.0, 8.0);
+    let mut places = Vec::new();
+    let mut at = vec2(0.0, 0.0);
+    for (_, words, ..) in buttons {
+        let w = (text_width(ui.painter(), words, 15.0, Weight::Medium) + 28.0).min(width);
+        if at.x > 0.0 && at.x + w > width {
+            at = vec2(0.0, at.y + tall + between);
+        }
+        places.push(Rect::from_min_size(Pos2::ZERO + at, vec2(w, tall)));
+        at.x += w + between;
+    }
+    let (area, _) = ui.allocate_exact_size(vec2(width, at.y + tall), Sense::hover());
+    let mut clicked = None;
+    for ((i, (button, words, ink, fill, enabled)), place) in buttons.iter().enumerate().zip(places) {
+        let place = place.translate(area.min.to_vec2());
+        ui.painter().rect_filled(place, 8, *fill);
+        text(ui.painter(), place.center(), Align2::CENTER_CENTER, words, 15.0, Weight::Medium, *ink);
+        if *enabled && ui.interact(place, ui.scope_id().with(("page-button", i)), Sense::click()).clicked() {
+            clicked = Some(*button);
+        }
+    }
+    clicked
 }
 
 impl Actions {
@@ -1022,7 +1071,7 @@ impl Actions {
                         };
                         rows.extend(which.iter().enumerate().map(choice));
                     }
-                    let shown: Vec<(&str, bool, bool)> = rows.iter().map(|(r, _)| (r.as_str(), false, true)).collect();
+                    let shown: Vec<(&str, bool)> = rows.iter().map(|(r, _)| (r.as_str(), true)).collect();
                     match button_rows(ui, &shown, "store-controls").and_then(|i| rows.get(i)).map(|(_, c)| *c) {
                         Some(Control::Sort) => self.store.choosing_sort = !self.store.choosing_sort,
                         Some(Control::SortBy(by)) => {
@@ -1083,7 +1132,7 @@ impl Actions {
                             ui.add_space(h + 8.0);
                         }
                         for card in &listed.cards {
-                            if store_card(ui, card, &mut self.store.pictures) {
+                            if store_card(ui, card) {
                                 open = Some(card.id.clone());
                             }
                             ui.add_space(12.0);
@@ -1104,7 +1153,7 @@ impl Actions {
                     ui.add_space(8.0);
                     let words = if self.store.fetching { tr("Downloading…") } else { tr("Install from URL") };
                     let ready = !self.store.fetching && !self.store.url.trim().is_empty();
-                    if button_rows(ui, &[(words, false, ready)], "install-from-url") == Some(0) {
+                    if button_rows(ui, &[(words, ready)], "install-from-url") == Some(0) {
                         self.store.install_url(&ctx, plugins);
                     }
                     ui.add_space(13.0);
@@ -1134,16 +1183,15 @@ impl Actions {
         };
         self.store.away = true;
         let card = page.card.clone();
-        if self.store_head(ui, look, body, &card.name, Page::PluginBrowse, None) {
+        if self.store_head(ui, look, body, tr("Browse plugins"), Page::PluginBrowse, None) {
             self.store.page = None;
             self.store.pictures.leave_page();
             return None;
         }
         let list = Rect::from_min_max(
-            pos2(body.left() + 12.0, body.top() + 12.0 + 44.0 + 8.0),
-            pos2(body.right() - 12.0, body.bottom()),
+            pos2(body.left() + 20.0, body.top() + 12.0 + 44.0 + 8.0),
+            pos2(body.right() - 20.0, body.bottom()),
         );
-        let mut changed = false;
         let mut remove = None;
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
@@ -1152,164 +1200,113 @@ impl Actions {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     let width = ui.available_width();
-                    let inside = width - 2.0 * PLUGIN_INSET;
-                    // what it is
-                    let painter = ui.painter().clone();
-                    let mut laid: Vec<(TextLayout, Color32)> = Vec::new();
-                    // the lines that open a page in the browser, with where they lead: the link itself
-                    // blue, the words before it as the other lines
-                    let mut links: Vec<(usize, String)> = Vec::new();
-                    let (grey, blue) = (argb(ACTIONS_ROW), argb(pc::ACCENT));
-                    if let Some(count) = &card.downloads_count {
-                        laid.push((wrapped(&painter, count, 14.0, Weight::Regular, grey, inside), grey));
-                    }
-                    for (label, value, url) in page_lines(&page) {
-                        let ink = if url.is_some() { blue } else { grey };
-                        laid.push((wrapped_labelled(&painter, (label, grey), (value, ink), 14.0, inside), ink));
-                        if let Some(url) = url {
-                            links.push((laid.len() - 1, url.to_owned()));
-                        }
-                    }
-                    let title = argb(PANEL_TITLE);
-                    laid.push((wrapped(&painter, &card.description, 15.0, Weight::Regular, title, inside), title));
-                    for note in [&page.restricted_note, &page.note].into_iter().flatten() {
-                        let tint = argb(SLIDE_VALUE);
-                        laid.push((wrapped(&painter, note, 14.0, Weight::Medium, tint, inside), tint));
-                    }
-                    let height = 12.0 + 30.0 + laid.iter().map(|(l, _)| l.size().y + 4.0).sum::<f32>() + 12.0;
-                    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                    painter.rect_filled(area, 22, argb(ACTIONS_GROUP));
-                    let left = area.left() + PLUGIN_INSET;
-                    let name = text(
-                        &painter,
-                        pos2(left, area.top() + 12.0),
-                        Align2::LEFT_TOP,
-                        &card.name,
-                        19.0,
-                        Weight::SemiBold,
-                        argb(PANEL_TITLE),
-                    );
+                    let (grey, bright, blue) = (argb(ACTIONS_ROW), argb(PANEL_TITLE), argb(pc::ACCENT));
+                    ui.add_space(12.0);
+                    // its name, and Installed
+                    let room = if card.installed.is_some() { 80.0 } else { 0.0 };
+                    let name = wrapped(ui.painter(), &card.name, 24.0, Weight::SemiBold, bright, width - room);
+                    let size = name.size();
+                    let (area, _) = ui.allocate_exact_size(vec2(width, size.y + 14.0), Sense::hover());
+                    crate::look::draw_layout(ui.painter(), area.min, name, bright);
                     if card.installed.is_some() {
-                        installed_flair(&painter, pos2(name.right() + 6.0, name.center().y));
+                        installed_flair(ui.painter(), area.min + vec2(size.x + 8.0, size.y / 2.0));
                     }
-                    let mut y = area.top() + 12.0 + 30.0;
-                    for (i, (l, ink)) in laid.into_iter().enumerate() {
-                        let h = l.size().y;
-                        if i == 0 && card.downloads_count.is_some() {
-                            download_mark(&painter, pos2(left, y + 1.0), argb(TAB_IDLE));
-                            crate::look::draw_layout(&painter, pos2(left + 17.0, y), l, ink);
-                        } else {
-                            crate::look::draw_layout(&painter, pos2(left, y), l, ink);
-                        }
-                        if let Some((_, url)) = links.iter().find(|(at, _)| *at == i) {
-                            let link = Rect::from_min_size(pos2(left, y), vec2(inside, h));
-                            if ui.interact(link, ui.scope_id().with(("page-link", i)), Sense::click()).clicked() {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
-                            }
-                        }
-                        y += h + 4.0;
+                    // its downloads and its lines, one that opens a page clicked anywhere
+                    if let Some(count) = &card.downloads_count {
+                        let (area, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+                        download_mark(ui.painter(), area.min + vec2(0.0, 3.0), grey);
+                        let at = pos2(area.left() + 17.0, area.center().y);
+                        text(ui.painter(), at, Align2::LEFT_CENTER, count, 15.0, Weight::Regular, grey);
                     }
-                    ui.add_space(GROUP_GAP);
-                    // Install or Update, the switch and Remove
+                    for (line, url) in page_lines(&page) {
+                        let plain = |words| Span::new(words, Weight::Regular, grey);
+                        let value = match url {
+                            Some(_) => Span { ink: blue, underline: true, ..plain(&line.value) },
+                            None => plain(&line.value),
+                        };
+                        let laid = wrapped_spans(
+                            ui.painter(),
+                            &[plain(&line.label), value, plain(&line.after)],
+                            14.0,
+                            19.0,
+                            width,
+                        );
+                        let sense = if url.is_some() { Sense::click() } else { Sense::hover() };
+                        let (area, tapped) = ui.allocate_exact_size(vec2(width, laid.size().y), sense);
+                        crate::look::draw_layout(ui.painter(), area.min, laid, grey);
+                        if let Some(url) = url
+                            && tapped.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                        {
+                            open_web_page(ui.ctx(), url);
+                        }
+                    }
+                    // what it does, and why it can't be turned on or its page couldn't be read
+                    let told = [&page.restricted_note, &page.note].into_iter().flatten();
+                    let told = told.map(|note| (note, 14.0, 19.0, Weight::Medium, grey));
+                    for (words, size, line, weight, ink) in
+                        std::iter::once((&card.description, 16.0, 22.0, Weight::Regular, bright)).chain(told)
+                    {
+                        ui.add_space(8.0);
+                        let laid = wrapped_spans(ui.painter(), &[Span::new(words, weight, ink)], size, line, width);
+                        let (area, _) = ui.allocate_exact_size(vec2(width, laid.size().y), Sense::hover());
+                        crate::look::draw_layout(ui.painter(), area.min, laid, ink);
+                    }
+                    ui.add_space(20.0);
+                    // Install, or Remove with Update before it; the address Install from URL takes, to pass on
+                    // (a card's fill is the panel's own, or nearly)
+                    let fill = code_fill();
                     let busy = self.store.fetching;
-                    let mut rows: Vec<(&str, bool, bool)> = Vec::new();
-                    match page.on {
-                        None => rows.push((if busy { tr("Downloading…") } else { tr("Install") }, false, !busy)),
-                        Some(on) => {
-                            if card.update {
-                                rows.push((if busy { tr("Downloading…") } else { tr("Update") }, false, !busy));
-                            }
-                            rows.push((if on { tr("Turn off") } else { tr("Turn on") }, false, true));
-                            rows.push((tr("Remove"), true, true));
-                        }
+                    let mut buttons = Vec::new();
+                    if card.installed.is_none() || card.update {
+                        let words = if card.update { tr("Update") } else { tr("Install") };
+                        buttons.push(if busy {
+                            (PageButton::Get, tr("Downloading…"), argb(ACTIONS_DISABLED), fill, false)
+                        } else {
+                            (PageButton::Get, words, Color32::WHITE, blue, true)
+                        });
                     }
-                    // the address Install from URL takes, to pass on; where to support its author
-                    let copied = self.store.copied.as_deref() == Some(card.id.as_str());
+                    if card.installed.is_some() {
+                        let red = Color32::from_rgb(0xFF, 0x45, 0x3A);
+                        buttons.push((PageButton::Remove, tr("Remove"), red, fill, true));
+                    }
                     if page.repo_url.is_some() {
-                        rows.push((if copied { tr("Link copied") } else { tr("Copy link") }, false, true));
+                        let copied = self.store.copied.as_deref() == Some(card.id.as_str());
+                        let words = if copied { tr("Link copied") } else { tr("Copy link") };
+                        buttons.push((PageButton::CopyLink, words, bright, fill, true));
                     }
-                    if page.funding_url.is_some() {
-                        rows.push((tr("Support the author"), false, true));
+                    match page_buttons(ui, &buttons) {
+                        Some(PageButton::Get) => self.store.install(&ctx, plugins, card.id.clone()),
+                        Some(PageButton::Remove) => {
+                            remove = plugins.plugins().into_iter().find(|p| p.id == card.id);
+                        }
+                        Some(PageButton::CopyLink) => {
+                            ui.ctx().copy_text(page.repo_url.clone().unwrap_or_default());
+                            self.store.copied = Some(card.id.clone());
+                        }
+                        None => {}
                     }
-                    let clicked = button_rows(ui, &rows, "store-buttons").and_then(|i| rows.get(i).map(|r| r.0));
-                    if let Some(url) = page
-                        .repo_url
-                        .as_ref()
-                        .filter(|_| clicked == Some(tr("Copy link")) || clicked == Some(tr("Link copied")))
-                    {
-                        ui.ctx().copy_text(url.clone());
-                        self.store.copied = Some(card.id.clone());
-                    } else if let Some(url) =
-                        page.funding_url.as_ref().filter(|_| clicked == Some(tr("Support the author")))
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
-                    }
-                    if clicked == Some(tr("Install")) || clicked == Some(tr("Update")) {
-                        self.store.install(&ctx, plugins, card.id.clone());
-                    } else if clicked == Some(tr("Turn on")) || clicked == Some(tr("Turn off")) {
-                        changed |= plugins.set_on(card.id.clone(), clicked == Some(tr("Turn on")));
-                    } else if clicked == Some(tr("Remove")) {
-                        remove = plugins.plugins().into_iter().find(|p| p.id == card.id);
-                    }
-                    // what it can do, what's new, and its README
-                    if let Some(can_do) = &page.can_do {
-                        ui.add_space(GROUP_GAP);
-                        let said = wrapped(ui.painter(), can_do, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-                        let (area, _) =
-                            ui.allocate_exact_size(vec2(width, 12.0 + 22.0 + said.size().y + 12.0), Sense::hover());
-                        ui.painter().rect_filled(area, 22, argb(ACTIONS_GROUP));
-                        text(
-                            ui.painter(),
-                            pos2(area.left() + PLUGIN_INSET, area.top() + 12.0),
-                            Align2::LEFT_TOP,
-                            tr("What it can do"),
-                            15.0,
-                            Weight::SemiBold,
-                            argb(PANEL_TITLE),
-                        );
-                        crate::look::draw_layout(
-                            ui.painter(),
-                            pos2(area.left() + PLUGIN_INSET, area.top() + 34.0),
-                            said,
-                            argb(ACTIONS_ROW),
-                        );
-                    }
+                    // what's new while an update is waiting
                     if !page.notes.is_empty() {
-                        ui.add_space(GROUP_GAP);
-                        section(ui, tr("What's new"));
+                        ui.add_space(28.0);
+                        let (area, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
+                        let words = tr("What's new");
+                        text(ui.painter(), area.min, Align2::LEFT_TOP, words, 18.0, Weight::SemiBold, bright);
                         readme(ui, &page.notes, &mut self.store.pictures);
                     }
-                    ui.add_space(GROUP_GAP);
                     // a line across, over the README it has
                     if !page.readme.is_empty() {
+                        ui.add_space(28.0);
                         let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
                         ui.painter().rect_filled(rule, 0, readme_rule());
-                        ui.add_space(12.0);
+                        ui.add_space(20.0);
+                        readme(ui, &page.readme, &mut self.store.pictures);
                     }
-                    if let Some(none) = &page.no_readme {
-                        let h = words_at(
-                            ui,
-                            none,
-                            14.0,
-                            Weight::Regular,
-                            argb(TAB_IDLE),
-                            ui.min_rect().left() + 4.0,
-                            ui.next_widget_position().y,
-                            inside,
-                        );
-                        ui.add_space(h);
-                    }
-                    readme(ui, &page.readme, &mut self.store.pictures);
                     ui.add_space(13.0);
                 });
         });
         self.store.pictures.over(&ctx);
         if let Some(plugin) = remove {
             self.ask_remove(&plugin);
-        }
-        if changed {
-            self.store.changed(plugins);
-            return Some(Tapped::Act(Act::Prefs));
         }
         None
     }
@@ -1350,6 +1347,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         false
+    }
+
+    #[test]
+    fn only_a_web_page_opens() {
+        assert!(is_web_page("https://example.com") && is_web_page("HTTP://example.com/a"));
+        for url in ["javascript:alert(1)", "file:///C:/x", "https://", "shell:x", "C:/x", ""] {
+            assert!(!is_web_page(url), "{url}");
+        }
     }
 
     #[test]

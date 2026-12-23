@@ -752,25 +752,61 @@ pub fn wrapped(painter: &Painter, text: &str, size: f32, weight: Weight, colour:
     layout_job(painter, job)
 }
 
-/// `label` in one ink and `value` after it in another, wrapped together `width` wide.
-pub fn wrapped_labelled(
-    painter: &Painter,
-    (label, label_ink): (&str, Color32),
-    (value, value_ink): (&str, Color32),
-    size: f32,
-    width: f32,
-) -> TextLayout {
+/// Some of a text's words, in a style of their own.
+pub struct Span<'a> {
+    pub text: &'a str,
+    pub weight: Weight,
+    pub ink: Color32,
+    pub italic: bool,
+    pub underline: bool,
+    /// In a fixed-width face on this fill: code.
+    pub code: Option<Color32>,
+}
+
+impl<'a> Span<'a> {
+    pub fn new(text: &'a str, weight: Weight, ink: Color32) -> Span<'a> {
+        Span { text, weight, ink, italic: false, underline: false, code: None }
+    }
+}
+
+/// `spans` one after another, wrapped together `width` wide, their lines `line_height` apart.
+pub fn wrapped_spans(painter: &Painter, spans: &[Span], size: f32, line_height: f32, width: f32) -> TextLayout {
     let mut job = LayoutJob::default();
-    for (words, color) in [(label, label_ink), (value, value_ink)].into_iter().filter(|(words, _)| !words.is_empty()) {
-        let font_id = Weight::Regular.font(size);
-        job.append(
-            words,
-            0.0,
-            TextFormat { font_id, color, extra_letter_spacing: TRACKING * size, ..Default::default() },
-        );
+    for span in spans {
+        let format = TextFormat {
+            font_id: if span.code.is_some() { FontId::monospace(size * 0.92) } else { span.weight.font(size) },
+            color: span.ink,
+            background: span.code.unwrap_or(Color32::TRANSPARENT),
+            italics: span.italic,
+            underline: if span.underline { egui::Stroke::new(1.0, span.ink) } else { egui::Stroke::NONE },
+            extra_letter_spacing: if span.code.is_some() { 0.0 } else { TRACKING * size },
+            valign: egui::Align::Center,
+            ..Default::default()
+        };
+        job.append(span.text, 0.0, format);
     }
     job.wrap.max_width = width;
-    layout_job(painter, job)
+    // laid out in the font's own line height, then set apart: a line under words, and code's fill,
+    // go by a line's height, and would be far below them
+    match layout_job(painter, job.clone()) {
+        TextLayout::Shaped { .. } => {
+            job.sections.iter_mut().for_each(|section| section.format.line_height = Some(line_height));
+            layout_job(painter, job)
+        }
+        TextLayout::Galley(galley) => {
+            let mut galley = (*galley).clone();
+            let scale = galley.pixels_per_point;
+            let mut bounds = Rect::NOTHING;
+            for (i, row) in galley.rows.iter_mut().enumerate() {
+                let y = i as f32 * line_height + (line_height - row.row.size.y) / 2.0;
+                row.pos.y = (y * scale).round() / scale;
+                bounds = bounds.union(row.row.visuals.mesh_bounds.translate(row.pos.to_vec2()));
+            }
+            galley.mesh_bounds = bounds;
+            galley.rect.max.y = galley.rows.len() as f32 * line_height;
+            TextLayout::Galley(Arc::new(galley))
+        }
+    }
 }
 
 /// Text wrapped `width` wide with its lines centred (about x = 0 where it is drawn) and
@@ -852,6 +888,22 @@ impl TextLayout {
             Self::Galley(galley) => galley.size(),
             Self::Shaped { size, .. } => *size,
         }
+    }
+
+    /// Which character is at `at` (from its corner), if one is; none for text drawn by the system's
+    /// shaping, which doesn't say.
+    pub fn char_at(&self, at: egui::Vec2) -> Option<usize> {
+        let Self::Galley(galley) = self else { return None };
+        let mut before = 0;
+        for row in &galley.rows {
+            let inside = at - row.pos.to_vec2();
+            if (0.0..row.row.size.y).contains(&inside.y) {
+                let over = |g: &egui::epaint::text::Glyph| (0.0..g.advance_width).contains(&(inside.x - g.pos.x));
+                return row.row.glyphs.iter().position(over).map(|i| before + i);
+            }
+            before += row.row.glyphs.len() + usize::from(row.ends_with_newline);
+        }
+        None
     }
 }
 
@@ -1317,6 +1369,29 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{font_named, fonts_follow_language, linux_fonts, pc, recolour, spring};
+
+    /// Lines are as far apart as asked, each no taller than its font: the line under a link is near
+    /// its words, not down at the next line's.
+    #[test]
+    fn a_line_under_words_stays_near_them_however_far_apart_the_lines_are() {
+        painted(|painter| {
+            let span = super::Span {
+                underline: true,
+                ..super::Span::new("one two three four", super::Weight::Regular, egui::Color32::RED)
+            };
+            let laid = super::wrapped_spans(painter, &[span], 15.0, 40.0, 60.0);
+            let super::TextLayout::Galley(galley) = &laid else { panic!("plain words") };
+            assert!(galley.rows.len() > 1);
+            assert_eq!(laid.size().y, galley.rows.len() as f32 * 40.0);
+            for pair in galley.rows.windows(2) {
+                assert!((pair[1].pos.y - pair[0].pos.y - 40.0).abs() <= 1.0);
+            }
+            for row in &galley.rows {
+                let lowest = row.row.visuals.mesh.vertices.iter().map(|v| v.pos.y).fold(0.0, f32::max);
+                assert!(lowest < 24.0, "{lowest}");
+            }
+        });
+    }
 
     /// A language picked in Advanced settings installs the fonts again only where its characters
     /// want another system font first: to or from Chinese, Japanese or Korean.

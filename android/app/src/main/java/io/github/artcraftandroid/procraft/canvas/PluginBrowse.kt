@@ -91,7 +91,6 @@ class PluginBrowse(
 
     /** Browse opened: the list kept at once, then read again (if it's over an hour old) with the updates. */
     fun open() {
-        pictures.askAgain()
         runCatching { registry.comeBack() }.getOrNull()?.let(::shown)
         refresh(force = false)
     }

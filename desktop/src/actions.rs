@@ -1322,7 +1322,7 @@ impl Actions {
         let searching = !self.store.installed_query.trim().is_empty();
         let restricted_on = prefs.plugins.restricted();
         let show: Vec<bool> = shown.iter().map(|p| self.store.matches(p)).collect();
-        let (mut store_click, mut update) = (None, None);
+        let (mut store_click, mut update, mut can_do) = (None, None, None);
         let total = shown.len();
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
@@ -1362,6 +1362,7 @@ impl Actions {
                                     &mut self.textures_asked,
                                     &mut remove,
                                     &mut update,
+                                    &mut can_do,
                                     &extra,
                                 )
                             })
@@ -1442,6 +1443,9 @@ impl Actions {
         }
         if let Some(id) = update {
             self.store.update(ui.ctx(), &plugins, id);
+        }
+        if let Some(id) = can_do {
+            self.store.show_can_do(&plugins, id);
         }
         if self.plugin_action.is_some() {
             return Some(Tapped::Act(Act::PluginAction));
@@ -1723,6 +1727,8 @@ enum CardRow {
     Update,
     TurnOn,
     TurnOff,
+    /// What it can do, shown under this row or no more.
+    CanDo,
     Remove,
 }
 
@@ -1738,10 +1744,14 @@ fn card_rows(plugin: &PluginInfo, update: bool) -> Vec<CardRow> {
     }
     rows.push(if plugin.on { CardRow::TurnOff } else { CardRow::TurnOn });
     if plugin.source == PluginSource::File {
+        rows.push(CardRow::CanDo);
         rows.push(CardRow::Remove);
     }
     rows
 }
+
+/// The room under what a plugin can do, on its card.
+const CAN_DO_FOOT: f32 = 12.0;
 
 /// How tall `plugin`'s card is, `width` wide.
 fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32, extra: &store_pages::CardExtra) -> f32 {
@@ -1766,7 +1776,10 @@ fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32, extra: &sto
         top + plugin.features.iter().map(|f| 1.0 + feature_head_height(painter, f, width) + under(f)).sum::<f32>()
     };
     let rows = card_rows(plugin, extra.update).len() as f32 * (1.0 + ROW_HEIGHT);
-    PLUGIN_HEAD + said.size().y + store_pages::PLUGIN_BYLINE + note + problem + PLUGIN_FOOT + controls + rows
+    let can_do = extra.can_do.as_ref().map_or(0.0, |words| {
+        wrapped(painter, words, 14.0, Weight::Regular, Color32::WHITE, inside).size().y + CAN_DO_FOOT
+    });
+    PLUGIN_HEAD + said.size().y + store_pages::PLUGIN_BYLINE + note + problem + PLUGIN_FOOT + controls + rows + can_do
 }
 
 /// `plugin` as a card: its name and tag, what it does, what is the matter with it, its controls
@@ -1832,6 +1845,7 @@ fn plugin_card(
     textures: &mut Option<String>,
     remove: &mut Option<PluginInfo>,
     update: &mut Option<String>,
+    can_do: &mut Option<String>,
     extra: &store_pages::CardExtra,
 ) -> (bool, egui::Response, Rect) {
     let width = ui.available_width();
@@ -1940,6 +1954,7 @@ fn plugin_card(
             CardRow::Update => (tr("Update"), argb(pc::ACCENT)),
             CardRow::TurnOn => (tr("Turn on"), argb(ACTIONS_ROW)),
             CardRow::TurnOff => (tr("Turn off"), argb(ACTIONS_ROW)),
+            CardRow::CanDo => (tr("What it can do"), argb(ACTIONS_ROW)),
             CardRow::Remove => (tr("Remove"), argb(ACTIONS_ROW)),
         };
         let at = pos2(cell.left() + 16.0, cell.center().y);
@@ -1955,10 +1970,17 @@ fn plugin_card(
                 CardRow::TurnOn | CardRow::TurnOff => {
                     changed |= plugins.set_on(plugin.id.clone(), !plugin.on);
                 }
+                CardRow::CanDo => *can_do = Some(plugin.id.clone()),
                 CardRow::Remove => *remove = Some(plugin.clone()),
             }
         }
         y += 1.0 + ROW_HEIGHT;
+        if let (CardRow::CanDo, Some(words)) = (row, &extra.can_do) {
+            let said = wrapped(&painter, words, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
+            let height = said.size().y;
+            crate::look::draw_layout(&painter, pos2(left, y), said, argb(ACTIONS_ROW));
+            y += height + CAN_DO_FOOT;
+        }
     }
     (changed, head, area)
 }
@@ -3281,6 +3303,8 @@ mod tests {
         actions: Actions,
         prefs: Prefs,
         time: f64,
+        /// The web pages opened, in their order.
+        opened: Vec<String>,
     }
 
     impl Page {
@@ -3288,7 +3312,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::look::install_fonts(&ctx);
             let (look, actions, prefs) = (Look::default(), Actions::default(), Prefs::default());
-            let mut page = Page { ctx, look, actions, prefs, time: 0.0 };
+            let mut page = Page { ctx, look, actions, prefs, time: 0.0, opened: Vec::new() };
             page.frame(Vec::new());
             page.frame(Vec::new());
             page
@@ -3406,10 +3430,10 @@ mod tests {
             assert!(!self.actions.removing.is_open());
         }
 
-        /// A point on the first card's slider, `along` its way (0..1): over its two action rows.
+        /// A point on the first card's slider, `along` its way (0..1): over its three rows.
         fn on_slider(&self, along: f32) -> Pos2 {
             let (left, right) = (body().left() + 12.0 + 16.0, body().right() - 12.0 - 16.0);
-            let y = self.cards()[0].1 - 2.0 * (ROW_HEIGHT + 1.0) - SLIDE_HEIGHT / 2.0;
+            let y = self.cards()[0].1 - 3.0 * (ROW_HEIGHT + 1.0) - SLIDE_HEIGHT / 2.0;
             pos2(left + along * (right - left), y)
         }
 
@@ -3705,8 +3729,8 @@ mod tests {
         assert!(page.prefs.plugins.set_on("org.example.plugin".to_owned(), true));
         page.frame(Vec::new());
         page.frame(Vec::new());
-        // a row above Turn off and Remove, not a slider: a click opens the menu and sets nothing
-        let row = page.on_row(0, 2.0);
+        // a row above Turn off, What it can do and Remove, not a slider: a click opens the menu and sets nothing
+        let row = page.on_row(0, 3.0);
         assert!(!page.tap(row));
         assert!(page.actions.plugin_menu.is_open());
         assert_eq!(page.slider_value(), 0.0);
@@ -3740,7 +3764,7 @@ mod tests {
         assert_eq!(page.cards().len(), 1);
         assert!(page.list()[0].on);
         assert_eq!(page.prefs.plugins.filters().len(), 1);
-        let at = page.on_row(0, 1.0);
+        let at = page.on_row(0, 2.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         assert!(page.prefs.plugins.filters().is_empty(), "off, it isn't under Adjustments");
@@ -3758,11 +3782,11 @@ mod tests {
         page.frame(Vec::new());
         assert_eq!(page.cards().len(), 1);
         assert!(!page.list()[0].on);
-        let at = page.on_row(0, 1.0);
+        let at = page.on_row(0, 2.0);
         assert!(page.tap(at));
         assert!(page.list()[0].on);
         // on, its slider shows over the same two rows
-        let at = page.on_row(0, 1.0);
+        let at = page.on_row(0, 2.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         page.remove(0);
@@ -3782,13 +3806,17 @@ mod tests {
         assert!(list.len() >= 8, "{list:?}");
         for plugin in &list {
             assert!(plugin.source == PluginSource::File && !plugin.on, "{plugin:?}");
-            assert!(matches!(card_rows(plugin, false)[..], [CardRow::TurnOn, CardRow::Remove]), "{}", plugin.name);
+            assert!(
+                matches!(card_rows(plugin, false)[..], [CardRow::TurnOn, CardRow::CanDo, CardRow::Remove]),
+                "{}",
+                plugin.name
+            );
         }
         // its first row turns it on, and off again
-        let at = page.on_row(0, 1.0);
+        let at = page.on_row(0, 2.0);
         assert!(page.tap(at));
         assert!(page.list()[0].on);
-        let at = page.on_row(0, 1.0);
+        let at = page.on_row(0, 2.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         // its last removes it, and it isn't added again on the next start
@@ -4149,6 +4177,7 @@ mod tests {
                         &mut None,
                         &mut None,
                         &mut None,
+                        &mut None,
                         &Default::default()
                     )
                     .0
@@ -4195,6 +4224,10 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+        page.opened.extend(output.platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        }));
         (asked, output.shapes)
     }
 
@@ -4252,8 +4285,7 @@ mod tests {
             (
                 "/plugins.json".to_owned(),
                 br#"{"schema": 1, "plugins": [{"id": "org.example.plugin", "name": "A plugin", "author": "Someone",
-                    "description": "Changes the app.", "repo": "example/plugin", "apps": ["procraft"],
-                    "picture": "shots/1.png"}]}"#
+                    "description": "Changes the app.", "repo": "example/plugin", "apps": ["procraft"]}]}"#
                     .to_vec(),
             ),
             (
@@ -4263,7 +4295,8 @@ mod tests {
             ),
             (
                 "/raw/example/plugin/HEAD/README.md".to_owned(),
-                b"# A plugin\n\nIt **changes** the app.\n\n![The strokes](shots/1.png)\n![gone](shots/gone.png)\n\n\
+                b"# A plugin\n\nIt **changes** the app.\n\nSee [the guide](https://example.com/guide) or [run it](javascript:alert(1))\n\n\
+                    ![The strokes](shots/1.png)\n![gone](shots/gone.png)\n\n\
                     ![away](https://example.com/a.png)\n\n- one\n- two"
                     .to_vec(),
             ),
@@ -4495,6 +4528,31 @@ mod tests {
     }
 
     #[test]
+    fn an_update_waiting_has_update_first_and_what_s_new_over_the_readme() {
+        if std::process::Command::new("curl").arg("--version").output().is_err() {
+            return eprintln!("no curl here: skipped");
+        }
+        let (mut page, dir) = with_served_store("update-page");
+        assert_eq!(page.prefs.plugins.install(code_file_at("0.9.0", "[]")), None);
+        page.prefs.plugins.set_restricted(false);
+        let (ctx, plugins) = (page.ctx.clone(), Arc::clone(&page.prefs.plugins));
+        page.actions.store.refresh(&ctx, &plugins, true);
+        frames_until(&mut page, "the list", |p| !p.actions.store.reading);
+        page.actions.page = super::Page::PluginDetail;
+        page.actions.store.open_page(&ctx, &plugins, "org.example.plugin".to_owned());
+        frames_until(&mut page, "its page", |p| {
+            p.actions.store.page.as_ref().is_some_and(|p| !p.notes.is_empty() && !p.readme.is_empty())
+        });
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let at = |words: &str| drawn(&shapes, words).unwrap_or_else(|| panic!("no {words}"));
+        assert!(at("Update").x < at("Remove").x && at("Remove").x < at("Copy link").x);
+        assert_eq!((at("Update").y, at("Remove").y), (at("Remove").y, at("Copy link").y));
+        assert!(at("Copy link").y < at("What's new").y && at("What's new").y < at("First.").y);
+        assert!(at("First.").y < at("It changes the app.").y && drawn(&shapes, "Install").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn browse_lists_the_store_s_plugins_from_a_server_opens_one_and_installs_it_off() {
         if std::process::Command::new("curl").arg("--version").output().is_err() {
             return eprintln!("no curl here: skipped");
@@ -4521,7 +4579,7 @@ mod tests {
         });
         let shapes = if drawn(&shapes, "Install").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
         // each line its label in the others' grey, only the link after it blue
-        for (label, link) in [("Repository: ", true), ("Last update: ", true), ("Version: ", false)] {
+        for (label, link) in [("By ", true), ("Repository: ", true), ("Last update: ", true), ("Version: ", false)] {
             let inks = shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
                     let of = |s: &egui::text::LayoutSection| s.format.color;
@@ -4529,10 +4587,34 @@ mod tests {
                 }
                 _ => None,
             });
-            let value = if link { argb(pc::ACCENT) } else { argb(ACTIONS_ROW) };
-            assert_eq!(inks, Some(vec![argb(ACTIONS_ROW), value]), "{label}");
+            let inks = inks.unwrap_or_else(|| panic!("no {label}"));
+            assert_eq!(inks[0], argb(ACTIONS_ROW), "{label}");
+            assert_eq!(inks.contains(&argb(pc::ACCENT)), link, "{label}");
         }
-        assert!(drawn(&shapes, "Repository: github.com/example/plugin").is_some());
+        assert!(drawn(&shapes, "Repository: https://github.com/example/plugin").is_some());
+        // its facts, its buttons on one line, then its README, and nothing else
+        let y = |words: &str| drawn(&shapes, words).unwrap_or_else(|| panic!("no {words}")).y;
+        let order =
+            ["A plugin", "4,321", "Version: 1.0.0", "By Someone", "Repository: https://github.com/example/plugin"];
+        let order: Vec<f32> =
+            order.into_iter().chain(["Changes the app.", "Install", "It changes the app."]).map(y).collect();
+        assert!(order.is_sorted(), "{order:?}");
+        assert_eq!(y("Install"), y("Copy link"));
+        for gone in ["What it can do", "What's new", "Turn on", "Turn off", "Remove", "Update", "Support the author"] {
+            assert!(drawn(&shapes, gone).is_none(), "{gone}");
+        }
+        // a line that opens a page does wherever it is clicked; a link among the README's words where it is
+        let repo = drawn(&shapes, "Repository: https://github.com/example/plugin").unwrap();
+        tap_shown(&mut page, pos2(body().right() - 24.0, repo.y + 8.0));
+        assert_eq!(std::mem::take(&mut page.opened), ["https://github.com/example/plugin"]);
+        let by = drawn(&shapes, "By Someone").unwrap();
+        tap_shown(&mut page, by + vec2(30.0, 8.0));
+        assert_eq!(std::mem::take(&mut page.opened), ["https://github.com/example"], "its author's page");
+        let said = drawn(&shapes, "See the guide or run it").unwrap();
+        for x in [4.0, 50.0, 135.0] {
+            tap_shown(&mut page, said + vec2(x, 10.0));
+        }
+        assert_eq!(std::mem::take(&mut page.opened), ["https://example.com/guide"], "the guide alone, on its words");
         // its pictures after its words: the one that is there with its caption, clicked shown over
         // the window until a click; the one that isn't, gone with its caption
         assert!(drawn(&shapes, "It changes the app.").is_some());
@@ -4560,7 +4642,22 @@ mod tests {
         assert_eq!(page.actions.store.accept(&plugins), None);
         let installed = page.list().into_iter().find(|p| p.id == "org.example.plugin").expect("installed");
         assert!(!installed.on);
-        assert_eq!(page.actions.store.page.as_ref().and_then(|p| p.on), Some(false));
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Remove").is_some() && drawn(&shapes, "Copy link").is_some());
+        assert!(drawn(&shapes, "Version: 1.0.0 (currently installed: 1.0.0)").is_some());
+        for gone in ["Install", "Update", "Turn on", "What's new", "What it can do"] {
+            assert!(drawn(&shapes, gone).is_none(), "{gone}");
+        }
+        // what it can do: on its card on the Plugins page, once its row is clicked, until it is again
+        page.actions.page = super::Page::Tabs;
+        let says = page.prefs.plugins.what_it_can_do("org.example.plugin".to_owned()).unwrap();
+        for shown in [true, false] {
+            let shapes = run_shown(&mut page, Vec::new()).1;
+            let row = drawn(&shapes, "What it can do").expect("its row");
+            tap_shown(&mut page, row);
+            let shapes = run_shown(&mut page, Vec::new()).1;
+            assert_eq!(drawn(&shapes, &says).is_some(), shown);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4576,11 +4673,11 @@ mod tests {
         page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
         page.actions.store.folder = Some(dir.join("plugin-store"));
         let served = store_served(&dir);
-        // beside it, three in folders of the list's own repository, one of them without a picture
-        let entry = |id: &str, name: &str, says: &str, folder: &str, picture: &str| {
+        // beside it, three in folders of the list's own repository
+        let entry = |id: &str, name: &str, says: &str, folder: &str| {
             format!(
-                r#"{{"id": "{id}", "name": "{name}", "author": "Bearcraft Studios", "description": "{says}", "folder": "{folder}",
-                "apps": ["procraft"], "picture": "{picture}"}}"#
+                r#"{{"id": "{id}", "name": "{name}", "author": "Jane Doe", "authorUrl": "https://github.com/jane",
+                "description": "{says}", "folder": "{folder}", "apps": ["procraft"]}}"#
             )
         };
         let folders = [
@@ -4589,20 +4686,18 @@ mod tests {
                 "Colour Wheel",
                 "Two more wheels to pick a colour from, and the last ones used.",
                 "wheel",
-                "1.png",
             ),
             entry(
                 "org.example.radial",
                 "Radial Lines",
                 "Draws the same line round a centre, as many times as you say.",
                 "radial",
-                "1.png",
             ),
-            entry("org.example.plain", "Plain Words", "One without a picture.", "plain", ""),
+            entry("org.example.plain", "Plain Words", "Only its words.", "plain"),
         ];
         let list = format!(
             r#"{{"folders": [{}], "plugins": [{{"id": "org.example.plugin", "name": "A plugin", "author": "Someone",
-            "description": "Changes the app.", "repo": "example/plugin", "apps": ["procraft"], "picture": "shots/1.png"}}]}}"#,
+            "description": "Changes the app.", "repo": "example/plugin", "apps": ["procraft"]}}]}}"#,
             folders.join(",")
         );
         let stats = r#"{"plugins": {"org.example.plugin": {"downloads": 4321, "updated": "2026-12-01T10:00:00Z"},
@@ -4611,14 +4706,10 @@ mod tests {
             "org.example.plain": {"downloads": 40, "latest": "1.0.0", "updated": "2026-10-02T10:00:00Z"}}}"#;
         crate::store_net::fixture::add_path(&served.web, "/plugins.json", list.into_bytes());
         crate::store_net::fixture::add_path(&served.web, "/stats.json", stats.as_bytes().to_vec());
-        for (folder, tint) in [("wheel", [255, 99, 60]), ("radial", [60, 190, 120])] {
-            let at = format!("/raw/example/list/HEAD/plugins/{folder}/1.png");
-            crate::store_net::fixture::add_path(&served.web, &at, shot(tint));
-        }
         let own_list = format!(
             r#"{{"plugins": [], "folders": [{}, {}]}}"#,
-            entry("io.github.artcraftandroid.brush-extras", "Brush extras", "More for every brush.", "own1", "1.png"),
-            entry("io.github.artcraftandroid.ibis-brushes", "Ibis brushes", "More brushes.", "own2", "1.png"),
+            entry("io.github.artcraftandroid.brush-extras", "Brush extras", "More for every brush.", "own1"),
+            entry("io.github.artcraftandroid.ibis-brushes", "Ibis brushes", "More brushes.", "own2"),
         );
         let own_stats = r#"{"plugins": {
             "io.github.artcraftandroid.brush-extras": {"downloads": 21, "latest": "0.0.1", "updated": "2026-12-18T10:00:00Z"},
@@ -4631,6 +4722,16 @@ mod tests {
         }
         let web = served.web.clone();
         page.actions.store.sources = Some(served);
+        let every_kind = "# Grid tools\n\nLays a **grid** over the canvas, *as fine as you like*, with `snap` on. See \
+            [the guide](https://example.com/guide) or https://example.com/more.\n\n<!-- pictures -->\n\n![The grid over a canvas](shots/1.png)\n\n\
+            ![The same with its lines wider](shots/1.png)\n\n<!-- /pictures -->\n\n\
+            ## What it adds\n\n- **Grids**: square and isometric, drawn with `grid.draw`\n  - each with a colour of its own, which it keeps for the next \
+            canvas you open with it\n    - and a **width**\n- [Rulers](https://example.com/rulers)\n\n1. Turn it on\n2. Pick a grid\n\n\
+            **Move one**\n1. Hold a line until it lifts\n2. Drag it\n\n### In its files\n\n> A grid is kept with its canvas, so it is there again the next time you open it, on any \
+            device.\n\n```\n{\n  \"grid\": \"square\",\n  \"size\": 64\n}\n```\n\n---\n\n| Grid | Lines |\n|---|---|\n| Square | 64 |\n\n\
+            Made with care.";
+        let at = "/raw/example/plugin/HEAD/README.md";
+        crate::store_net::fixture::add_path(&web, at, every_kind.as_bytes().to_vec());
         // a plugin the app comes with removed, to show it in Browse; one from the store installed
         if let Some(last) = page.list().into_iter().rfind(|p| p.id != "org.example.plugin") {
             assert!(page.prefs.plugins.remove(last.id.clone()).is_some());
@@ -4646,7 +4747,14 @@ mod tests {
         // the list, then on it
         let own = ["own-1", "own-2", "own-1-listed", "own-2-listed"];
         let own = own.map(|name| (("dark", false), (name, super::Page::PluginDetail)));
-        for ((look, light), (name, shown)) in looked.chain(own) {
+        let here = ["plugin-page-update", "plugin-page-installed"];
+        let here = here.into_iter().flat_map(|name| looks.map(|look| (look, (name, super::Page::PluginDetail))));
+        for ((look, light), (name, shown)) in looked.chain(here).chain(own) {
+            match name {
+                "plugin-page-update" => assert_eq!(page.prefs.plugins.install(code_file_at("0.9.0", "[]")), None),
+                "plugin-page-installed" => assert_eq!(page.prefs.plugins.install(code_file()), None),
+                _ => {}
+            }
             crate::look::set_light(light);
             page.actions.page = shown;
             if shown == super::Page::PluginBrowse {
@@ -4672,7 +4780,14 @@ mod tests {
                 page.actions.store.open_page(&ctx, &plugins, id.to_owned());
                 frames_until(&mut page, "the page", |p| {
                     p.actions.store.page.as_ref().is_some_and(|p| {
-                        !listed || p.readme.iter().any(|b| matches!(b, procraft_core::ReadmeBlock::Picture { .. }))
+                        let shown = match name {
+                            "plugin-page-update" => p.card.update,
+                            "plugin-page-installed" => p.card.installed.is_some() && !p.card.update,
+                            _ => true,
+                        };
+                        shown
+                            && (!listed
+                                || p.readme.iter().any(|b| matches!(b, procraft_core::ReadmeBlock::Picture { .. })))
                     })
                 });
             }
@@ -4757,7 +4872,7 @@ mod tests {
             let pixels = procraft_gpu::read_texture(&gpu, &target, size[0], size[1]).unwrap();
             let picture = image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap();
             let (x, y) = (((body().left() - 8.0) * scale) as u32, ((body().top() - 8.0) * scale) as u32);
-            let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, ((900.0) * scale) as u32);
+            let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, (1500.0 * scale) as u32);
             let shot = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
             let path = std::path::Path::new(&out).join(format!("store-{name}-{look}.png"));
             shot.save(&path).unwrap();

@@ -1089,7 +1089,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Octaves", "Oktaf"),
     ("October", "Oktober"),
     ("Offset jitter", "Variasi ofset"),
-    ("On", "Aktif"),
     ("One Shot", "Sekali Putar"),
     (
         "One finger drags the canvas instead of painting; the pen still paints",
@@ -1546,7 +1545,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Stylus", "Stylus"),
     ("Subtract", "Kurangi"),
     ("Sunrise", "Matahari terbit"),
-    ("Support the author", "Dukung pembuatnya"),
     ("Swap the colours", "Tukar warna"),
     ("Switched off: it asked for too much memory.", "Dinonaktifkan karena plugin meminta terlalu banyak memori."),
     (
@@ -2049,7 +2047,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("This plugin file couldn't be read.", "Berkas plugin ini tidak dapat dibaca."),
     ("This plugin file is damaged.", "Berkas plugin ini rusak."),
     ("This plugin file isn't safe to open.", "Berkas plugin ini tidak aman untuk dibuka."),
-    ("This plugin has no README.", "Plugin ini tidak memiliki README."),
     ("This plugin is too big to download.", "Plugin ini terlalu besar untuk diunduh."),
     ("This plugin is too big to import.", "Plugin ini terlalu besar untuk diimpor."),
     ("This plugin isn't for ProCraft.", "Plugin ini bukan untuk ProCraft."),
@@ -2191,7 +2188,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Velocity", "Kecepatan"),
     ("Version {0}", "Versi {0}"),
     ("Version: {0}", "Versi: {0}"),
-    ("Version: {0} (installed: {1})", "Versi: {0} (terpasang: {1})"),
+    ("Version: {0} (currently installed: {1})", "Versi: {0} (saat ini terpasang: {1})"),
     ("Version {0}\nPublisher: {1} (not checked)\n{2}", "Versi {0}\nPenerbit: {1} (belum diverifikasi)\n{2}"),
     ("Version {0} Build {1}", "Versi {0} (build {1})"),
     ("Vertical", "Vertikal"),

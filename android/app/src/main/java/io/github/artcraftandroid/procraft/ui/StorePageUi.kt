@@ -1,0 +1,182 @@
+package io.github.artcraftandroid.procraft.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.artcraftandroid.procraft.canvas.StorePictures
+import io.github.artcraftandroid.procraft.core.RegistryLine
+import io.github.artcraftandroid.procraft.core.RegistryPage
+import io.github.artcraftandroid.procraft.tr
+
+/**
+ * The colours a plugin's page is drawn in: [ink] for its facts, [title] for its name, description and README,
+ * [faint] for the line across, quotes' bars and captions, [accent] for links and the filled button (its words
+ * [onAccent]), [fill] for the other buttons, [disabled] for words of one that does nothing now, [code] behind code.
+ */
+class StorePageInks(
+    val ink: Color,
+    val title: Color,
+    val faint: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val fill: Color,
+    val disabled: Color,
+    val code: Color,
+)
+
+/** The buttons a plugin's page can have. */
+enum class StorePageButton { INSTALL, UPDATE, REMOVE, COPY_LINK }
+
+/** The buttons [page] has, in their order. Whether it is on is its card's on the Plugins page. */
+fun storePageButtons(page: RegistryPage): List<StorePageButton> = buildList {
+    when {
+        page.card.installed == null -> add(StorePageButton.INSTALL)
+        page.card.update -> add(StorePageButton.UPDATE)
+    }
+    if (page.card.installed != null) add(StorePageButton.REMOVE)
+    if (page.repoUrl != null) add(StorePageButton.COPY_LINK)
+}
+
+/** The lines of [page] under its name and downloads, in their order, each with the page it opens, if it opens one. */
+fun storePageLines(page: RegistryPage): List<Pair<RegistryLine, String?>> = listOfNotNull(
+    page.versionLine?.let { it to null },
+    page.authorLine to page.authorUrl,
+    page.repoLine?.let { it to page.repoUrl },
+    page.updatedLine?.let { it to page.updatedUrl },
+)
+
+private val RemoveRed = Color(0xFFFF453A)
+
+/**
+ * A plugin's page, in both interfaces: its name (and Installed), downloads, version, who made it, its repository and
+ * when it was last updated (each line that opens a page tapped anywhere), what it does, its buttons on lines as they
+ * fit, what's new while an update is waiting, then a line across and its README, if it has one. While [busy] a
+ * download is under way.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StorePage(page: RegistryPage, busy: Boolean, pictures: StorePictures, inks: StorePageInks, onInstall: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+    val card = page.card
+    val context = LocalContext.current
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
+            Text(card.name, color = inks.title, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+            if (card.installed != null) InstalledFlair(inks.faint, inks.accent)
+        }
+        card.downloadsCount?.let {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DownloadMark(inks.ink)
+                Text(it, color = inks.ink, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp))
+            }
+        }
+        // (each line its own height to a finger: one that opens nothing isn't the next one's to take)
+        val touch = LocalViewConfiguration.current
+        val exact = remember(touch) { object : ViewConfiguration by touch { override val minimumTouchTargetSize = DpSize.Zero } }
+        CompositionLocalProvider(LocalViewConfiguration provides exact) {
+            for ((line, url) in storePageLines(page)) {
+                val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
+                Text(pageLine(line, inks.ink, if (url != null) inks.accent else null), fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().then(tap))
+            }
+        }
+        Text(card.description, color = inks.title, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        page.restrictedNote?.let { Text(it, color = inks.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp)) }
+        page.note?.let { Text(it, color = inks.ink, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
+        var copied by remember(card.id) { mutableStateOf(false) }
+        FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (button in storePageButtons(page)) {
+                when (button) {
+                    StorePageButton.INSTALL, StorePageButton.UPDATE -> {
+                        val label = if (busy) tr("Downloading…") else if (button == StorePageButton.INSTALL) tr("Install") else tr("Update")
+                        PageButton(label, if (busy) inks.disabled else inks.onAccent, if (busy) inks.fill else inks.accent, enabled = !busy, onClick = onInstall)
+                    }
+                    StorePageButton.REMOVE -> PageButton(tr("Remove"), RemoveRed, inks.fill, onClick = onRemove)
+                    // the address Install from URL takes, to pass on
+                    StorePageButton.COPY_LINK -> PageButton(if (copied) tr("Link copied") else tr("Copy link"), inks.title, inks.fill) {
+                        val board = context.getSystemService(android.content.ClipboardManager::class.java)
+                        copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, page.repoUrl)) }.isSuccess
+                    }
+                }
+            }
+        }
+        if (page.notes.isNotEmpty()) {
+            Text(tr("What's new"), color = inks.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 28.dp, bottom = 8.dp))
+            ReadmeView(page.notes, inks.title, inks.faint, inks.accent, inks.code)
+        }
+        if (page.readme.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 20.dp).height(1.dp).background(inks.faint.copy(alpha = 0.3f)))
+            ReadmeView(page.readme, inks.title, inks.faint, inks.accent, inks.code, pictures = pictures)
+        }
+    }
+}
+
+/** A button of a plugin's page: [label] in [ink] on [fill]. */
+@Composable
+private fun PageButton(label: String, ink: Color, fill: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(fill).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** A small download mark (an arrow into a tray), our own, in [ink]. */
+@Composable
+internal fun DownloadMark(ink: Color) {
+    Canvas(Modifier.size(13.dp)) {
+        val w = 1.4.dp.toPx()
+        val (x, top, tip) = Triple(size.width / 2f, size.height * 0.08f, size.height * 0.66f)
+        drawLine(ink, Offset(x, top), Offset(x, tip), w, cap = StrokeCap.Round)
+        drawLine(ink, Offset(x - size.width * 0.26f, tip - size.height * 0.26f), Offset(x, tip), w, cap = StrokeCap.Round)
+        drawLine(ink, Offset(x + size.width * 0.26f, tip - size.height * 0.26f), Offset(x, tip), w, cap = StrokeCap.Round)
+        drawLine(ink, Offset(size.width * 0.1f, size.height * 0.92f), Offset(size.width * 0.9f, size.height * 0.92f), w, cap = StrokeCap.Round)
+    }
+}
+
+/** "Installed" beside a plugin's name, in [ink] on a tint of [faint]. */
+@Composable
+internal fun InstalledFlair(faint: Color, ink: Color) {
+    Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp)).background(faint.copy(alpha = 0.22f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+        Text(tr("Installed"), color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** What the installed plugin a card is of can do, as the import screen said it: a row that shows it under itself once tapped ([says] reads it then). [row] draws the row and [words] the words, each interface's own. */
+@Composable
+fun WhatItCanDo(says: () -> String?, row: @Composable (label: String, onTap: () -> Unit) -> Unit, words: @Composable (String) -> Unit) {
+    var said by remember { mutableStateOf<String?>(null) }
+    row(tr("What it can do")) { said = if (said == null) says() else null }
+    said?.let { words(it) }
+}

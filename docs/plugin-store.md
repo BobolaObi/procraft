@@ -52,7 +52,7 @@ over them and list the rest.
 
 From the top: Restricted mode, the store's card (**Browse plugins**, with the updates known, and
 **Check for updates**), then **Installed plugins**: one list of every plugin here, each on its card
-with its switch, options and Remove, in the order they are kept in (a new one at the end; a card
+with its switch, options, what it can do and Remove, in the order they are kept in (a new one at the end; a card
 held and dragged moves).
 
 The plugins the app comes with are in that list like any other, off as they come, and Remove takes
@@ -79,19 +79,18 @@ by what they hold. The app holds no code for any one plugin.
       "repo": "jane/grid-tools",
       "apps": ["procraft", "tooncraft"],
       "minAppVersion": "0.0.9",
-      "tags": ["layers", "guides"],
-      "picture": "screenshots/1.png"
+      "tags": ["layers", "guides"]
     }
   ],
   "folders": [
     {
       "id": "org.example.colour-tools",
       "name": "Colour Tools",
-      "author": "Bearcraft Studios",
+      "author": "Jane Doe",
+      "authorUrl": "https://github.com/jane",
       "description": "Two more ways to pick a colour.",
       "folder": "colour-tools",
-      "apps": ["procraft"],
-      "picture": "screenshots/1.png"
+      "apps": ["procraft"]
     }
   ]
 }
@@ -104,13 +103,14 @@ by what they hold. The app holds no code for any one plugin.
 | `id` | The plugin's id, as its manifest gives it: lower case, dotted, at least two parts, not an app's own (`procraft.…`, `tooncraft.…`, `craft.…`). One entry per id. |
 | `name` | 1 to 60 characters, plain (no control or invisible characters). |
 | `author` | 1 to 60 characters, plain. |
+| `authorUrl` | In `folders`, optional: the author's page on GitHub, `https://github.com/…`, which their name opens on the plugin's page. Any other address is passed over, and the name is only a name. For a plugin in a repository of its own it is the page of the repository's owner. |
 | `description` | 1 to 200 characters, plain. One sentence. |
 | `repo` | In `plugins`: `owner/name` on GitHub, one entry per repository. |
 | `folder` | In `folders`, in place of `repo`: the folder's name in this repository's `plugins/`, 1 to 64 lower-case letters, digits and `-`, no `-` at an end. One entry per folder. |
 | `apps` | The apps it runs in, by id (`procraft`, `tooncraft`), at least one. An app lists only the entries naming it, so an entry in ProCraft's list names `procraft`. |
 | `minAppVersion` | Optional. The oldest app it runs on: one version for every app it names (`"0.0.9"`), or one per app (`{"procraft": "0.0.9", "tooncraft": "0.4.0"}`). |
 | `tags` | Optional. Up to 8 words, each 1 to 24 characters of lower-case letters, digits and `-`. |
-| `picture` | Optional. The picture the card in Browse shows small, written as one in the plugin's README is ([Pictures](#pictures)). One that may not show is passed over: the entry stays, its card without. |
+| `picture` | No longer used: an entry may have one, and the app neither reads nor fetches it. A plugin's pictures are in its README. |
 
 Each app's list is its own: a plugin that runs in ProCraft and ToonCraft has an entry in each list,
 the same entry in both.
@@ -237,10 +237,10 @@ requests an hour, by address; an answer of 304 doesn't count).
 after a failed one, and retries a failed read through its vendor's proxy; this store keeps them on
 the disk instead, so Browse works offline, and has no proxy.)
 
-**Pictures** are read after the words are shown, one after the other: a card's once it is in sight,
-a page's as it opens. One kept is shown without asking for a day, then asked for again with its
-`ETag`. They are drawn no larger than they show (a card's read at 480 pixels, a page's at 1600), and
-a page's leave the memory with the page.
+**Pictures** are read after the words are shown, one after the other, as a plugin's page
+opens. One kept is shown without asking for a day, then asked for again with its
+`ETag`. They are read at no more than 1600 pixels, and leave the memory with the page. A card in
+Browse has no picture.
 
 **Offline.** Browse shows the list kept at once, then reads it again. A read that fails leaves the
 copy kept in place and says so above the list: "Couldn't reach the plugin list. This is the list
@@ -274,7 +274,7 @@ Pocket):
 - **The list**: the plugins that run in this app (`apps` names it) and in this version of it
   (`minAppVersion`), and the plugins the app comes with, whether or not the list has them or can be
   read at all. Each of those shows once: by the list's entry if it is in a folder of the list's
-  repository, else by what the app's own file says (no picture, no repository, no downloads). One of
+  repository, else by what the app's own file says (no repository, no downloads). One of
   their ids in a repository elsewhere is never listed. A version older than the app's own is never
   shown for one. A card each:
   - its **name**, with **Installed** beside it once it is;
@@ -286,7 +286,6 @@ Pocket):
     months to 11, a year, then years (each step's one below 90 seconds, 90 minutes, 36 hours,
     45 days and 548 days);
   - its **description** (at most 200 characters, three lines on a card);
-  - its **picture**, small at the right, if the list names one and it can be had;
   - an **Update** badge at its top right corner, in the accent colour, when a newer release is
     known.
 - **Install from URL** at the foot (see [Install from URL](#9-install-from-url)).
@@ -297,33 +296,43 @@ found without opening each plugin.
 
 ## 6. A plugin's page
 
-A card tapped opens its page, in the app (never the browser):
+A card tapped opens its page, in the app (never the browser). It shows, in this order and nothing else:
 
-- its **name**, with **Installed**; its **downloads**; **Version** of its newest release, with the
-  version installed when another ("Version: 1.2.0 (installed: 1.0.0)"); **By** its author (once
-  it's installed and its manifest names its author's page, `authorUrl`, the line opens that page);
-  **Repository**: `github.com/owner/name`, which opens in the system's browser (at the plugin's
-  folder, if it is in one); **Last update** and how long ago, which opens its releases on GitHub
-  (the newest, or for a plugin in a folder the list repository's releases); its description; while
-  Restricted mode keeps it from running, why. A line that opens a page has
-  its link, not its label, in the accent colour, and opens it tapped anywhere;
-- the buttons: **Install** (not installed), **Update** (a newer release), **Turn on** or **Turn
-  off** and **Remove** (installed); then **Copy link**, which copies the plugin's address on GitHub
-  (its repository, or its folder of the list's), the address Install from URL takes, to pass on
-  (it then says "Link copied"); and **Support the author** while it's installed and its manifest
-  names where (`fundingUrl`), which opens that page in the system's browser;
-- **What it can do**: the same words the import screen shows (for a version 2 plugin, that it can
-  do anything the app can do, and use the internet once you let it), while it's installed (and on
-  the import screen before);
-- its newest release's notes under **What's new**;
+- its **name**, with **Installed**, and under it:
+  - its **downloads** (no line where nobody counted);
+  - **Version** of its newest release, with the one installed after it ("Version: 1.2.0 (currently
+    installed: 1.0.0)");
+  - **By** its author, the name a link to their page on GitHub: the owner's of its repository, or the
+    `authorUrl` its entry has if it is in a folder; for one the list doesn't have, its manifest's;
+  - **Repository**, its whole address (`https://github.com/owner/name`, the plugin's folder if it is
+    in one), which it opens;
+  - **Last update** and how long ago, which opens its releases on GitHub (the newest, or for a plugin
+    in a folder the list repository's releases);
+  - its description, brighter; then, while Restricted mode keeps it from running, why, and why its
+    page couldn't be read again, if it couldn't.
+
+  A line that opens a page has its link, not its label, underlined in the accent colour, and opens it
+  in the system's browser tapped anywhere;
+- its **buttons**, side by side and on more lines where they don't fit: **Install** (filled), or once
+  it's installed **Remove** (red words) with **Update** (filled) before it while a newer release is
+  known; then **Copy link**, which copies the plugin's address on GitHub (its repository, or its
+  folder of the list's), the address Install from URL takes, to pass on (it then says "Link copied").
+  One without an address has no Copy link. Whether a plugin is on is its card's on the Plugins page,
+  not here. A funding address in its manifest (`fundingUrl`) is read and not shown;
+- while an update is waiting, its notes under **What's new**;
 - a line across, then its **README**, drawn by the app's own small Markdown reader (in the shared
-  crate): headings, paragraphs, lists, quotes, code and rules; emphasis, links and inline code shown
-  as plain words (a link shows its words, not its address), and its [pictures](#pictures) in their
-  places, each with its caption under it; HTML left out. A picture tapped shows as large as the
-  window takes it, until a tap or Back (Escape on the desktop). One that can't be had isn't there. A
-  plugin without a README says so. For one the app comes with, until its README can be read online,
-  the one in the app's own file is shown, its words without pictures; if that file has none, nothing
-  is, the line across neither.
+  crate): headings by size, paragraphs, lists in lists, numbered lists, quotes, code and rules, with
+  bold and italic words, code among words and links, and its [pictures](#pictures) in their places,
+  as wide as the page and each with its caption under it. A link opens in the system's browser, and
+  only an `http` or `https` address is one: any other (`javascript:`, `file:`, a path) shows as its
+  words. A table shows as a line for each row; HTML is left out. A picture tapped shows as large as
+  the window takes it, until a tap or Back (Escape on the desktop). One that can't be had isn't
+  there. For one the app comes with, until its README can be read online, the one in the app's own
+  file is shown, its words without pictures. With no README there is no line across either.
+
+**What it can do** is said on the import screen, before anything is installed, and for one installed
+by the row of that name on its card on the Plugins page, which shows the same words under it once
+tapped.
 
 ## 7. Install
 
@@ -338,8 +347,8 @@ A card tapped opens its page, in the app (never the browser):
 4. **The import screen shows**, as for a file: the name, version, publisher (not checked), what it
    can do, Restricted mode's note while it's on, and where it came from ("From
    github.com/jane/grid-tools"). Cancel keeps nothing.
-5. Install keeps it as an import does. **It starts off.** Turn on, on its page or its card, starts
-   it; while Restricted mode is on it can't be turned on, and its page says so.
+5. Install keeps it as an import does. **It starts off.** Turn on, on its card on the Plugins page,
+   starts it; while Restricted mode is on it can't be turned on, and its page says so.
 6. The app notes where it came from (`state.json`: its repository and folder, the file's address and
    SHA-256, its version), for updates.
 

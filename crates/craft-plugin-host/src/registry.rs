@@ -160,9 +160,9 @@ pub struct Entry {
     pub repo: String,
     /// Its folder in the list's repository, if it lives there (`folders` in the list).
     pub folder: Option<String>,
-    /// The picture its card shows, if any: where it is under GitHub's files
-    /// ([`pictures::address`]).
-    pub picture: Option<String>,
+    /// Its author's page on GitHub, if known: of whoever its repository is under, or for a plugin in
+    /// a folder the entry's `authorUrl`.
+    pub author_url: Option<String>,
     /// The apps it runs in, by id.
     pub apps: Vec<String>,
     /// The oldest version of each app it runs on, by app id; `*` for every app it names.
@@ -268,6 +268,15 @@ fn plain(v: Option<&Value>, most: usize) -> Option<String> {
     (!text.is_empty() && shows_plainly(text, most)).then(|| text.to_owned())
 }
 
+/// Whether `url` is a page on GitHub: https, there and nowhere else, its path plain.
+fn github_page(url: &str) -> bool {
+    url.len() <= 200
+        && url.strip_prefix(WEB).and_then(|rest| rest.strip_prefix('/')).is_some_and(|path| {
+            path.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        })
+}
+
 /// One entry of the list, or why not: of a plugin in a folder of the list's repository `list_repo`,
 /// if one is given, else in a repository of its own.
 fn entry(v: &Value, at: usize, list_repo: Option<&str>) -> Result<Entry, Why> {
@@ -320,10 +329,25 @@ fn entry(v: &Value, at: usize, list_repo: Option<&str>) -> Result<Entry, Why> {
         }
         Some(_) => return Err(Why::Tags),
     };
-    // a picture that may not show is passed over, and the card goes without
-    let picture = v.get("picture").and_then(Value::as_str).and_then(|p| pictures::address(&home, p));
     let Home { repo, folder } = home;
-    Ok(Entry { id: id.to_owned(), name, author, description, repo, folder, picture, apps, min_app_version, tags, at })
+    // (one that isn't a page on GitHub is passed over: the author's name is then only a name)
+    let author_url = match folder {
+        Some(_) => v.get("authorUrl").and_then(Value::as_str).filter(|url| github_page(url)).map(str::to_owned),
+        None => repo.split_once('/').map(|(owner, _)| format!("{WEB}/{owner}")),
+    };
+    Ok(Entry {
+        id: id.to_owned(),
+        name,
+        author,
+        description,
+        repo,
+        folder,
+        author_url,
+        apps,
+        min_app_version,
+        tags,
+        at,
+    })
 }
 
 /// `plugins.json` of the repository `list_repo` read: an object holding `plugins`, each in a

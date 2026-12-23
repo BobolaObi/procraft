@@ -1110,7 +1110,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Octaves", "Ottave"),
     ("October", "Ottobre"),
     ("Offset jitter", "Variazione dello scostamento"),
-    ("On", "Attivo"),
     ("One Shot", "Una volta"),
     (
         "One finger drags the canvas instead of painting; the pen still paints",
@@ -1576,7 +1575,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Stylus", "Penna digitale"),
     ("Subtract", "Sottrai"),
     ("Sunrise", "Alba"),
-    ("Support the author", "Sostieni l'autore"),
     ("Swap the colours", "Scambia i colori"),
     ("Switched off: it asked for too much memory.", "Plugin disattivato perché ha richiesto troppa memoria."),
     (
@@ -2082,7 +2080,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("This plugin file couldn't be read.", "Impossibile leggere il file del plugin."),
     ("This plugin file is damaged.", "Il file del plugin è danneggiato."),
     ("This plugin file isn't safe to open.", "Non è sicuro aprire il file del plugin."),
-    ("This plugin has no README.", "Questo plugin non ha un README."),
     ("This plugin is too big to download.", "Questo plugin è troppo grande per essere scaricato."),
     ("This plugin is too big to import.", "Il plugin è troppo grande per essere importato."),
     ("This plugin isn't for ProCraft.", "Il plugin non è destinato a ProCraft."),
@@ -2224,7 +2221,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Velocity", "Velocità"),
     ("Version {0}", "Versione {0}"),
     ("Version: {0}", "Versione: {0}"),
-    ("Version: {0} (installed: {1})", "Versione: {0} (installata: {1})"),
+    ("Version: {0} (currently installed: {1})", "Versione: {0} (attualmente installata: {1})"),
     ("Version {0}\nPublisher: {1} (not checked)\n{2}", "Versione {0}\nEditore: {1} (non verificato)\n{2}"),
     ("Version {0} Build {1}", "Versione {0} (build {1})"),
     ("Vertical", "Verticale"),

@@ -303,7 +303,7 @@ fun askRemovePlugin(vm: PocketViewModel, info: PluginInfo) {
 /**
  * Actions › Plugins, the tab's list in the Actions sheet: Import (the system's picker), Restricted
  * mode, then each plugin's card: its name and switch, its words, how much of it this interface has,
- * why it does nothing, and while it is on its settings, its actions and Remove.
+ * why it does nothing, while it is on its settings and its actions, then what it can do and Remove.
  */
 @Composable
 fun PluginsList(vm: PocketViewModel) {
@@ -362,6 +362,10 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
         if (updateRowShows(vm.pluginBrowse.updateList.map { it.id }, info.id, vm.plugins.restricted)) {
             GroupRow(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update"), enabled = !vm.pluginBrowse.fetching && !vm.pluginBrowse.updatingAll, onClick = { vm.pluginBrowse.update(info.id) }) {}
         }
+        io.github.artcraftandroid.procraft.ui.WhatItCanDo(
+            { vm.plugins.plugins.whatItCanDo(info.id) },
+            row = { label, onTap -> GroupRow(label, onClick = onTap) {} },
+        ) { Text(it, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), color = c.secondaryText, fontSize = 13.sp) }
         GroupRow(tr("Remove"), onClick = { askRemovePlugin(vm, info) }) {}
     }
 }

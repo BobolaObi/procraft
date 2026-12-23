@@ -355,6 +355,8 @@ pub(crate) struct AppsOwn {
     pub author: String,
     pub description: String,
     pub version: String,
+    /// Its author's page, if it names one.
+    pub author_url: Option<String>,
 }
 
 impl AppsOwn {
@@ -369,6 +371,7 @@ impl AppsOwn {
             author: at("/author").or_else(|| at("/publisher/name")).unwrap_or_default(),
             description: at("/descriptions/procraft").or_else(|| at("/description")).unwrap_or_default(),
             version: at("/version")?,
+            author_url: at("/authorUrl").and_then(|url| craft_plugin_host::registry::readme::web_address(&url)),
         })
     }
 }
@@ -2433,17 +2436,17 @@ fn plugin_fit(
 
 // (not for the other languages: a pair has no form there)
 impl Plugins {
-    /// The plugin `id` kept here: its author's page and where to support its author, as its manifest
-    /// says (each a web address, checked as the manifest was read); none if it isn't here.
-    pub(crate) fn links_of(&self, id: &str) -> (Option<String>, Option<String>) {
-        let Some(version) = self.listed().files.iter().find(|p| p.id == id).map(|p| p.version.clone()) else {
-            return (None, None);
-        };
-        let Some(store) = self.store.as_deref() else { return (None, None) };
-        match crate::plugin_file::read_folder(&store.join(id).join(&version), id, &version) {
-            Some(manifest) => (manifest.author_url, manifest.funding_url),
-            None => (None, None),
-        }
+    /// The page of plugin `id`'s author, as its manifest says: of the one kept here, else of the
+    /// app's own file of it; none if it names none.
+    pub(crate) fn author_url_of(&self, id: &str) -> Option<String> {
+        let here = self.manifest_of(id).and_then(|manifest| manifest.author_url);
+        here.or_else(|| self.shipped().iter().find(|own| own.id == id)?.author_url.clone())
+    }
+
+    /// The manifest of the plugin `id` kept here, read again from its folder.
+    fn manifest_of(&self, id: &str) -> Option<Manifest> {
+        let version = self.listed().files.iter().find(|p| p.id == id)?.version.clone();
+        crate::plugin_file::read_folder(&self.store.as_deref()?.join(id).join(&version), id, &version)
     }
 }
 
@@ -3489,11 +3492,8 @@ impl Plugins {
     }
 
     /// What the plugin `id` kept here can do, as the import screen says it; none if it isn't here.
-    pub(crate) fn can_do_of(&self, id: &str) -> Option<String> {
-        let version = self.listed().files.iter().find(|p| p.id == id)?.version.clone();
-        let store = self.store.as_deref()?;
-        let manifest = crate::plugin_file::read_folder(&store.join(id).join(&version), id, &version)?;
-        Some(can_do(&manifest))
+    pub fn what_it_can_do(&self, id: String) -> Option<String> {
+        Some(can_do(&self.manifest_of(&id)?))
     }
 
     /// Whether the plugin file `bytes`, an update of the plugin `id` kept here, is only to come in
@@ -3501,7 +3501,7 @@ impl Plugins {
     /// the place of another plugin here, or it can't be read or `id` isn't here (any more).
     pub(crate) fn update_asks(&self, id: &str, bytes: &[u8]) -> bool {
         let Ok(package) = crate::plugin_file::read_package(bytes) else { return true };
-        if self.can_do_of(id).as_deref() != Some(can_do(&package.manifest).as_str()) {
+        if self.what_it_can_do(id.to_owned()).as_deref() != Some(can_do(&package.manifest).as_str()) {
             return true;
         }
         let list = self.listed();

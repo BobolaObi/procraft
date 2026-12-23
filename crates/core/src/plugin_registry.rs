@@ -128,8 +128,6 @@ pub struct RegistryCard {
     /// `owner/name` on GitHub: its author's, or the list's own for a plugin kept in it; nothing for
     /// one the app comes with that the list doesn't have.
     pub repo: String,
-    /// The picture it shows, if any: what [`PluginRegistry::load_picture`] takes.
-    pub picture: Option<String>,
     /// How often it was downloaded; none (nor the two below) for one the app comes with that the list
     /// doesn't have: nobody counted.
     pub downloads: Option<u64>,
@@ -166,25 +164,47 @@ pub struct RegistryList {
     pub show: RegistryShow,
 }
 
+/// Some of a README's words, all in one style.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ReadmeRun {
+    pub text: String,
+    #[uniffi(default = false)]
+    pub bold: bool,
+    #[uniffi(default = false)]
+    pub italic: bool,
+    /// Code among the words, in a fixed-width face.
+    #[uniffi(default = false)]
+    pub code: bool,
+    /// The web page they open in the system's browser (http or https), if they are a link.
+    #[uniffi(default = None)]
+    pub link: Option<String>,
+}
+
+impl From<readme::Run> for ReadmeRun {
+    fn from(run: readme::Run) -> ReadmeRun {
+        ReadmeRun { text: run.text, bold: run.bold, italic: run.italic, code: run.code, link: run.link }
+    }
+}
+
 /// A block of a README, as a plugin's page draws it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ReadmeBlock {
     /// A heading, 1 (the largest) to 6.
     Heading {
         level: u8,
-        text: String,
+        words: Vec<ReadmeRun>,
     },
     Paragraph {
-        text: String,
+        words: Vec<ReadmeRun>,
     },
     /// A list item: how deep, and its number in a numbered list.
     Item {
         depth: u8,
         number: Option<u32>,
-        text: String,
+        words: Vec<ReadmeRun>,
     },
     Quote {
-        text: String,
+        words: Vec<ReadmeRun>,
     },
     /// Code, its lines as written, in a fixed-width face.
     Code {
@@ -199,7 +219,7 @@ pub enum ReadmeBlock {
     },
 }
 
-/// A picture of a plugin's page or card, read and checked: a PNG, JPEG or WebP as it came, at most
+/// A picture of a plugin's page, read and checked: a PNG, JPEG or WebP as it came, at most
 /// 2 MB and 4096 pixels a side, and its size in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryPicture {
@@ -215,27 +235,33 @@ impl From<shared::pictures::Picture> for RegistryPicture {
 }
 
 /// A line of a plugin's page: what it says of the plugin, up to and with its colon and the space
-/// after it ("Last update: "), and that ("3 days ago"), which is what a line that opens a page shows
-/// as its link.
+/// after it ("Last update: "), that ("3 days ago"), which is what a line that opens a page shows as
+/// its link, and what comes after it, if anything (" (currently installed: 1.0.0)").
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryLine {
     pub label: String,
     pub value: String,
+    #[uniffi(default = "")]
+    pub after: String,
 }
 
 /// The line `words` (in the app's language, "Version: {0}") with `value` at its `{0}`.
 pub(crate) fn page_line(words: &str, value: &str) -> RegistryLine {
     let (label, after) = words.split_once("{0}").unwrap_or((words, ""));
-    RegistryLine { label: label.to_owned(), value: format!("{value}{after}") }
+    RegistryLine { label: label.to_owned(), value: value.to_owned(), after: after.to_owned() }
 }
 
 /// A plugin's page.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryPage {
     pub card: RegistryCard,
-    /// Its newest version and the one installed: "Version: 1.2.0 (installed: 1.0.0)".
+    /// Its newest version, and the one installed: "Version: 1.2.0 (currently installed: 1.0.0)".
     pub version_line: Option<RegistryLine>,
-    /// Where it lives: "Repository: github.com/owner/name", and its address, for the system's browser; none for
+    /// "By Jane Doe", and its author's page, which the name opens: on GitHub as the list knows it,
+    /// else as its manifest says, once it's installed or if the app comes with it.
+    pub author_line: RegistryLine,
+    pub author_url: Option<String>,
+    /// Where it lives: "Repository: https://github.com/owner/name", and that for the system's browser; none for
     /// one the app comes with that the list doesn't have.
     pub repo_line: Option<RegistryLine>,
     pub repo_url: Option<String>,
@@ -243,20 +269,10 @@ pub struct RegistryPage {
     /// the line opens in the system's browser.
     pub updated_line: Option<RegistryLine>,
     pub updated_url: Option<String>,
-    /// While it's installed, as its manifest says: its author's page (the By line opens it) and
-    /// where to support its author.
-    pub author_url: Option<String>,
-    pub funding_url: Option<String>,
-    /// While it's installed: whether it's on. None: not installed.
-    pub on: Option<bool>,
-    /// What it can do, as the import screen says, while it's installed.
-    pub can_do: Option<String>,
     /// While Restricted mode keeps it from being turned on: why.
     pub restricted_note: Option<String>,
     pub readme: Vec<ReadmeBlock>,
-    /// What the page says where its README would be, when it has none.
-    pub no_readme: Option<String>,
-    /// Its newest release's notes.
+    /// While an update is waiting: its release's notes.
     pub notes: Vec<ReadmeBlock>,
     /// Why its page couldn't be read again.
     pub note: Option<String>,
@@ -473,7 +489,6 @@ fn card(listing: &Listing) -> RegistryCard {
         author_line: crate::trf("By {0}", &[("0", &e.author)]),
         description: e.description.clone(),
         repo: e.repo.clone(),
-        picture: e.picture.clone(),
         downloads,
         downloads_count: downloads.map(grouped),
         downloads_text: downloads.map(downloads_text),
@@ -496,12 +511,13 @@ pub(crate) fn readme_blocks(markdown: &str, home: &Home) -> Vec<ReadmeBlock> {
 }
 
 fn page_blocks(blocks: impl Iterator<Item = readme::Block>) -> Vec<ReadmeBlock> {
+    let words = |runs: Vec<readme::Run>| runs.into_iter().map(ReadmeRun::from).collect();
     blocks
         .map(|b| match b.kind {
-            readme::Kind::Heading(level) => ReadmeBlock::Heading { level, text: b.text },
-            readme::Kind::Paragraph => ReadmeBlock::Paragraph { text: b.text },
-            readme::Kind::Item { depth, number } => ReadmeBlock::Item { depth, number, text: b.text },
-            readme::Kind::Quote => ReadmeBlock::Quote { text: b.text },
+            readme::Kind::Heading(level) => ReadmeBlock::Heading { level, words: words(b.runs) },
+            readme::Kind::Paragraph => ReadmeBlock::Paragraph { words: words(b.runs) },
+            readme::Kind::Item { depth, number } => ReadmeBlock::Item { depth, number, words: words(b.runs) },
+            readme::Kind::Quote => ReadmeBlock::Quote { words: words(b.runs) },
             readme::Kind::Code => ReadmeBlock::Code { text: b.text },
             readme::Kind::Rule => ReadmeBlock::Rule,
             readme::Kind::Picture => ReadmeBlock::Picture { caption: b.text, address: b.picture },
@@ -575,7 +591,7 @@ impl PluginRegistry {
                     description: own.description.clone(),
                     repo: String::new(),
                     folder: None,
-                    picture: None,
+                    author_url: None,
                     apps: vec![app.id.to_owned()],
                     min_app_version: Default::default(),
                     tags: Vec::new(),
@@ -680,18 +696,17 @@ impl PluginRegistry {
         listing: &Listing,
         release: Option<Release>,
         readme: Option<String>,
-        asked: bool,
         note: Option<String>,
     ) -> RegistryPage {
         let id = &listing.entry.id;
         let info = self.plugins.plugins().into_iter().find(|p| &p.id == id);
         let newest = release.as_ref().map(|r| r.version.clone()).or_else(|| listing.latest.clone());
         let version_line = match (&newest, &info) {
-            (Some(newest), Some(p)) if *newest != p.version => {
-                let words = crate::tr("Version: {0} (installed: {1})").replace("{1}", &p.version);
+            (Some(newest), Some(p)) => {
+                let words = crate::tr("Version: {0} (currently installed: {1})").replace("{1}", &p.version);
                 Some(page_line(&words, newest))
             }
-            (Some(newest), _) => Some(page_line(crate::tr("Version: {0}"), newest)),
+            (Some(newest), None) => Some(page_line(crate::tr("Version: {0}"), newest)),
             (None, Some(p)) => Some(page_line(crate::tr("Installed: {0}"), &p.version)),
             (None, None) => None,
         };
@@ -707,9 +722,6 @@ impl PluginRegistry {
         if readme_blocks_read.is_empty() {
             readme_blocks_read = self.plugins.shipped_readme(id).map(|r| notes_blocks(&r)).unwrap_or_default();
         }
-        // (said once its README was asked for: not before, from what is kept)
-        let no_readme = (asked && readme_blocks_read.is_empty() && note.is_none())
-            .then(|| crate::tr("This plugin has no README.").to_owned());
         let updated_line =
             updated.as_deref().and_then(ago_of).map(|ago| page_line(crate::tr("Last update: {0}"), &ago));
         // a folder's releases are the list repository's, many plugins' among them
@@ -718,25 +730,20 @@ impl PluginRegistry {
             Some(_) => format!("https://github.com/{}/releases", listing.entry.repo),
             None => format!("https://github.com/{}/releases/latest", listing.entry.repo),
         });
-        let (author_url, funding_url) = info.as_ref().map(|p| self.plugins.links_of(&p.id)).unwrap_or_default();
+        let card = card(listing);
+        let notes = release.as_ref().filter(|_| card.update).map(|r| notes_blocks(&r.notes)).unwrap_or_default();
         RegistryPage {
-            card: card(listing),
             version_line,
-            repo_line: listed.then(|| RegistryLine {
-                label: crate::tr("Repository: ").to_owned(),
-                value: format!("github.com/{}", listing.entry.repo),
-            }),
+            author_line: page_line(crate::tr("By {0}"), &card.author),
+            author_url: listing.entry.author_url.clone().or_else(|| self.plugins.author_url_of(id)),
+            card,
+            repo_line: listed.then(|| page_line(&format!("{}{{0}}", crate::tr("Repository: ")), &home.web())),
             repo_url: listed.then(|| home.web()),
             updated_line,
             updated_url,
-            author_url,
-            funding_url,
-            on: info.as_ref().map(|p| p.on),
-            can_do: info.as_ref().and_then(|p| self.plugins.can_do_of(&p.id)),
             restricted_note,
             readme: readme_blocks_read,
-            no_readme,
-            notes: release.as_ref().map(|r| notes_blocks(&r.notes)).unwrap_or_default(),
+            notes,
             note,
         }
     }
@@ -1032,7 +1039,7 @@ impl PluginRegistry {
         let listing = self.listing(&id)?;
         let release = self.kept_release(&listing.entry);
         let readme = self.store.kept_readme(&listing.entry.home());
-        Some(self.page_of(&listing, release, readme, false, None))
+        Some(self.page_of(&listing, release, readme, None))
     }
 
     /// Plugin `id`'s page with its release and README read again (what is kept if they can't be;
@@ -1042,7 +1049,7 @@ impl PluginRegistry {
         let (now, fetch) = (shared::now(), |r: Request| self.fetch(r));
         let entry = &listing.entry;
         if entry.repo.is_empty() {
-            return Some(self.page_of(&listing, None, None, false, None));
+            return Some(self.page_of(&listing, None, None, None));
         }
         let release = if entry.folder.is_some() {
             // (unchanged, or not to be had: as it was)
@@ -1064,10 +1071,10 @@ impl PluginRegistry {
         };
         // (the listing again: its update known now)
         let listing = self.listing(&id).unwrap_or(listing);
-        Some(self.page_of(&listing, release.ok(), readme.ok(), true, note))
+        Some(self.page_of(&listing, release.ok(), readme.ok(), note))
     }
 
-    /// The picture at `address` (a card's or a page's): as kept if it was read in the last day, else
+    /// The picture at `address` (a page's): as kept if it was read in the last day, else
     /// read again; none if it can't be had or isn't a picture the store shows. Reads the network:
     /// not on the interface's thread.
     pub fn load_picture(&self, address: String) -> Option<RegistryPicture> {

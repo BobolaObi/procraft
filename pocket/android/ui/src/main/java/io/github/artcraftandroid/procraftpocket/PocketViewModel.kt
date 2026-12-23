@@ -111,11 +111,6 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         pluginBrowse.accept()?.let { tell(it) }
     }
 
-    /** A plugin's switch on its store page: as on its card. */
-    fun setStorePluginOn(id: String, on: Boolean) {
-        plugins.list.firstOrNull { it.id == id }?.let { plugins.setOn(it, on) }
-    }
-
     /** Remove on a plugin's store page: asked as on its card. */
     fun askRemoveStorePlugin(id: String) {
         plugins.list.firstOrNull { it.id == id }?.let { askRemovePlugin(this, it) }

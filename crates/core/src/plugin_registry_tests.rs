@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use crate::plugin_registry::{
-    PluginRegistry, PluginTurnedOff, ReadmeBlock, RegistryLine, RegistryList, RegistryNetwork, RegistryShow,
+    PluginRegistry, PluginTurnedOff, ReadmeBlock, ReadmeRun, RegistryLine, RegistryList, RegistryNetwork, RegistryShow,
     RegistrySort, day_of, downloads_text, page_line, plugin_byline, plugin_matches,
 };
 use crate::plugins::{PluginHeader, PluginRequest, PluginResponse, Plugins};
@@ -57,9 +57,14 @@ const LIST: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft
 const STATS: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/stats.json";
 const REMOVED: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/removed.json";
 const BROKEN: &str = "https://raw.githubusercontent.com/bearcraft-studios/procraft-plugins/main/broken.json";
+/// Words in no style of their own.
+fn plain(text: &str) -> Vec<ReadmeRun> {
+    vec![ReadmeRun { text: text.to_owned(), ..ReadmeRun::default() }]
+}
+
 /// A page's line as it reads.
 fn said(line: &Option<RegistryLine>) -> Option<String> {
-    line.as_ref().map(|l| format!("{}{}", l.label, l.value))
+    line.as_ref().map(|l| format!("{}{}{}", l.label, l.value, l.after))
 }
 
 const RELEASE: &str = "https://api.github.com/repos/jane/hello/releases/latest";
@@ -170,7 +175,7 @@ fn browse_lists_the_plugins_for_this_app_with_their_downloads_found_and_sorted()
     assert_eq!(registry.sort_by(RegistrySort::Name).sort, RegistrySort::Name);
     let only = registry.show(RegistryShow::Installed);
     assert!(only.cards.is_empty() && only.show == RegistryShow::Installed);
-    assert_eq!(only.empty, "Nothing from the plugin list is installed.");
+    assert_eq!(only.empty, "None of these plugins is installed yet.");
     registry.show(RegistryShow::All);
     // searched, from what is kept, at once
     assert_eq!(registry.search("HELLO jane".to_owned()).cards.len(), 1);
@@ -203,32 +208,34 @@ fn install_shows_what_it_can_do_first_keeps_nothing_until_accepted_and_keeps_it_
     assert_eq!(registry.install(), None);
     let hello = plugins.plugins().into_iter().find(|p| p.id == HELLO).unwrap();
     assert!(!hello.on, "installed off");
-    // its page: installed, off, what it can do shown before it's turned on, and why it can't be
+    // its page: installed, off, and why it can't be turned on; what it can do, for its card
     let page = registry.load_page(HELLO.to_owned()).unwrap();
-    assert_eq!(page.on, Some(false));
-    assert!(page.can_do.as_deref().is_some_and(|w| w.contains("anything ProCraft can do")));
+    assert_eq!(page.card.installed.as_deref(), Some("1.0.0"));
+    let can_do = plugins.what_it_can_do(HELLO.to_owned()).unwrap();
+    assert!(can_do.contains("anything ProCraft can do") && words.contains(&can_do), "{can_do}");
     assert!(page.restricted_note.is_some());
     assert_eq!(page.card.badge.as_deref(), Some("Installed"));
-    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.0.0"));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.0.0 (currently installed: 1.0.0)"));
     assert!(
         page.updated_line.as_ref().is_some_and(|u| u.label == "Last update: " && u.value.ends_with(" ago")),
         "{:?}",
         page.updated_line
     );
     assert_eq!(
-        (page.repo_line.as_ref().unwrap().value.as_str(), page.repo_url.as_deref().unwrap()),
-        ("github.com/jane/hello", "https://github.com/jane/hello")
+        (said(&page.repo_line).unwrap().as_str(), page.repo_url.as_deref().unwrap()),
+        ("Repository: https://github.com/jane/hello", "https://github.com/jane/hello")
     );
-    assert_eq!(page.card.author_line, "By Jane Doe");
-    assert_eq!(page.readme.first(), Some(&ReadmeBlock::Heading { level: 1, text: "Hello".to_owned() }));
-    assert_eq!(page.readme.get(1), Some(&ReadmeBlock::Paragraph { text: "Says hello.".to_owned() }));
-    assert_eq!(page.notes, [ReadmeBlock::Paragraph { text: "Better hello.".to_owned() }]);
+    assert_eq!((page.author_line.label.as_str(), page.author_line.value.as_str()), ("By ", "Jane Doe"));
+    assert_eq!(page.readme.first(), Some(&ReadmeBlock::Heading { level: 1, words: plain("Hello") }));
+    assert_eq!(page.readme.get(1), Some(&ReadmeBlock::Paragraph { words: hello_words() }));
+    // what's new is said only while an update waits
+    assert!(page.notes.is_empty(), "{:?}", page.notes);
     // turned on once Restricted mode is off
     assert!(!plugins.set_on(HELLO.to_owned(), true));
     plugins.set_restricted(false);
     assert!(plugins.set_on(HELLO.to_owned(), true));
     let page = registry.page(HELLO.to_owned()).unwrap();
-    assert_eq!((page.on, page.restricted_note), (Some(true), None));
+    assert_eq!(page.restricted_note, None);
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -273,7 +280,12 @@ fn an_update_is_known_shown_and_installed_keeping_the_plugin_on() {
     serve(&net, "1.1.0", &plugin_file(HELLO, "1.1.0"));
     let page = registry.load_page(HELLO.to_owned()).unwrap();
     assert!(page.card.update);
-    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (installed: 1.0.0)"));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (currently installed: 1.0.0)"));
+    assert_eq!(
+        page.notes,
+        [ReadmeBlock::Paragraph { words: plain("Better hello.") }],
+        "what's new, before it is taken"
+    );
     assert_eq!(page.card.badge.as_deref(), Some("Update"));
     assert_eq!(registry.updates_known(), 1);
     let list = registry.list();
@@ -289,7 +301,7 @@ fn an_update_is_known_shown_and_installed_keeping_the_plugin_on() {
 }
 
 #[test]
-fn a_page_links_its_releases_and_once_installed_its_author_and_where_to_support_them() {
+fn a_page_links_its_releases_and_once_installed_its_author_and_a_funding_address_is_no_trouble() {
     let (registry, _plugins, net, folder) = registry("links");
     let links = json!({ "authorUrl": "https://example.com/jane", "fundingUrl": "https://example.com/support" });
     serve(&net, "1.0.0", &plugin_file_with(HELLO, "1.0.0", links));
@@ -297,25 +309,15 @@ fn a_page_links_its_releases_and_once_installed_its_author_and_where_to_support_
     let page = registry.load_page(HELLO.to_owned()).unwrap();
     assert!(page.updated_line.is_some());
     assert_eq!(page.updated_url.as_deref(), Some("https://github.com/jane/hello/releases/latest"));
-    // its manifest isn't read until it's downloaded
-    assert_eq!((page.author_url, page.funding_url), (None, None));
+    // its author's page is whose repository it is, whatever its manifest says once it's installed
+    assert_eq!(page.author_url.as_deref(), Some("https://github.com/jane"));
     // the address copied from the page is one Install from URL takes
     assert_eq!(page.repo_url.as_deref(), Some("https://github.com/jane/hello"));
     registry.offer(HELLO.to_owned());
     assert_eq!(registry.install(), None);
     let page = registry.load_page(HELLO.to_owned()).unwrap();
-    assert_eq!(page.author_url.as_deref(), Some("https://example.com/jane"));
-    assert_eq!(page.funding_url.as_deref(), Some("https://example.com/support"));
-    // a manifest without them: none
-    let (registry, _plugins, net, folder2) = self::registry("links-none");
-    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
-    registry.refresh(true);
-    registry.offer(HELLO.to_owned());
-    assert_eq!(registry.install(), None);
-    let page = registry.load_page(HELLO.to_owned()).unwrap();
-    assert_eq!((page.author_url, page.funding_url), (None, None));
+    assert_eq!(page.author_url.as_deref(), Some("https://github.com/jane"));
     let _ = std::fs::remove_dir_all(folder);
-    let _ = std::fs::remove_dir_all(folder2);
 }
 
 #[test]
@@ -333,7 +335,7 @@ fn offline_browse_shows_the_list_kept_and_says_how_old_it_is() {
     let today = day_of(craft_plugin_host::registry::now());
     assert_eq!(list.note, Some(format!("Couldn't reach the plugin list. This is the list from {today}.")));
     // its page from what was kept
-    assert!(again.load_page(HELLO.to_owned()).is_some_and(|p| !p.readme.is_empty() && p.no_readme.is_none()));
+    assert!(again.load_page(HELLO.to_owned()).is_some_and(|p| !p.readme.is_empty()));
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -403,7 +405,7 @@ fn png() -> Vec<u8> {
 fn serve_folder(net: &Net, version: &str, file: &[u8]) {
     let list = json!({ "schema": 1, "plugins": [], "folders": [{
         "id": TOOLS, "name": "Tools", "author": "Bearcraft Studios", "description": "More tools.",
-        "folder": "tools", "apps": ["procraft"], "picture": "screenshots/1.png"
+        "folder": "tools", "apps": ["procraft"], "authorUrl": "https://github.com/someone", "picture": "screenshots/1.png"
     }]});
     net.answer(LIST, 200, &[], list.to_string().as_bytes());
     let url = format!("https://github.com/{LIST_REPO}/releases/download/tools-{version}/tools.craft-plugin");
@@ -426,13 +428,19 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     let list = registry.refresh(true);
     assert_eq!(list.cards.len(), 1);
     let card = &list.cards[0];
-    assert_eq!((card.repo.as_str(), card.picture.as_deref()), (LIST_REPO, Some(TOOLS_SHOT)));
+    assert_eq!(card.repo, LIST_REPO);
+    // (the picture its entry names is nobody's to ask for)
+    assert!(net.asked.lock().unwrap().iter().all(|url| !url.ends_with(".png")));
     assert_eq!((card.downloads, card.installed.as_deref()), (Some(12), None));
     // its page: its README from its folder, its own picture and no other, its notes without any
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
+    assert_eq!(page.author_url.as_deref(), Some("https://github.com/someone"));
     assert_eq!(page.note, None);
     assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.0.0"));
-    assert_eq!(said(&page.repo_line), Some(format!("Repository: github.com/{LIST_REPO}")));
+    assert_eq!(
+        said(&page.repo_line),
+        Some(format!("Repository: https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools"))
+    );
     assert_eq!(page.repo_url, Some(format!("https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools")));
     // a folder's releases are the list repository's
     let releases = format!("https://github.com/{LIST_REPO}/releases");
@@ -440,11 +448,11 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     assert_eq!(
         page.readme,
         [
-            ReadmeBlock::Heading { level: 1, text: "Tools".to_owned() },
+            ReadmeBlock::Heading { level: 1, words: plain("Tools") },
             ReadmeBlock::Picture { caption: "The panel".to_owned(), address: TOOLS_SHOT.to_owned() },
         ]
     );
-    assert_eq!(page.notes, [ReadmeBlock::Item { depth: 0, number: None, text: "Better.".to_owned() }]);
+    assert!(page.notes.is_empty(), "{:?}", page.notes);
     let picture = registry.load_picture(TOOLS_SHOT.to_owned()).unwrap();
     assert_eq!((picture.width, picture.height, picture.bytes), (16, 10, png()));
     assert_eq!(registry.load_picture("https://example.com/a.png".to_owned()), None);
@@ -464,7 +472,7 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
     serve_folder(&net, "1.1.0", &plugin_file(TOOLS, "1.1.0"));
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
     assert!(page.card.update);
-    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (installed: 1.0.0)"));
+    assert_eq!(said(&page.version_line).as_deref(), Some("Version: 1.1.0 (currently installed: 1.0.0)"));
     assert_eq!((registry.updates_known(), registry.check_updates().as_str()), (1, "1 plugin has an update."));
     let offered = registry.offer_url(format!("https://github.com/{LIST_REPO}/tree/main/plugins/tools"));
     assert!(offered.offer.message.contains("Version 1.1.0"), "{}", offered.offer.message);
@@ -551,8 +559,8 @@ fn a_removed_plugin_of_the_app_s_is_in_browse_and_installed_from_there_with_no_n
     registry.show(RegistryShow::All);
     offline.asked.lock().unwrap().clear();
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
-    assert_eq!((page.on, said(&page.version_line).as_deref()), (None, Some("Version: 1.0.0")));
-    assert_eq!((page.repo_line, page.repo_url, page.note, page.no_readme), (None, None, None, None));
+    assert_eq!((page.card.installed, said(&page.version_line).as_deref()), (None, Some("Version: 1.0.0")));
+    assert_eq!((page.repo_line, page.repo_url, page.note), (None, None, None));
     // the import screen first, then the app's own file, off, which Restricted mode lets run
     let offered = registry.offer(TOOLS.to_owned());
     assert_eq!(offered.offer.refused, None);
@@ -562,8 +570,8 @@ fn a_removed_plugin_of_the_app_s_is_in_browse_and_installed_from_there_with_no_n
     assert!(offline.asked.lock().unwrap().is_empty(), "no network asked");
     assert!(plugins.plugins().iter().any(|p| p.id == TOOLS && !p.on));
     assert!(plugins.restricted() && plugins.is_apps_own(TOOLS) && plugins.set_on(TOOLS.to_owned(), true));
-    // its page is still there, to turn it on by
-    assert_eq!(registry.page(TOOLS.to_owned()).unwrap().on, Some(true));
+    // its page is still there
+    assert_eq!(registry.page(TOOLS.to_owned()).unwrap().card.installed.as_deref(), Some("1.0.0"));
     // and with a list that reads but is empty, as with none
     assert!(plugins.remove(TOOLS.to_owned()).is_some());
     offline.answer(LIST, 200, &[], br#"{"schema": 1, "plugins": []}"#);
@@ -586,7 +594,7 @@ fn a_plugin_of_the_app_s_the_list_has_too_shows_once_and_never_at_an_older_versi
             .unwrap()
             .version_line
             .as_ref()
-            .map(|l| format!("{}{}", l.label, l.value))
+            .map(|l| format!("{}{}{}", l.label, l.value, l.after))
             .unwrap()
     };
     let install = |registry: &PluginRegistry| {
@@ -642,7 +650,6 @@ fn a_plugin_of_the_app_s_the_list_has_shows_its_picture_downloads_date_and_readm
             assert_eq!(list.cards.len(), 1, "{what}");
             let card = &list.cards[0];
             assert_eq!(card.installed.is_some(), !removed, "{what}");
-            assert_eq!(card.picture.as_deref(), Some(TOOLS_SHOT), "{what}");
             assert_eq!(card.downloads_count.as_deref(), Some("12"), "{what}");
             assert!(card.updated_text.as_ref().is_some_and(|t| t.starts_with("Updated ")), "{what}: {card:?}");
             let page = registry.load_page(TOOLS.to_owned()).unwrap();
@@ -650,8 +657,9 @@ fn a_plugin_of_the_app_s_the_list_has_shows_its_picture_downloads_date_and_readm
             let picture = |b: &ReadmeBlock| matches!(b, ReadmeBlock::Picture { address, .. } if address == TOOLS_SHOT);
             assert!(page.readme.iter().any(picture), "{what}: {:?}", page.readme);
             assert_eq!(registry.load_picture(TOOLS_SHOT.to_owned()).unwrap().bytes, png(), "{what}");
-            // the notes are of the version they are said of
-            assert_eq!(page.notes.is_empty(), listed == "1.0.0" || (removed && listed == "1.2.0"), "{what}");
+            // what's new, only with an update waiting
+            assert_eq!(page.notes.is_empty(), !page.card.update, "{what}");
+            assert!(!page.card.update || (listed == "1.2.0" && !removed), "{what}");
             let _ = std::fs::remove_dir_all(folder);
         }
     }
@@ -678,19 +686,19 @@ fn a_page_shows_the_readme_in_the_app_s_own_file_until_the_online_one_can_be_had
     let file = zip.finish();
     let (registry, plugins, net) = app_with(&folder, file.clone());
     let own = [
-        ReadmeBlock::Heading { level: 1, text: "Tools inside".to_owned() },
-        ReadmeBlock::Paragraph { text: "Its words.".to_owned() },
+        ReadmeBlock::Heading { level: 1, words: plain("Tools inside") },
+        ReadmeBlock::Paragraph { words: plain("Its words.") },
     ];
     // not on the list, installed or removed: its own words, no picture the file doesn't hold
     assert_eq!(registry.page(TOOLS.to_owned()).unwrap().readme, own);
     assert!(plugins.remove(TOOLS.to_owned()).is_some());
     assert_eq!(registry.load_page(TOOLS.to_owned()).unwrap().readme, own);
-    // on the list, its README not to be had yet: the same, and nothing said of a missing one
+    // on the list, its README not to be had yet: the same
     serve_folder(&net, "1.0.0", &file);
     net.answer(TOOLS_README, 404, &[], b"");
     registry.refresh(true);
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
-    assert_eq!((&page.readme[..], &page.no_readme), (&own[..], &None));
+    assert_eq!(page.readme, own);
     // then the online one, with its picture
     serve_folder(&net, "1.0.0", &file);
     let page = registry.load_page(TOOLS.to_owned()).unwrap();
@@ -749,18 +757,44 @@ fn browse_shows_all_the_installed_or_the_rest_and_follows_a_change_once_come_bac
 fn a_page_s_lines_are_a_label_with_a_colon_and_a_value_in_every_language() {
     let i18n = concat!(env!("CARGO_MANIFEST_DIR"), "/src/i18n");
     let mut read = 0;
-    for file in std::fs::read_dir(i18n).unwrap().map(|f| f.unwrap().path()) {
+    for file in std::fs::read_dir(i18n).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file()) {
         let words = std::fs::read_to_string(&file).unwrap();
-        for key in ["Version: {0}", "Last update: {0}", "Installed: {0}"] {
+        for key in ["Version: {0}", "Last update: {0}", "Installed: {0}", "Version: {0} (currently installed: {1})"] {
             let Some(at) = words.find(&format!("(\"{key}\", \"")) else { continue };
             let shown = words[at..].lines().next().unwrap().split('"').nth(3).unwrap();
             let line = page_line(shown, "1.2.0");
             assert!(line.label.trim_end().ends_with([':', '\u{ff1a}']), "{file:?}: {line:?}");
             assert_eq!(line.value, "1.2.0", "{file:?}");
+            assert_eq!(line.after.contains("{1}"), key.contains("{1}"), "{file:?}: {line:?}");
             read += 1;
         }
     }
-    assert_eq!(read, 27 * 3);
+    assert_eq!(read, 27 * 4);
+}
+
+/// Hello's README's paragraph, "Says **hello**.".
+fn hello_words() -> Vec<ReadmeRun> {
+    let run = |text: &str, bold| ReadmeRun { text: text.to_owned(), bold, ..ReadmeRun::default() };
+    vec![run("Says ", false), run("hello", true), run(".", false)]
+}
+
+#[test]
+fn a_page_s_readme_keeps_its_styles_and_links_and_none_but_a_web_page_s_opens() {
+    let (registry, _plugins, net, folder) = registry("styles");
+    serve(&net, "1.0.0", &plugin_file(HELLO, "1.0.0"));
+    let readme = "*Soft* and **strong** `code`, [docs](https://example.com/docs), [run](javascript:alert(1)), \
+        [open](file:///C:/x)\n\n- one\n  - two";
+    net.answer(README, 200, &[], readme.as_bytes());
+    registry.refresh(true);
+    let page = registry.load_page(HELLO.to_owned()).unwrap();
+    let ReadmeBlock::Paragraph { words } = &page.readme[0] else { panic!("{:?}", page.readme) };
+    let styled = |text: &str| words.iter().find(|w| w.text == text).unwrap_or_else(|| panic!("{text}: {words:?}"));
+    assert!(styled("Soft").italic && styled("strong").bold && styled("code").code);
+    let links: Vec<_> = words.iter().filter_map(|w| w.link.as_deref().map(|to| (w.text.as_str(), to))).collect();
+    assert_eq!(links, [("docs", "https://example.com/docs")]);
+    let item = |depth, text: &str| ReadmeBlock::Item { depth, number: None, words: plain(text) };
+    assert_eq!(page.readme[1..], [item(0, "one"), item(1, "two")]);
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 /// Hello installed at `version`, kept on.

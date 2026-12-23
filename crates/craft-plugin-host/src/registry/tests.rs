@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use serde_json::json;
 
-use super::readme::{Block, Kind, blocks, inline};
+use super::readme::{Block, Kind, Run, blocks, inline, web_address};
 use super::*;
 
 fn procraft() -> App {
@@ -700,6 +700,90 @@ fn a_readme_reads_into_blocks_of_plain_words() {
     assert!(blocks("").is_empty());
 }
 
+/// A block's words with what each run is: `*bold*`, `/italic/`, `` `code` `` and `[link](address)`.
+fn styled(block: &Block) -> String {
+    let run = |r: &Run| {
+        let mut text = r.text.clone();
+        for (on, mark) in [(r.code, "`"), (r.italic, "/"), (r.bold, "*")] {
+            if on {
+                text = format!("{mark}{text}{mark}");
+            }
+        }
+        r.link.as_ref().map_or(text.clone(), |to| format!("[{text}]({to})"))
+    };
+    assert_eq!(block.runs.iter().map(|r| r.text.as_str()).collect::<String>(), block.text);
+    block.runs.iter().map(run).collect()
+}
+
+#[test]
+fn a_readme_s_words_keep_their_styles_and_where_they_lead() {
+    let cases = [
+        ("Adds **grid** and *soft __both__* ones.", "Adds *grid* and /soft /*/both/* ones."),
+        ("***all*** of `a *b* c`, `` a ` b ``", "*/all/* of `a *b* c`, `a ` b`"),
+        ("2 * 3 * 4, a*b, snake_case_name, \\*x\\*, ~/x ~~out~~", "2 * 3 * 4, a*b, snake_case_name, *x*, ~/x out"),
+        ("**bold\nover lines** then", "*bold over lines* then"),
+        (
+            "see [the **docs**](https://a.example/x_y_z \"t\"), _so_",
+            "see [the ](https://a.example/x_y_z)[*docs*](https://a.example/x_y_z), /so/",
+        ),
+        (
+            "[a][One] [one] [b][none] [c]\n\n[one]: <http://b.example>",
+            "[a](http://b.example) [one](http://b.example) b [c]",
+        ),
+        (
+            "at https://c.example/a_(b)_c. And <HTTPS://d.example>",
+            "at [https://c.example/a_(b)_c](https://c.example/a_(b)_c). And [HTTPS://d.example](https://d.example)",
+        ),
+        ("[a](javascript:alert(1)) [b](file:///c:/x) [c](docs/x.md) [d](data:text/html,x)", "a b c d"),
+        ("one  \ntwo\\\nthree<br>four", "one\ntwo\nthree\nfour"),
+        ("a < b and c > d <b>e</b>", "a < b and c > d e"),
+        ("*open **never shut", "*open **never shut"),
+    ];
+    for (md, want) in cases {
+        let got = blocks(md);
+        assert_eq!(got.len(), 1, "{md}: {got:?}");
+        assert_eq!(styled(&got[0]), want, "{md}");
+    }
+    // lists in lists, however far in their marks stand; a heading, a quote's paragraphs and a table's
+    // cells keep theirs
+    let md = "# A `b`\n\n- **one**\n    - *two*\n        1. [three](https://a.example)\n    - four\n- five\n\n> **said**\n>\n> more\n\n| **a** | b |\n|---|---|";
+    let got: Vec<(Kind, String)> = blocks(md).iter().map(|b| (b.kind, styled(b))).collect();
+    let item = |depth, number, text: &str| (Kind::Item { depth, number }, text.to_owned());
+    let want = [
+        (Kind::Heading(1), "A `b`".to_owned()),
+        item(0, None, "*one*"),
+        item(1, None, "/two/"),
+        item(2, Some(1), "[three](https://a.example)"),
+        item(1, None, "four"),
+        item(0, None, "five"),
+        (Kind::Quote, "*said*".to_owned()),
+        (Kind::Quote, "more".to_owned()),
+        (Kind::Paragraph, "*a*  \u{b7}  b".to_owned()),
+    ];
+    assert_eq!(got, want);
+    // at most a thousand links: the rest are words
+    let many = blocks(&"[a](https://a.example)\n\n".repeat(1100));
+    assert_eq!(many.iter().filter(|b| b.runs.iter().any(|r| r.link.is_some())).count(), 1000);
+    assert_eq!(many.len(), 1100);
+}
+
+#[test]
+fn only_a_web_page_s_address_opens() {
+    assert_eq!(web_address("HTTP://a.example/?a=1&amp;b=2").as_deref(), Some("http://a.example/?a=1&b=2"));
+    for address in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://",
+        "https://a b",
+        " https://a.example",
+        "/x",
+        "",
+        "h\u{e9}",
+    ] {
+        assert_eq!(web_address(address), None, "{address}");
+    }
+}
+
 #[test]
 fn times_read_as_github_writes_them_and_say_how_long_ago_as_people_do() {
     assert_eq!(seconds_of("1970-01-01T00:00:00Z"), Some(0));
@@ -776,20 +860,20 @@ fn counted_folder(id: &str, version: &str, url: &str, file: &[u8]) -> Vec<u8> {
 fn the_list_s_folders_read_beside_its_repositories_each_kept_by_its_own_rules() {
     let mut no_slug = folder_json("org.example.b", "Not a slug");
     no_slug["repo"] = json!("jane/b");
-    let mut odd_picture = folder_json("org.example.e", "e");
-    odd_picture["picture"] = json!("../kit/shot.png");
+    // its author's page, and fields of an older and a newer list the app doesn't know
+    let mut signed = folder_json("org.example.e", "e");
+    signed["authorUrl"] = json!("https://github.com/jane-doe");
+    signed["someday"] = json!({ "more": [1, 2] });
     let folders = vec![
         folder_json("org.example.a", "a"),
         no_slug,
         folder_json("org.example.c", "a"),
         folder_json("org.example.a", "d"),
         folder_json("org.example.up", ".."),
-        odd_picture,
+        signed,
         json!("not an entry"),
     ];
-    let mut pictured = entry_json("jane.grid", "jane/grid");
-    pictured["picture"] = json!("docs/Grid 1.PNG");
-    let plugins = vec![entry_json("org.example.a", "mallory/a"), pictured];
+    let plugins = vec![entry_json("org.example.a", "mallory/a"), entry_json("jane.grid", "jane/grid")];
     let list = read_list(&folders_and(folders, plugins), LIST_REPO).unwrap();
     let kept: Vec<(&str, &str, Option<&str>)> =
         list.entries.iter().map(|e| (e.id.as_str(), e.repo.as_str(), e.folder.as_deref())).collect();
@@ -803,16 +887,24 @@ fn the_list_s_folders_read_beside_its_repositories_each_kept_by_its_own_rules() 
     );
     let why: Vec<Why> = list.skipped.iter().map(|s| s.why).collect();
     assert_eq!(why, [Why::Folder, Why::SameFolder, Why::SameId, Why::Folder, Why::NotAnEntry, Why::SameId]);
-    // where each card's picture is; one that may not show leaves its card without
-    let pictures: Vec<Option<&str>> = list.entries.iter().map(|e| e.picture.as_deref()).collect();
-    assert_eq!(
-        pictures,
-        [
-            Some("bearcraft-studios/procraft-plugins/HEAD/plugins/a/screenshots/1.png"),
-            None,
-            Some("jane/grid/HEAD/docs/Grid%201.PNG")
-        ]
-    );
+    // each author's page: a folder's as its entry says, another's of whoever its repository is under
+    let pages: Vec<Option<&str>> = list.entries.iter().map(|e| e.author_url.as_deref()).collect();
+    assert_eq!(pages, [None, Some("https://github.com/jane-doe"), Some("https://github.com/jane")]);
+    for odd in [
+        "http://github.com/jane",
+        "https://github.com.example.com/jane",
+        "https://github.com@example.com/jane",
+        "https://github.com/",
+        "https://github.com//example.com",
+        "https://github.com/jane?x",
+        "https://example.com/jane",
+        "javascript:alert(1)",
+    ] {
+        let mut folder = folder_json("org.example.a", "a");
+        folder["authorUrl"] = json!(odd);
+        let list = read_list(&folders_and(vec![folder], Vec::new()), LIST_REPO).unwrap();
+        assert_eq!((list.entries.len(), &list.entries[0].author_url), (1, &None), "{odd}");
+    }
     assert_eq!(list.entry_of_folder("e").map(|e| e.id.as_str()), Some("org.example.e"));
     assert_eq!(list.entry_of_repo(LIST_REPO), None);
     assert_eq!(list.entries[0].home().web(), format!("https://github.com/{LIST_REPO}/tree/HEAD/plugins/a"));
@@ -1137,7 +1229,7 @@ fn a_page_s_pictures_stand_where_they_are_written_at_most_ten_of_them() {
 #[test]
 fn a_readme_of_brackets_alone_reads_at_once() {
     let started = std::time::Instant::now();
-    for piece in ["[", "![", "[(", "<", "[]", "![](", "(", "&", "*_"] {
+    for piece in ["[", "![", "[(", "<", "[]", "![](", "(", "&", "*_", "*a ", "_a* ", "`", "``` `", "h", "https://a "] {
         let _ = blocks(&piece.repeat(MOST_README / piece.len()));
     }
     let half = MOST_README / 2;

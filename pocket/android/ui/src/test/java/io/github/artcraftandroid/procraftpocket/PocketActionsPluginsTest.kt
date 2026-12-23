@@ -65,7 +65,7 @@ class PocketActionsPluginsTest {
         assertTrue(screen.contains("if (panel == Panel.Actions && vm.pluginBrowseOpen) PluginBrowseSheet(vm)"))
         assertTrue(screen.contains("if (panel == Panel.Actions && vm.pluginBrowseOpen) PluginPageSheet(vm)"))
         assertFalse(screen.contains("PluginsSheet("))
-        assertTrue(source("PocketPluginsUi.kt").contains("GroupRow(tr(\"Browse plugins\"), onClick = { vm.pluginBrowseOpen = true })"))
+        assertTrue(source("PocketPluginsUi.kt").contains("GroupRow(tr(\"Browse plugins\"), onClick = { vm.pluginBrowse.enter(); vm.pluginBrowseOpen = true })"))
     }
 
     @Test
