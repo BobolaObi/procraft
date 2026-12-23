@@ -19,7 +19,7 @@ fn store(name: &str) -> String {
 fn file(id: &str, name: &str, version: &str) -> Vec<u8> {
     let manifest = json!({
         "id": id, "name": name, "version": version, "minAppVersion": "0.0.1", "api": 1,
-        "author": "ProCraft", "description": format!("{name}, as the app comes with it."),
+        "author": "bearinmindcat", "description": format!("{name}, as the app comes with it."),
     });
     let module = crate::plugin_host::tests::module(
         r#"(func (export "procraft_start") (result i32) i32.const 0)

@@ -1,12 +1,13 @@
 {
   "id": "io.github.artcraftandroid.view-tools",
   "name": "View tools",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "minAppVersion": "0.0.8",
   "api": 1,
-  "author": "ProCraft",
+  "author": "bearinmindcat",
+  "authorUrl": "https://github.com/bearinmindcat",
   "repo": "artcraft-android/procraft",
-  "description": "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.",
+  "description": "Check values in grey, open more references, reset rotation.",
   "controls": [
     {
       "key": "value_check",
@@ -161,7 +162,7 @@
       "Value check": "مراجعة درجات الإضاءة",
       "Values only": "درجات الإضاءة فقط",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "يعرض خيار \"درجات الإضاءة فقط\" مساحة الرسم بتدرج الرمادي لمراجعة الإضاءة. تجده في تبويب مساحة الرسم في الإجراءات أو بالاختصار Alt+G. تبقى ملفات الحفظ والتصدير وعينات القطارة بألوانها.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "درجات الإضاءة فقط، ونوافذ مرجع إضافية، وإعادة ضبط التدوير، وتنعيم العرض عند التكبير. لكل ميزة مفتاح مستقل ويقتصر التغيير على الشاشة.",
+      "Check values in grey, open more references, reset rotation.": "افحص القيم بالرمادي، وافتح مراجع أكثر، وأعد ضبط الدوران.",
       "View tools": "أدوات العرض",
       "Windows at once": "النوافذ المفتوحة في الوقت نفسه"
     },
@@ -183,7 +184,7 @@
       "Value check": "আলো-ছায়ার মান পরীক্ষা",
       "Values only": "শুধু আলো-ছায়ার মান",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "কাজ > ক্যানভাসে বা Alt+G দিয়ে \"শুধু আলো-ছায়ার মান\" চালু করলে ক্যানভাস ধূসর দেখায়। সংরক্ষিত ও রপ্তানি করা ফাইল এবং ড্রপারে তোলা রং রঙিনই থাকে।",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "আলো-ছায়ার মান, একাধিক রেফারেন্স উইন্ডো, ঘূর্ণন রিসেট ও জুমে মসৃণ দৃশ্য আলাদাভাবে চালু করা যায়। সংরক্ষিত ও রপ্তানি করা ফাইল একই থাকে।",
+      "Check values in grey, open more references, reset rotation.": "ধূসরে ভ্যালু দেখুন, আরও রেফারেন্স খুলুন, ঘোরানো রিসেট করুন।",
       "View tools": "দৃশ্যের টুল",
       "Windows at once": "একসঙ্গে খোলা উইন্ডো"
     },
@@ -205,7 +206,7 @@
       "Value check": "Tonwerte prüfen",
       "Values only": "Nur Graustufen",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Nur Graustufen unter Aktionen > Leinwand (Alt+G) zeigt die Leinwand zur Tonwertkontrolle ohne Farbe an. Beim Speichern, Exportieren und Aufnehmen von Farben bleiben die Farben erhalten.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Aktiviere Graustufen, zusätzliche Referenzfenster, Zurücksetzen der Drehung und Glättung beim Zoomen unabhängig voneinander. Beim Speichern und Exportieren bleibt das Bild unverändert.",
+      "Check values in grey, open more references, reset rotation.": "Tonwerte in Grau prüfen, mehr Referenzen öffnen, Drehung zurücksetzen.",
       "View tools": "Ansichtswerkzeuge",
       "Windows at once": "Gleichzeitige Fenster"
     },
@@ -227,7 +228,7 @@
       "Value check": "Comprobar valores",
       "Values only": "Escala de grises",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "\"Escala de grises\", en Acciones > Lienzo o con Alt+G, muestra el lienzo en grises para comprobar sus valores. Las obras guardadas y exportadas y los colores que tomes conservan el color.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Escala de grises, varias ventanas de referencia, restablecer giro y suavizado al ampliar. Puedes activar cada opción por separado. La vista no afecta a lo que guardas ni exportas.",
+      "Check values in grey, open more references, reset rotation.": "Revisa valores en gris, abre más referencias y restablece la rotación.",
       "View tools": "Herramientas de vista",
       "Windows at once": "Ventanas simultáneas"
     },
@@ -249,7 +250,7 @@
       "Value check": "Suriin ang liwanag at dilim",
       "Values only": "Grayscale",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Piliin ang Grayscale sa Mga aksiyon > Canvas o pindutin ang Alt+G para suriin ang liwanag at dilim ng canvas. May kulay pa rin ang mga sine-save, ine-export at kulay na kinukuha mo.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Grayscale, maraming window ng sanggunian, pag-reset ng ikot at pagkinis kapag naka-zoom. May sariling switch ang bawat isa. Hindi nagbabago ang sine-save at ine-export mo.",
+      "Check values in grey, open more references, reset rotation.": "Tingnan ang value sa grey, magbukas ng mas maraming reference, i-reset ang ikot.",
       "View tools": "Mga tool sa pagtingin",
       "Windows at once": "Mga window na sabay-sabay na bukas"
     },
@@ -271,7 +272,7 @@
       "Value check": "Vérifier les valeurs",
       "Values only": "Niveaux de gris",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Dans Actions > Toile, Niveaux de gris affiche la toile sans couleurs pour vérifier les valeurs (Alt+G). L'affichage seul change : l'enregistrement, l'exportation et le prélèvement conservent les couleurs.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Activez séparément l'affichage en niveaux de gris, les fenêtres de référence supplémentaires, la réinitialisation de la rotation et le lissage au zoom. L'enregistrement et l'exportation restent identiques.",
+      "Check values in grey, open more references, reset rotation.": "Vérifiez les valeurs en gris, ouvrez plus de références, réinitialisez la rotation.",
       "View tools": "Outils d'affichage",
       "Windows at once": "Fenêtres simultanées"
     },
@@ -293,7 +294,7 @@
       "Value check": "टोन जाँचें",
       "Values only": "सिर्फ़ ग्रेस्केल",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "'कार्रवाइयाँ > कैनवास' में या Alt+G से 'सिर्फ़ ग्रेस्केल' चुनें और टोन जाँचें। असर सिर्फ़ स्क्रीन पर है। सेव, एक्सपोर्ट और रंग लेने पर रंग बने रहते हैं।",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "ग्रेस्केल, अतिरिक्त रेफ़रेंस विंडो, घुमाव रीसेट और ज़ूम पर स्मूदिंग अलग-अलग चालू करें। सेव और एक्सपोर्ट किया गया चित्र नहीं बदलता।",
+      "Check values in grey, open more references, reset rotation.": "ग्रे में वैल्यू जाँचें, और रेफ़रेंस खोलें, रोटेशन रीसेट करें।",
       "View tools": "दृश्य के टूल",
       "Windows at once": "एक साथ खुली विंडो"
     },
@@ -315,7 +316,7 @@
       "Value check": "Cek tingkat kecerahan",
       "Values only": "Skala abu-abu",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Pilih Skala Abu-abu di Tindakan > Kanvas atau tekan Alt+G untuk memeriksa tingkat kecerahan warna. Hanya tampilan kanvas yang berubah. Penyimpanan, ekspor, dan pengambilan warna tetap memakai warna asli.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Aktifkan tiap fitur secara terpisah: Skala Abu-abu, beberapa jendela Referensi, Atur Ulang Rotasi, dan penghalusan kanvas saat diperbesar. Berkas yang disimpan dan diekspor tetap sama.",
+      "Check values in grey, open more references, reset rotation.": "Cek value dalam abu-abu, buka lebih banyak referensi, reset rotasi.",
       "View tools": "Alat tampilan",
       "Windows at once": "Beberapa jendela sekaligus"
     },
@@ -337,7 +338,7 @@
       "Value check": "Verifica valori tonali",
       "Values only": "Scala di grigi",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Usa Scala di grigi in Azioni > Tela o premi Alt+G per controllare i valori tonali. Cambia solo la vista. Le opere salvate ed esportate e i colori campionati mantengono i colori originali.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Attiva separatamente Scala di grigi, più finestre Riferimento, Ripristina rotazione e lo smussamento quando ingrandisci la tela. Le opere salvate ed esportate restano invariate.",
+      "Check values in grey, open more references, reset rotation.": "Controlla i valori in grigio, apri più riferimenti, azzera la rotazione.",
       "View tools": "Strumenti di visualizzazione",
       "Windows at once": "Finestre contemporanee"
     },
@@ -359,7 +360,7 @@
       "Value check": "明暗を確認",
       "Values only": "グレースケール",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "「アクション > キャンバス」の「グレースケール」かAlt+Gで、明暗を確認できます。画面表示だけが変わり、保存、書き出し、スポイトで取得する色には影響しません。",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "グレースケール、複数の基準ウィンドウ、回転のリセット、拡大表示のスムージングを個別に切り替えられます。保存や書き出しには影響しません。",
+      "Check values in grey, open more references, reset rotation.": "グレーで明暗を確認、参照を追加で開き、回転をリセット。",
       "View tools": "表示ツール",
       "Windows at once": "同時に表示するウィンドウ数"
     },
@@ -381,7 +382,7 @@
       "Value check": "명암 확인",
       "Values only": "회색조",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "'동작 > 캔버스'에서 '회색조'를 누르거나 Alt+G를 눌러 명암을 확인하세요. 화면에만 적용됩니다. 저장, 내보내기, 스포이트로 추출하는 색은 그대로 유지됩니다.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "회색조, 여러 참조 창, 회전 초기화, 확대 시 부드럽게 표시를 각각 켜고 끌 수 있습니다. 저장과 내보내기에는 영향을 주지 않습니다.",
+      "Check values in grey, open more references, reset rotation.": "회색으로 명도 확인, 참조 창 추가, 회전 초기화.",
       "View tools": "보기 도구",
       "Windows at once": "동시에 표시할 창 수"
     },
@@ -403,7 +404,7 @@
       "Value check": "उजळपणा तपासा",
       "Values only": "फक्त करड्या छटा",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "कृती > कॅनव्हासमध्ये फक्त करड्या छटा निवडा किंवा Alt+G दाबा. उजळपणा तपासण्यासाठी कॅनव्हास स्क्रीनवर करड्या छटांत दिसतो. जतन, निर्यात आणि उचललेले रंग मूळ रंगांत राहतात.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "फक्त करड्या छटा, अनेक संदर्भ विंडो, मूळ दिशेला आणणे आणि झूम केल्यावर गुळगुळीत करणे. प्रत्येकासाठी स्वतंत्र स्विच आहे. जतन आणि निर्यात केलेले चित्र तसेच राहते.",
+      "Check values in grey, open more references, reset rotation.": "राखाडीत व्हॅल्यू तपासा, आणखी संदर्भ उघडा, फिरवणे रीसेट करा.",
       "View tools": "दृश्य साधने",
       "Windows at once": "एकाच वेळी उघड्या विंडो"
     },
@@ -425,7 +426,7 @@
       "Value check": "Semak ton",
       "Values only": "Skala kelabu",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Gunakan Skala kelabu dalam Tindakan > Kanvas (Alt+G) untuk menyemak ton. Simpanan, eksport dan pengambilan warna masih menggunakan imej berwarna.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Skala kelabu, tetingkap rujukan tambahan, tetapan semula putaran dan pelicinan ketika dizum. Setiap ciri boleh dihidupkan secara berasingan. Simpanan dan eksport menggunakan imej asal.",
+      "Check values in grey, open more references, reset rotation.": "Semak nilai dalam kelabu, buka lebih banyak rujukan, set semula putaran.",
       "View tools": "Alat paparan",
       "Windows at once": "Bilangan tetingkap serentak"
     },
@@ -447,7 +448,7 @@
       "Value check": "ਟੋਨ ਜਾਂਚੋ",
       "Values only": "ਸਿਰਫ਼ ਟੋਨ",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "ਕਿਰਿਆਵਾਂ > ਕੈਨਵਸ ਵਿੱਚ ਸਿਰਫ਼ ਟੋਨ ਚੁਣੋ ਜਾਂ Alt+G ਦਬਾਓ। ਹਲਕੇ ਅਤੇ ਗੂੜ੍ਹੇ ਹਿੱਸੇ ਜਾਂਚਣ ਲਈ ਕੈਨਵਸ ਸਕ੍ਰੀਨ 'ਤੇ ਸਲੇਟੀ ਦਿਸਦਾ ਹੈ। ਸੇਵ, ਐਕਸਪੋਰਟ ਅਤੇ ਰੰਗ ਚੁੱਕਣ ਵਿੱਚ ਅਸਲ ਰੰਗ ਰਹਿੰਦੇ ਹਨ।",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "ਸਿਰਫ਼ ਟੋਨ, ਹੋਰ ਹਵਾਲਾ ਵਿੰਡੋਆਂ, ਘੁੰਮਾਅ ਰੀਸੈੱਟ ਅਤੇ ਜ਼ੂਮ 'ਤੇ ਮੁਲਾਇਮਪਣ। ਹਰੇਕ ਲਈ ਵੱਖਰਾ ਸਵਿੱਚ ਹੈ। ਸੇਵ ਅਤੇ ਐਕਸਪੋਰਟ ਵਿੱਚ ਰਚਨਾ ਪਹਿਲਾਂ ਵਰਗੀ ਰਹਿੰਦੀ ਹੈ।",
+      "Check values in grey, open more references, reset rotation.": "ਸਲੇਟੀ ਵਿੱਚ ਵੈਲਿਊ ਜਾਂਚੋ, ਹੋਰ ਹਵਾਲੇ ਖੋਲ੍ਹੋ, ਘੁਮਾਅ ਰੀਸੈੱਟ ਕਰੋ।",
       "View tools": "ਝਲਕ ਟੂਲ",
       "Windows at once": "ਇੱਕੋ ਵੇਲੇ ਵਿੰਡੋਆਂ"
     },
@@ -469,7 +470,7 @@
       "Value check": "Podgląd jasności",
       "Values only": "Skala szarości",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Skala szarości w menu Działania > Płótno (Alt+G) ułatwia ocenę jasności. Zapis, eksport i pobieranie kolorów nadal korzystają z obrazu w kolorze.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Skala szarości, dodatkowe okna referencji, prostowanie płótna i wygładzanie po powiększeniu. Każdą funkcję można włączyć osobno. Zapis i eksport nadal korzystają z oryginalnego obrazu.",
+      "Check values in grey, open more references, reset rotation.": "Sprawdzaj walory w szarości, otwieraj więcej referencji, resetuj obrót.",
       "View tools": "Narzędzia widoku",
       "Windows at once": "Liczba okien naraz"
     },
@@ -491,7 +492,7 @@
       "Value check": "Conferir valores tonais",
       "Values only": "Somente valores tonais",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Em Ações > Tela ou com Alt+G, use Somente valores tonais para conferir a tela em tons de cinza. As artes salvas, as exportações e as cores capturadas continuam em cores.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Ative separadamente o modo Somente valores tonais, janelas extras de referência, Restaurar rotação e suavização ao ampliar. Os arquivos salvos e exportados preservam a arte.",
+      "Check values in grey, open more references, reset rotation.": "Confira valores em cinza, abra mais referências e redefina a rotação.",
       "View tools": "Ferramentas de visualização",
       "Windows at once": "Janelas simultâneas"
     },
@@ -513,7 +514,7 @@
       "Value check": "Проверка тона",
       "Values only": "Оттенки серого",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Команда \"Оттенки серого\" в разделе \"Действия > Холст\" (Alt+G) убирает цвет на экране, чтобы было легче оценить тон. Сохранение, экспорт и пипетка по-прежнему работают с цветом.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Оттенки серого, несколько окон референса, сброс поворота и сглаживание при увеличении. У каждого пункта свой переключатель. Сохранение и экспорт не меняются.",
+      "Check values in grey, open more references, reset rotation.": "Проверка тона в сером, больше референсов, сброс поворота.",
       "View tools": "Инструменты просмотра",
       "Windows at once": "Окон одновременно"
     },
@@ -535,7 +536,7 @@
       "Value check": "Hakiki toni",
       "Values only": "Toni pekee",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Chagua Toni pekee katika Vitendo > Turubai au bonyeza Alt+G. Turubai itaonekana kwa kijivu ili uweze kukagua toni. Rangi halisi hutumika unapohifadhi, kuhamisha au kuchukua sampuli.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Toni pekee, madirisha zaidi ya marejeo, kurejesha mzunguko na kulainisha unapokuza. Kila kipengele kina swichi yake. Faili zinazohifadhiwa na kuhamishwa hubaki kama zilivyo.",
+      "Check values in grey, open more references, reset rotation.": "Kagua thamani kwa kijivu, fungua marejeleo zaidi, weka upya mzunguko.",
       "View tools": "Zana za mwonekano",
       "Windows at once": "Madirisha kwa wakati mmoja"
     },
@@ -557,7 +558,7 @@
       "Value check": "தொனிச் சரிபார்ப்பு",
       "Values only": "ஒளிர்வு மட்டும்",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "செயல்கள் > வரைதளத்தில் ஒளிர்வு மட்டும் என்பதைத் தேர்ந்தெடுங்கள் அல்லது Alt+G ஐ அழுத்துங்கள். வெளிர்ந்த, இருண்ட பகுதிகளைச் சரிபார்க்க வரைதளம் திரையில் சாம்பல் நிறங்களில் தெரியும். சேமிப்பு, ஏற்றுமதி, நிறமெடுப்பு ஆகியவற்றின் நிறங்கள் மாறாது.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "ஒளிர்வு மட்டும், கூடுதல் மாதிரிச் சாளரங்கள், சுழற்சி மீட்டமைப்பு, பெரிதாக்கும்போது மென்மையாக்கம். ஒவ்வொன்றையும் தனியே இயக்கலாம். சேமிப்பு அல்லது ஏற்றுமதியில் படைப்பு மாறாது.",
+      "Check values in grey, open more references, reset rotation.": "சாம்பலில் ஒளிமதிப்பைப் பாருங்கள், மேலும் குறிப்புகளைத் திறங்கள், சுழற்சியை மீட்டமையுங்கள்.",
       "View tools": "காட்சிக் கருவிகள்",
       "Windows at once": "ஒரே நேரத்தில் சாளரங்கள்"
     },
@@ -579,7 +580,7 @@
       "Value check": "టోన్ తనిఖీ",
       "Values only": "వెలుతురు స్థాయి మాత్రమే",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "చర్యలు > కాన్వాస్‌లో వెలుతురు స్థాయి మాత్రమే ఎంచుకోండి లేదా Alt+G నొక్కండి. లేత, ముదురు భాగాలు చూసేందుకు కాన్వాస్ తెరపై బూడిద ఛాయల్లో కనిపిస్తుంది. సేవ్, ఎగుమతి, రంగు తీసుకునే సమయంలో అసలు రంగులు అలాగే ఉంటాయి.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "వెలుతురు స్థాయి మాత్రమే, అదనపు నమూనా విండోలు, భ్రమణం రీసెట్, జూమ్‌లో నునుపుదనం. దేనికదే ఆన్ చేయవచ్చు. సేవ్, ఎగుమతిపై దీని ప్రభావం ఉండదు.",
+      "Check values in grey, open more references, reset rotation.": "బూడిద రంగులో విలువలు చూడండి, మరిన్ని రిఫరెన్స్‌లు తెరవండి, భ్రమణం రీసెట్ చేయండి.",
       "View tools": "వీక్షణ సాధనాలు",
       "Windows at once": "ఒకేసారి విండోలు"
     },
@@ -601,7 +602,7 @@
       "Value check": "ตรวจน้ำหนักสี",
       "Values only": "แสดงเฉพาะน้ำหนักสี",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "แสดงแคนวาสเป็นภาพขาวดำเพื่อตรวจน้ำหนักสีที่คำสั่ง > แคนวาส หรือกด Alt+G มีผลเฉพาะบนจอ สีที่ดูดและภาพที่บันทึกหรือส่งออกยังเหมือนเดิม",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "แสดงเฉพาะน้ำหนักสี เพิ่มหน้าต่างอ้างอิง คืนมุมหมุน และแสดงภาพเนียนเมื่อซูม เปิดปิดได้แยกกัน ไฟล์ที่บันทึกและส่งออกจะไม่เปลี่ยน",
+      "Check values in grey, open more references, reset rotation.": "ตรวจน้ำหนักสีเป็นสีเทา เปิดภาพอ้างอิงเพิ่ม รีเซ็ตการหมุน",
       "View tools": "เครื่องมือมุมมอง",
       "Windows at once": "จำนวนหน้าต่างที่เปิดพร้อมกัน"
     },
@@ -623,7 +624,7 @@
       "Value check": "Ton değeri kontrolü",
       "Values only": "Yalnızca ton değerleri",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Eylemler > Tuval bölümündeki Yalnızca Ton Değerleri seçeneği veya Alt+G, açık ve koyu tonları kontrol etmek için tuvali gri tonlarda gösterir. Bu görünüm yalnızca ekranda geçerlidir. Kaydedilen ve dışa aktarılan dosyalar ile alınan renk örnekleri değişmez.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Yalnızca Ton Değerleri, ek referans pencereleri, Dönüşü Sıfırla ve yakınlaştırınca yumuşatma. Her biri ayrı ayrı açılıp kapatılabilir. Kaydedilen ve dışa aktarılan çalışmalar değişmez.",
+      "Check values in grey, open more references, reset rotation.": "Değerleri gride kontrol et, daha fazla referans aç, döndürmeyi sıfırla.",
       "View tools": "Görünüm araçları",
       "Windows at once": "Eşzamanlı pencere"
     },
@@ -645,7 +646,7 @@
       "Value check": "Перевірка тону",
       "Values only": "Лише тон",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Увімкніть \"Лише тон\" у меню \"Дії > Полотно\" або натисніть Alt+G, щоб перевірити тон у градаціях сірого. Це змінює лише вигляд на екрані. Збереження, експорт і вибір кольору лишаються кольоровими.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Перевірка тону, додаткові вікна зразків, скидання обертання та згладжування при збільшенні вмикаються окремо. Збережені й експортовані роботи лишаються без змін.",
+      "Check values in grey, open more references, reset rotation.": "Перевірка тону в сірому, більше референсів, скидання повороту.",
       "View tools": "Інструменти перегляду",
       "Windows at once": "Вікон одночасно"
     },
@@ -667,7 +668,7 @@
       "Value check": "روشنی کی قدروں کی جانچ",
       "Values only": "صرف روشنی کی قدریں",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "اعمال > کینوس میں صرف روشنی کی قدریں چنیں یا Alt+G دبائیں۔ روشنی اور تاریکی جانچنے کے لیے کینوس سرمئی درجوں میں دکھتا ہے۔ یہ صرف اسکرین پر ہے۔ محفوظ یا برآمد کی ہوئی تصویر اور اس سے لیے ہوئے رنگ نہیں بدلتے۔",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "صرف روشنی کی قدریں، مزید حوالے کی ونڈوز، گردش ری سیٹ کرنا اور زوم پر ہموار دکھانا۔ ہر اختیار الگ سے چالو یا بند کیا جا سکتا ہے۔ محفوظ اور برآمد ہونے والے فن پارے نہیں بدلتے۔",
+      "Check values in grey, open more references, reset rotation.": "گرے میں ویلیوز دیکھیں، مزید حوالے کھولیں، گھماؤ ری سیٹ کریں۔",
       "View tools": "منظر کے اوزار",
       "Windows at once": "ایک وقت میں ونڈوز"
     },
@@ -689,7 +690,7 @@
       "Value check": "Kiểm tra sắc độ",
       "Values only": "Chỉ hiện sắc độ",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "Bật Chỉ hiện sắc độ trong Thao tác > Khung vẽ hoặc nhấn Alt+G để xem khung vẽ ở thang xám và kiểm tra sắc độ. Màu khi lưu, xuất và lấy mẫu vẫn được giữ nguyên.",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "Chỉ hiện sắc độ, mở thêm cửa sổ tham chiếu, đặt lại góc xoay và làm mịn khi phóng to. Mỗi tùy chọn có công tắc riêng. Tác phẩm lưu và xuất vẫn giữ nguyên.",
+      "Check values in grey, open more references, reset rotation.": "Kiểm tra sắc độ bằng màu xám, mở thêm ảnh tham khảo, đặt lại góc xoay.",
       "View tools": "Công cụ xem",
       "Windows at once": "Số cửa sổ cùng lúc"
     },
@@ -711,7 +712,7 @@
       "Value check": "检查明暗",
       "Values only": "仅显示明暗",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "在操作 > 画布中选择仅显示明暗，或按 Alt+G，可用灰度查看画布，检查明暗关系。保存、导出和取色时仍保留颜色。",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "可分别开启仅显示明暗、多参考窗口、重置旋转和放大时平滑显示。保存和导出不受影响。",
+      "Check values in grey, open more references, reset rotation.": "用灰度检查明暗、打开更多参考窗口、重置旋转。",
       "View tools": "视图工具",
       "Windows at once": "同时打开的窗口数"
     },
@@ -733,7 +734,7 @@
       "Value check": "檢查明暗",
       "Values only": "僅顯示明暗",
       "Values only, in Actions > Canvas or on Alt+G, shows the canvas in greys to check its values, on the screen alone: what you save, export and pick stays in colour.": "在操作 > 畫布中選擇僅顯示明暗，或按 Alt+G，可用灰階檢視畫布，檢查明暗關係。儲存、匯出和取色時仍保留顏色。",
-      "Values only, more Reference windows, Reset rotation and smoothing when zoomed in, each with a switch of its own. What you save and export stays as it is.": "可分別開啟僅顯示明暗、多參考視窗、重設旋轉和放大時平滑顯示。儲存和匯出不受影響。",
+      "Check values in grey, open more references, reset rotation.": "用灰階檢查明暗、開啟更多參考視窗、重設旋轉。",
       "View tools": "檢視工具",
       "Windows at once": "同時開啟的視窗數"
     }

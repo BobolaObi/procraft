@@ -1,12 +1,13 @@
 {
   "id": "io.github.artcraftandroid.radial-segments",
   "name": "Radial symmetry segments",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "minAppVersion": "0.0.8",
   "api": 1,
-  "author": "ProCraft",
+  "author": "bearinmindcat",
+  "authorUrl": "https://github.com/bearinmindcat",
   "repo": "artcraft-android/procraft",
-  "description": "Radial symmetry makes as many parts as you choose, not only eight.",
+  "description": "Radial symmetry with 2 to 32 segments.",
   "controls": [
     {
       "key": "parts",
@@ -20,137 +21,137 @@
   ],
   "locales": {
     "ar": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "يقسّم التماثل الشعاعي الرسم إلى عدد القطاعات الذي تختاره.",
+      "Radial symmetry with 2 to 32 segments.": "تناظر شعاعي بعدد أقسام من 2 إلى 32.",
       "Radial symmetry segments": "قطاعات التماثل الشعاعي",
       "Segments": "القطاعات"
     },
     "bn": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "কেন্দ্রভিত্তিক প্রতিসাম্যকে যত ভাগ চান, তত ভাগে ভাগ করুন।",
+      "Radial symmetry with 2 to 32 segments.": "২ থেকে ৩২ ভাগের রেডিয়াল সিমেট্রি।",
       "Radial symmetry segments": "কেন্দ্রভিত্তিক প্রতিসাম্যের ভাগ",
       "Segments": "ভাগ"
     },
     "de": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Wähle, in wie viele Segmente die Radialsymmetrie die Leinwand unterteilt.",
+      "Radial symmetry with 2 to 32 segments.": "Radialsymmetrie mit 2 bis 32 Segmenten.",
       "Radial symmetry segments": "Segmente der Radialsymmetrie",
       "Segments": "Segmente"
     },
     "es": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Elige cuántos sectores tendrá la simetría radial.",
+      "Radial symmetry with 2 to 32 segments.": "Simetría radial de 2 a 32 segmentos.",
       "Radial symmetry segments": "Sectores de simetría radial",
       "Segments": "Sectores"
     },
     "fil": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Pumili ng bilang ng mga bahagi sa radial na simetriya.",
+      "Radial symmetry with 2 to 32 segments.": "Radial symmetry na may 2 hanggang 32 segment.",
       "Radial symmetry segments": "Mga bahagi ng radial na simetriya",
       "Segments": "Mga bahagi"
     },
     "fr": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Choisissez le nombre de segments de la symétrie radiale.",
+      "Radial symmetry with 2 to 32 segments.": "Symétrie radiale de 2 à 32 segments.",
       "Radial symmetry segments": "Segments de symétrie radiale",
       "Segments": "Segments"
     },
     "hi": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "रेडियल सममिति के लिए भागों की संख्या चुनें।",
+      "Radial symmetry with 2 to 32 segments.": "2 से 32 खंडों वाली रेडियल सिमेट्री।",
       "Radial symmetry segments": "रेडियल सममिति के खंड",
       "Segments": "सेगमेंट"
     },
     "id": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Tentukan jumlah segmen untuk simetri radial.",
+      "Radial symmetry with 2 to 32 segments.": "Simetri radial dengan 2 hingga 32 segmen.",
       "Radial symmetry segments": "Segmen simetri radial",
       "Segments": "Segmen"
     },
     "it": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Scegli il numero di segmenti della simmetria radiale.",
+      "Radial symmetry with 2 to 32 segments.": "Simmetria radiale da 2 a 32 segmenti.",
       "Radial symmetry segments": "Segmenti della simmetria radiale",
       "Segments": "Segmenti"
     },
     "ja": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "放射状対称の分割数を指定できます。",
+      "Radial symmetry with 2 to 32 segments.": "2～32分割の放射対称。",
       "Radial symmetry segments": "放射状対称の分割数",
       "Segments": "セグメント"
     },
     "ko": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "방사형 대칭의 분할 수를 지정할 수 있습니다.",
+      "Radial symmetry with 2 to 32 segments.": "2~32개 구간의 방사형 대칭.",
       "Radial symmetry segments": "방사형 대칭 분할 수",
       "Segments": "분할"
     },
     "mr": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "केंद्राभोवतीच्या सममितीत भागांची संख्या तुम्ही निवडता.",
+      "Radial symmetry with 2 to 32 segments.": "२ ते ३२ भागांची रेडियल सिमेट्री.",
       "Radial symmetry segments": "केंद्राभोवतीच्या सममितीचे भाग",
       "Segments": "भाग"
     },
     "ms": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Pilih bilangan bahagian untuk simetri jejari, selain lapan bahagian lalai.",
+      "Radial symmetry with 2 to 32 segments.": "Simetri jejari dengan 2 hingga 32 segmen.",
       "Radial symmetry segments": "Segmen simetri jejari",
       "Segments": "Segmen"
     },
     "pa-Guru": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "ਰੇਡੀਅਲ ਸਮਮਿਤੀ ਵਿੱਚ ਜਿੰਨੇ ਚਾਹੋ ਹਿੱਸੇ ਚੁਣੋ।",
+      "Radial symmetry with 2 to 32 segments.": "2 ਤੋਂ 32 ਹਿੱਸਿਆਂ ਵਾਲੀ ਰੇਡੀਅਲ ਸਮਰੂਪਤਾ।",
       "Radial symmetry segments": "ਰੇਡੀਅਲ ਸਮਮਿਤੀ ਦੇ ਹਿੱਸੇ",
       "Segments": "ਹਿੱਸੇ"
     },
     "pl": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Ustaw dowolną liczbę części symetrii promieniowej zamiast domyślnych ośmiu.",
+      "Radial symmetry with 2 to 32 segments.": "Symetria promienista od 2 do 32 segmentów.",
       "Radial symmetry segments": "Segmenty symetrii promieniowej",
       "Segments": "Segmenty"
     },
     "pt-BR": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Escolha quantas divisões a simetria radial terá.",
+      "Radial symmetry with 2 to 32 segments.": "Simetria radial com 2 a 32 segmentos.",
       "Radial symmetry segments": "Divisões da simetria radial",
       "Segments": "Divisões"
     },
     "ru": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Задайте число секторов радиальной симметрии.",
+      "Radial symmetry with 2 to 32 segments.": "Радиальная симметрия от 2 до 32 сегментов.",
       "Radial symmetry segments": "Секторы радиальной симметрии",
       "Segments": "Сегменты"
     },
     "sw": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Ulinganifu wa miale unaweza kuwa na idadi yoyote ya sehemu unayochagua.",
+      "Radial symmetry with 2 to 32 segments.": "Ulinganifu wa mviringo wenye sehemu 2 hadi 32.",
       "Radial symmetry segments": "Sehemu za ulinganifu wa miale",
       "Segments": "Sehemu"
     },
     "ta": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "ஆரச் சமச்சீரில் எத்தனை பகுதிகள் வேண்டுமோ தேர்ந்தெடுக்கலாம்.",
+      "Radial symmetry with 2 to 32 segments.": "2 முதல் 32 பகுதிகள் கொண்ட ஆரச் சமச்சீர்.",
       "Radial symmetry segments": "ஆரச் சமச்சீர்ப் பகுதிகள்",
       "Segments": "பகுதிகள்"
     },
     "te": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "కేంద్ర సౌష్టవంలో కావాల్సినన్ని భాగాలను ఎంచుకోవచ్చు.",
+      "Radial symmetry with 2 to 32 segments.": "2 నుండి 32 భాగాల రేడియల్ సిమెట్రీ.",
       "Radial symmetry segments": "కేంద్ర సౌష్టవ భాగాలు",
       "Segments": "భాగాలు"
     },
     "th": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "เลือกจำนวนส่วนของสมมาตรแบบรัศมีได้ตามต้องการ",
+      "Radial symmetry with 2 to 32 segments.": "สมมาตรแบบรัศมี 2 ถึง 32 ส่วน",
       "Radial symmetry segments": "จำนวนส่วนสมมาตรรัศมี",
       "Segments": "จำนวนส่วน"
     },
     "tr": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Radyal simetriyi istediğiniz sayıda dilime bölebilirsiniz.",
+      "Radial symmetry with 2 to 32 segments.": "2 ile 32 dilimli radyal simetri.",
       "Radial symmetry segments": "Radyal simetri dilimleri",
       "Segments": "Dilimler"
     },
     "uk": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Задайте потрібну кількість секторів радіальної симетрії.",
+      "Radial symmetry with 2 to 32 segments.": "Радіальна симетрія від 2 до 32 сегментів.",
       "Radial symmetry segments": "Сектори радіальної симетрії",
       "Segments": "Сектори"
     },
     "ur": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "شعاعی تقارن میں جتنے حصے چاہیں مقرر کریں۔",
+      "Radial symmetry with 2 to 32 segments.": "2 سے 32 حصوں والی ریڈیل سمٹری۔",
       "Radial symmetry segments": "شعاعی تقارن کے حصے",
       "Segments": "حصے"
     },
     "vi": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "Bạn có thể chọn số phần đối xứng hướng tâm tùy ý.",
+      "Radial symmetry with 2 to 32 segments.": "Đối xứng xuyên tâm từ 2 đến 32 phần.",
       "Radial symmetry segments": "Số phần đối xứng hướng tâm",
       "Segments": "Số phần"
     },
     "zh-Hans": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "可自行选择径向对称的分段数。",
+      "Radial symmetry with 2 to 32 segments.": "2 到 32 等分的径向对称。",
       "Radial symmetry segments": "径向对称分段",
       "Segments": "分段数"
     },
     "zh-Hant": {
-      "Radial symmetry makes as many parts as you choose, not only eight.": "可自行選擇徑向對稱的分段數。",
+      "Radial symmetry with 2 to 32 segments.": "2 到 32 等分的放射對稱。",
       "Radial symmetry segments": "徑向對稱分段",
       "Segments": "分段數"
     }

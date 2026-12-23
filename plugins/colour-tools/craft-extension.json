@@ -2,14 +2,14 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.colour-tools",
   "name": "Colour tools",
-  "version": "1.1.24",
+  "version": "1.1.25",
   "holds": [
     "hooks"
   ],
   "publisher": {
-    "name": "ProCraft"
+    "name": "bearinmindcat"
   },
-  "description": "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.",
+  "description": "A colour triangle, layer colour labels and a smarter ColorDrop.",
   "compat": {
     "procraft": {
       "interface": 16
@@ -177,7 +177,7 @@
   "locales": {
     "ar": {
       " px": " بكسل",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "مثلث ألوان في الوضع الكلاسيكي، وعلامات لونية للطبقات، وأدوات لإسقاط اللون. لكل ميزة مفتاح مستقل.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "مثلث ألوان، وتسميات ملونة للطبقات، وColorDrop أذكى.",
       "ColorDrop fills by all layers": "إسقاط اللون يراعي كل الطبقات",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "تصل تعبئة إسقاط اللون إلى حدود الخطوط في جميع الطبقات الظاهرة، وتتوقف عند الفجوات في الخطوط.",
       "ColorDrop gap closing": "سد الفجوات عند إسقاط اللون",
@@ -201,7 +201,7 @@
     },
     "bn": {
       " px": " পিক্সেল",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "ক্লাসিক মোডে রঙের ত্রিভুজ, স্তরে রঙের চিহ্ন ও কালার ড্রপের টুল। প্রতিটি আলাদাভাবে চালু করা যায়।",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "রঙের ত্রিভুজ, লেয়ারের রঙিন লেবেল আর আরও বুদ্ধিমান ColorDrop।",
       "ColorDrop fills by all layers": "কালার ড্রপে সব দৃশ্যমান স্তর ধরুন",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "কালার ড্রপ সব দৃশ্যমান স্তরের রেখা পর্যন্ত ভরাট করে। রেখার ফাঁক দিয়ে রং বেরোয় না।",
       "ColorDrop gap closing": "কালার ড্রপে ফাঁক বন্ধ",
@@ -225,7 +225,7 @@
     },
     "de": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Aktiviere Farbdreieck im Modus Klassisch, Farbmarkierungen für Ebenen und ColorDrop-Werkzeuge unabhängig voneinander.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Ein Farbdreieck, Farbmarken für Ebenen und ein klügeres ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop berücksichtigt alle Ebenen",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop füllt bis zu den Linien auf allen sichtbaren Ebenen und schließt Lücken in den Konturen.",
       "ColorDrop gap closing": "Lücken bei ColorDrop schließen",
@@ -249,7 +249,7 @@
     },
     "es": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Triángulo de color en la pestaña Clásico, etiquetas de color para las capas y herramientas de ColorDrop. Puedes activar cada opción por separado.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Un triángulo de color, etiquetas de color en las capas y un ColorDrop más listo.",
       "ColorDrop fills by all layers": "Usar todas las capas para ColorDrop",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop usa los contornos de las capas visibles y cierra los huecos de las líneas para que no se escape el relleno.",
       "ColorDrop gap closing": "Cerrar huecos en ColorDrop",
@@ -273,7 +273,7 @@
     },
     "fil": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Tatsulok ng kulay sa Klasiko, mga label na kulay sa layer, at mga tool ng ColorDrop. May sariling switch ang bawat isa.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Tatsulok ng kulay, kulay na label sa layer at mas matalinong ColorDrop.",
       "ColorDrop fills by all layers": "Gamitin lahat ng layer sa ColorDrop",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "Pinupuno ng ColorDrop hanggang sa mga linya ng lahat ng nakikitang layer at sinasarhan ang mga puwang para hindi tumagas ang kulay.",
       "ColorDrop gap closing": "Isara ang puwang sa ColorDrop",
@@ -297,7 +297,7 @@
     },
     "fr": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Activez séparément le triangle des couleurs dans la vue Classique, les repères de couleur des calques et les outils ColorDrop.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Un triangle de couleur, des étiquettes de couleur sur les calques et un ColorDrop plus malin.",
       "ColorDrop fills by all layers": "ColorDrop tient compte de tous les calques",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop remplit jusqu'aux contours de tous les calques visibles et colmate les ouvertures dans les traits.",
       "ColorDrop gap closing": "Colmatage des ouvertures ColorDrop",
@@ -321,7 +321,7 @@
     },
     "hi": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "क्लासिक दृश्य का रंग त्रिकोण, लेयरों के रंग लेबल और ColorDrop टूल अलग-अलग चालू करें।",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "रंग त्रिकोण, लेयर के रंगीन लेबल और ज़्यादा समझदार ColorDrop।",
       "ColorDrop fills by all layers": "ColorDrop सभी लेयरों के आधार पर भरे",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop सभी दिख रही लेयरों की रेखाओं तक रंग भरता है और रेखाओं के बीच की दरारें बंद कर देता है।",
       "ColorDrop gap closing": "ColorDrop में दरारें बंद करें",
@@ -345,7 +345,7 @@
     },
     "id": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Masing-masing bisa diaktifkan sendiri: segitiga warna di Klasik, label warna untuk lapisan, dan alat ColorDrop.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Segitiga warna, label warna layer, dan ColorDrop yang lebih pintar.",
       "ColorDrop fills by all layers": "ColorDrop mengikuti semua lapisan",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop mengisi hingga batas garis pada semua lapisan yang terlihat. Celah pada garis ditutup agar warna tidak bocor.",
       "ColorDrop gap closing": "Tutup celah untuk ColorDrop",
@@ -369,7 +369,7 @@
     },
     "it": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Il triangolo colore nella scheda Classico, le etichette colorate dei livelli e gli strumenti ColorDrop si attivano separatamente.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Un triangolo dei colori, etichette colorate sui livelli e un ColorDrop più intelligente.",
       "ColorDrop fills by all layers": "ColorDrop tiene conto di tutti i livelli",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop riempie fino ai contorni di tutti i livelli visibili. Chiude le fessure per evitare che il colore fuoriesca.",
       "ColorDrop gap closing": "Chiudi fessure con ColorDrop",
@@ -393,7 +393,7 @@
     },
     "ja": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "「クラシック」のカラートライアングル、レイヤーのカラーラベル、ColorDropのツールを個別に切り替えられます。",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "カラー三角形、レイヤーの色ラベル、より賢いColorDrop。",
       "ColorDrop fills by all layers": "ColorDropで全表示レイヤーを参照",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDropは表示中のレイヤーすべての線を参照して塗りつぶします。線の隙間から色がはみ出さないように補います。",
       "ColorDrop gap closing": "ColorDropの隙間閉じ",
@@ -417,7 +417,7 @@
     },
     "ko": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "클래식 탭의 색상 삼각형, 레이어 색상 라벨, ColorDrop 도구를 각각 켜고 끌 수 있습니다.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "색상 삼각형, 레이어 색상 라벨, 더 똑똑한 ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop으로 모든 표시 레이어 참조",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop은 표시된 모든 레이어에서 선을 경계로 영역을 채웁니다. 선의 틈을 막아 색이 새지 않도록 합니다.",
       "ColorDrop gap closing": "ColorDrop 틈 닫기",
@@ -441,7 +441,7 @@
     },
     "mr": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "क्लासिक दृश्यात रंग त्रिकोण, थरांना रंग खूणा आणि ColorDrop साठी अतिरिक्त साधने. प्रत्येकासाठी स्वतंत्र स्विच आहे.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "रंग त्रिकोण, लेयरची रंगीत लेबले आणि अधिक हुशार ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop साठी सर्व थर वापरा",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop सर्व दिसणाऱ्या थरांतील रेषांपर्यंत रंग भरते आणि रेषांतील फटीतून रंग वाहू देत नाही.",
       "ColorDrop gap closing": "ColorDrop साठी फटी बुजवा",
@@ -465,7 +465,7 @@
     },
     "ms": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Segi tiga warna dalam pemilih Klasik, label warna pada lapisan dan alat ColorDrop. Setiap ciri boleh dihidupkan secara berasingan.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Segi tiga warna, label warna lapisan dan ColorDrop yang lebih bijak.",
       "ColorDrop fills by all layers": "ColorDrop mengikut semua lapisan",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop mengisi ruang hingga ke garisan pada semua lapisan yang kelihatan dan menghalang warna daripada melimpah melalui celah.",
       "ColorDrop gap closing": "Tutup celah untuk ColorDrop",
@@ -489,7 +489,7 @@
     },
     "pa-Guru": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "ਕਲਾਸਿਕ ਚੋਣਕਾਰ ਵਿੱਚ ਰੰਗਾਂ ਦਾ ਤਿਕੋਣ, ਪਰਤਾਂ ਉੱਤੇ ਰੰਗੀਨ ਨਿਸ਼ਾਨ ਅਤੇ ColorDrop ਟੂਲ। ਹਰੇਕ ਨੂੰ ਵੱਖਰੇ ਤੌਰ 'ਤੇ ਚਾਲੂ ਕਰ ਸਕਦੇ ਹੋ।",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "ਰੰਗ ਤਿਕੋਣ, ਲੇਅਰ ਦੇ ਰੰਗੀਨ ਲੇਬਲ ਅਤੇ ਹੋਰ ਸਮਝਦਾਰ ColorDrop।",
       "ColorDrop fills by all layers": "ColorDrop ਸਾਰੀਆਂ ਪਰਤਾਂ ਦੇ ਹਿਸਾਬ ਨਾਲ ਭਰਦਾ ਹੈ",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop ਸਾਰੀਆਂ ਦਿਸਦੀਆਂ ਪਰਤਾਂ ਦੀਆਂ ਹੱਦਾਂ ਤੱਕ ਰੰਗ ਭਰਦਾ ਹੈ ਅਤੇ ਲਕੀਰਾਂ ਵਿਚਲੀਆਂ ਵਿੱਥਾਂ ਵਿੱਚੋਂ ਰੰਗ ਬਾਹਰ ਨਹੀਂ ਜਾਣ ਦਿੰਦਾ।",
       "ColorDrop gap closing": "ColorDrop ਨਾਲ ਵਿੱਥਾਂ ਬੰਦ ਕਰੋ",
@@ -513,7 +513,7 @@
     },
     "pl": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Trójkąt kolorów w widoku klasycznym, kolorowe etykiety warstw i narzędzia ColorDrop. Każdą funkcję można włączyć osobno.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Trójkąt barw, kolorowe etykiety warstw i sprytniejszy ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop uwzględnia wszystkie warstwy",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop wypełnia obszar do linii widocznych na wszystkich warstwach i nie wypływa przez przerwy w obrysie.",
       "ColorDrop gap closing": "Domykanie przerw w ColorDrop",
@@ -537,7 +537,7 @@
     },
     "pt-BR": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Triângulo de cores no seletor Clássico, rótulos de cor nas camadas e ajustes do ColorDrop. Ative cada recurso separadamente.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Um triângulo de cores, rótulos coloridos nas camadas e um ColorDrop mais esperto.",
       "ColorDrop fills by all layers": "ColorDrop considera todas as camadas",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "O ColorDrop usa como limites as linhas de todas as camadas visíveis e impede que o preenchimento vaze pelas aberturas.",
       "ColorDrop gap closing": "Fechamento de lacunas do ColorDrop",
@@ -561,7 +561,7 @@
     },
     "ru": {
       " px": " пкс",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Цветовой треугольник в классическом режиме, цветные метки слоёв и инструменты ColorDrop. Каждую возможность можно включить отдельно.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Цветовой треугольник, цветные метки слоёв и более умный ColorDrop.",
       "ColorDrop fills by all layers": "Границы заливки по всем слоям",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop учитывает контуры всех видимых слоёв и закрывает разрывы, чтобы заливка не вытекала.",
       "ColorDrop gap closing": "Закрывать разрывы в ColorDrop",
@@ -585,7 +585,7 @@
     },
     "sw": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Pembetatu ya rangi katika Kawaida, lebo za rangi za matabaka na zana za ColorDrop. Kila kipengele kina swichi yake.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Pembetatu ya rangi, lebo za rangi za tabaka na ColorDrop bora zaidi.",
       "ColorDrop fills by all layers": "ColorDrop hujaza kwa kufuata matabaka yote",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop hujaza rangi hadi kwenye mistari ya matabaka yote yanayoonekana na huzuia rangi kupenya mapengo ya mistari hiyo.",
       "ColorDrop gap closing": "Funga mapengo ya ColorDrop",
@@ -609,7 +609,7 @@
     },
     "ta": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "மரபு நிறத் தேர்வியில் நிற முக்கோணம், அடுக்குகளுக்கு நிறக் குறிகள் மற்றும் ColorDrop கருவிகள். ஒவ்வொன்றையும் தனியே இயக்கலாம்.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "வண்ண முக்கோணம், அடுக்குகளின் வண்ண லேபிள்கள், புத்திசாலியான ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop எல்லா அடுக்குகளையும் பார்த்து நிரப்பும்",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "தெரியும் எல்லா அடுக்குகளின் கோடுகள் வரை ColorDrop நிறத்தை நிரப்பும். கோடுகளின் இடைவெளி வழியே நிறம் கசியாமல் தடுக்கும்.",
       "ColorDrop gap closing": "ColorDrop இடைவெளிகளை மூடு",
@@ -633,7 +633,7 @@
     },
     "te": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "క్లాసిక్ రంగు ఎంపికలో త్రిభుజం, పొరలకు రంగు గుర్తులు, ColorDrop సాధనాలు. దేనికదే ఆన్ చేయవచ్చు.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "రంగుల త్రిభుజం, లేయర్ రంగు లేబుళ్లు, మరింత తెలివైన ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop అన్ని పొరలను బట్టి నింపుతుంది",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "కనిపించే అన్ని పొరల గీతల వరకూ ColorDrop రంగు నింపుతుంది. గీతల మధ్య ఖాళీల్లోంచి కారకుండా ఆపుతుంది.",
       "ColorDrop gap closing": "ColorDrop ఖాళీలను మూయి",
@@ -657,7 +657,7 @@
     },
     "th": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "ตัวเลือกสีแบบสามเหลี่ยมในโหมดคลาสสิก ป้ายสีของเลเยอร์ และเครื่องมือ ColorDrop เปิดปิดได้แยกกัน",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "สามเหลี่ยมสี ป้ายสีของเลเยอร์ และ ColorDrop ที่ฉลาดขึ้น",
       "ColorDrop fills by all layers": "ให้ ColorDrop อ้างอิงทุกเลเยอร์",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop เติมสีถึงเส้นขอบในทุกเลเยอร์ที่แสดง พร้อมปิดช่องว่างในเส้นเพื่อไม่ให้สีไหลออก",
       "ColorDrop gap closing": "ปิดช่องว่างของ ColorDrop",
@@ -681,7 +681,7 @@
     },
     "tr": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Klasik seçicide renk üçgeni, katmanlara renk etiketi ve ColorDrop araçları. Her biri ayrı ayrı açılıp kapatılabilir.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Renk üçgeni, katman renk etiketleri ve daha akıllı ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop tüm katmanlara göre doldurur",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop görünür her katmandaki çizgilere kadar doldurur ve çizgi aralıklarından taşmaz.",
       "ColorDrop gap closing": "ColorDrop boşluk kapatma",
@@ -705,7 +705,7 @@
     },
     "uk": {
       " px": " пкс",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Колірний трикутник у класичному режимі, кольорові позначки шарів та інструменти ColorDrop вмикаються окремо.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Колірний трикутник, кольорові мітки шарів і розумніший ColorDrop.",
       "ColorDrop fills by all layers": "ColorDrop враховує всі шари",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop заливає до контурів на всіх видимих шарах і не витікає через розриви.",
       "ColorDrop gap closing": "Закриття розривів у ColorDrop",
@@ -729,7 +729,7 @@
     },
     "ur": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "کلاسک رنگ چننے والے میں رنگوں کی مثلث، تہوں پر رنگ کے لیبل اور ColorDrop کے اوزار۔ ہر اختیار الگ سے چالو یا بند کیا جا سکتا ہے۔",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "رنگوں کی مثلث، لیئر کے رنگین لیبل اور زیادہ سمجھدار ColorDrop۔",
       "ColorDrop fills by all layers": "تمام تہوں کے مطابق ColorDrop",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop ہر دکھتی تہہ کی لکیروں تک رنگ بھرتا ہے اور لکیر کے خلا سے رنگ نہیں نکلنے دیتا۔",
       "ColorDrop gap closing": "ColorDrop میں خلا بند کریں",
@@ -753,7 +753,7 @@
     },
     "vi": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "Bộ chọn màu tam giác trong chế độ Cổ điển, nhãn màu cho lớp và công cụ ColorDrop đều bật tắt riêng được.",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "Tam giác màu, nhãn màu cho lớp và ColorDrop thông minh hơn.",
       "ColorDrop fills by all layers": "ColorDrop tô theo mọi lớp",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop tô đến đường biên trên mọi lớp đang hiện và chặn màu tràn qua khe hở.",
       "ColorDrop gap closing": "Bịt khe hở khi dùng ColorDrop",
@@ -777,7 +777,7 @@
     },
     "zh-Hans": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "在经典模式中使用三角取色器，为图层添加颜色标签，或使用 ColorDrop 工具。各功能均可独立开启。",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "色彩三角形、图层颜色标签和更智能的 ColorDrop。",
       "ColorDrop fills by all layers": "ColorDrop 参考所有可见图层",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop 按所有可见图层上的线条边界填色，并防止颜色从线条缺口溢出。",
       "ColorDrop gap closing": "ColorDrop 闭合缺口",
@@ -801,7 +801,7 @@
     },
     "zh-Hant": {
       " px": " px",
-      "A colour triangle in Classic, colour labels on layers and ColorDrop tools, each with a switch of its own.": "在經典模式中使用三角選色器，為圖層新增顏色標籤，或使用 ColorDrop 工具。各功能均可獨立開啟。",
+      "A colour triangle, layer colour labels and a smarter ColorDrop.": "色彩三角形、圖層顏色標籤和更聰明的 ColorDrop。",
       "ColorDrop fills by all layers": "ColorDrop 參考所有可見圖層",
       "ColorDrop fills up to the lines on every layer you see, and keeps out of gaps in your lines.": "ColorDrop 以各可見圖層的線條為邊界填色，並防止顏色從線條缺口溢出。",
       "ColorDrop gap closing": "ColorDrop 封閉缺口",

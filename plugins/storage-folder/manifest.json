@@ -1,16 +1,17 @@
 {
   "id": "io.github.artcraftandroid.storage-folder",
   "name": "Storage folder",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "minAppVersion": "0.0.8",
   "api": 1,
   "apps": {
     "procraft": "0.0.8",
     "tooncraft": "0.0.1"
   },
-  "author": "ProCraft",
+  "author": "bearinmindcat",
+  "authorUrl": "https://github.com/bearinmindcat",
   "repo": "artcraft-android/procraft",
-  "description": "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.",
+  "description": "Save your artworks to a folder you choose.",
   "descriptions": {
     "tooncraft": "Keeps your projects and exports in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there."
   },
@@ -71,7 +72,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "تنبيه: عند فتح المعرض، يستبدل الملف الأحدث في المجلد نسخة المعرض وتُستورد الملفات الجديدة. إذا تغيّرت النسختان، يُحتفظ بهما معا. لا يُحذف أي ملف من المجلد.",
       "Folder": "المجلد",
       "Keep artworks in a folder": "حفظ الأعمال الفنية في مجلد",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "يحفظ أعمالك الفنية وفيديوهات التسجيل الزمني في مجلد تختاره، مثل مجلد تتزامن محتوياته بين أجهزتك، ويستورد التغييرات منه.",
+      "Save your artworks to a folder you choose.": "احفظ أعمالك في مجلد تختاره.",
       "Save time-lapse videos there": "حفظ فيديوهات التسجيل الزمني في المجلد",
       "Storage folder": "مجلد التخزين",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "لا يمكن الوصول إلى مجلد التخزين. اختار المجلد مرة أخرى على بطاقة لاستمرار استخدامه."
@@ -83,7 +84,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "সতর্কতা: গ্যালারি খুললে ফোল্ডারের নতুন সংস্করণ গ্যালারির কপির জায়গা নেয় এবং নতুন ফাইল যোগ হয়। দুই জায়গাতেই বদল হলে দুই কপিই থাকে। ফোল্ডারের কোনো ফাইল মোছা হয় না।",
       "Folder": "ফোল্ডার",
       "Keep artworks in a folder": "শিল্পকর্ম ফোল্ডারে রাখুন",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "আপনার বেছে নেওয়া ফোল্ডারে শিল্পকর্ম ও টাইমল্যাপ্স রাখে এবং সেখান থেকে পরিবর্তন আনে। যেমন, অন্য ডিভাইসের সঙ্গে সিঙ্ক করা ফোল্ডার বেছে নিতে পারেন।",
+      "Save your artworks to a folder you choose.": "আপনার বেছে নেওয়া ফোল্ডারে আর্টওয়ার্ক সেভ করুন।",
       "Save time-lapse videos there": "টাইমল্যাপ্স ভিডিও সেখানে রাখুন",
       "Storage folder": "স্টোরেজ ফোল্ডার",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "সংরক্ষণস্থল ফোল্ডারে প্রবেশ করা সম্ভব হয়নি। ব্যবহার চালিয়ে যাওয়ার জন্য ফোল্ডারটি তার কার্ড থেকে পুনরায় বেছে নিন।"
@@ -95,7 +96,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Beim Öffnen der Galerie ersetzt eine neuere Datei im Ordner die Kopie in der Galerie. Neue Dateien werden importiert. Wurden beide Kopien geändert, bleiben beide erhalten. Im Ordner wird nichts gelöscht.",
       "Folder": "Ordner",
       "Keep artworks in a folder": "Bilder in einem Ordner speichern",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Speichere deine Bilder und Zeitraffervideos in einem Ordner deiner Wahl, etwa dem Ordner einer App, die deine Geräte synchronisiert. ProCraft kann auch Änderungen aus diesem Ordner übernehmen.",
+      "Save your artworks to a folder you choose.": "Speichere deine Werke in einem Ordner deiner Wahl.",
       "Save time-lapse videos there": "Zeitraffervideos dort speichern",
       "Storage folder": "Speicherordner",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Der Speicherordner kann nicht erreicht werden.Wählen Sie den Ordner erneut auf seiner Karte aus, um ihn weiterhin zu verwenden."
@@ -107,7 +108,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Al abrir la galería se añaden los archivos nuevos y la versión más reciente sustituye a la copia de la galería. Si ambas copias cambiaron, se guardan las dos. No se elimina ningún archivo de la carpeta.",
       "Folder": "Carpeta",
       "Keep artworks in a folder": "Guardar obras en una carpeta",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Guarda tus obras y videos a cámara rápida en la carpeta que elijas e incorpora los cambios hechos allí. Puedes usar una carpeta sincronizada con tus otros dispositivos.",
+      "Save your artworks to a folder you choose.": "Guarda tus obras en la carpeta que elijas.",
       "Save time-lapse videos there": "Guardar allí los videos a cámara rápida",
       "Storage folder": "Carpeta de almacenamiento",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "No se puede acceder a la carpeta de almacenamiento, seleccione la carpeta de nuevo en su tarjeta para seguir usándola."
@@ -119,7 +120,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Pagbukas ng galerya, papasok ang mga bagong file at papalitan ng mas bagong file ang kopya sa galerya. Kapag nabago ang pareho, itatago ang dalawa. Walang buburahin sa folder.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Mag-save ng mga gawa sa folder",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Itinatago ang mga gawa at time-lapse sa pinili mong folder at kinukuha ang mga pagbabago roon. Puwede kang gumamit ng folder na naka-sync sa iba mong device.",
+      "Save your artworks to a folder you choose.": "I-save ang mga gawa mo sa folder na pipiliin mo.",
       "Save time-lapse videos there": "I-save roon ang mga video ng time-lapse",
       "Storage folder": "Folder ng storage",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Ang storage folder ay hindi maaaring maabot. Piliin ang folder muli sa kanyang card upang panatilihin ang paggamit nito."
@@ -131,7 +132,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "À l'ouverture de la galerie, une version plus récente dans le dossier remplace la copie de la galerie. Les nouveaux fichiers sont importés. Si les deux copies ont changé, elles sont toutes deux conservées. Aucun fichier du dossier n'est supprimé.",
       "Folder": "Dossier",
       "Keep artworks in a folder": "Conserver les créations dans un dossier",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Conservez vos créations et vidéos en accéléré dans le dossier de votre choix, par exemple celui qu'une application synchronise sur vos appareils. ProCraft peut aussi importer les modifications de ce dossier.",
+      "Save your artworks to a folder you choose.": "Enregistrez vos œuvres dans le dossier de votre choix.",
       "Save time-lapse videos there": "Enregistrer les vidéos en accéléré dans ce dossier",
       "Storage folder": "Dossier de stockage",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Le dossier de stockage n'est pas accessible.Choisissez à nouveau le dossier sur sa carte pour continuer à l'utiliser."
@@ -143,7 +144,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "गैलरी खुलने पर फ़ोल्डर की नई फ़ाइल गैलरी की पुरानी कॉपी की जगह लेती है और नई कलाकृतियाँ इंपोर्ट होती हैं। अगर दोनों कॉपियाँ बदली हैं तो दोनों रहेंगी। फ़ोल्डर से कुछ नहीं हटता।",
       "Folder": "फ़ोल्डर",
       "Keep artworks in a folder": "कलाकृतियाँ फ़ोल्डर में रखें",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "कलाकृतियाँ और टाइमलैप्स वीडियो अपनी पसंद के फ़ोल्डर में रखें, जैसे आपके डिवाइस पर सिंक होने वाला फ़ोल्डर। ProCraft वहाँ हुए बदलाव भी इंपोर्ट कर सकता है।",
+      "Save your artworks to a folder you choose.": "अपने आर्टवर्क अपनी पसंद के फ़ोल्डर में सहेजें।",
       "Save time-lapse videos there": "टाइमलैप्स वीडियो वहाँ सेव करें",
       "Storage folder": "स्टोरेज फ़ोल्डर",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "भंडारण फ़ोल्डर पहुँचा नहीं जा सका. इसका प्रयोग जारी रखने के लिए इसका कार्ड पर फ़ोल्डर को फिर से चुनें."
@@ -155,7 +156,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Saat galeri dibuka, berkas yang lebih baru di folder menggantikan salinan galeri, dan berkas baru akan diimpor. Jika kedua salinan diubah, keduanya disimpan. Berkas di folder tidak akan dihapus.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Simpan karya di folder",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Simpan karya dan video selang waktu ke folder pilihan Anda. Saat dibuka, aplikasi juga mengambil perubahan dari folder itu, termasuk yang disinkronkan dari perangkat lain.",
+      "Save your artworks to a folder you choose.": "Simpan karya Anda ke folder pilihan Anda.",
       "Save time-lapse videos there": "Simpan video selang waktu di sana",
       "Storage folder": "Folder penyimpanan",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder penyimpanan tidak dapat diakses. Pilih folder lagi pada kartunya untuk terus menggunakannya."
@@ -167,7 +168,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Quando apri la galleria, i file più recenti nella cartella sostituiscono le copie in galleria e i file nuovi vengono importati. Se hai modificato entrambe le copie, verranno conservate entrambe. I file della cartella non vengono eliminati.",
       "Folder": "Cartella",
       "Keep artworks in a folder": "Conserva le opere in una cartella",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Salva opere e video timelapse in una cartella a tua scelta, anche una sincronizzata con altri dispositivi. Le modifiche fatte nella cartella vengono importate in ProCraft.",
+      "Save your artworks to a folder you choose.": "Salva le tue opere in una cartella a tua scelta.",
       "Save time-lapse videos there": "Salva lì i video timelapse",
       "Storage folder": "Cartella di archiviazione",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Non è possibile raggiungere la cartella di archiviazione.Scegli di nuovo la cartella sulla scheda per continuare a usarla."
@@ -179,7 +180,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "ギャラリーを開くと、フォルダー内の新しいファイルを読み込み、より新しいファイルがある作品は差し替えます。両方を編集した場合は両方のコピーを残します。フォルダー内のファイルは削除しません。",
       "Folder": "フォルダー",
       "Keep artworks in a folder": "作品をフォルダーに保存",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "作品とタイムラプス動画を指定したフォルダーに保存します。他の端末と同期するフォルダーも選べます。フォルダー内での変更はギャラリーに反映されます。",
+      "Save your artworks to a folder you choose.": "作品を好きなフォルダに保存します。",
       "Save time-lapse videos there": "タイムラプス動画も保存",
       "Storage folder": "保存先フォルダー",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "保存フォルダにアクセスできません。使用を続けるには、カード上のフォルダを再度選択してください。"
@@ -191,7 +192,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "갤러리를 열면 폴더의 새 파일을 가져오고, 폴더에 더 최신 파일이 있으면 갤러리의 사본을 교체합니다. 양쪽에서 수정된 작품은 두 버전 모두 보관합니다. 폴더의 파일은 삭제하지 않습니다.",
       "Folder": "폴더",
       "Keep artworks in a folder": "폴더에 작품 보관",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "작품과 타임랩스 동영상을 지정한 폴더에 보관합니다. 다른 기기와 동기화하는 폴더도 선택할 수 있습니다. 폴더의 변경 사항은 갤러리에 반영됩니다.",
+      "Save your artworks to a folder you choose.": "작품을 원하는 폴더에 저장합니다.",
       "Save time-lapse videos there": "타임랩스 동영상도 폴더에 저장",
       "Storage folder": "저장 폴더",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "저장소 폴더에 액세스 할 수 없습니다. 계속 사용하려면 카드에서 폴더를 다시 선택하십시오."
@@ -203,7 +204,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "गॅलरी उघडल्यावर फोल्डरमधली नवीन आवृत्ती गॅलरीतील प्रत बदलते आणि नवीन फाइल्स गॅलरीत येतात. दोन्हीकडे बदल झाल्यास दोन्ही प्रती राहतात. फोल्डरमधून काहीही हटवले जात नाही.",
       "Folder": "फोल्डर",
       "Keep artworks in a folder": "कलाकृती फोल्डरमध्ये ठेवा",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "तुमच्या कलाकृती आणि टाइम-लॅप्स व्हिडिओ निवडलेल्या फोल्डरमध्ये ठेवते. इतर उपकरणांशी सिंक केलेले फोल्डरही वापरता येते. तिथले बदल गॅलरीत आणते.",
+      "Save your artworks to a folder you choose.": "तुमची चित्रे निवडलेल्या फोल्डरमध्ये जतन करा.",
       "Save time-lapse videos there": "टाइम-लॅप्स व्हिडिओ तिथे जतन करा",
       "Storage folder": "साठवणुकीचे फोल्डर",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "संचयन संचयीका प्राप्त करू शकले नाही. संचयीका वापरणे चालू ठेवण्याकरीता त्याच्या कार्डवर पुन्हा संचयीका निवडा."
@@ -215,7 +216,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Apabila galeri dibuka, fail yang lebih baharu dalam folder menggantikan salinan dalam galeri, dan fail baharu akan diimport. Jika kedua-dua salinan berubah, kedua-duanya disimpan. Fail dalam folder tidak dipadam.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Simpan karya dalam folder",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Simpan karya dan video selang masa dalam folder pilihan anda, dan import perubahan daripada folder itu. Anda boleh memilih folder yang disegerakkan dengan peranti lain.",
+      "Save your artworks to a folder you choose.": "Simpan karya anda ke folder pilihan anda.",
       "Save time-lapse videos there": "Simpan video selang masa di situ",
       "Storage folder": "Folder simpanan",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder storan tidak dapat dicapai. Pilih folder lagi pada kadnya untuk terus menggunakannya."
@@ -227,7 +228,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "ਧਿਆਨ ਰੱਖੋ: ਗੈਲਰੀ ਖੁੱਲ੍ਹਣ ਵੇਲੇ ਫੋਲਡਰ ਦੀ ਨਵੀਂ ਫ਼ਾਈਲ ਗੈਲਰੀ ਵਾਲੀ ਕਾਪੀ ਦੀ ਥਾਂ ਲੈਂਦੀ ਹੈ। ਨਵੀਆਂ ਰਚਨਾਵਾਂ ਵੀ ਜੁੜਦੀਆਂ ਹਨ। ਦੋਵਾਂ ਥਾਵਾਂ 'ਤੇ ਸੋਧ ਹੋਈ ਹੋਵੇ ਤਾਂ ਦੋਵੇਂ ਕਾਪੀਆਂ ਰੱਖੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਫੋਲਡਰ ਵਿੱਚੋਂ ਕੁਝ ਨਹੀਂ ਮਿਟਾਇਆ ਜਾਂਦਾ।",
       "Folder": "ਫੋਲਡਰ",
       "Keep artworks in a folder": "ਰਚਨਾਵਾਂ ਫੋਲਡਰ ਵਿੱਚ ਰੱਖੋ",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "ਰਚਨਾਵਾਂ ਅਤੇ ਟਾਈਮ-ਲੈਪਸ ਵੀਡੀਓ ਤੁਹਾਡੇ ਚੁਣੇ ਫੋਲਡਰ ਵਿੱਚ ਰੱਖਦਾ ਹੈ ਅਤੇ ਉੱਥੋਂ ਹੋਈਆਂ ਸੋਧਾਂ ਲਿਆਉਂਦਾ ਹੈ। ਮਿਸਾਲ ਵਜੋਂ ਉਹ ਫੋਲਡਰ ਚੁਣੋ ਜਿਸ ਨੂੰ ਸਿੰਕ ਐਪ ਤੁਹਾਡੇ ਹੋਰ ਡਿਵਾਈਸਾਂ 'ਤੇ ਵੀ ਅੱਪਡੇਟ ਰੱਖਦੀ ਹੈ।",
+      "Save your artworks to a folder you choose.": "ਆਪਣੀਆਂ ਕਲਾਕ੍ਰਿਤੀਆਂ ਆਪਣੀ ਚੁਣੀ ਫੋਲਡਰ ਵਿੱਚ ਸਾਂਭੋ।",
       "Save time-lapse videos there": "ਟਾਈਮ-ਲੈਪਸ ਵੀਡੀਓ ਉੱਥੇ ਸੇਵ ਕਰੋ",
       "Storage folder": "ਸਟੋਰੇਜ ਫੋਲਡਰ",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ਸਟੋਰੇਜ਼ ਫੋਲਡਰ ਪਹੁੰਚ ਵਿੱਚ ਨਹੀਂ ਹੈ । ਇਸ ਨੂੰ ਵਰਤਣ ਲਈ ਕਾਰਡ ਉੱਤੇ ਫੋਲਡਰ ਨੂੰ ਮੁੜ ਚੁਣੋ ।"
@@ -239,7 +240,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Przy otwarciu galerii nowsze pliki z folderu zastąpią kopie w galerii, a nowe zostaną dodane. Jeśli obie kopie zmieniono, obie zostaną zachowane. Pliki w folderze pozostaną na miejscu.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Przechowuj prace w folderze",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Zapisuje prace i filmy poklatkowe w wybranym folderze i wczytuje wprowadzone w nim zmiany. Możesz wskazać folder synchronizowany z innymi urządzeniami.",
+      "Save your artworks to a folder you choose.": "Zapisuj prace w wybranym folderze.",
       "Save time-lapse videos there": "Zapisuj tam filmy poklatkowe",
       "Storage folder": "Folder zapisu",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Nie można uzyskać dostępu do folderu pamięci masowej. Wybierz folder ponownie na karcie, aby kontynuować korzystanie z niego."
@@ -251,7 +252,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Ao abrir a Galeria, arquivos mais novos na pasta substituem as cópias da Galeria. Arquivos novos são importados. Se uma arte mudar nos dois lugares, as duas versões são mantidas. Nenhum arquivo é excluído da pasta.",
       "Folder": "Pasta",
       "Keep artworks in a folder": "Guardar artes em uma pasta",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Guarde artes e vídeos de time-lapse em uma pasta à sua escolha. Você pode usar uma pasta sincronizada em vários dispositivos e trazer para a Galeria as alterações feitas nela.",
+      "Save your artworks to a folder you choose.": "Salve suas artes na pasta que você escolher.",
       "Save time-lapse videos there": "Salvar vídeos de time-lapse na pasta",
       "Storage folder": "Pasta de armazenamento",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "A pasta de armazenamento não pode ser acessada. Escolha a pasta novamente em seu cartão para continuar usando-a."
@@ -263,7 +264,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "При открытии галереи новые файлы будут добавлены, а более свежие версии заменят копии в галерее. Если изменились обе копии, сохранятся обе. Файлы из папки не удаляются.",
       "Folder": "Папка",
       "Keep artworks in a folder": "Хранить работы в папке",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Сохраняет работы и таймлапсы в выбранной папке и подхватывает изменения в ней. Можно использовать папку, которая синхронизируется с другими устройствами.",
+      "Save your artworks to a folder you choose.": "Сохраняйте работы в выбранную папку.",
       "Save time-lapse videos there": "Сохранять туда таймлапсы",
       "Storage folder": "Папка хранения",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Папку хранения нельзя достичь. Выберите папку снова на своей карте, чтобы продолжать использовать ее."
@@ -275,7 +276,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Matunzio yanapofunguliwa, faili mpya zaidi kutoka kwenye folda huchukua nafasi ya nakala ya matunzio. Faili mpya huletwa. Iwapo nakala zote mbili zimebadilika, zote huhifadhiwa. Hakuna faili inayofutwa kwenye folda.",
       "Folder": "Folda",
       "Keep artworks in a folder": "Hifadhi michoro kwenye folda",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Huhifadhi michoro na video zako za mwendo wa kasi kwenye folda unayochagua na kuleta mabadiliko yaliyofanywa humo. Kwa mfano, chagua folda inayosawazishwa na vifaa vyako vingine.",
+      "Save your artworks to a folder you choose.": "Hifadhi kazi zako kwenye folda unayoichagua.",
       "Save time-lapse videos there": "Hifadhi video za mwendo wa kasi hapo",
       "Storage folder": "Folda ya hifadhi",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "folder hifadhi haiwezi kupatikana. Pick folder tena juu ya kadi yake ya kuendelea kutumia."
@@ -287,7 +288,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "காட்சியகம் திறக்கும்போது, கோப்புறையில் உள்ள புதிய பதிப்பு காட்சியக நகலை மாற்றும். புதிய கோப்புகள் சேர்க்கப்படும். இரு இடங்களிலும் மாறியிருந்தால் இரு நகல்களும் வைக்கப்படும். கோப்புறையில் எதுவும் நீக்கப்படாது.",
       "Folder": "கோப்புறை",
       "Keep artworks in a folder": "படைப்புகளைக் கோப்புறையில் வை",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "உங்கள் படைப்புகளையும் காலச்சுருக்கக் காணொளிகளையும் தேர்ந்தெடுத்த கோப்புறையில் வைக்கும். அங்கு மாறியவற்றைக் கொண்டுவரும். எடுத்துக்காட்டாக, மற்ற சாதனங்களுடன் ஒத்திசைக்கப்படும் கோப்புறையைத் தேர்ந்தெடுக்கலாம்.",
+      "Save your artworks to a folder you choose.": "உங்கள் படைப்புகளை விரும்பிய கோப்புறையில் சேமியுங்கள்.",
       "Save time-lapse videos there": "காலச்சுருக்கக் காணொளிகளை அங்கு சேமி",
       "Storage folder": "சேமிப்புக் கோப்புறை",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "சேமிப்பு அடைவினை அடைய முடியவில்லை. அதைப் பயன்படுத்துவதை தொடர அதன் அட்டையிலுள்ள அடைவினை மீண்டும் தேர்ந்தெடுக்கவும்."
@@ -299,7 +300,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "గ్యాలరీ తెరిచినప్పుడు ఫోల్డర్‌లోని కొత్త వెర్షన్ గ్యాలరీ కాపీ స్థానంలోకి వస్తుంది. కొత్త ఫైళ్లు చేరతాయి. ఫైల్ రెండు చోట్లా మారితే రెండు కాపీలూ ఉంటాయి. ఫోల్డర్‌లో ఏదీ తొలగించబడదు.",
       "Folder": "ఫోల్డర్",
       "Keep artworks in a folder": "చిత్రాలను ఫోల్డర్‌లో ఉంచు",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "మీరు ఎంచుకున్న ఫోల్డర్‌లో చిత్రాలు, టైమ్ ల్యాప్స్ వీడియోలు ఉంచుతుంది. అక్కడ మారిన వాటిని తీసుకొస్తుంది. ఉదాహరణకు మీ ఇతర పరికరాలకు సింక్ అయ్యే ఫోల్డర్‌ను ఎంచుకోండి.",
+      "Save your artworks to a folder you choose.": "మీ ఆర్ట్‌వర్క్‌లను మీరు ఎంచుకున్న ఫోల్డర్‌లో సేవ్ చేయండి.",
       "Save time-lapse videos there": "టైమ్ ల్యాప్స్ వీడియోలను అక్కడ సేవ్ చేయి",
       "Storage folder": "నిల్వ ఫోల్డర్",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "నిల్వ ఫోల్డరును చేరలేము. దానిని వుపయోగించుట కొనసాగించుటకు దాని కార్డుపై ఫోల్డరును మళ్ళీ ఎంచుకొనుము."
@@ -311,7 +312,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "เมื่อเปิดแกลเลอรี ไฟล์ที่ใหม่กว่าในโฟลเดอร์จะแทนที่สำเนาในแกลเลอรี และระบบจะนำเข้าไฟล์ใหม่ หากแก้ทั้งสองที่ ระบบจะเก็บทั้งสองฉบับ ไฟล์ในโฟลเดอร์จะไม่ถูกลบ",
       "Folder": "โฟลเดอร์",
       "Keep artworks in a folder": "เก็บผลงานไว้ในโฟลเดอร์",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "เก็บผลงานและวิดีโอไทม์แลปส์ในโฟลเดอร์ที่เลือก เช่น โฟลเดอร์ที่ซิงก์กับอุปกรณ์อื่น และนำเข้าการเปลี่ยนแปลงจากโฟลเดอร์นั้น",
+      "Save your artworks to a folder you choose.": "บันทึกผลงานลงในโฟลเดอร์ที่คุณเลือก",
       "Save time-lapse videos there": "บันทึกวิดีโอไทม์แลปส์ไว้ที่นั่น",
       "Storage folder": "โฟลเดอร์จัดเก็บ",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ไม่สามารถเข้าถึงโฟลเดอร์การเก็บข้อมูลได้ โปรดเลือกโฟลเดอร์บนบัตรของมันอีกครั้ง เพื่อใช้มันต่อไป"
@@ -323,7 +324,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Galeri açılınca klasördeki daha yeni dosyalar galerideki kopyaların yerini alır. Yeni dosyalar da içe aktarılır. Bir çalışma iki yerde de değişmişse iki kopya da saklanır. Klasörden dosya silinmez.",
       "Folder": "Klasör",
       "Keep artworks in a folder": "Çalışmaları klasörde sakla",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Çalışmalarınızı ve hızlandırılmış videolarınızı seçtiğiniz klasöre kaydeder. Örneğin, başka aygıtlarla eşzamanlanan bir klasörü seçebilirsiniz. Klasördeki değişiklikler galeriye alınır.",
+      "Save your artworks to a folder you choose.": "Çalışmalarını seçtiğin klasöre kaydet.",
       "Save time-lapse videos there": "Hızlandırılmış videoları bu klasöre kaydet",
       "Storage folder": "Depolama klasörü",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Depolama dizinine ulaşılamadı. Dizini kullanmaya devam etmek için kartında tekrar seç."
@@ -335,7 +336,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Під час відкриття галереї новіші файли з теки замінюють копії в галереї, а нові імпортуються. Якщо роботу змінено в обох місцях, обидві копії зберігаються. Файли в теці залишаються на місці.",
       "Folder": "Тека",
       "Keep artworks in a folder": "Зберігати роботи в теці",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Зберігає роботи й відео малювання у вибраній теці та імпортує зміни з неї. Можна вибрати теку, яку програма синхронізації оновлює на інших пристроях.",
+      "Save your artworks to a folder you choose.": "Зберігайте роботи в обрану папку.",
       "Save time-lapse videos there": "Зберігати там відео малювання",
       "Storage folder": "Тека сховища",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Не вдалося отримати доступ до теки зберігання. Знову виберіть теку на картці, щоб продовжити її використання."
@@ -347,7 +348,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "گیلری کھلنے پر فولڈر کی نئی فائل گیلری کی پرانی نقل کی جگہ لے گی۔ نئی فائلیں بھی درآمد ہوں گی۔ دونوں جگہ تبدیلی ہو تو دونوں نقلیں رکھی جائیں گی۔ فولڈر سے فائل حذف نہیں ہوتی۔",
       "Folder": "فولڈر",
       "Keep artworks in a folder": "فن پارے فولڈر میں رکھیں",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "آپ کے فن پارے اور ٹائم لیپس ویڈیوز آپ کے چنے ہوئے فولڈر میں محفوظ کرتا ہے۔ مثال کے طور پر وہ فولڈر جو دوسرے آلات کے ساتھ مطابقت میں رہتا ہو۔ وہاں کی تبدیلیاں گیلری میں درآمد ہوتی ہیں۔",
+      "Save your artworks to a folder you choose.": "اپنے آرٹ ورک اپنی پسند کے فولڈر میں محفوظ کریں۔",
       "Save time-lapse videos there": "ٹائم لیپس ویڈیوز وہاں محفوظ کریں",
       "Storage folder": "اسٹوریج فولڈر",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "محفوظہ فولڈر تک رسائی نہیں ہو سکتی. اسے استعمال کرتے رہنے کے لیے اس کے کارڈ پر فولڈر دوبارہ منتخب کریں."
@@ -359,7 +360,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Khi mở thư viện tranh, tệp mới hơn trong thư mục thay thế bản trong thư viện và tệp mới sẽ được nhập. Nếu sửa ở cả hai nơi, ứng dụng giữ cả hai bản. Tệp trong thư mục không bị xóa.",
       "Folder": "Thư mục",
       "Keep artworks in a folder": "Giữ tác phẩm trong thư mục",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "Giữ tác phẩm và video tua nhanh trong thư mục bạn chọn, chẳng hạn thư mục đồng bộ với thiết bị khác. Những thay đổi trong thư mục được nhập vào thư viện tranh.",
+      "Save your artworks to a folder you choose.": "Lưu tranh vào thư mục bạn chọn.",
       "Save time-lapse videos there": "Lưu video tua nhanh vào đó",
       "Storage folder": "Thư mục lưu trữ",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Không thể truy cập thư mục lưu trữ. Hãy chọn thư mục lại trên thẻ để tiếp tục sử dụng nó."
@@ -371,7 +372,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "打开图库时，文件夹中的较新文件会替换图库副本，新增的文件会被导入。如果两边都有更改，则保留两个版本。文件夹中的文件不会被删除。",
       "Folder": "文件夹",
       "Keep artworks in a folder": "将作品保存在文件夹中",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "将作品和延时视频保存到指定文件夹，也可选择与其他设备同步的文件夹，并将其中的更改导入图库。",
+      "Save your artworks to a folder you choose.": "将作品保存到你选择的文件夹。",
       "Save time-lapse videos there": "将延时视频保存到此文件夹",
       "Storage folder": "存储文件夹",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "无法访问存储文件夹。 再次在卡上选择文件夹以继续使用它。"
@@ -383,7 +384,7 @@
       "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "開啟作品庫時，會匯入資料夾中的新檔案，並以較新的檔案取代作品庫的副本。如果兩邊都有變更，則會保留兩個版本。資料夾內的檔案不會被刪除。",
       "Folder": "資料夾",
       "Keep artworks in a folder": "將作品儲存在資料夾中",
-      "Keeps your artworks and time-lapse videos in a folder you pick, such as one a sync app keeps the same on your other devices, and brings in what changed there.": "將作品和縮時影片儲存在指定資料夾。也可選取跨裝置同步的資料夾，將其中的變更匯入作品庫。",
+      "Save your artworks to a folder you choose.": "將作品儲存到你選擇的資料夾。",
       "Save time-lapse videos there": "將縮時影片儲存到此資料夾",
       "Storage folder": "儲存資料夾",
       "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "存儲文件夹无法访问。 请在卡片上重新选择文件夹以继续使用它。"

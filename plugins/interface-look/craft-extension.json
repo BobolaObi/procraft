@@ -2,14 +2,14 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.interface-look",
   "name": "Interface look",
-  "version": "1.1.24",
+  "version": "1.1.25",
   "holds": [
     "hooks"
   ],
   "publisher": {
-    "name": "ProCraft"
+    "name": "bearinmindcat"
   },
-  "description": "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.",
+  "description": "Change the app's size, colours and canvas background.",
   "compat": {
     "procraft": {
       "interface": 16
@@ -430,7 +430,7 @@
       "Slider look": "مظهر المنزلقات",
       "The brush in use too": "يشمل الفرشاة الحالية",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "خصص حجم الواجهة أو كل جزء منها واختر لونها. يمكنك إخفاء إشعارات التراجع والإعادة أو إخفاء جميع إشعارات الإجراءات.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "تحكم في حجم الواجهة ولونها وإشعاراتها ومنزلقاتها وما يحيط بمساحة الرسم وألوان معاينات الفرش. لكل ميزة مفتاح مستقل.",
+      "Change the app's size, colours and canvas background.": "غيّر حجم التطبيق وألوانه وخلفية اللوحة.",
       "Top bar": "الشريط العلوي",
       "UI stays below status bar": "إبقاء الواجهة أسفل شريط الحالة",
       "°": "°"
@@ -465,7 +465,7 @@
       "Slider look": "স্লাইডারের চেহারা",
       "The brush in use too": "বর্তমান ব্রাশেও প্রয়োগ করুন",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ইন্টারফেসের রং ও মাপ পছন্দমতো বদলান। চাইলে প্রতিটি অংশের মাপ আলাদা রাখুন। পূর্বাবস্থায় ফেরা ও পুনরায় করার বার্তা বা কাজের সব বার্তা লুকাতে পারেন।",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "ইন্টারফেসের মাপ, রং ও বার্তা, স্লাইডার, ক্যানভাসের চারপাশ এবং রঙিন ব্রাশ প্রিভিউ। প্রতিটি আলাদাভাবে চালু করা যায়।",
+      "Change the app's size, colours and canvas background.": "অ্যাপের আকার, রং আর ক্যানভাসের পটভূমি বদলান।",
       "Top bar": "ওপরের বার",
       "UI stays below status bar": "ইন্টারফেস স্ট্যাটাস বারের নিচে থাকবে",
       "°": "°"
@@ -500,7 +500,7 @@
       "Slider look": "Reglerdarstellung",
       "The brush in use too": "Auch der aktive Pinsel",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Passe Größe und Farbe der Oberfläche an. Ändere bei Bedarf die Größe einzelner Elemente und wähle, welche Aktionshinweise ausgeblendet werden.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Passe Größe, Farben, Hinweise und Regler der Oberfläche, den Bereich um die Leinwand und die Farben der Pinselvorschau unabhängig voneinander an.",
+      "Change the app's size, colours and canvas background.": "Ändere Größe, Farben und Leinwandhintergrund der App.",
       "Top bar": "Obere Leiste",
       "UI stays below status bar": "Oberfläche unterhalb der Statusleiste halten",
       "°": "°"
@@ -535,7 +535,7 @@
       "Slider look": "Aspecto de los controles",
       "The brush in use too": "También para el pincel activo",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Ajusta el tamaño y el color de la interfaz. Puedes cambiar el tamaño de cada parte por separado y ocultar los avisos de deshacer y rehacer o todos los avisos.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Tamaño, color y avisos de la interfaz, controles, entorno del lienzo y muestras de pincel en color. Puedes activar cada opción por separado.",
+      "Change the app's size, colours and canvas background.": "Cambia el tamaño, los colores y el fondo del lienzo de la app.",
       "Top bar": "Barra superior",
       "UI stays below status bar": "Interfaz debajo de la barra de estado",
       "°": "°"
@@ -570,7 +570,7 @@
       "Slider look": "Itsura ng mga slider",
       "The brush in use too": "Pati sa kasalukuyang brush",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Baguhin ang laki at kulay ng interface. Puwede ring baguhin ang laki ng bawat bahagi at itago ang mga abiso para sa undo at redo o para sa lahat ng aksiyon.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Laki, kulay at mga abiso ng interface, mga slider, paligid ng canvas at mga preview ng brush na may kulay. May sariling switch ang bawat isa.",
+      "Change the app's size, colours and canvas background.": "Baguhin ang laki, mga kulay at background ng canvas ng app.",
       "Top bar": "Bar sa itaas",
       "UI stays below status bar": "Interface sa ilalim ng status bar",
       "°": "°"
@@ -605,7 +605,7 @@
       "Slider look": "Apparence des curseurs",
       "The brush in use too": "Avec le pinceau actif",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Réglez la taille de l'interface ou de chacun de ses éléments, changez sa couleur et choisissez quelles notifications masquer.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Réglez séparément la taille et les couleurs de l'interface, les notifications, les curseurs, le pourtour de la toile et la couleur des aperçus de pinceaux.",
+      "Change the app's size, colours and canvas background.": "Changez la taille, les couleurs et le fond de la toile de l'application.",
       "Top bar": "Barre supérieure",
       "UI stays below status bar": "Garder l'interface sous la barre d'état",
       "°": "°"
@@ -640,7 +640,7 @@
       "Slider look": "स्लाइडर का रूप",
       "The brush in use too": "इस्तेमाल हो रहा ब्रश भी",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "इंटरफ़ेस या उसके हिस्सों का आकार और रंग बदलें। चुनें कि अनडू, रीडू या सभी कार्रवाइयों की सूचनाएँ छिपानी हैं।",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "इंटरफ़ेस का आकार, रंग, सूचनाएँ, स्लाइडर, कैनवास के आसपास की जगह और ब्रश के रंगीन प्रीव्यू अलग-अलग बदलें।",
+      "Change the app's size, colours and canvas background.": "ऐप का आकार, रंग और कैनवस का बैकग्राउंड बदलें।",
       "Top bar": "ऊपर की पट्टी",
       "UI stays below status bar": "इंटरफ़ेस स्टेटस बार के नीचे रखें",
       "°": "°"
@@ -675,7 +675,7 @@
       "Slider look": "Tampilan penggeser",
       "The brush in use too": "Termasuk kuas aktif",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Sesuaikan warna dan ukuran antarmuka, termasuk ukuran tiap bagiannya. Anda juga dapat menyembunyikan notifikasi Urungkan dan Ulangi atau semua notifikasi tindakan.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Aktifkan opsi satu per satu untuk ukuran dan warna antarmuka, notifikasi, penggeser, area sekitar kanvas, serta pratinjau kuas berwarna.",
+      "Change the app's size, colours and canvas background.": "Ubah ukuran, warna, dan latar kanvas aplikasi.",
       "Top bar": "Bilah atas",
       "UI stays below status bar": "Antarmuka tetap di bawah bilah status",
       "°": "°"
@@ -710,7 +710,7 @@
       "Slider look": "Aspetto dei cursori",
       "The brush in use too": "Anche il pennello in uso",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Personalizza dimensioni e colore dell'interfaccia, anche parte per parte. Puoi nascondere le notifiche di Annulla e Ripeti oppure quelle di tutte le azioni.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Attiva separatamente le opzioni per dimensioni, colore e notifiche dell'interfaccia, cursori, area intorno alla tela e anteprime colorate dei pennelli.",
+      "Change the app's size, colours and canvas background.": "Cambia dimensione, colori e sfondo della tela dell'app.",
       "Top bar": "Barra superiore",
       "UI stays below status bar": "Interfaccia sotto la barra di stato",
       "°": "°"
@@ -745,7 +745,7 @@
       "Slider look": "スライダーの外観",
       "The brush in use too": "使用中のブラシも",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "インターフェースの色や、部分ごとのサイズを調整できます。取り消しややり直しの通知、またはすべての操作通知を非表示にできます。",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "インターフェースのサイズ、色、通知、スライダー、キャンバス周囲、ブラシプレビューの色を個別に切り替えられます。",
+      "Change the app's size, colours and canvas background.": "アプリの大きさ、色、キャンバスの背景を変更します。",
       "Top bar": "上部バー",
       "UI stays below status bar": "インターフェースをステータスバーより下に表示",
       "°": "°"
@@ -780,7 +780,7 @@
       "Slider look": "슬라이더 모양",
       "The brush in use too": "사용 중인 브러시도 포함",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "인터페이스의 색상과 각 부분의 크기를 조정할 수 있습니다. 실행 취소 및 다시 실행 알림이나 모든 동작 알림을 숨길 수도 있습니다.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "인터페이스 크기와 색상, 알림, 슬라이더, 캔버스 주변, 브러시 미리보기 색상을 각각 켜고 끌 수 있습니다.",
+      "Change the app's size, colours and canvas background.": "앱의 크기, 색상, 캔버스 배경을 바꿉니다.",
       "Top bar": "상단 막대",
       "UI stays below status bar": "상태 표시줄 아래에 인터페이스 표시",
       "°": "°"
@@ -815,7 +815,7 @@
       "Slider look": "स्लायडरचे स्वरूप",
       "The brush in use too": "सध्याच्या ब्रशसाठीही",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "इंटरफेसचा आकार आणि रंग तुमच्या पसंतीने बदला. हवे असल्यास प्रत्येक भागाचा आकार वेगळा बदला. पूर्ववत आणि पुन्हा करण्याच्या किंवा सर्व कृतींच्या सूचना लपवा.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "इंटरफेसचा आकार, रंग, सूचना, स्लायडर, कॅनव्हासभोवतीचा भाग आणि रंगीत ब्रश पूर्वदृश्ये. प्रत्येकासाठी स्वतंत्र स्विच आहे.",
+      "Change the app's size, colours and canvas background.": "अ‍ॅपचा आकार, रंग आणि कॅनव्हासची पार्श्वभूमी बदला.",
       "Top bar": "वरची पट्टी",
       "UI stays below status bar": "इंटरफेस स्टेटस बारखाली ठेवा",
       "°": "°"
@@ -850,7 +850,7 @@
       "Slider look": "Rupa gelangsar",
       "The brush in use too": "Termasuk berus semasa",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Laraskan saiz dan warna antara muka. Anda boleh mengubah saiz setiap bahagian dan menyembunyikan pemberitahuan buat asal, buat semula atau semua tindakan.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Laraskan saiz dan warna antara muka, pemberitahuan, gelangsar, kawasan sekeliling kanvas dan pratonton berus berwarna. Setiap ciri boleh dihidupkan secara berasingan.",
+      "Change the app's size, colours and canvas background.": "Tukar saiz, warna dan latar kanvas aplikasi.",
       "Top bar": "Bar atas",
       "UI stays below status bar": "Antara muka kekal di bawah bar status",
       "°": "°"
@@ -885,7 +885,7 @@
       "Slider look": "ਸਲਾਈਡਰ ਦੀ ਦਿੱਖ",
       "The brush in use too": "ਮੌਜੂਦਾ ਬੁਰਸ਼ ਵੀ",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ਇੰਟਰਫੇਸ ਦਾ ਰੰਗ ਅਤੇ ਆਕਾਰ ਆਪਣੀ ਪਸੰਦ ਅਨੁਸਾਰ ਸੈੱਟ ਕਰੋ। ਚਾਹੋ ਤਾਂ ਹਰ ਹਿੱਸੇ ਦਾ ਆਕਾਰ ਵੱਖਰਾ ਰੱਖੋ। ਵਾਪਸ ਅਤੇ ਮੁੜ ਕਰਨ ਦੀਆਂ ਜਾਂ ਸਾਰੀਆਂ ਸੂਚਨਾਵਾਂ ਬੰਦ ਕਰੋ।",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "ਇੰਟਰਫੇਸ ਦਾ ਆਕਾਰ, ਰੰਗ, ਸੂਚਨਾਵਾਂ, ਸਲਾਈਡਰ, ਕੈਨਵਸ ਦੁਆਲੇ ਦੀ ਥਾਂ ਅਤੇ ਰੰਗੀਨ ਬੁਰਸ਼ ਝਲਕਾਂ। ਹਰੇਕ ਲਈ ਵੱਖਰਾ ਸਵਿੱਚ ਹੈ।",
+      "Change the app's size, colours and canvas background.": "ਐਪ ਦਾ ਆਕਾਰ, ਰੰਗ ਅਤੇ ਕੈਨਵਸ ਦਾ ਪਿਛੋਕੜ ਬਦਲੋ।",
       "Top bar": "ਉੱਪਰਲੀ ਪੱਟੀ",
       "UI stays below status bar": "ਇੰਟਰਫੇਸ ਸਥਿਤੀ ਪੱਟੀ ਹੇਠ ਰਹਿੰਦਾ ਹੈ",
       "°": "°"
@@ -920,7 +920,7 @@
       "Slider look": "Wygląd suwaka",
       "The brush in use too": "Także bieżący pędzel",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Zmień rozmiar i kolor interfejsu. Możesz skalować każdy element osobno i wyłączyć powiadomienia o cofaniu, ponawianiu lub wszystkich działaniach.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Rozmiar i kolor interfejsu, powiadomienia, wygląd suwaków i otoczenia płótna oraz kolorowe podglądy pędzli. Każdą funkcję można włączyć osobno.",
+      "Change the app's size, colours and canvas background.": "Zmień rozmiar, kolory i tło płótna w aplikacji.",
       "Top bar": "Pasek górny",
       "UI stays below status bar": "Interfejs pozostaje poniżej paska stanu",
       "°": "°"
@@ -955,7 +955,7 @@
       "Slider look": "Aparência dos controles deslizantes",
       "The brush in use too": "Também no pincel atual",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Ajuste o tamanho e a cor da interface. O tamanho pode ser definido por parte. Você também pode esconder os avisos de Desfazer e Refazer ou de todas as ações.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Tamanho e cor da interface, avisos, controles deslizantes, área ao redor da tela e prévias coloridas de pincel. Ative cada recurso separadamente.",
+      "Change the app's size, colours and canvas background.": "Mude o tamanho, as cores e o fundo da tela do app.",
       "Top bar": "Barra superior",
       "UI stays below status bar": "Manter interface abaixo da barra de status",
       "°": "°"
@@ -990,7 +990,7 @@
       "Slider look": "Вид ползунков",
       "The brush in use too": "И для текущей кисти",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Настройте размер и цвет интерфейса. Размер отдельных частей можно менять независимо. Уведомления об отмене и повторе или обо всех действиях можно скрыть.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Размер, цвет и уведомления интерфейса, ползунки, область вокруг холста и цветные образцы кистей. У каждого пункта свой переключатель.",
+      "Change the app's size, colours and canvas background.": "Меняйте размер, цвета и фон холста приложения.",
       "Top bar": "Верхняя панель",
       "UI stays below status bar": "Интерфейс под строкой состояния",
       "°": "°"
@@ -1025,7 +1025,7 @@
       "Slider look": "Mwonekano wa vitelezi",
       "The brush in use too": "Brashi inayotumika pia",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Weka ukubwa na rangi ya kiolesura upendavyo. Unaweza kuweka ukubwa wa kila sehemu kivyake na kuzima arifa za kutendua na kurudia au arifa zote.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Ukubwa, rangi, arifa na vitelezi vya kiolesura, eneo kuzunguka turubai na hakiki za brashi zenye rangi. Kila kipengele kina swichi yake.",
+      "Change the app's size, colours and canvas background.": "Badilisha ukubwa, rangi na mandharinyuma ya turubai ya programu.",
       "Top bar": "Upau wa juu",
       "UI stays below status bar": "Kiolesura hubaki chini ya upau wa hali",
       "°": "°"
@@ -1060,7 +1060,7 @@
       "Slider look": "நகர்த்தியின் தோற்றம்",
       "The brush in use too": "தற்போதைய தூரிகைக்கும்",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "இடைமுகத்தின் அளவையும் நிறத்தையும் விருப்பப்படி அமைக்கலாம். ஒவ்வொரு பகுதியின் அளவையும் தனியே மாற்றலாம். செயல்தவிர், மீளச்செய் அறிவிப்புகளை அல்லது எல்லா அறிவிப்புகளையும் முடக்கலாம்.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "இடைமுக அளவு, நிறம், அறிவிப்புகள், நகர்த்திகள், வரைதளச் சுற்றுப்பகுதி, வண்ணத் தூரிகை முன்னோட்டங்கள் ஆகியவற்றைத் தனித்தனியாக இயக்கலாம்.",
+      "Change the app's size, colours and canvas background.": "செயலியின் அளவு, நிறங்கள், கேன்வாஸ் பின்னணியை மாற்றுங்கள்.",
       "Top bar": "மேல் பட்டை",
       "UI stays below status bar": "இடைமுகம் நிலைப் பட்டைக்குக் கீழே இருக்கும்",
       "°": "°"
@@ -1095,7 +1095,7 @@
       "Slider look": "స్లైడర్ రూపం",
       "The brush in use too": "ప్రస్తుత బ్రష్‌కూ",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ఇంటర్‌ఫేస్ రంగు, పరిమాణాన్ని మీ ఇష్టానుసారం మార్చవచ్చు. ఒక్కో భాగం పరిమాణాన్ని విడిగా అమర్చవచ్చు. రద్దు, మళ్లీ చేసే నోటిఫికేషన్‌లను లేదా అన్నింటినీ ఆఫ్ చేయవచ్చు.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "ఇంటర్‌ఫేస్ పరిమాణం, రంగు, నోటిఫికేషన్‌లు, స్లైడర్‌లు, కాన్వాస్ చుట్టూ ప్రదేశం, రంగులో బ్రష్ ప్రివ్యూలు. ఒక్కోదానికి స్విచ్ ఉంది.",
+      "Change the app's size, colours and canvas background.": "యాప్ పరిమాణం, రంగులు, కాన్వాస్ నేపథ్యం మార్చండి.",
       "Top bar": "పై పట్టీ",
       "UI stays below status bar": "ఇంటర్‌ఫేస్ స్టేటస్ పట్టీ కింద ఉంటుంది",
       "°": "°"
@@ -1130,7 +1130,7 @@
       "Slider look": "หน้าตาตัวเลื่อน",
       "The brush in use too": "รวมแปรงที่ใช้อยู่ด้วย",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ปรับขนาดและสีของส่วนควบคุมโดยตั้งค่าแต่ละส่วนแยกกันได้ ซ่อนการแจ้งเตือนเลิกทำและทำซ้ำ หรือซ่อนการแจ้งเตือนทุกคำสั่ง",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "เปิดปิดตัวเลือกขนาด สี การแจ้งเตือน ตัวเลื่อน พื้นที่รอบแคนวาส และตัวอย่างแปรงตามสีได้แยกกัน",
+      "Change the app's size, colours and canvas background.": "เปลี่ยนขนาด สี และพื้นหลังผืนผ้าใบของแอป",
       "Top bar": "แถบด้านบน",
       "UI stays below status bar": "วางส่วนควบคุมใต้แถบสถานะ",
       "°": "°"
@@ -1165,7 +1165,7 @@
       "Slider look": "Sürgü görünümü",
       "The brush in use too": "Kullanılan fırça da",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Arayüzün rengini ve boyutunu istediğiniz gibi ayarlayın. Her bölüm ayrı boyutlandırılabilir. Geri alma ve yineleme bildirimlerini veya tüm bildirimleri gizleyin.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Arayüz boyutu, renkleri, bildirimler, sürgüler, tuval çevresi ve renkli fırça önizlemeleri. Her biri ayrı ayrı açılıp kapatılabilir.",
+      "Change the app's size, colours and canvas background.": "Uygulamanın boyutunu, renklerini ve tuval arka planını değiştir.",
       "Top bar": "Üst çubuk",
       "UI stays below status bar": "Arayüzü durum çubuğunun altında tut",
       "°": "°"
@@ -1200,7 +1200,7 @@
       "Slider look": "Вигляд повзунків",
       "The brush in use too": "Також поточний пензель",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Змінюйте розмір усього інтерфейсу або окремих частин, його колір і показ сповіщень про дії, скасування й повторення.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Розмір і колір інтерфейсу, сповіщення, вигляд повзунків, тло навколо полотна й кольорові зразки пензлів мають окремі налаштування.",
+      "Change the app's size, colours and canvas background.": "Змінюйте розмір, кольори та тло полотна застосунку.",
       "Top bar": "Верхня панель",
       "UI stays below status bar": "Інтерфейс нижче рядка стану",
       "°": "°"
@@ -1235,7 +1235,7 @@
       "Slider look": "سلائیڈر کی شکل",
       "The brush in use too": "استعمال ہونے والا برش بھی",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "انٹرفیس کا رنگ اور سائز اپنی پسند سے بدلیں۔ ہر حصے کا سائز الگ مقرر کر سکتے ہیں۔ واپسی اور تکرار کی اطلاعات یا تمام اطلاعات چھپا سکتے ہیں۔",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "انٹرفیس کا سائز، رنگ، اطلاعات، سلائیڈر، کینوس کا احاطہ اور برش کے رنگین پیش منظر۔ ہر اختیار الگ سے چالو یا بند کیا جا سکتا ہے۔",
+      "Change the app's size, colours and canvas background.": "ایپ کا سائز، رنگ اور کینوس کا پس منظر بدلیں۔",
       "Top bar": "اوپری پٹی",
       "UI stays below status bar": "انٹرفیس اسٹیٹس بار کے نیچے رہے",
       "°": "°"
@@ -1270,7 +1270,7 @@
       "Slider look": "Kiểu thanh trượt",
       "The brush in use too": "Cả cọ đang dùng",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Chỉnh cỡ và màu giao diện. Có thể chỉnh riêng cỡ từng phần, ẩn thông báo hoàn tác và làm lại hoặc ẩn mọi thông báo.",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "Có thể bật tắt riêng các tùy chọn cỡ và màu giao diện, thông báo, thanh trượt, vùng quanh khung vẽ và mẫu cọ có màu.",
+      "Change the app's size, colours and canvas background.": "Đổi kích thước, màu sắc và nền khung vẽ của ứng dụng.",
       "Top bar": "Thanh trên",
       "UI stays below status bar": "Giao diện nằm dưới thanh trạng thái",
       "°": "°"
@@ -1305,7 +1305,7 @@
       "Slider look": "滑块外观",
       "The brush in use too": "同时应用于当前笔刷",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "可以调整界面颜色和整体大小，也可分别调整各部分的大小。可以隐藏撤销和重做提示，或隐藏所有操作提示。",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "界面大小和颜色、操作提示、滑块、画布周边和彩色笔刷预览都可独立设置。",
+      "Change the app's size, colours and canvas background.": "更改应用的大小、颜色和画布背景。",
       "Top bar": "顶部栏",
       "UI stays below status bar": "界面保持在状态栏下方",
       "°": "°"
@@ -1340,7 +1340,7 @@
       "Slider look": "滑桿外觀",
       "The brush in use too": "同時套用至目前筆刷",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "可以調整介面顏色和整體大小，也可分別調整各部分的大小。可以隱藏復原和重做提示，或隱藏所有操作提示。",
-      "The interface's size, colour and notices, its sliders, the area round the canvas and coloured brush previews, each with a switch of its own.": "介面大小和顏色、操作提示、滑桿、畫布周邊和彩色筆刷預覽都可獨立設定。",
+      "Change the app's size, colours and canvas background.": "變更應用程式的大小、顏色和畫布背景。",
       "Top bar": "上方工具列",
       "UI stays below status bar": "介面保持在狀態列下方",
       "°": "°"
