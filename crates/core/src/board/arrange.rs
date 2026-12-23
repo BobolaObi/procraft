@@ -35,6 +35,8 @@ pub(crate) struct Arranging {
     press: Option<Press>,
     /// What the plugin was last told: the pictures, and those picked.
     told: (Vec<BoardPicture>, Vec<u64>),
+    /// The person picked or moved some while a plugin's step was open: told once it ends.
+    by_hand: bool,
 }
 
 impl Arranging {
@@ -177,6 +179,10 @@ impl State {
     /// The pictures and those picked as they are now taken as told (see [`State::tell_board`]).
     pub(crate) fn told_board(&mut self) {
         let Some(arranging) = self.board.arranging.as_mut() else { return };
+        // (what was done by hand meanwhile is told, with the frame asked for next)
+        if std::mem::take(&mut arranging.by_hand) {
+            return;
+        }
         self.board.picked.retain(|id| self.doc.board.iter().any(|p| p.id == *id));
         arranging.told = (self.doc.board.clone(), self.board.picked.clone());
     }
@@ -215,7 +221,7 @@ impl CanvasSession {
         st.let_go_of_drag();
         st.board.arranging = plugin.map(|plugin| {
             let told = (st.doc.board.clone(), st.board.picked.clone());
-            Arranging { plugin, crop, several, press: None, told }
+            Arranging { plugin, crop, several, press: None, told, by_hand: false }
         });
         self.shared.frame(st);
         true
@@ -282,6 +288,7 @@ impl CanvasSession {
             let Some(drag) = Drag::begin(&st.doc.board, picked, grip, press.at) else { return Arranged::Nothing };
             press.drag = Some((drag, Box::new(st.doc.clone())));
         }
+        arranging.by_hand |= st.plugin_stepping > 0;
         if let Some((drag, _)) = &press.drag {
             for moved in drag.to(to) {
                 if let Some(p) = st.doc.board.iter_mut().find(|p| p.id == moved.id) {
@@ -302,6 +309,7 @@ impl CanvasSession {
         let Some(arranging) = st.board.arranging.as_mut() else { return };
         let several = several || arranging.several;
         let Some(press) = arranging.press.take() else { return };
+        arranging.by_hand |= st.plugin_stepping > 0;
         let picked = &mut st.board.picked;
         match (press.drag, press.under) {
             (Some((_, before)), _) if cancelled => st.doc.board = before.board,

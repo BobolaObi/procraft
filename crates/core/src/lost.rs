@@ -361,6 +361,7 @@ fn carry_over(st: &mut State, old: &mut State) {
     // the plugins, as the session last took them up
     swap(&mut st.hooks, &mut old.hooks);
     swap(&mut st.plugin_stepping, &mut old.plugin_stepping);
+    swap(&mut st.held_pen, &mut old.held_pen);
     swap(&mut st.plugin_look, &mut old.plugin_look);
     swap(&mut st.plugin_dim, &mut old.plugin_dim);
     swap(&mut st.plugin_paper, &mut old.plugin_paper);

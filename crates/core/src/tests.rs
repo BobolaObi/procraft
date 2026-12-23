@@ -10905,17 +10905,18 @@ fn no_stroke_or_undo_joins_a_plugins_change_while_it_goes_on() {
     dot(20.0);
     {
         let _step = s.plugin_step();
-        // a stroke and an undo while a plugin's action runs: neither happens
+        // a stroke while a plugin's action runs waits for its end; undo asked for on its own thread
+        // is turned away
         dot(80.0);
         assert!(s.undo().is_none());
+        assert_eq!(pixel(&s, 80, 50), [255, 255, 255, 255], "no stroke while the plugin's change goes on");
     }
-    assert_eq!(pixel(&s, 80, 50), [255, 255, 255, 255], "no stroke while the plugin's change went on");
+    assert_eq!(pixel(&s, 80, 50)[0], 0, "drawn once it has ended");
     assert_eq!(pixel(&s, 20, 50)[0], 0, "and the one before wasn't undone");
-    // once it has ended, both go as ever
-    dot(80.0);
-    assert_eq!(pixel(&s, 80, 50)[0], 0);
+    // a step of its own
     s.undo();
     assert_eq!(pixel(&s, 80, 50), [255, 255, 255, 255]);
+    assert_eq!(pixel(&s, 20, 50)[0], 0);
 }
 
 #[test]

@@ -98,6 +98,7 @@ mod gradients;
 mod grain_store;
 mod guide;
 mod held;
+mod held_pen;
 mod history;
 #[cfg(test)]
 mod history_kept_tests;
@@ -1079,9 +1080,11 @@ pub(crate) struct State {
     /// Where the library was last kept or read whole, and what it held then (see
     /// `brush_library::Images::Told`): kept again only once that changes.
     pub(crate) library_kept: Option<(std::path::PathBuf, u64)>,
-    /// Plugins' changes in progress (an action's or a panel touch's): while any is, no stroke
-    /// begins and undo and redo wait, or they would join its step.
+    /// Plugins' changes in progress (an action's or a panel touch's): while any is, strokes, undo
+    /// and redo wait, or they would join its step.
     pub(crate) plugin_stepping: u32,
+    /// What the painter did meanwhile, waiting for them to end (see `held_pen.rs`).
+    pub(crate) held_pen: held_pen::HeldPen,
     /// The [`State::revision`] version 2 plugins were last told the layers changed at
     /// (`layer.change`): told again, at most once a frame, when it moves on.
     pub(crate) v2_told_revision: u64,
@@ -3194,7 +3197,9 @@ impl Shared {
                 hooks.post_v2(event, &serde_json::json!({ "revision": st.revision }));
             }
         }
+        // (nor while strokes that waited are drawn with the view as it was then)
         if st.plugin_stepping == 0
+            && !st.held_pen_passes()
             && let Some(hooks) = st.hooks.clone()
         {
             tell_v2_frame(st, &hooks);
@@ -3785,6 +3790,7 @@ impl CanvasSession {
             wet_pictures: Default::default(),
             library_kept: None,
             plugin_stepping: 0,
+            held_pen: held_pen::HeldPen::default(),
             v2_told_revision: 0,
             v2_told_current: painted_on,
             v2_told_layers: None,
@@ -4189,21 +4195,24 @@ impl CanvasSession {
 
     /// A stroke starts, as [`CanvasSession::stroke_begin`] starts it, the canvas held.
     pub(crate) fn stroke_begin_held(&self, st: &mut State, pointer: PointerKind, samples: Vec<PenSample>) {
-        // (its input waits for the frames where they take it, until it ends)
-        self.shared.stroke_open.store(true, std::sync::atomic::Ordering::Release);
-        self.shared.forget_painted_turn();
-        // (input left waiting by a stroke that has gone is for no stroke now)
-        self.shared.drop_queued_input();
+        // (one that waited did all this as its pen came down: the input waiting now is its own)
+        if !st.held_pen_passes() {
+            // (its input waits for the frames where they take it, until it ends)
+            self.shared.stroke_open.store(true, std::sync::atomic::Ordering::Release);
+            self.shared.forget_painted_turn();
+            // (input left waiting by a stroke that has gone is for no stroke now)
+            self.shared.drop_queued_input();
+        }
+        // a plugin changing the artwork: it begins as that step ends, or it would join it
+        if st.hold_begin(pointer, &samples) {
+            return;
+        }
         // pressed as plugins say, before anything takes them
         let mut samples = samples;
         st.press(Some(pointer), &mut samples);
         // a plugin's own artwork takes its strokes itself
         if st.plugin_touch(plugin_artwork::Phase::Down, &samples) {
             self.shared.frame(st);
-            return;
-        }
-        // a plugin changing the artwork: this stroke would join its step
-        if st.plugin_stepping > 0 {
             return;
         }
         // radial symmetry in as many parts as a plugin says, for this stroke
@@ -4546,9 +4555,15 @@ impl Shared {
     fn end_stroke_now(&self, st: &mut State, samples: Vec<PenSample>) -> bool {
         self.forget_painted_turn();
         st.pad_touching = false;
-        self.stroke_open.store(false, std::sync::atomic::Ordering::Release);
-        // (the input waiting for the canvas came before)
-        self.take_queued_input(st);
+        // (of one that waited for a plugin's step, what waits now came after its end)
+        if !st.held_pen_passes() {
+            self.stroke_open.store(false, std::sync::atomic::Ordering::Release);
+            // (the input waiting for the canvas came before)
+            self.take_queued_input(st);
+        }
+        if st.hold_end(&samples) {
+            return false;
+        }
         let mut samples = samples;
         st.press(None, &mut samples);
         st.airbrush = None;
@@ -4643,6 +4658,9 @@ impl Shared {
     fn add_samples(&self, st: &mut State, samples: Vec<PenSample>, ahead_later: bool) {
         #[cfg(test)]
         SAMPLES_TAKEN_HERE.with(|n| n.set(n.get() + samples.len()));
+        if st.hold_add(&samples) {
+            return;
+        }
         self.stroke_lag.lock().taken(samples.len());
         let mut samples = samples;
         st.press(None, &mut samples);
@@ -4706,6 +4724,9 @@ impl Shared {
     /// Where the input is predicted to go next, the canvas held (see
     /// [`CanvasSession::stroke_predict`]).
     fn predict_samples(&self, st: &mut State, samples: Vec<PenSample>) {
+        if st.stroke_waits() {
+            return;
+        }
         let mut samples = samples;
         st.press_predicted(&mut samples);
         if st.scene_shown() {
@@ -4751,6 +4772,9 @@ impl CanvasSession {
         self.shared.forget_painted_turn();
         self.shared.stroke_open.store(false, std::sync::atomic::Ordering::Release);
         self.shared.drop_queued_input();
+        if st.hold_cancel() {
+            return;
+        }
         st.airbrush = None;
         st.pad_touching = false;
         if st.plugin_touch(plugin_artwork::Phase::Off, &[]) {
@@ -5356,7 +5380,16 @@ impl CanvasSession {
     }
 
     /// Undoes the last step; returns what it was called, if it was named.
+    /// While a plugin changes the artwork it waits for that step to end, and names nothing.
     pub fn undo(&self) -> Option<String> {
+        if self.step_back_waits(true) {
+            return None;
+        }
+        self.undo_now_noted()
+    }
+
+    /// [`CanvasSession::undo`], waiting for nothing.
+    pub(crate) fn undo_now_noted(&self) -> Option<String> {
         let before = self.steps_ahead();
         let name = self.undo_now();
         self.note_step(trail::Act::Undo, before, name.as_deref());
@@ -5365,11 +5398,6 @@ impl CanvasSession {
 
     /// [`CanvasSession::undo`], before the trail notes it.
     fn undo_now(&self) -> Option<String> {
-        // (nothing while a plugin changes the artwork: its step isn't one yet)
-        if self.shared.lock().plugin_stepping > 0 {
-            trail::note(trail::Act::UndoRefused, [0; 3]);
-            return None;
-        }
         // Crop and Resize or the guide editor open: its own steps, the artwork under it staying as it is
         if let Some(name) = self.step_editor(true) {
             return name;
@@ -5447,7 +5475,16 @@ impl CanvasSession {
     }
 
     /// Redoes the last step undone; returns what it was called, if it was named.
+    /// While a plugin changes the artwork it waits as undo does.
     pub fn redo(&self) -> Option<String> {
+        if self.step_back_waits(false) {
+            return None;
+        }
+        self.redo_now_noted()
+    }
+
+    /// [`CanvasSession::redo`], waiting for nothing.
+    pub(crate) fn redo_now_noted(&self) -> Option<String> {
         let before = self.steps_ahead();
         let name = self.redo_now();
         self.note_step(trail::Act::Redo, before, name.as_deref());
@@ -5456,10 +5493,6 @@ impl CanvasSession {
 
     /// [`CanvasSession::redo`], before the trail notes it.
     fn redo_now(&self) -> Option<String> {
-        if self.shared.lock().plugin_stepping > 0 {
-            trail::note(trail::Act::UndoRefused, [0; 3]);
-            return None;
-        }
         // Crop and Resize or the guide editor open: its own steps, the artwork under it staying as it is
         if let Some(name) = self.step_editor(false) {
             return name;

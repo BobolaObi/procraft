@@ -666,6 +666,7 @@ impl crate::State {
     pub(crate) fn idle(&self) -> bool {
         self.settled()
             && self.stroke.is_none()
+            && self.held_pen.is_empty()
             && self.plugin_artwork.as_ref().is_none_or(|a| !a.down)
             && self.shape.is_none()
             && self.scene.as_ref().is_none_or(|s| !s.stroking)
@@ -2415,6 +2416,8 @@ impl CanvasSession {
         if let Some(gpu) = gpu {
             gpu.takes_work().map_err(|e| file_error(crate::message!("reading the layers"), e))?;
         }
+        // (strokes waiting for a plugin's step are drawn first)
+        self.await_held_pen();
         // a stroke still open ends with the save: ended now, its end laid a share at a time before
         // the snapshot rather than at once in its hold
         self.shared.lock().finish_stroke();

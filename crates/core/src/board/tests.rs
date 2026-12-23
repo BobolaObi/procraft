@@ -559,6 +559,16 @@ fn arranged_by_hand_a_tap_picks_a_drag_moves_the_nodes_scale_and_turn_and_the_pl
     // a tap on the red one (its middle at window 160, 160)
     assert!(!drag(s, (160.0, 160.0), (160.0, 160.0)).contains(&TouchCommand::PicturesArranged));
     assert_eq!(stage.told(), [json!({ "type": "pictures", "selected": [a], "arranging": true, "changed": false })]);
+    // tapped while a plugin's step is open: told once it ends
+    let step = s.plugin_step();
+    drag(s, (290.0, 100.0), (290.0, 100.0));
+    assert!(stage.told().is_empty());
+    drop(step);
+    assert_eq!(stage.told().last().expect("told")["selected"], json!([]));
+    let step = s.plugin_step();
+    drag(s, (160.0, 160.0), (160.0, 160.0));
+    drop(step);
+    assert_eq!(stage.told().last().expect("told")["selected"], json!([a]));
     // its box shows on the window
     let px = stage.window();
     assert!(at(&px, 120, 160)[2] > 200 && at(&px, 120, 160)[0] < 90, "{:?}", at(&px, 120, 160));

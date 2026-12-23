@@ -15,6 +15,7 @@
 //! `craft_message(at: i32, len: i32) -> i32` (a message, JSON text), and may export `craft_stop()`
 //! (or the same under `procraft_`), and imports only the interface's functions.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -44,7 +45,8 @@ pub(crate) const MOST_MESSAGE_TIME: Duration = Duration::from_secs(20);
 /// The longest a plugin's change waits for a stroke being drawn to end, before it goes ahead.
 const MOST_PEN_WAIT: Duration = Duration::from_secs(120);
 const STOP_FUEL: u64 = 20_000_000;
-const FUEL_SLICE: u64 = 100_000_000;
+/// (Short enough that a step the pen waits for ends in time: see [`HostState::step_aside`].)
+const FUEL_SLICE: u64 = 20_000_000;
 /// The most bytes of a method's name, its arguments and a reply.
 const MOST_METHOD: usize = 128;
 const MOST_ARGS: usize = 64 << 20;
@@ -534,7 +536,7 @@ pub(crate) struct HostState {
     /// The reply to its last call, until it takes it.
     reply: Vec<u8>,
     /// The step what it changes in the artwork goes into, from its first change in a message.
-    step: Option<OwnedPluginStep>,
+    step: RefCell<Option<OwnedPluginStep>>,
     /// How long this message waited for a stroke being drawn to end: not counted against its time.
     waited: Duration,
     /// What its last utility made (`craft_plugin_host::utilities`), until it reads it.
@@ -552,7 +554,8 @@ impl HostState {
     /// call about to change it. A stroke being drawn ends as the pen lifts, never cut short by a
     /// plugin: its first change waits for the pen (and that wait isn't counted against its time).
     pub(crate) fn changing(&mut self) -> Option<Arc<CanvasSession>> {
-        if let Some(step) = &self.step {
+        self.step_aside();
+        if let Some(step) = self.step.get_mut() {
             return Some(Arc::clone(step.session()));
         }
         let session = self.shared.artwork()?;
@@ -560,8 +563,28 @@ impl HostState {
         let (step, waited) =
             OwnedPluginStep::begin_after_pen(Arc::clone(&session), MOST_PEN_WAIT, || shared.stopping());
         self.waited += waited;
-        self.step = Some(step);
+        *self.step.get_mut() = Some(step);
         Some(session)
+    }
+
+    /// The message's step ended early if the pen, undo or redo have waited for it long enough (see
+    /// `held_pen.rs`): what the message changes after is another step, begun once the pen lifts.
+    /// Between two of its calls or its code's slices only, so no call's change is cut in two.
+    fn step_aside(&self) {
+        let enough = self.step.borrow().as_ref().is_some_and(|step| step.waited_enough());
+        if enough {
+            self.end_step();
+            self.shared.wake_if_dirty();
+        }
+    }
+
+    /// What it changed in the artwork so far is one step; what waited for it is done, and the app
+    /// woken after to show it.
+    fn end_step(&self) {
+        let step = self.step.take();
+        if step.is_some_and(OwnedPluginStep::end) {
+            self.shared.mark_dirty();
+        }
     }
 
     /// `time` the app spent on a call's own work, not counted against the message's time.
@@ -571,7 +594,7 @@ impl HostState {
 
     /// The artwork open, to read.
     pub(crate) fn reading(&self) -> Option<Arc<CanvasSession>> {
-        match &self.step {
+        match &*self.step.borrow() {
             Some(step) => Some(Arc::clone(step.session())),
             None => self.shared.artwork(),
         }
@@ -606,7 +629,10 @@ fn long_call<P: WasmParams, R: WasmResults>(
         slice: FUEL_SLICE,
         until,
         later: |state: &HostState| state.waited,
-        cancelled: |state: &HostState| state.shared.stopping(),
+        cancelled: |state: &HostState| {
+            state.step_aside();
+            state.shared.stopping()
+        },
     };
     func.call_sliced(store, params, budget).map_err(|e| Stop::of(&e))
 }
@@ -792,7 +818,13 @@ impl Running {
             .build();
         let mut store = Store::new(
             engine,
-            HostState { shared, reply: Vec::new(), step: None, waited: Duration::ZERO, answer: Vec::new() },
+            HostState {
+                shared,
+                reply: Vec::new(),
+                step: RefCell::default(),
+                waited: Duration::ZERO,
+                answer: Vec::new(),
+            },
             limits,
         );
         store.set_fuel(START_FUEL).map_err(|_| Stop::Damaged)?;
@@ -810,7 +842,7 @@ impl Running {
         let mut running = Running { store, calls };
         let mut left = START_FUEL;
         let started = long_call(&mut running.store, &start, (), &mut left, Instant::now() + MOST_MESSAGE_TIME);
-        running.store.data_mut().step = None;
+        running.store.data_mut().end_step();
         if started? != 0 {
             return Err(Stop::Nonsense);
         }
@@ -830,7 +862,7 @@ impl Running {
             long_call(&mut self.store, &self.calls.message, (at as i32, len), &mut left, until)
         })();
         // what it changed in the artwork is one step, however it ended
-        self.store.data_mut().step = None;
+        self.store.data_mut().end_step();
         answer.map(|_| ())
     }
 
@@ -839,7 +871,7 @@ impl Running {
         if let Some(stop) = &self.calls.stop {
             let mut left = STOP_FUEL;
             let _ = long_call(&mut self.store, stop, (), &mut left, Instant::now() + Duration::from_secs(1));
-            self.store.data_mut().step = None;
+            self.store.data_mut().end_step();
         }
     }
 }
@@ -914,7 +946,7 @@ pub(crate) mod tests {
 
     /// The state plugin `shared`'s calls are made in, without its thread.
     pub(crate) fn state_of(shared: Arc<HostShared>) -> HostState {
-        HostState { shared, reply: Vec::new(), step: None, waited: Duration::ZERO, answer: Vec::new() }
+        HostState { shared, reply: Vec::new(), step: RefCell::default(), waited: Duration::ZERO, answer: Vec::new() }
     }
 
     #[test]

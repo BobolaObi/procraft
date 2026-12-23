@@ -507,6 +507,9 @@ fn a_plugin_changing_the_artwork_while_a_stroke_is_drawn_waits_for_the_pen_to_li
     use crate::tests::sample;
     let named = |s: &crate::CanvasSession| s.layers().iter().any(|l| l.name == "Ticked");
     s.stroke_begin(crate::PointerKind::Stylus, vec![sample(6.0, 48.0, 0.0)]);
+    // (begun inside one of its steps, it starts as that ends; that step's change is not counted)
+    until("the stroke began", || s.shared.lock().stroke.is_some());
+    s.shared.lock().doc.rename(procraft_engine::document::LayerId(layer), "Not yet");
     let mut changed_during = 0;
     for i in 1..=20 {
         std::thread::sleep(Duration::from_millis(8));
@@ -557,8 +560,8 @@ fn a_plugin_changing_the_artwork_while_a_stroke_is_drawn_waits_for_the_pen_to_li
     assert_eq!((start, middle), (0, 0), "the stroke was cut in pieces");
     assert!(plugins.set_on("jane.ticks".into(), true));
     until("it ticks again", || runs_v2(&plugins, "jane.ticks"));
-    // dabs begun one after another while it ticks: one begun inside one of its steps is lost, as
-    // undo is while one is held (the window: from its first change to the end of its message)
+    // dabs begun one after another while it ticks: none is lost, whether or not it began inside
+    // one of its steps
     s.set_color(0.0, 0.0, 0.0);
     let dabs = s.add_layer();
     let spots: Vec<(f32, f32)> = (0..100).map(|i| (4.0 + (i % 10) as f32 * 9.5, 4.0 + (i / 10) as f32 * 9.5)).collect();
@@ -567,12 +570,65 @@ fn a_plugin_changing_the_artwork_while_a_stroke_is_drawn_waits_for_the_pen_to_li
         s.stroke_end(vec![sample(x + 1.0, y, 8.0)]);
         std::thread::sleep(Duration::from_millis(1));
     }
+    until("no dab waits", || s.shared.lock().held_pen.is_empty());
+    println!("the longest a dab waited for the plugin: {:?}", s.shared.lock().held_pen.longest);
     let _ = crate::tests::pixel(&s, 0, 0);
     let px = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(dabs)).unwrap();
     let lost = spots.iter().filter(|(x, y)| px[((*y as usize) * 96 + *x as usize) * 4 + 3] == 0).count();
     println!("dabs lost while a plugin ticks every 10 ms: {lost} of {}", spots.len());
-    assert!(lost <= 10, "{lost} dabs lost");
+    assert_eq!(lost, 0, "dabs lost");
     plugins.set_on("jane.ticks".into(), false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plugin_long_at_its_change_gives_way_to_the_pen_and_goes_on_after_it() {
+    let Some(s) = crate::tests::session(96, 96) else { return };
+    crate::tests::no_streamline(&s);
+    let dir = store("long");
+    let plugins = Plugins::with_store(dir.clone());
+    s.use_plugins(Arc::clone(&plugins));
+    let layer = s.layers()[0].id;
+    // a change, long work, and another change, all in one message (which comes again and again: the
+    // second is of something the first doesn't set back)
+    let [first, second] = [r#""name":"First""#, r#""opacity":0.5"#].map(|set| format!(r#"{{"id":{layer},{set}}}"#));
+    let module = module_of(
+        &["timers.every", r#"{"ms":10}"#, "layers.set", &first, &second],
+        |p| call(p[0].0, p[0].1, p[1].0, p[1].1),
+        |p| {
+            let set = |n: usize| call(p[2].0, p[2].1, p[n].0, p[n].1);
+            let work = "(local.set $i (i32.const 600000000))
+                (loop $l (br_if $l (local.tee $i (i32.sub (local.get $i) (i32.const 1)))))";
+            format!("{}{work}{}", set(3), set(4))
+        },
+    );
+    assert_eq!(plugins.install(v2_package("jane.long", &module)), None);
+    assert!(plugins.set_on("jane.long".into(), true));
+    let named = || s.layers().iter().any(|l| l.name == "First");
+    let went_on = || s.layers()[0].opacity < 0.9;
+    until("it is at work inside its step", || named() && s.shared.lock().plugin_stepping > 0);
+    use crate::tests::sample;
+    let began = Instant::now();
+    s.stroke_begin(crate::PointerKind::Stylus, vec![sample(6.0, 48.0, 0.0)]);
+    let begun_in = began.elapsed();
+    until("the stroke began", || s.shared.lock().stroke.is_some());
+    let waited = s.shared.lock().held_pen.longest;
+    println!("begun in {begun_in:?}, the plugin gave way after {waited:?}");
+    assert!(waited < Duration::from_secs(2), "the pen waited {waited:?}");
+    // its next change waits for the pen to lift
+    assert!(!went_on(), "its work was over before the pen came down");
+    std::thread::sleep(Duration::from_millis(300));
+    for i in 1..=20 {
+        s.stroke_add(vec![sample(6.0 + i as f32 * 4.0, 48.0, f64::from(i) * 8.0)]);
+    }
+    assert!(!went_on(), "changed while the pen was down");
+    s.stroke_end(vec![sample(88.0, 48.0, 168.0)]);
+    let _ = crate::tests::pixel(&s, 0, 0);
+    let px = s.shared.lock().layer_pixels(procraft_engine::document::LayerId(layer)).unwrap();
+    let along = [10, 30, 50, 70, 86].map(|x| px[(48 * 96 + x) * 4 + 3]);
+    assert!(along.iter().all(|&a| a > 0), "the stroke was cut short: {along:?}");
+    until("it went on", went_on);
+    assert!(plugins.set_on("jane.long".into(), false));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

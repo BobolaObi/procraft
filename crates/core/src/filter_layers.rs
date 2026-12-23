@@ -602,7 +602,8 @@ impl CanvasSession {
     /// Filter layer `layer`, just added and cancelled in its first settings, taken away again: its
     /// adding undone, with nothing to redo.
     pub(crate) fn take_back_added(&self, layer: LayerId) {
-        let undone = self.undo();
+        // (the step on top is a plugin's while one is open: not this one)
+        let undone = if self.step_back_would_wait() { None } else { self.undo() };
         let gone = self.shared.lock().doc.layer(layer).is_none();
         if gone && undone.as_deref() == Some(NEW_STEP) {
             if let Some(canvas) = self.shared.lock().canvas.as_mut() {

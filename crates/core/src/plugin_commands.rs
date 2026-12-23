@@ -352,7 +352,7 @@ impl OwnedPluginStep {
         loop {
             let mut st = session.shared.lock();
             // (looked at and marked under one hold of the canvas: no stroke begins in between)
-            if st.stroke.is_none() || stop() || started.elapsed() >= most {
+            if (st.stroke.is_none() && st.held_pen.is_empty()) || stop() || started.elapsed() >= most {
                 session.mark_plugin_step(&mut st);
                 drop(st);
                 return (OwnedPluginStep(session), started.elapsed());
@@ -360,6 +360,21 @@ impl OwnedPluginStep {
             drop(st);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    /// Whether the pen, undo or redo have waited for it so long that it is to end. (Not known while
+    /// something else holds the canvas: asked again soon.)
+    pub(crate) fn waited_enough(&self) -> bool {
+        self.0.shared.try_lock().is_some_and(|st| st.held_pen.waited_enough())
+    }
+
+    /// Ended: whether something the painter did had waited for it.
+    pub(crate) fn end(self) -> bool {
+        let session = Arc::clone(&self.0);
+        let before = session.shared.lock().held_pen.times;
+        drop(self);
+        let now = session.shared.lock().held_pen.times;
+        now != before
     }
 
     pub(crate) fn session(&self) -> &Arc<CanvasSession> {
@@ -374,8 +389,8 @@ impl Drop for OwnedPluginStep {
 }
 
 impl CanvasSession {
-    /// Marks the history before a plugin's action or panel touch: until what this gives goes, no
-    /// stroke begins and undo and redo wait (they would join the plugin's step).
+    /// Marks the history before a plugin's action or panel touch: until what this gives goes,
+    /// strokes, undo and redo wait (they would join the plugin's step).
     pub(crate) fn plugin_step(&self) -> PluginStep<'_> {
         let mut st = self.shared.lock();
         self.mark_plugin_step(&mut st);
@@ -393,6 +408,7 @@ impl CanvasSession {
             canvas.mark_steps();
         }
         st.plugin_stepping += 1;
+        st.held_pen.step_begun();
     }
 
     /// What a plugin's action changed becomes one step undo takes back.
@@ -400,6 +416,7 @@ impl CanvasSession {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.plugin_stepping = st.plugin_stepping.saturating_sub(1);
+        st.held_pen.step_ended();
         if st.plugin_stepping == 0
             && let Some(canvas) = st.canvas.as_mut()
         {
@@ -411,6 +428,8 @@ impl CanvasSession {
             crate::told_as_is(st);
         }
         self.shared.frame(st);
+        // then what the painter did meanwhile
+        self.let_held_pen_go(guard);
     }
 
     /// `part` (premultiplied RGBA8, its rows) written over layer `id` inside `rect`.
