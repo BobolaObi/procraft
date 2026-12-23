@@ -108,6 +108,16 @@ fn pen_runs(quick: crate::QuickAction, at: (f32, f32), out: &mut Vec<TouchComman
     }
 }
 
+/// What a pen's button set to `does` in Pen buttons does in Crop and Resize and the guide editor.
+fn pen_runs_in_editor(does: Option<crate::QuickAction>, at: (f32, f32), out: &mut Vec<TouchCommand>) {
+    let taken = |action: &crate::QuickAction| {
+        crate::commands::runs_in_editors(&crate::AppCommand::Quick { action: *action, x: at.0, y: at.1 })
+    };
+    if let Some(action) = does.filter(taken) {
+        pen_runs(action, at, out);
+    }
+}
+
 /// The pen's hover and squeeze, kept with the touches.
 #[derive(Default)]
 pub(super) struct PenState {
@@ -239,6 +249,8 @@ impl CanvasSession {
     /// eraser is borrowed until the button is let go ([`CanvasSession::touch_pen_button_up`]);
     /// set to an action in Pen buttons as well, a quick press with no touch meanwhile does that
     /// action as it is let go, at the next tick.
+    /// In Crop and Resize and the guide editor, only undo and redo set in Pen buttons (and what
+    /// moves the view).
     pub fn touch_pen_button(&self, second: bool, x: f32, y: f32) -> Vec<TouchCommand> {
         let (action, does, runs) = {
             let t = self.touches();
@@ -253,6 +265,10 @@ impl CanvasSession {
             }
         };
         let mut out = Vec::new();
+        if self.touches().in_editor() {
+            pen_runs_in_editor(does, (x, y), &mut out);
+            return out;
+        }
         if let Some(key) = runs {
             out.push(TouchCommand::RunPlugin { key, x, y });
             return out;
@@ -310,6 +326,10 @@ impl CanvasSession {
             let t = self.touches();
             (t.settings.pen_button, t.settings.pen_button_does, t.settings.pen_button_runs.clone())
         };
+        if self.touches().in_editor() {
+            pen_runs_in_editor(does, (x, y), &mut out);
+            return out;
+        }
         if let Some(key) = runs {
             out.push(TouchCommand::RunPlugin { key, x, y });
             return out;
@@ -343,7 +363,8 @@ impl CanvasSession {
             SqueezePhase::Began => {
                 t.pen.squeeze = None;
                 // painting, a squeeze does nothing, nor what follows of it
-                if matches!(t.mode, Mode::Pen | Mode::Finger) {
+                // (nor in Crop and Resize or the guide editor)
+                if matches!(t.mode, Mode::Pen | Mode::Finger) || t.in_editor() {
                     return out;
                 }
                 let at = match hover.or(t.pen.hover) {

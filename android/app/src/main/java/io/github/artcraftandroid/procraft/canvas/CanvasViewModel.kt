@@ -5779,7 +5779,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val video = { uri: android.net.Uri -> types[uri]?.startsWith("video/") == true }
         val (inserted, others) = uris.partition { types[it]?.startsWith("image/") == true || video(it) }
         others.forEach(::importBrushes)
-        if (inserted.isEmpty()) return
+        // (a picture isn't put on the artwork under Crop and Resize or the guide editor)
+        if (inserted.isEmpty() || guideEditing || cropRect != null) return
         if (transforming) endTransform(true)
         closePanels()
         viewModelScope.launch {

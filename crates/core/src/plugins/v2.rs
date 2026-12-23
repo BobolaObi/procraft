@@ -1052,8 +1052,12 @@ impl Plugins {
     /// plugins stepping in on it told (`commands.wrap`, `commands.replace`). True: the app does its
     /// own now, and tells [`Plugins::command_done`] after; false: a plugin replaced it, and the
     /// app's own comes back through [`Plugins::take_commands`] if the plugin lets it go ahead, fails
-    /// on it or takes too long.
+    /// on it or takes too long. False too for one not done with an editor open over the artwork (Crop
+    /// and Resize, the drawing guide's): nothing comes of it.
     pub fn dispatch(&self, command: AppCommand) -> bool {
+        if self.open_artwork().is_some_and(|artwork| !artwork.takes_command(&command)) {
+            return false;
+        }
         if !self.dispatcher.any() {
             return true;
         }
@@ -1091,9 +1095,16 @@ impl Plugins {
     }
 
     /// The app's commands plugins ran since this was last asked, in order, for the app to do as its
-    /// QuickMenu's buttons and its keyboard's shortcuts do them.
+    /// QuickMenu's buttons and its keyboard's shortcuts do them (without those not done with an
+    /// editor open over the artwork, as [`Plugins::dispatch`]).
     pub fn take_commands(&self) -> Vec<AppCommand> {
-        std::mem::take(&mut *self.commands_queue.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut commands = std::mem::take(&mut *self.commands_queue.lock().unwrap_or_else(|e| e.into_inner()));
+        if !commands.is_empty()
+            && let Some(artwork) = self.open_artwork()
+        {
+            commands.retain(|command| artwork.takes_command(command));
+        }
+        commands
     }
 
     /// The app's way to do what plugins ask that only it can (see [`PluginPlatform`]).

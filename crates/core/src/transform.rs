@@ -666,11 +666,21 @@ impl CanvasSession {
         begun
     }
 
+    /// Whether a transform is open: anything else done to the artwork (a layer cleared or copied by
+    /// its key, a plugin's change) ends it first, keeping it, and the apps then take its box away.
+    pub fn transform_open(&self) -> bool {
+        self.shared.lock().transform.is_some()
+    }
+
     /// [`CanvasSession::transform_begin`], before the trail notes it.
     fn transform_begin_now(&self) -> Option<TransformBox> {
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        // (not under Crop and Resize or the guide editor: a picture dropped there stays where it lands)
+        if st.editor_open() {
+            return None;
+        }
         st.finish_stroke();
         st.settle();
         let current = st.doc.current();

@@ -240,6 +240,37 @@ pub(crate) fn named(command: &AppCommand) -> Option<(&'static str, Value)> {
     COMMANDS.iter().find(|e| std::mem::discriminant(&e.route) == kind).map(|e| (e.name, args))
 }
 
+/// Whether `command` is done with Crop and Resize or the guide editor open: undo and redo (the
+/// editor's own steps) and moving the view. Every other works on the artwork under the editor, or
+/// opens something over it.
+pub(crate) fn runs_in_editors(command: &AppCommand) -> bool {
+    matches!(
+        command,
+        AppCommand::Quick {
+            action: QuickAction::None
+                | QuickAction::Undo
+                | QuickAction::Redo
+                | QuickAction::FitCanvas
+                | QuickAction::ActualSize,
+            ..
+        } | AppCommand::Key {
+            shortcut: KeyShortcut::Undo
+                | KeyShortcut::Redo
+                | KeyShortcut::ZoomView { .. }
+                | KeyShortcut::TurnView { .. }
+                | KeyShortcut::PanView { .. }
+                | KeyShortcut::FitView
+        }
+    )
+}
+
+impl crate::CanvasSession {
+    /// Whether the app does `command` now, however it was asked for (see [`runs_in_editors`]).
+    pub(crate) fn takes_command(&self, command: &AppCommand) -> bool {
+        runs_in_editors(command) || !self.shared.lock().editor_open()
+    }
+}
+
 /// The QuickMenu action keyboard shortcut `shortcut` does too, if it has one.
 fn key_as_quick(shortcut: KeyShortcut) -> Option<QuickAction> {
     Some(match shortcut {

@@ -2201,7 +2201,8 @@ impl Interface {
             }
         }
         self.library.add_brushes(session, brushes, true, &mut self.export_card);
-        if !pictures.is_empty() {
+        // (a picture isn't put on the artwork under Crop and Resize or the guide editor)
+        if !pictures.is_empty() && !self.crop.open && !self.guide_editor.open {
             self.open = None;
             self.insert_files(session, pictures, false);
         }
@@ -5030,7 +5031,12 @@ mod tests {
         /// `key` pressed and let go with Ctrl (and Shift) held, as a keyboard sends it or a tablet's
         /// driver for one of its buttons.
         fn ctrl_key(&mut self, key: Key, shift: bool) {
-            let modifiers = Modifiers { ctrl: true, command: true, shift, ..Modifiers::NONE };
+            self.key(key, true, shift);
+        }
+
+        /// `key` pressed and let go, with Ctrl (`ctrl`) and Shift (`shift`).
+        fn key(&mut self, key: Key, ctrl: bool, shift: bool) {
+            let modifiers = Modifiers { ctrl, command: ctrl, shift, ..Modifiers::NONE };
             for pressed in [true, false] {
                 self.events.push(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
             }
@@ -5258,6 +5264,86 @@ mod tests {
             assert_eq!(undone.iter().filter(|n| *n == "Paint stroke").count(), 3, "crop {crop}: {undone:?}");
         }
     }
+
+    /// Every key of the app's pressed (as the keyboard gives it) in Crop and Resize and the guide
+    /// editor, none of undo's: closed, the artwork, its steps, the tool and the brush are as they
+    /// were, and nothing opened.
+    #[test]
+    fn the_keys_leave_the_artwork_alone_in_crop_and_the_guide_editor() {
+        for crop in [true, false] {
+            let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            // (on already: the editor opened turns it on, a step)
+            w.session.set_guide_on(!crop);
+            for _ in 0..3 {
+                w.stroke();
+            }
+            w.session.select_shape(false, 100.0, 100.0, 500.0, 500.0, procraft_core::SelectionJoin::Add);
+            w.frame();
+            let seen = |w: &Window| {
+                let names: Vec<String> = w.session.layers().iter().map(|l| l.name.clone()).collect();
+                let picture = w.session.copy_canvas().map(|c| c.rgba);
+                let info = w.session.info();
+                (names, picture, info.tool, info.size, w.session.has_selection(), w.session.grey_view())
+            };
+            let before = seen(&w);
+            if crop {
+                w.ui.crop.begin(&w.session);
+            } else {
+                w.ui.guide_editor.begin(&w.session);
+            }
+            w.frame();
+            for (key, ctrl, shift) in WORKING_KEYS {
+                w.key(key, ctrl, shift);
+            }
+            w.frame();
+            assert!(w.ui.crop.open == crop && w.ui.guide_editor.open != crop, "still open");
+            assert!(w.ui.open.is_none() && !w.ui.transform.on && !w.ui.selection.on, "crop {crop}: nothing opened");
+            if crop {
+                w.session.set_touch_cropping(false);
+                w.session.crop_end(false);
+                w.ui.crop = Default::default();
+            } else {
+                w.session.set_touch_guide_editing(false);
+                w.session.guide_edit_end(false);
+                w.ui.guide_editor = Default::default();
+            }
+            for _ in 0..5 {
+                w.frame();
+            }
+            assert!(seen(&w) == before, "crop {crop}: the artwork, the tool and the brush as they were");
+            let undone: Vec<String> = std::iter::from_fn(|| w.session.undo()).take(10).collect();
+            assert_eq!(undone.iter().filter(|n| *n == "Paint stroke").count(), 3, "crop {crop}: {undone:?}");
+            assert!(undone[0] == "draw selection" && undone.len() <= 5, "crop {crop}: {undone:?}");
+        }
+    }
+
+    /// The app's keys that work on the artwork, or open something over it: with Ctrl, with Shift.
+    const WORKING_KEYS: [(Key, bool, bool); 24] = [
+        (Key::C, true, false),
+        (Key::X, true, false),
+        (Key::V, true, false),
+        (Key::A, true, false),
+        (Key::B, true, false),
+        (Key::U, true, false),
+        (Key::D, true, false),
+        (Key::J, true, false),
+        (Key::Backspace, true, false),
+        (Key::Delete, true, false),
+        (Key::Semicolon, true, false),
+        (Key::OpenBracket, true, false),
+        (Key::G, true, false),
+        (Key::E, false, false),
+        (Key::OpenBracket, false, false),
+        (Key::CloseBracket, false, true),
+        (Key::M, false, false),
+        (Key::S, false, false),
+        (Key::V, false, false),
+        (Key::L, false, false),
+        (Key::K, false, false),
+        (Key::X, false, false),
+        (Key::J, false, false),
+        (Key::U, false, false),
+    ];
 
     /// In Crop and Resize the turn's slider dragged is one step, however many moves, and another drag
     /// another; Ctrl+Z takes them back one at a time and Ctrl+Shift+Z makes them again. So in the

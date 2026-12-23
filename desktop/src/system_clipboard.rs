@@ -19,6 +19,10 @@ static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
 /// `then` with the system's clipboard; none if it can't be had.
 fn with_clipboard<T>(then: impl FnOnce(&mut arboard::Clipboard) -> T) -> Option<T> {
+    // (the tests' keys copy too: never over what the person has on theirs)
+    if cfg!(test) {
+        return None;
+    }
     let mut held = CLIPBOARD.lock().ok()?;
     if held.is_none() {
         *held = arboard::Clipboard::new().ok();

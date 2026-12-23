@@ -3137,6 +3137,10 @@ impl Plugins {
     }
 
     fn run_action_from(&self, key: String, session: Arc<crate::CanvasSession>, at: Option<crate::PanelPoint>) -> bool {
+        // (none on the artwork under Crop and Resize or the guide editor)
+        if session.shared.lock().editor_open() {
+            return false;
+        }
         // a version 2 plugin's menu item, or its card's action: what it runs goes to it, to take in
         // turn
         if self.run_v2_action(&key, at) || self.run_card_action(&key, at) {

@@ -385,6 +385,133 @@ fn showing_and_hiding_the_guide_are_steps_of_the_artwork() {
     assert_eq!(s.undo(), None);
 }
 
+/// Two fingers held still in the editors undo its changes again and again, three redo them, as
+/// outside them; the artwork under them stays as it is.
+#[test]
+fn fingers_held_in_the_editors_step_again_and_again() {
+    for editor in EDITORS {
+        let Some(s) = drawn() else { return };
+        open(&s, editor);
+        let start = match editor {
+            Editor::Crop => s.crop_shown().unwrap().dpi,
+            Editor::Guide => s.guide().opacity,
+        };
+        for i in 1..=5u8 {
+            match editor {
+                Editor::Crop => s.crop_set_dpi(100.0 + 10.0 * f32::from(i)),
+                Editor::Guide => _ = s.set_guide_look(0.1 * f32::from(i), 0.5, 100.0, 0.5),
+            }
+            s.editor_let_go();
+        }
+        let now = || match editor {
+            Editor::Crop => s.crop_shown().unwrap().dpi,
+            Editor::Guide => s.guide().opacity,
+        };
+        let last = now();
+        assert_ne!(start, last);
+        let hold = |fingers: u8, ms: f64| {
+            let mut out = Vec::new();
+            for i in 0..fingers {
+                let at = 15.0 + 20.0 * f32::from(i);
+                out.extend(s.touch_down(u64::from(i), PointerKind::Finger, vec![sample(at, 90.0, ms)]));
+            }
+            // (held 5 s: the steps run out long before)
+            for _ in 0..40 {
+                let Some(due) = s.touch_deadline().filter(|due| *due < ms + 5000.0) else { break };
+                out.extend(s.touch_tick(due));
+            }
+            for i in 0..fingers {
+                let at = 15.0 + 20.0 * f32::from(i);
+                out.extend(s.touch_up(u64::from(i), vec![sample(at, 90.0, ms + 5000.0)]));
+            }
+            let steps = out.iter().filter(|c| matches!(c, TouchCommand::Undo | TouchCommand::Redo)).count();
+            for command in out {
+                match command {
+                    TouchCommand::Undo => _ = s.undo(),
+                    TouchCommand::Redo => _ = s.redo(),
+                    _ => {}
+                }
+            }
+            steps
+        };
+        assert!(hold(2, 10_000.0) > 5, "{editor:?}");
+        assert_eq!(now(), start, "{editor:?}: all undone");
+        assert!(hold(3, 20_000.0) > 5, "{editor:?}");
+        assert_eq!(now(), last, "{editor:?}: all redone");
+        assert_eq!(dots(&s), (true, false), "{editor:?}");
+        close(&s, editor, false);
+        assert_eq!((s.info().can_undo, s.info().can_redo), (true, true), "{editor:?}");
+    }
+}
+
+/// With an editor open the app is told to do undo, redo and the view's moves alone, whether a key,
+/// a QuickMenu button, a pen's button or a plugin asks; closed, all of them again.
+#[test]
+fn only_undo_redo_and_the_view_s_moves_are_done_in_the_editors() {
+    use crate::{AppCommand, KeyShortcut as K, QuickAction as Q, TouchSettings};
+    let dir = std::env::temp_dir().join(format!("procraft-editor-commands-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+    let quick = |action| AppCommand::Quick { action, x: 5.0, y: 5.0 };
+    let key = |shortcut| AppCommand::Key { shortcut };
+    let done =
+        [quick(Q::Undo), quick(Q::Redo), quick(Q::FitCanvas), key(K::Undo), key(K::Redo), key(K::ZoomView { by: 1.1 })];
+    let not = [
+        quick(Q::ClearLayer),
+        quick(Q::NewLayer),
+        quick(Q::FlipHorizontal),
+        quick(Q::Liquify),
+        quick(Q::GuidePerspective),
+        quick(Q::CopyPasteMenu),
+        key(K::CopyLayer),
+        key(K::CutLayer),
+        key(K::Paste),
+        key(K::ClearLayer),
+        key(K::DuplicateLayer),
+        key(K::Paint),
+        key(K::Erase),
+        key(K::Transform),
+        key(K::QuickMenu),
+        key(K::BrushSize { by: 0.05 }),
+        key(K::Nudge { dx: 1.0, dy: 0.0 }),
+    ];
+    for editor in EDITORS {
+        let Some(s) = drawn() else { return };
+        s.use_plugins(Arc::clone(&plugins));
+        open(&s, editor);
+        for command in &done {
+            assert!(plugins.dispatch(command.clone()), "{editor:?} {command:?}");
+        }
+        for command in &not {
+            assert!(!plugins.dispatch(command.clone()), "{editor:?} {command:?}");
+        }
+        // a plugin's own
+        assert!(plugins.run_command("layer.new".into(), String::new()));
+        assert!(plugins.run_command("edit.undo".into(), String::new()));
+        assert_eq!(plugins.take_commands().len(), 1, "{editor:?}");
+        // a pen's buttons, double-tap and squeeze
+        s.set_touch_settings(TouchSettings {
+            pen_button_does: Some(Q::ClearLayer),
+            pen_second_button_runs: Some("org.example.paint".to_owned()),
+            ..TouchSettings::default()
+        });
+        assert_eq!(s.touch_pen_button(false, 5.0, 5.0), vec![], "{editor:?}");
+        assert_eq!(s.touch_pen_button(true, 5.0, 5.0), vec![], "{editor:?}");
+        assert_eq!(s.touch_pen_double_tap(crate::PenPreferred::SwitchEraser, 5.0, 5.0), vec![], "{editor:?}");
+        s.set_touch_settings(TouchSettings { pen_button_does: Some(Q::Undo), ..TouchSettings::default() });
+        assert_eq!(s.touch_pen_button(false, 5.0, 5.0), vec![TouchCommand::Undo], "{editor:?}");
+        s.set_touch_settings(TouchSettings::default());
+        let tool = s.info().tool;
+        assert_eq!(s.touch_pen_button(false, 5.0, 5.0), vec![], "{editor:?}");
+        assert_eq!(s.info().tool, tool, "{editor:?}: the eraser isn't taken");
+        close(&s, editor, false);
+        for command in done.iter().chain(&not) {
+            assert!(plugins.dispatch(command.clone()), "closed: {command:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Drawing Assist turned on and off changes no pixel: the pictures made of the other layers are
 /// kept, and none of them is drawn again.
 #[test]

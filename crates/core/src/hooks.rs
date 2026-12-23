@@ -1977,6 +1977,14 @@ pub(crate) mod tests {
         s.undo();
         assert_eq!(s.layers().len(), before);
         assert!(s.layers().iter().all(|l| l.name != "Grid"));
+        // under Crop and Resize or the guide editor it doesn't run
+        s.crop_begin();
+        assert!(!plugins.run_action(format!("{ID}.paint"), Arc::clone(&s)));
+        s.crop_end(false);
+        s.guide_edit_begin();
+        assert!(!plugins.run_action(format!("{ID}.paint"), Arc::clone(&s)));
+        s.guide_edit_end(false);
+        assert_eq!(s.layers().len(), before);
         // a key it doesn't have does nothing, and nor does it off
         assert!(!plugins.run_action(format!("{ID}.other"), Arc::clone(&s)));
         assert!(plugins.set_on(ID.to_owned(), false));
