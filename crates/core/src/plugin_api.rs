@@ -279,7 +279,7 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             let (info, brush) = (session.info(), session.current_brush());
             Ok(json!({
                 "name": brush.name, "set": brush.set, "index": brush.index,
-                "size": info.size, "opacity": info.opacity, "tool": tool_name(info.tool),
+                "brush": session.plugin_current_brush(), "size": info.size, "opacity": info.opacity, "tool": tool_name(info.tool),
             }))
         }
         "brush.set" => {
@@ -290,6 +290,29 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             }
             if let Some(opacity) = opacity {
                 session.set_brush_opacity(opacity as f32);
+            }
+            mark(state);
+            Ok(json!({}))
+        }
+        "brushes.recent" => {
+            let session = state.reading().ok_or_else(ApiError::no_document)?;
+            let brushes: Vec<Value> = session
+                .recent_brushes()
+                .into_iter()
+                .map(|b| {
+                    let key = crate::brushes::plugin_brush_key(b.set, b.index);
+                    json!({ "brush": key, "name": b.name, "set": b.set, "index": b.index, "pinned": b.pinned })
+                })
+                .collect();
+            Ok(json!({ "brushes": brushes }))
+        }
+        "brushes.choose" => {
+            let key = arg(&args, "brush").and_then(Value::as_i64).ok_or_else(|| {
+                ApiError::bad("`brush` is a brush's key, as `brush.get` and `brushes.recent` give it")
+            })?;
+            let session = state.reading().ok_or_else(ApiError::no_document)?;
+            if !session.plugin_choose_brush(key) {
+                return Err(ApiError::not_found("there is no such brush in the library now"));
             }
             mark(state);
             Ok(json!({}))
@@ -315,6 +338,10 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             let c = session.color();
             let byte = |i: usize| (c.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 255.0).round() as u32;
             Ok(json!({ "rgb": (byte(0) << 16) | (byte(1) << 8) | byte(2) }))
+        }
+        "colour.recent" => {
+            let session = state.reading().ok_or_else(ApiError::no_document)?;
+            Ok(json!({ "colours": session.plugin_recent_colours() }))
         }
         "colour.set" => {
             let rgb = whole(&args, "rgb")

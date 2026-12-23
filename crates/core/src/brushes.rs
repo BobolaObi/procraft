@@ -999,8 +999,13 @@ impl CanvasSession {
 
     /// The colour at `at` of the colour history (0 the latest), 0xRRGGBB; none past its end.
     pub(crate) fn plugin_recent_colour(&self, at: usize) -> Option<u32> {
-        let history = self.shared.lock().colour_history.clone()?;
-        history.colours().get(at).map(|c| c & 0xFF_FFFF)
+        self.plugin_recent_colours().get(at).copied()
+    }
+
+    /// The colour history's colours (the latest first), each 0xRRGGBB; none without a history.
+    pub(crate) fn plugin_recent_colours(&self) -> Vec<u32> {
+        let history = self.shared.lock().colour_history.clone();
+        history.map(|h| h.colours().iter().map(|c| c & 0xFF_FFFF).collect()).unwrap_or_default()
     }
 
     /// `brush`'s sample stroke (see [`CanvasSession::brush_preview`]).

@@ -260,16 +260,48 @@ interface brush {
         size: f32,
         opacity: f32,
         tool: string,
+        /// Its key, as `brushes.choose` and a panel's row of brushes take it: it holds while the
+        /// library stays as it is.
+        brush: s64,
     }
 
     get: func() -> result<brush, error>;
     set: func(size: option<f32>, opacity: option<f32>) -> result<_, error>;
 }
 
+/// The brush library's Recent set, and a brush of the library chosen.
+interface brushes {
+    use types.{error};
+
+    record recent-brush {
+        brush: s64,
+        name: string,
+        set: u32,
+        index: u32,
+        pinned: bool,
+    }
+
+    record recent-brushes {
+        brushes: list<recent-brush>,
+    }
+
+    /// The pinned first, then the latest painted with.
+    recent: func() -> result<recent-brushes, error>;
+    /// Chosen for the current tool, as a tap in the library chooses it; `not_found` for a key that is
+    /// no brush there now.
+    choose: func(brush: s64) -> result<_, error>;
+}
+
 interface colour {
     use types.{error, rgb};
 
+    record recent-colours {
+        colours: list<rgb>,
+    }
+
     get: func() -> result<rgb, error>;
+    /// The colour history, the latest first.
+    recent: func() -> result<recent-colours, error>;
     set: func(rgb: rgb) -> result<_, error>;
 }
 
@@ -287,8 +319,8 @@ interface ui {
     /// card, layer, layers, canvas, adjustments, frame or pen.
     menu-item: func(id: string, label: string, command: string, place: option<string>) -> result<_, error>;
     remove-menu-item: func(id: string) -> result<_, error>;
-    /// `rows` is a JSON list of rows: slider, switch, choice, text, button, colours, keys, each with
-    /// an optional key.
+    /// `rows` is a JSON list of rows: slider, switch, choice, text, button, buttons, colours,
+    /// brushes, keys, each with an optional key.
     show-panel: func(id: string, title: string, rows: string, ring: option<bool>) -> result<_, error>;
     /// A panel it draws itself, `size` in points; its picture asked with `draw` messages.
     draw-panel: func(id: string, title: option<string>, size: tuple<f32, f32>) -> result<_, error>;
@@ -514,6 +546,7 @@ world plugin {
     import selection;
     import masks;
     import brush;
+    import brushes;
     import colour;
     import tool;
     import ui;

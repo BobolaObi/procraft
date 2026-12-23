@@ -1423,3 +1423,61 @@ fn a_plugin_s_job_shows_on_its_card_until_the_person_cancels_it_and_the_plugin_h
     assert!(crate::plugin_work::jobs().settled(HELLO, Duration::from_secs(5)), "turning it off stops its jobs");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The colours and brushes painted with last, and a brush chosen by the key they come with: what a
+/// panel's row of brushes takes too.
+#[test]
+fn a_plugin_reads_the_recent_colours_and_brushes_and_chooses_one_by_its_key() {
+    let dir = store("recent");
+    let plugins = Plugins::with_store(dir.clone());
+    let session = Arc::new(crate::CanvasSession::new(10, 10));
+    session.use_plugins(Arc::clone(&plugins));
+    let history = crate::ColourHistory::new();
+    session.use_colour_history(Arc::clone(&history));
+    history.painted(0x01_0203);
+    history.painted(0xFF_0000);
+    for place in [(0, 3), (1, 0)] {
+        session.shared.lock().note_recent(place);
+    }
+    assert!(session.select_brush(0, 1) && session.pin_recent_brush(0, 3, true));
+    let host = crate::plugin_host::HostShared::new(
+        HELLO.into(),
+        "1.0.0".into(),
+        Some(PathBuf::from(&dir)),
+        Arc::downgrade(&plugins),
+        Default::default(),
+    );
+    plugins.hooks.put_on_v2(Arc::clone(&host));
+    let call = |method: &str, args: Value| {
+        let mut state = crate::plugin_host::tests::state_of(Arc::clone(&host));
+        crate::plugin_api::call(&mut state, method, args).map_err(|e| e.to_json()["error"].clone())
+    };
+    assert_eq!(call("colour.recent", json!({})).unwrap(), json!({ "colours": [0xFF_0000, 0x01_0203] }));
+    let recent = call("brushes.recent", json!({})).unwrap();
+    let of = |at: usize, key: &str| recent["brushes"][at][key].clone();
+    assert_eq!((of(0, "pinned"), of(0, "set"), of(0, "index")), (json!(true), json!(0), json!(3)));
+    assert_eq!((of(1, "pinned"), of(1, "set"), of(1, "index")), (json!(false), json!(1), json!(0)));
+    let name = session.brush_library()[1].brushes[0].name.clone();
+    assert_eq!(of(1, "name"), json!(name));
+    assert_ne!(call("brush.get", json!({})).unwrap()["brush"], of(1, "brush"));
+    assert_eq!(call("brushes.choose", json!({ "brush": of(1, "brush") })).unwrap(), json!({}));
+    assert_eq!((session.current_brush().set, session.current_brush().index), (1, 0));
+    assert_eq!(call("brush.get", json!({})).unwrap()["brush"], of(1, "brush"));
+    // one that isn't there, and no key at all
+    for (args, code) in [
+        (json!({ "brush": 0 }), "not_found"),
+        (json!({ "brush": 999_i64 << 32 }), "not_found"),
+        (json!({}), "bad_arguments"),
+        (json!({ "brush": "Pen" }), "bad_arguments"),
+    ] {
+        assert_eq!(call("brushes.choose", args.clone()).unwrap_err(), code, "{args}");
+    }
+    assert_eq!((session.current_brush().set, session.current_brush().index), (1, 0));
+    // a panel's row of brushes takes the same keys
+    let row = json!({ "type": "brushes", "key": "b", "label": "Brushes", "brushes": [of(0, "brush"), of(1, "brush")] });
+    call("ui.show_panel", json!({ "id": "p", "title": "Brushes", "rows": [row] })).unwrap();
+    let rows = plugins.panel().unwrap().rows;
+    assert!(matches!(&rows[0], crate::PanelRow::Brushes { brushes, .. } if brushes[1].name == name), "{rows:?}");
+    drop((host, plugins));
+    let _ = std::fs::remove_dir_all(&dir);
+}
