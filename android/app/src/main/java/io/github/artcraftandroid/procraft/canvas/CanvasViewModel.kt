@@ -4679,6 +4679,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** A pen's side button came as a key (see [penKeyButton]): true if a canvas took it. */
     fun penKey(second: Boolean, action: PenKeyAction = PenKeyAction.PRESSED): Boolean {
         if (screen != Screen.CANVAS || session == null) return false
+        // (the store's window is over the canvas: nothing is done to it meanwhile)
+        if (pluginBrowse.windowOpen) return true
         val heard = penKeyHeard ?: return false
         heard(second, action)
         return true
@@ -5419,7 +5421,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * key for one of its own moves does.
      */
     internal fun keyShortcut(press: KeyPress, repeat: Boolean = false): Boolean {
-        if (screen != Screen.CANVAS || session == null) return false
+        if (screen != Screen.CANVAS || session == null || pluginBrowse.windowOpen) return false
         val (name, command, shift, alt) = press
         if (pluginPanel?.keyPress == true) {
             if (repeat) return false
@@ -5517,7 +5519,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Alt on a hardware keyboard went down or up: held it is □ held; it taps nothing, being in the system's own shortcuts. */
     fun modifyKey(down: Boolean): Boolean {
-        if (screen != Screen.CANVAS || session == null) return false
+        if (screen != Screen.CANVAS || session == null || down && pluginBrowse.windowOpen) return false
         if (down) modifyPressed() else modifyReleased(true)
         return true
     }
@@ -9373,6 +9375,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closePanels() {
         panel = Panel.NONE
+        // the store's window came from the Actions panel, and goes with it
+        pluginBrowse.closeWindow()
         swipedBrush = null
     }
 

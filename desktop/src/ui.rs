@@ -1305,6 +1305,9 @@ impl Interface {
         self.blocked_alert(&ctx, session);
         _ = self.model_warning_alert.show(&ctx, &mut self.look);
         self.pdf_quality_alert(&ctx);
+        // the plugin store's window, over all of it but what asks
+        let asked = self.plugin_alert.is_open();
+        self.actions_panel.store_window(&ctx, &mut self.look, &self.prefs.plugins, asked, &mut backdrops);
         self.plugin_alert(&ctx);
         self.export_card.show(&ctx, &mut self.look);
         self.text_editor(&ctx, session);
@@ -4227,6 +4230,7 @@ impl Interface {
             || self.guide_editor.open
             || self.gesture_controls.open
             || self.canvas_info.is_some()
+            || self.actions_panel.store.window_open()
             || self.settings)
     }
 
@@ -6411,11 +6415,44 @@ mod tests {
         assert!(repeats(&press("[", false)) && !repeats(&press("s", true)));
     }
 
+    /// The plugin store's window over the canvas, its Actions panel under it, reading from nowhere.
+    fn open_store(w: &mut Window, name: &str) {
+        let folder = std::env::temp_dir().join(format!("procraft-store-{name}-{}", std::process::id()));
+        w.ui.open = Some(Popover::Actions);
+        let store = &mut w.ui.actions_panel.store;
+        store.folder = Some(folder);
+        store.sources = Some(crate::store_net::fixture::nowhere());
+        store.open_window(&Arc::clone(&w.ui.prefs.plugins));
+    }
+
+    /// The store's window takes every press: a stroke over it paints nothing, one beside it only closes
+    /// it, and the Actions panel it came from is there after.
+    #[test]
+    fn a_stroke_over_the_plugin_store_paints_nothing() {
+        let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+        w.frame();
+        open_store(&mut w, "stroke");
+        w.frame();
+        w.frame();
+        let edits = w.session.edits();
+        w.stroke();
+        assert_eq!(w.session.edits(), edits);
+        assert!(w.ui.actions_panel.store.window_open(), "it stays");
+        w.click(pos2(10.0, 400.0));
+        w.frame();
+        assert!(!w.ui.actions_panel.store.window_open());
+        assert_eq!(w.session.edits(), edits);
+        assert_eq!(w.ui.open, Some(Popover::Actions));
+        w.key_with(Key::Escape, Modifiers::NONE);
+        w.frame();
+        assert_eq!(w.ui.open, None, "Escape is the panel's again");
+    }
+
     /// The Brush Studio, the settings and the other pages over the canvas leave the artwork alone
     /// whatever is pressed: Ctrl+Z, Ctrl+J, Ctrl+Backspace, V, Ctrl+N. With the page closed they work.
     #[test]
     fn shortcuts_leave_the_artwork_alone_under_a_page() {
-        for page in ["studio", "settings", "gestures", "crop", "guide"] {
+        for page in ["studio", "settings", "gestures", "store", "crop", "guide"] {
             let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
             for _ in 0..3 {
                 w.stroke();
@@ -6428,6 +6465,7 @@ mod tests {
                 }
                 "settings" => w.ui.settings = true,
                 "gestures" => w.ui.gesture_controls.open = true,
+                "store" => open_store(&mut w, "shortcuts"),
                 "crop" => w.ui.crop.begin(&w.session),
                 _ => {
                     w.session.set_guide_on(true);

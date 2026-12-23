@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Topluluk eklentileri kapalı. Kullanmak için kısıtlı modu kapatın.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Kısıtlı mod açık olduğundan topluluk eklentileri çalışmıyor. Bunu kullanmak için bu sayfanın üst kısmında modu kapatın.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Kısıtlı mod açık olduğundan topluluk eklentileri çalışmıyor. Bunu kullanmak için Eklentiler sayfasında modu kapatın.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Uygulamayı topluluk eklentileri olmadan kullanmak için kısıtlı modu açın.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nTüm grafik altyapıları denendi. Grafik sürücüsünü güncellemeyi deneyin.",
     ),
@@ -1070,10 +1086,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Soğan zarı kareleri"),
     ("Onion skin opacity", "Soğan zarı opaklığı"),
     ("Only https addresses can be used.", "Yalnızca https adresleri kullanılabilir."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Sadece ProCraft ile gelen eklentiler çalışır. Diğer herhangi bir yerden eklentiler kullanmak için bunu kapatın.",
-    ),
     ("Opacity", "Opaklık"),
     ("Open", "Aç"),
     ("Open Adjustments", "Ayarlamaları aç"),
@@ -1192,10 +1204,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Eklentiler ProCraft'in yapabileceği her şeyi yapabilir, resimlerinizi okumak ve değiştirmek dahil, ve her birine izin verdikten sonra İnternet'i kullanabilir. Sadece güvendiğiniz kişilerden gelen eklentileri etkinleştirin.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Başka herhangi bir yerden eklentiler çalıştırılabilir. ProCraft'in yapabileceği her şeyi yapabilirler.",
     ),
     ("Plugins from outside the app will run.", "Uygulama dışından gelen eklentiler çalışacak."),
     ("Polyline", "Kırık çizgi"),
@@ -1323,14 +1331,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Örnek paletleri geri yükle"),
     ("Restore the earlier version of “{0}”?", "\"{0}\"'nin önceki sürümünü geri döndürmek istiyor musunuz?"),
     ("Restricted mode", "Kısıtlı mod"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Kısıtlı mod etkinleştirildi, bu yüzden uygulamanın dışından gelen eklentiler çalışmıyor. Bu modu kullanmak için bu sayfanın üst kısmında bunu kapatın.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Kısıtlı mod açık olduğundan uygulama dışından gelen eklentiler çalışmıyor. Bunu kullanmak için Eklentiler sayfasında modu kapatın.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Kısıtlı mod açık. Eklentileri güncellemek için kapatın.",

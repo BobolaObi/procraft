@@ -41,7 +41,7 @@ class PluginBrowseTest {
     private fun page(id: String) = RegistryPage(
         card = card(id), versionLine = RegistryLine("Version: ", "1.0.0"), authorLine = RegistryLine("By ", "Jane"), authorUrl = null,
         repoLine = RegistryLine("Repository: ", "https://github.com/jane/$id"), repoUrl = "https://github.com/jane/$id",
-        updatedLine = null, updatedUrl = null, restrictedNote = null, readme = emptyList(), notes = emptyList(), note = null,
+        updatedLine = null, restrictedNote = null, readme = emptyList(), notes = emptyList(), note = null,
     )
 
     /** A store answering as [answer] says by method name, noting each call. */
@@ -82,7 +82,7 @@ class PluginBrowseTest {
             }
         }
         val b = browse(r)
-        b.enter()
+        b.openWindow()
         b.open()
         b.show(RegistryShow.NOT_INSTALLED)
         assertEquals(RegistryShow.NOT_INSTALLED, b.show)
@@ -95,19 +95,56 @@ class PluginBrowseTest {
         assertTrue(calls.made.contains("comeBack"))
         b.open()
         assertEquals(RegistryShow.NOT_INSTALLED, b.show)
-        b.enter()
+        b.openWindow()
         assertEquals(RegistryShow.ALL, b.show)
+    }
+
+    /** Browse's window: Back goes from a page to the list, then out; the import screen comes up over it, and it is there after, on the plugin's page. */
+    @Test
+    fun theWindowGoesBackAStepAtATimeAndStaysThroughAnInstall() {
+        val calls = Calls()
+        val offers = mutableListOf<PluginOffer>()
+        val b = browse(
+            registry(calls) { name, _ ->
+                when (name) {
+                    "list", "comeBack", "refresh", "show" -> list("a")
+                    "page", "loadPage" -> page("a")
+                    "offer" -> RegistryOffer(PluginOffer(name = "a", message = "Version 1.0.0", refused = null), "a")
+                    else -> null
+                }
+            },
+            offers = offers,
+        )
+        assertFalse(b.back())
+        b.openWindow()
+        b.open()
+        b.openPage("a")
+        b.install("a")
+        assertEquals(1, offers.size)
+        assertTrue(b.windowOpen && b.offering)
+        b.accept()
+        assertTrue(b.windowOpen && b.page?.card?.id == "a" && !b.offering)
+        assertTrue(b.back() && b.windowOpen && b.page == null)
+        assertTrue(b.back() && !b.windowOpen)
+        // drawn anew (the screen turned) it keeps its page; closed, its page goes with it
+        b.openWindow()
+        b.openPage("a")
+        b.windowGone()
+        assertEquals("a", b.page?.card?.id)
+        b.closeWindow()
+        b.windowGone()
+        assertNull(b.page)
     }
 
     /** A line of a page: its label in the ink of the other lines, only the link after it in the link's; one that opens nothing all in one. */
     @Test
     fun aLinesLabelAndItsLinkAreInDifferentColours() {
         val (ink, link) = androidx.compose.ui.graphics.Color.Gray to androidx.compose.ui.graphics.Color.Blue
-        val line = RegistryLine("Last update: ", "3 days ago")
+        val line = RegistryLine("Repository: ", "a/b")
         fun colours(of: androidx.compose.ui.text.AnnotatedString) = of.spanStyles.map { of.text.substring(it.start, it.end) to it.item.color }
         val said = io.github.artcraftandroid.procraft.ui.pageLine(line, ink, link)
-        assertEquals("Last update: 3 days ago", said.text)
-        assertEquals(listOf("Last update: " to ink, "3 days ago" to link), colours(said).filter { it.first.isNotEmpty() })
+        assertEquals("Repository: a/b", said.text)
+        assertEquals(listOf("Repository: " to ink, "a/b" to link), colours(said).filter { it.first.isNotEmpty() })
         val version = RegistryLine("Version: ", "1.0.1", " (currently installed: 1.0.0)")
         assertEquals("Version: 1.0.1 (currently installed: 1.0.0)", io.github.artcraftandroid.procraft.ui.pageLine(version, ink, null).text)
         assertEquals(setOf(ink), colours(io.github.artcraftandroid.procraft.ui.pageLine(line, ink, null)).map { it.second }.toSet())

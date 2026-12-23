@@ -153,9 +153,6 @@ pub enum Page {
     Cursor,
     /// What the pen's side buttons do.
     PenButtons,
-    /// The plugin store's list, and a plugin's page in it.
-    PluginBrowse,
-    PluginDetail,
 }
 
 impl Page {
@@ -164,8 +161,6 @@ impl Page {
         match self {
             Page::Tabs => 0,
             Page::Pressure | Page::Cursor | Page::PenButtons => 1,
-            Page::PluginBrowse => 2,
-            Page::PluginDetail => 3,
         }
     }
 }
@@ -833,7 +828,6 @@ impl Actions {
                         };
                         header + rows.min(MOST_ROWS)
                     }
-                    Page::PluginBrowse | Page::PluginDetail => header + MOST_ROWS,
                 }
         };
         // a page pushed in slides in from the right as the one it covers slides off to the left;
@@ -993,8 +987,6 @@ impl Actions {
             Page::Cursor => self.cursor_page(ui, look, body, prefs),
             Page::Pressure => self.pressure_page(ui, look, body, prefs),
             Page::PenButtons => self.pen_buttons_page(ui, look, body, prefs),
-            Page::PluginBrowse => self.browse_page(ui, look, body, &Arc::clone(&prefs.plugins)),
-            Page::PluginDetail => self.store_page(ui, look, body, &Arc::clone(&prefs.plugins)),
         }
     }
 
@@ -1032,7 +1024,7 @@ impl Actions {
             || self.curve.menu_open()
             || self.removing.is_open()
             || self.restricting.is_open()
-            || self.store.pictures.is_open()
+            || self.store.window_open()
     }
 
     /// Tests: the tab `tab` shown at once, on its first page.
@@ -1433,10 +1425,7 @@ impl Actions {
         }
         let plugins = Arc::clone(&prefs.plugins);
         match store_click {
-            Some(0) => {
-                self.store.enter(&plugins);
-                self.page = Page::PluginBrowse;
-            }
+            Some(0) => self.store.open_window(&plugins),
             Some(2) => self.store.update_all(ui.ctx(), &plugins),
             Some(_) => self.store.check_updates(ui.ctx(), &plugins),
             None => {}
@@ -1793,11 +1782,9 @@ fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32, extra: &sto
 /// What Restricted mode's card says under its name, on (`on`) or off.
 fn restricted_words(on: bool) -> &'static str {
     if on {
-        procraft_core::tr(
-            "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        )
+        procraft_core::tr("Community plugins are off. Turn off Restricted mode to use them.")
     } else {
-        procraft_core::tr("Plugins from anywhere else can run. They can do anything ProCraft can do.")
+        procraft_core::tr("Turn on Restricted mode to use the app without community plugins.")
     }
 }
 
@@ -3613,40 +3600,6 @@ mod tests {
         assert_eq!(page.actions.page, super::Page::Tabs, "no page over it: the tab's own");
     }
 
-    /// Nowhere to read the store from: nothing leaves this computer.
-    fn nowhere() -> procraft_core::RegistrySources {
-        let nowhere = "http://127.0.0.1:9".to_owned();
-        procraft_core::RegistrySources {
-            repo: "example/list".to_owned(),
-            web: nowhere.clone(),
-            list: format!("{nowhere}/plugins.json"),
-            stats: format!("{nowhere}/stats.json"),
-            api: format!("{nowhere}/api"),
-            raw: format!("{nowhere}/raw"),
-            hosts: vec!["127.0.0.1".to_owned()],
-        }
-    }
-
-    #[test]
-    fn back_from_the_plugin_store_lands_on_the_plugins_tab() {
-        let (mut page, dir) = with_store("store-back");
-        page.actions.store.folder = Some(dir.join("plugin-store"));
-        page.actions.store.sources = Some(nowhere());
-        page.prefs.actions_tab = 1;
-        page.actions.page = super::Page::PluginBrowse;
-        run_shown(&mut page, Vec::new());
-        // the chevron, its title's way back
-        let back = pos2(body().left() + 8.0 + 22.0, body().top() + 12.0 + 5.0 + 17.0);
-        tap_shown(&mut page, back);
-        assert_eq!(page.actions.page, super::Page::Tabs);
-        assert_eq!(page.actions.tab, Some(PLUGINS_TAB));
-        let shapes = panel_shapes(&mut page);
-        assert_eq!(page.prefs.actions_tab, PLUGINS_TAB, "kept as the tab");
-        let shapes = if drawn(&shapes, "Installed plugins").is_some() { shapes } else { panel_settled(&mut page) };
-        assert!(drawn(&shapes, "Installed plugins").is_some(), "the Plugins tab's list");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// Each shipped catalog's words for `sources` (crates/core/src/i18n), by its file's name.
     fn catalog_words(sources: &[&str]) -> Vec<(String, Vec<String>)> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/core/src/i18n");
@@ -4197,12 +4150,23 @@ mod tests {
         assert_eq!(plugins.plugins(), before);
     }
 
-    /// A frame of the page the panel shows now (the Plugins tab's list, Browse or a plugin's page): what
-    /// it asked of the app, and what it drew.
+    /// The window the store's tests draw in.
+    const STORE_SCREEN: egui::Vec2 = vec2(1200.0, 1600.0);
+
+    /// A frame of the Plugins tab's list with the store's window over it while it is open: what it asked
+    /// of the app, and what it drew (of the window alone while it is open).
     fn run_shown(page: &mut Page, events: Vec<Event>) -> (Option<Act>, Vec<egui::epaint::ClippedShape>) {
+        run_sized(page, STORE_SCREEN, events)
+    }
+
+    fn run_sized(
+        page: &mut Page,
+        screen: egui::Vec2,
+        events: Vec<Event>,
+    ) -> (Option<Act>, Vec<egui::epaint::ClippedShape>) {
         page.time += 1.0 / 60.0;
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1600.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
             time: Some(page.time),
             events,
             ..RawInput::default()
@@ -4211,14 +4175,13 @@ mod tests {
         let mut asked = None;
         let mut output = ctx.clone().run_ui(raw, |ui| {
             let plugins = Arc::clone(&prefs.plugins);
-            let tapped = match actions.page {
-                super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
-                super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
-                _ => actions.plugins_list(ui, look, plugin_list(), prefs),
-            };
-            if let Some(Tapped::Act(act)) = tapped {
+            actions.store.poll();
+            if !actions.store.window_open()
+                && let Some(Tapped::Act(act)) = actions.plugins_list(ui, look, plugin_list(), prefs)
+            {
                 asked = Some(act);
             }
+            actions.store_window(&ui.ctx().clone(), look, &plugins, false, &mut Vec::new());
             if actions.remove_question(&ui.ctx().clone(), look, prefs) {
                 asked = Some(Act::Prefs);
             }
@@ -4237,6 +4200,19 @@ mod tests {
         let pressed = run_shown(page, vec![press(at, true)]).0;
         let lifted = run_shown(page, vec![press(at, false)]).0;
         pressed.or(lifted).or(run_shown(page, Vec::new()).0)
+    }
+
+    /// Escape pressed over what shows now.
+    fn escape_shown(page: &mut Page) {
+        let key = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run_shown(page, vec![key]);
+        run_shown(page, Vec::new());
     }
 
     /// Frames until `ok` (the store's threads come back), up to two minutes (a PC busy with builds
@@ -4456,7 +4432,7 @@ mod tests {
         let mut page = Page::new();
         page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
         page.actions.store.folder = Some(dir.join("plugin-store"));
-        page.actions.store.sources = Some(nowhere());
+        page.actions.store.sources = Some(crate::store_net::fixture::nowhere());
         // one from elsewhere with them: one list, in the order they are kept in, under one heading
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         let last = page.list().len() - 1;
@@ -4472,26 +4448,30 @@ mod tests {
         assert!(page.prefs.plugins.remove(first.id.clone()).is_some());
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "Restore").is_none());
-        page.actions.page = super::Page::PluginBrowse;
+        page.actions.store.open_window(&Arc::clone(&page.prefs.plugins));
         frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| l.note.is_some()));
         let card = |p: &Page| p.actions.store.list.as_ref()?.cards.iter().find(|c| c.id == first.id).cloned();
         assert_eq!(card(&page).expect("its card").installed, None);
         // Show: its choices under its row; only those not installed: this one alone
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "Show installed only").is_none());
-        let show = drawn(&shapes, "Show: All").expect("the Show row");
+        assert!(drawn(&shapes, "All").is_some());
+        let show = drawn(&shapes, "Show").expect("the Show row");
         tap_shown(&mut page, show);
         let shapes = run_shown(&mut page, Vec::new()).1;
-        let rest = drawn(&shapes, "    Not installed").expect("its choices");
+        let rest = drawn(&shapes, "Not installed").expect("its choices");
         tap_shown(&mut page, rest);
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert!(drawn(&shapes, "Show: Not installed").is_some() && drawn(&shapes, "Showing 1 plugin").is_some());
+        assert!(
+            drawn(&shapes, "Not installed").is_some()
+                && drawn(&shapes, "All").is_none()
+                && drawn(&shapes, "Showing 1 plugin").is_some()
+        );
         // no count where nobody counted
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "0").is_none());
         // its page: Install, and no repository or address to copy
         let (ctx, plugins) = (page.ctx.clone(), Arc::clone(&page.prefs.plugins));
-        page.actions.page = super::Page::PluginDetail;
         page.actions.store.open_page(&ctx, &plugins, first.id.clone());
         let shapes = frames_until(&mut page, "the page", |p| p.actions.store.page.is_some());
         assert!(drawn(&shapes, "Copy link").is_none() && drawn(&shapes, "0").is_none());
@@ -4515,16 +4495,42 @@ mod tests {
         assert_eq!(page.actions.store.accept(&plugins), None);
         assert!(page.list().iter().any(|p| p.id == first.id && !p.on), "here again, off");
         // back on the list, it is gone from those not installed; in from the Plugins page, all show
-        page.actions.page = super::Page::PluginBrowse;
+        assert!(page.actions.store.window_open(), "the window is there after it");
+        escape_shown(&mut page);
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "All of these plugins are installed already.").is_some());
-        page.actions.page = super::Page::Tabs;
+        escape_shown(&mut page);
         let shapes = run_shown(&mut page, Vec::new()).1;
         let browse = drawn(&shapes, "Browse plugins").unwrap();
         tap_shown(&mut page, browse);
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert!(drawn(&shapes, "Show: All").is_some());
+        assert!(drawn(&shapes, "All").is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Installed" beside a plugin's name reads on its tint, on a page and on a card, in both looks.
+    #[test]
+    fn installed_in_the_store_reads_on_its_ground_dark_and_light() {
+        use super::store_pages::{FLAIR, FLAIR_GROUND, WINDOW_FILL};
+        let part = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+        let rgb = |c: u32| [16, 8, 0].map(|shift| part(c, shift));
+        let over = |c: [f32; 3], alpha: f32, under: [f32; 3]| [0, 1, 2].map(|i| under[i] + (c[i] - under[i]) * alpha);
+        let luminance = |c: [f32; 3]| {
+            let [r, g, b] = c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        // (a card's fill in the light interface is a tint of black, 20 of 255)
+        for (ink, faint, window, card) in [
+            (FLAIR.0, super::TAB_IDLE.0, WINDOW_FILL.0, super::ACTIONS_GROUP.0),
+            (FLAIR.1, super::TAB_IDLE.1, WINDOW_FILL.1, 0x1400_0000),
+        ] {
+            for under in [rgb(window), over(rgb(card), part(card, 24), rgb(window))] {
+                let ground = luminance(over(rgb(faint), FLAIR_GROUND, under));
+                let ink = luminance(rgb(ink));
+                let contrast = (ink.max(ground) + 0.05) / (ink.min(ground) + 0.05);
+                assert!(contrast >= 4.5, "{contrast}");
+            }
+        }
     }
 
     #[test]
@@ -4538,15 +4544,16 @@ mod tests {
         let (ctx, plugins) = (page.ctx.clone(), Arc::clone(&page.prefs.plugins));
         page.actions.store.refresh(&ctx, &plugins, true);
         frames_until(&mut page, "the list", |p| !p.actions.store.reading);
-        page.actions.page = super::Page::PluginDetail;
+        page.actions.store.open_window(&plugins);
         page.actions.store.open_page(&ctx, &plugins, "org.example.plugin".to_owned());
         frames_until(&mut page, "its page", |p| {
             p.actions.store.page.as_ref().is_some_and(|p| !p.notes.is_empty() && !p.readme.is_empty())
         });
         let shapes = run_shown(&mut page, Vec::new()).1;
-        let at = |words: &str| drawn(&shapes, words).unwrap_or_else(|| panic!("no {words}"));
+        // (the last drawn: its card in the list has a badge of the same word)
+        let at = |words: &str| drawn_all(&shapes, words).pop().unwrap_or_else(|| panic!("no {words}"));
         assert!(at("Update").x < at("Remove").x && at("Remove").x < at("Copy link").x);
-        assert_eq!((at("Update").y, at("Remove").y), (at("Remove").y, at("Copy link").y));
+        assert!((at("Update").y - at("Remove").y).abs() < 0.5 && (at("Remove").y - at("Copy link").y).abs() < 0.5);
         assert!(at("Copy link").y < at("What's new").y && at("What's new").y < at("First.").y);
         assert!(at("First.").y < at("It changes the app.").y && drawn(&shapes, "Install").is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -4562,26 +4569,28 @@ mod tests {
         let shapes = run_shown(&mut page, Vec::new()).1;
         let browse = drawn_all(&shapes, "Browse plugins");
         assert_eq!(tap_shown(&mut page, browse[0]), None);
-        assert_eq!(page.actions.page, super::Page::PluginBrowse);
-        // the list read from the server: a card, by whom, its downloads
+        assert!(page.actions.store.window_open());
+        // the list read from the server: a card, by whom, its downloads not told
         let shapes =
             frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| !l.cards.is_empty()));
         let shapes = if drawn(&shapes, "A plugin").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
         let card = drawn_all(&shapes, "A plugin");
         assert!(drawn(&shapes, "By Someone").is_some());
-        assert!(drawn(&shapes, "4,321").is_some());
+        assert!(drawn(&shapes, "4,321").is_none());
         assert!(drawn(&shapes, "Showing 1 plugin").is_some());
         // its page, with its README
         tap_shown(&mut page, card[0]);
-        assert_eq!(page.actions.page, super::Page::PluginDetail);
+        assert!(page.actions.store.page.is_some());
         let shapes = frames_until(&mut page, "its page", |p| {
             p.actions.store.page.as_ref().is_some_and(|p| !p.readme.is_empty())
         });
         let shapes = if drawn(&shapes, "Install").is_some() { shapes } else { run_shown(&mut page, Vec::new()).1 };
+        // (its name, its author and what it does are on its card too, in the list beside it)
+        let split = STORE_SCREEN.x * 0.04 + 331.0;
         // each line its label in the others' grey, only the link after it blue
-        for (label, link) in [("By ", true), ("Repository: ", true), ("Last update: ", true), ("Version: ", false)] {
+        for (label, link) in [("By ", true), ("Repository: ", true), ("Last update: ", false), ("Version: ", false)] {
             let inks = shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
+                egui::Shape::Text(t) if t.galley.text().starts_with(label) && t.pos.x > split => {
                     let of = |s: &egui::text::LayoutSection| s.format.color;
                     Some(t.galley.job.sections.iter().map(of).collect::<Vec<_>>())
                 }
@@ -4593,22 +4602,32 @@ mod tests {
         }
         assert!(drawn(&shapes, "Repository: https://github.com/example/plugin").is_some());
         // its facts, its buttons on one line, then its README, and nothing else
-        let y = |words: &str| drawn(&shapes, words).unwrap_or_else(|| panic!("no {words}")).y;
-        let order =
-            ["A plugin", "4,321", "Version: 1.0.0", "By Someone", "Repository: https://github.com/example/plugin"];
+        let order = ["A plugin", "Version: 1.0.0", "By Someone", "Repository: https://github.com/example/plugin"];
+        let y = |words: &str| {
+            let all = drawn_all(&shapes, words);
+            all.iter().find(|at| at.x > split).unwrap_or_else(|| panic!("no {words}")).y
+        };
         let order: Vec<f32> =
             order.into_iter().chain(["Changes the app.", "Install", "It changes the app."]).map(y).collect();
         assert!(order.is_sorted(), "{order:?}");
-        assert_eq!(y("Install"), y("Copy link"));
+        assert!((y("Install") - y("Copy link")).abs() < 0.5);
         for gone in ["What it can do", "What's new", "Turn on", "Turn off", "Remove", "Update", "Support the author"] {
             assert!(drawn(&shapes, gone).is_none(), "{gone}");
         }
+        // no gap where the downloads were; when it was updated opens nothing
+        assert!(y("Version: 1.0.0") - y("A plugin") < 50.0 && drawn(&shapes, "4,321").is_none());
+        let updated = shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("Last update: ") => Some(t.pos),
+            _ => None,
+        });
+        tap_shown(&mut page, updated.unwrap() + vec2(100.0, 8.0));
+        assert_eq!(page.opened, Vec::<String>::new());
         // a line that opens a page does wherever it is clicked; a link among the README's words where it is
         let repo = drawn(&shapes, "Repository: https://github.com/example/plugin").unwrap();
-        tap_shown(&mut page, pos2(body().right() - 24.0, repo.y + 8.0));
+        tap_shown(&mut page, pos2(repo.x + 600.0, repo.y + 8.0));
         assert_eq!(std::mem::take(&mut page.opened), ["https://github.com/example/plugin"]);
-        let by = drawn(&shapes, "By Someone").unwrap();
-        tap_shown(&mut page, by + vec2(30.0, 8.0));
+        let by = drawn_all(&shapes, "By Someone").into_iter().find(|at| at.x > split).unwrap();
+        tap_shown(&mut page, by);
         assert_eq!(std::mem::take(&mut page.opened), ["https://github.com/example"], "its author's page");
         let said = drawn(&shapes, "See the guide or run it").unwrap();
         for x in [4.0, 50.0, 135.0] {
@@ -4622,13 +4641,13 @@ mod tests {
         let shapes = if drawn(&shapes, "gone").is_none() { shapes } else { run_shown(&mut page, Vec::new()).1 };
         assert!(drawn(&shapes, "gone").is_none() && drawn(&shapes, "away").is_none());
         let caption = drawn(&shapes, "The strokes").expect("its caption");
-        assert!(!page.actions.modal());
-        tap_shown(&mut page, pos2(body().center().x, caption.y - 60.0));
+        assert!(!page.actions.store.pictures.is_open());
+        tap_shown(&mut page, pos2(caption.x + 200.0, caption.y - 60.0));
         assert!(page.actions.store.pictures.is_open() && page.actions.modal());
         frames_until(&mut page, "the large picture", |p| p.actions.store.pictures.settled());
         tap_shown(&mut page, pos2(30.0, 30.0));
         assert!(!page.actions.store.pictures.is_open());
-        assert_eq!(page.actions.page, super::Page::PluginDetail);
+        assert!(page.actions.store.window_open() && page.actions.store.page.is_some());
         let shapes = run_shown(&mut page, Vec::new()).1;
         // Install: downloaded, checked and offered first; installed off once accepted
         let install = drawn_all(&shapes, "Install");
@@ -4649,7 +4668,7 @@ mod tests {
             assert!(drawn(&shapes, gone).is_none(), "{gone}");
         }
         // what it can do: on its card on the Plugins page, once its row is clicked, until it is again
-        page.actions.page = super::Page::Tabs;
+        page.actions.store.close_window();
         let says = page.prefs.plugins.what_it_can_do("org.example.plugin".to_owned()).unwrap();
         for shown in [true, false] {
             let shapes = run_shown(&mut page, Vec::new()).1;
@@ -4661,10 +4680,138 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The store's window over a store with `n` plugins, listed on this computer.
+    fn with_many(name: &str, n: usize) -> (Page, std::path::PathBuf) {
+        let (mut page, dir) = with_served_store(name);
+        let entry = |i: usize| {
+            let says = [
+                "Adds five brush tools.",
+                "Grids to draw on, square or isometric, in any colour you like, and rulers.",
+            ][i % 2];
+            format!(
+                r#"{{"id": "org.example.p{i:02}", "name": "Plugin {i:02}", "author": "Someone", "description": "{says}",
+                "folder": "p{i:02}", "apps": ["procraft"]}}"#
+            )
+        };
+        let list: Vec<String> = (0..n).map(entry).collect();
+        let list = format!(r#"{{"plugins": [], "folders": [{}]}}"#, list.join(","));
+        let web = page.actions.store.sources.as_ref().unwrap().web.clone();
+        crate::store_net::fixture::add_path(&web, "/plugins.json", list.into_bytes());
+        page.actions.store.open_window(&Arc::clone(&page.prefs.plugins));
+        frames_until(&mut page, "the list", |p| p.actions.store.list.as_ref().is_some_and(|l| l.cards.len() == n));
+        let plugins = Arc::clone(&page.prefs.plugins);
+        page.actions.store.sort_by(&plugins, procraft_core::RegistrySort::Name);
+        run_shown(&mut page, Vec::new());
+        (page, dir)
+    }
+
+    #[test]
+    fn the_store_s_window_has_its_cards_in_columns_then_one_beside_a_page_and_each_way_out_closes_it() {
+        if std::process::Command::new("curl").arg("--version").output().is_err() {
+            return eprintln!("no curl here: skipped");
+        }
+        let (mut page, dir) = with_many("window", 40);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let at = |shapes: &[egui::epaint::ClippedShape], i: usize| drawn(shapes, &format!("Plugin {i:02}"));
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| at(&shapes, i).unwrap());
+        assert!(a.y == b.y && b.y == c.y && a.x < b.x && b.x < c.x && d.x == a.x && d.y > a.y);
+        assert!((drawn_all(&shapes, "Sort by")[0].y - drawn_all(&shapes, "Show")[0].y).abs() < 1.0, "in one row");
+        // what its fields say and what is typed in them stand in the middle of their height, by a tall
+        // letter's own ink (the `nth` drawn)
+        let off = |shapes: &[egui::epaint::ClippedShape], words: &str, nth: usize, tall: f32| {
+            let shown = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == words => Some(t.clone()),
+                _ => None,
+            });
+            let shown = shown.unwrap_or_else(|| panic!("no {words}"));
+            let letter = &shown.galley.rows[0].row.visuals.mesh.vertices[nth * 4..nth * 4 + 4];
+            let ink = Rect::from_points(&letter.iter().map(|v| v.pos).collect::<Vec<_>>());
+            let ink = ink.translate(shown.pos.to_vec2() + shown.galley.rows[0].pos.to_vec2());
+            let field = shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains(ink.center()) && (r.rect.height() - tall).abs() < 0.5 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            });
+            ((ink.top() - field.unwrap().top()) - (field.unwrap().bottom() - ink.bottom())).abs()
+        };
+        let hint = off(&shapes, "Search plugins", 0, 40.0);
+        page.actions.store.query = "HI".to_owned();
+        let typed = off(&run_shown(&mut page, Vec::new()).1, "HI", 0, 40.0);
+        page.actions.store.query.clear();
+        assert!(hint <= 1.0 && typed <= 1.0, "{hint}, {typed}");
+        run_shown(&mut page, Vec::new());
+        // the order's choices, none by downloads: the one picked is the one it goes by
+        let sort = drawn_all(&shapes, "Sort by")[0];
+        tap_shown(&mut page, sort);
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Most downloaded").is_none());
+        tap_shown(&mut page, drawn(&shapes, "Recently listed").unwrap());
+        assert_eq!(page.actions.store.list.as_ref().unwrap().sort, procraft_core::RegistrySort::Listed);
+        let plugins = Arc::clone(&page.prefs.plugins);
+        page.actions.store.sort_by(&plugins, procraft_core::RegistrySort::Name);
+        run_shown(&mut page, Vec::new());
+        // scrolled, one chosen: its page beside the list, now one column with it in sight
+        let middle = pos2(600.0, 900.0);
+        run_shown(&mut page, vec![Event::PointerMoved(middle)]);
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -500.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        };
+        run_shown(&mut page, vec![wheel]);
+        for _ in 0..60 {
+            run_shown(&mut page, Vec::new());
+        }
+        let was = page.actions.store.list_offset();
+        assert!(was > 100.0, "{was}");
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        let card = at(&shapes, 29).expect("further down");
+        tap_shown(&mut page, card);
+        run_shown(&mut page, Vec::new());
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert_eq!(page.actions.store.page.as_ref().map(|p| p.card.id.as_str()), Some("org.example.p29"));
+        let (chosen, next) = (at(&shapes, 29).expect("in sight"), at(&shapes, 30).expect("under it"));
+        assert!(chosen.x == next.x && chosen.y < next.y && chosen.y > 200.0, "{chosen} {next}");
+        // narrower: the page alone, the same plugin; then wide again
+        run_sized(&mut page, vec2(500.0, 900.0), Vec::new());
+        let shapes = run_sized(&mut page, vec2(500.0, 900.0), Vec::new()).1;
+        assert!(at(&shapes, 30).is_none() && at(&shapes, 29).is_some());
+        run_shown(&mut page, Vec::new());
+        // back to the whole list where it was, then out; nothing of the page left
+        escape_shown(&mut page);
+        assert!(page.actions.store.window_open() && page.actions.store.page.is_none());
+        assert!((page.actions.store.list_offset() - was).abs() < 1.0, "{was} {}", page.actions.store.list_offset());
+        escape_shown(&mut page);
+        assert!(!page.actions.store.window_open() && !page.actions.modal());
+        // a click beside it, and none on it
+        let plugins = Arc::clone(&page.prefs.plugins);
+        page.actions.store.open_window(&plugins);
+        run_shown(&mut page, Vec::new());
+        tap_shown(&mut page, pos2(600.0, 80.0));
+        assert!(page.actions.store.window_open() && page.actions.modal());
+        tap_shown(&mut page, pos2(10.0, 800.0));
+        assert!(!page.actions.store.window_open());
+        // its cross
+        page.actions.store.open_window(&plugins);
+        run_shown(&mut page, Vec::new());
+        tap_shown(&mut page, pos2(48.0 + 1104.0 - 30.0, 64.0 + 34.0));
+        assert!(!page.actions.store.window_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     #[ignore]
     fn dump_plugin_store_pages() {
         use procraft_gpu::wgpu;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Shot {
+            Tab,
+            List,
+            Page,
+        }
         let Ok(out) = std::env::var("PROCRAFT_DUMP") else { return };
         let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
         let dir = std::env::temp_dir().join(format!("procraft-actions-store-dump-{}", std::process::id()));
@@ -4737,18 +4884,20 @@ mod tests {
             assert!(page.prefs.plugins.remove(last.id.clone()).is_some());
         }
         let shots = [
-            ("plugins-tab", super::Page::Tabs),
-            ("browse", super::Page::PluginBrowse),
-            ("plugin-page", super::Page::PluginDetail),
+            ("plugins-tab", Shot::Tab),
+            ("browse", Shot::List),
+            ("browse-narrow", Shot::List),
+            ("plugin-page-narrow", Shot::Page),
+            ("plugin-page", Shot::Page),
         ];
         let looks = [("dark", false), ("light", true)];
         let looked = looks.into_iter().flat_map(|l| shots.map(|s| (l, s)));
         // the pages of two the app comes with, one with a README in its file and one without: not on
         // the list, then on it
         let own = ["own-1", "own-2", "own-1-listed", "own-2-listed"];
-        let own = own.map(|name| (("dark", false), (name, super::Page::PluginDetail)));
+        let own = own.map(|name| (("dark", false), (name, Shot::Page)));
         let here = ["plugin-page-update", "plugin-page-installed"];
-        let here = here.into_iter().flat_map(|name| looks.map(|look| (look, (name, super::Page::PluginDetail))));
+        let here = here.into_iter().flat_map(|name| looks.map(|look| (look, (name, Shot::Page))));
         for ((look, light), (name, shown)) in looked.chain(here).chain(own) {
             match name {
                 "plugin-page-update" => assert_eq!(page.prefs.plugins.install(code_file_at("0.9.0", "[]")), None),
@@ -4756,13 +4905,19 @@ mod tests {
                 _ => {}
             }
             crate::look::set_light(light);
-            page.actions.page = shown;
-            if shown == super::Page::PluginBrowse {
+            // (a window as wide as the desktop app's, or a narrow one)
+            let screen = if name.ends_with("narrow") { vec2(480.0, 900.0) } else { vec2(1440.0, 900.0) };
+            let screen = if shown == Shot::Tab { STORE_SCREEN } else { screen };
+            match shown {
+                Shot::Tab => page.actions.store.close_window(),
+                _ => page.actions.store.open_window(&Arc::clone(&page.prefs.plugins)),
+            }
+            if shown == Shot::List {
                 frames_until(&mut page, "the list", |p| {
                     p.actions.store.list.as_ref().is_some_and(|l| !l.cards.is_empty())
                 });
             }
-            if shown == super::Page::PluginDetail {
+            if shown == Shot::Page {
                 let plugins = Arc::clone(&page.prefs.plugins);
                 let ctx = page.ctx.clone();
                 let listed = !name.starts_with("own") || name.ends_with("listed");
@@ -4809,26 +4964,27 @@ mod tests {
                 assert!(started.elapsed().as_secs() < 120, "its pictures never came");
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 let raw = RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 1600.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
                     time: Some(page.time),
                     ..RawInput::default()
                 };
                 let Page { look, actions, prefs, .. } = &mut page;
                 let mut output = ctx.clone().run_ui(raw, |ui| {
                     let plugins = Arc::clone(&prefs.plugins);
-                    let _ = match actions.page {
-                        super::Page::PluginBrowse => actions.browse_page(ui, look, body(), &plugins),
-                        super::Page::PluginDetail => actions.store_page(ui, look, body(), &plugins),
-                        _ => actions.plugins_list(ui, look, plugin_list(), prefs),
-                    };
+                    if shown == Shot::Tab {
+                        let _ = actions.plugins_list(ui, look, plugin_list(), prefs);
+                    }
+                    actions.store_window(&ui.ctx().clone(), look, &plugins, false, &mut Vec::new());
                 });
                 textures.extend(std::mem::take(&mut output.textures_delta.set));
                 shapes = output.shapes;
             }
+            // (whole: contrast is judged by these)
+            assert!(shown == Shot::Tab || page.actions.store.window_whole(), "{name}");
             // on a panel's own fill
             let grey = if light { 0.9 } else { 0.118 };
             let panel = wgpu::Color { r: grey, g: grey, b: grey, a: 1.0 };
-            let size = [(1200.0 * scale) as u32, (1600.0 * scale) as u32];
+            let size = [(screen.x * scale) as u32, (screen.y * scale) as u32];
             let format = wgpu::TextureFormat::Rgba8Unorm;
             let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("store"),
@@ -4848,10 +5004,10 @@ mod tests {
                 }
             }
             let jobs = ctx.tessellate(shapes, scale);
-            let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: scale };
+            let target_size = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: scale };
             let mut encoder =
                 gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("store") });
-            let uploads = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &screen);
+            let uploads = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &target_size);
             {
                 let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("store"),
@@ -4866,14 +5022,15 @@ mod tests {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                renderer.render(&mut pass.forget_lifetime(), &jobs, &screen);
+                renderer.render(&mut pass.forget_lifetime(), &jobs, &target_size);
             }
             gpu.queue.submit(uploads.into_iter().chain([encoder.finish()]));
             let pixels = procraft_gpu::read_texture(&gpu, &target, size[0], size[1]).unwrap();
             let picture = image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap();
             let (x, y) = (((body().left() - 8.0) * scale) as u32, ((body().top() - 8.0) * scale) as u32);
             let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, (1500.0 * scale) as u32);
-            let shot = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
+            let shot =
+                if shown == Shot::Tab { image::imageops::crop_imm(&picture, x, y, w, h).to_image() } else { picture };
             let path = std::path::Path::new(&out).join(format!("store-{name}-{look}.png"));
             shot.save(&path).unwrap();
             println!("{}", path.display());

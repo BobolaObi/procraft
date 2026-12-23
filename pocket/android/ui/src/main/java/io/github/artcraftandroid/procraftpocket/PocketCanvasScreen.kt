@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -182,9 +183,10 @@ fun PocketCanvas(vm: PocketViewModel) {
         if (panel != null) PocketPanel(vm, panel)
         TextStyleSheet(vm)
         if (panel == Panel.Actions && vm.delaysOpen) DelaysSheet(vm)
-        // the store, over Actions' Plugins tab
-        if (panel == Panel.Actions && vm.pluginBrowseOpen) PluginBrowseSheet(vm)
-        if (panel == Panel.Actions && vm.pluginBrowseOpen) PluginPageSheet(vm)
+        // the store, over Actions' Plugins tab and all else on the canvas; what is told meanwhile is told over it
+        if (panel == Panel.Actions && vm.pluginBrowse.windowOpen) {
+            PocketStoreWindow(vm) { MessageBar(vm.message, Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 12.dp)) }
+        }
         vm.plugins.panel?.let { if (it.ring) PluginRingPanel(vm, it) else PluginPanelSheet(vm, it) }
         vm.plugins.drawnPanel?.let { DrawnPanelSheet(vm, it) }
         vm.plugins.webPanel?.let { WebPanelSheet(vm, it) }

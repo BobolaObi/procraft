@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Naka-off ang mga plugin ng komunidad. I-off ang Limitadong mode para magamit ang mga ito.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Naka-on ang Limitadong mode, kaya hindi gumagana ang mga plugin ng komunidad. I-off ito sa itaas ng pahinang ito para magamit ang isang ito.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Naka-on ang Limitadong mode, kaya hindi gumagana ang mga plugin ng komunidad. I-off ito sa pahina ng Mga plugin para magamit ang isang ito.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "I-on ang Limitadong mode para gamitin ang app nang walang mga plugin ng komunidad.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nNasubukan na ang lahat ng graphics backend. Subukang i-update ang graphics driver.",
     ),
@@ -1115,10 +1131,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Bilang ng katabing frame"),
     ("Onion skin opacity", "Opacity ng mga katabing frame"),
     ("Only https addresses can be used.", "Mga https address lang ang puwedeng gamitin."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Lamang ang mga plugin na dumating sa ProCraft tumakbo. I-off ito upang gamitin ang mga plugin mula sa kahit saan pa.",
-    ),
     ("Opacity", "Opacity"),
     ("Open", "Buksan"),
     ("Open Adjustments", "Buksan ang mga pagsasaayos"),
@@ -1243,10 +1255,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Plugins ay maaaring gawin ang anumang bagay ProCraft ay maaaring gawin, kabilang ang pagbabasa at pagbabago ng iyong mga artwork, at gamitin ang internet kapag pinahihintulutan mo ang bawat isa. Lamang i-on ang mga plugin mula sa mga tao na iyong pinagkakatiwalaan.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Plugins mula sa kahit saan pa ay maaaring tumakbo. Maaari nilang gawin ang anumang bagay ProCraft ay maaaring gawin.",
     ),
     ("Plugins from outside the app will run.", "Gagana ang mga plugin mula sa labas ng app."),
     ("Polyline", "Dugtong na linya"),
@@ -1374,14 +1382,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Ibalik ang mga halimbawang paleta"),
     ("Restore the earlier version of “{0}”?", "Ibalik ang mas lumang bersyon ng \"{0}\"?"),
     ("Restricted mode", "Limitadong mode"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Ang Restricted mode ay naka-on, kaya hindi gumagana ang mga plugin mula sa labas ng app. I-off ito sa tuktok ng pahina na ito upang gamitin ang isa na ito.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Naka-on ang Limitadong mode, kaya hindi gumagana ang mga plugin mula sa labas ng app. I-off ito sa pahina ng Mga plugin para magamit ang isang ito.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Naka-on ang Limitadong mode. I-off ito para ma-update ang mga plugin.",

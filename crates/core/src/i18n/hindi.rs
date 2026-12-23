@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "कम्युनिटी प्लगइन बंद हैं. इनका उपयोग करने के लिए प्रतिबंधित मोड बंद करें.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "प्रतिबंधित मोड चालू है, इसलिए कम्युनिटी प्लगइन नहीं चलते. इसका उपयोग करने के लिए इस पृष्ठ के शीर्ष पर इसे बंद करें.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "प्रतिबंधित मोड चालू है, इसलिए कम्युनिटी प्लगइन नहीं चलते. इसका उपयोग करने के लिए प्लगइन पृष्ठ पर इसे बंद करें.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "ऐप को कम्युनिटी प्लगइन के बिना उपयोग करने के लिए प्रतिबंधित मोड चालू करें.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nसभी ग्राफ़िक्स बैकएंड आज़माए जा चुके हैं। ग्राफ़िक्स ड्राइवर अपडेट करने से मदद मिल सकती है।",
     ),
@@ -1040,10 +1056,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "ऑनियन स्किन के फ़्रेम"),
     ("Onion skin opacity", "ऑनियन स्किन की अपारदर्शिता"),
     ("Only https addresses can be used.", "केवल https पते इस्तेमाल किए जा सकते हैं."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "केवल प्लगइन जो ProCraft के साथ आते हैं वे चलते हैं. कहीं और से प्लगइन का उपयोग करने के लिए इसे अक्षम करें.",
-    ),
     ("Opacity", "अपारदर्शिता"),
     ("Open", "खोलें"),
     ("Open Adjustments", "एडजस्टमेंट खोलें"),
@@ -1162,10 +1174,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "प्लगइन कुछ भी कर सकते हैं जो ProCraft कर सकते हैं, आपके आर्टवर्क को पढ़ने और बदलने सहित, और इंटरनेट का उपयोग करें जब आप प्रत्येक को अनुमति देते हैं. केवल उन लोगों से प्लगइन को सक्रिय करें जिन पर आप भरोसा करते हैं.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "प्लगइन कहीं और से चल सकते हैं. वे कुछ भी कर सकते हैं जो ProCraft कर सकता है.",
     ),
     ("Plugins from outside the app will run.", "ऐप के बाहर के प्लगइन चलेंगे."),
     ("Polyline", "खंडों वाली रेखा"),
@@ -1293,14 +1301,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "उदाहरण पैलेट वापस लाएँ"),
     ("Restore the earlier version of “{0}”?", "\"{0}\" का पिछला संस्करण बहाल करें?"),
     ("Restricted mode", "प्रतिबंधित मोड"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "प्रतिबंधित मोड चालू है, अतः अनुप्रयोग के बाहर से प्लगइन नहीं चलाए जाते हैं. इसका उपयोग करने के लिए इस पृष्ठ के शीर्ष पर इसे बन्द करें.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "प्रतिबंधित मोड चालू है, इसलिए ऐप के बाहर के प्लगइन नहीं चलते. इसका उपयोग करने के लिए प्लगइन पृष्ठ पर इसे बंद करें.",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "प्रतिबंधित मोड चालू है. प्लगइन अपडेट करने के लिए इसे बंद करें."),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

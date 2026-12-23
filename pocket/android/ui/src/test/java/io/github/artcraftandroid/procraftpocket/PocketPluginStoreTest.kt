@@ -1,17 +1,27 @@
 package io.github.artcraftandroid.procraftpocket
 
-import io.github.artcraftandroid.procraft.core.RegistryCard
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import io.github.artcraftandroid.procraft.ui.flairGround
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Pocket's side of the plugin store: what Prefs › Plugins' Browse row and a plugin's card in Browse say. */
 class PocketPluginStoreTest {
-    private fun card(updated: String?) = RegistryCard(
-        id = "jane.grid", name = "Grid", author = "Jane", authorLine = "By Jane", description = "Grids.", repo = "jane/grid",
-        downloads = 4321uL, downloadsCount = "4,321", downloadsText = "4,321 downloads", updatedText = updated,
-        tags = emptyList(), installed = null, update = false, badge = null,
-    )
+    /** "Installed" reads on its tint, on a page and on a card, in both looks. */
+    @Test
+    fun installedReadsOnItsGroundDarkAndLight() {
+        for (colours in listOf(PocketDark, PocketLight)) {
+            val look = pocketStoreLook(colours)
+            for ((faint, under) in listOf(look.page.faint to look.fill, look.faint to look.group.compositeOver(look.fill))) {
+                val ground = flairGround(faint).compositeOver(under)
+                val (hi, lo) = listOf(look.page.flair.luminance(), ground.luminance()).sortedDescending()
+                assertTrue("light: ${colours.light}, ${(hi + 0.05f) / (lo + 0.05f)}", (hi + 0.05f) / (lo + 0.05f) >= 4.5f)
+            }
+        }
+    }
 
     @Test
     fun theBrowseRowSaysHowManyUpdatesThereAre() {
@@ -45,14 +55,5 @@ class PocketPluginStoreTest {
             pluginCardLines("Grids.", "Version 1.2.0 \u00b7 By Jane", null, "Does nothing.", "Taken off the plugin list on 2026-12-01: Gone."),
         )
         assertEquals(listOf("Version 1.0.0"), pluginCardLines(" ", "Version 1.0.0", null, null, null))
-    }
-
-    @Test
-    fun aCardSaysWhoMadeItItsDownloadsAndWhenItWasUpdated() {
-        assertEquals(listOf("By Jane", "4,321 downloads", "Updated 3 days ago"), storeCardLines(card("Updated 3 days ago")))
-        // never released: no line for it
-        assertEquals(listOf("By Jane", "4,321 downloads"), storeCardLines(card(null)))
-        // one the app comes with that the list doesn't have: nobody counted, so no 0 either
-        assertEquals(listOf("By Jane"), storeCardLines(card(null).copy(downloads = null, downloadsCount = null, downloadsText = null)))
     }
 }

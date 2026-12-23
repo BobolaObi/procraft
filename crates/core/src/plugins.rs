@@ -2484,7 +2484,7 @@ impl Plugins {
         for plugin in &mut shown {
             if plugin.problem.as_deref() == Some(v2::RESTRICTED_NOTE) {
                 plugin.problem = Some(
-                    crate::tr("Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.").to_owned(),
+                    crate::tr("Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.").to_owned(),
                 );
             }
         }

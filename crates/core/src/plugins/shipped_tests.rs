@@ -69,7 +69,7 @@ fn a_plugin_the_app_comes_with_is_removed_like_any_other_its_files_gone() {
     // what the store lists it by is still known
     let own = &plugins.shipped()[0];
     assert_eq!((own.id.as_str(), own.name.as_str(), own.version.as_str()), (GRID, "Grid", "1.0.0"));
-    assert_eq!((own.author.as_str(), own.description.as_str()), ("ProCraft", "Grid, as the app comes with it."));
+    assert_eq!((own.author.as_str(), own.description.as_str()), ("bearinmindcat", "Grid, as the app comes with it."));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

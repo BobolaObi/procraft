@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Programu jalizi za jumuiya zimezimwa. Zima hali yenye vizuizi ili uzitumie.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Hali yenye vizuizi imewashwa, kwa hivyo programu jalizi za jumuiya haziendeshwi. Izime juu ya ukurasa huu ili utumie hii.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Hali yenye vizuizi imewashwa, kwa hivyo programu jalizi za jumuiya haziendeshwi. Izime kwenye ukurasa wa Programu jalizi ili utumie hii.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Washa hali yenye vizuizi ili utumie programu bila programu jalizi za jumuiya.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nNjia zote za kuonyesha michoro zimejaribiwa. Kusasisha kiendeshi cha michoro kunaweza kusaidia.",
     ),
@@ -1112,10 +1128,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Idadi ya fremu zenye kivuli"),
     ("Onion skin opacity", "Kiwango cha kufunika cha vivuli vya fremu"),
     ("Only https addresses can be used.", "Ni anwani za https pekee zinazoweza kutumika."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Tu Plugins kwamba kuja na ProCraft mbio. Kugeuka off kutumia Plugins kutoka mahali pengine.",
-    ),
     ("Opacity", "Kiwango cha kufunika"),
     ("Open", "Fungua"),
     ("Open Adjustments", "Fungua Marekebisho"),
@@ -1237,10 +1249,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Plugins unaweza kufanya kitu chochote ProCraft unaweza kufanya, ikiwa ni pamoja na kusoma na kubadilisha kazi yako ya sanaa, na kutumia mtandao mara moja wewe kuruhusu kila moja. Tu kugeuka juu ya Plugins kutoka kwa watu wewe kuamini.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Plugins kutoka mahali popote pengine wanaweza kukimbia. Wanaweza kufanya kitu chochote ProCraft wanaweza kufanya.",
     ),
     ("Plugins from outside the app will run.", "Programu jalizi za nje ya programu zitaendeshwa."),
     ("Polyline", "Mistari iliyoungana"),
@@ -1368,14 +1376,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Rejesha paleti za mfano"),
     ("Restore the earlier version of “{0}”?", "Rejesha toleo la awali la \"{0}\"?"),
     ("Restricted mode", "Hali yenye vizuizi"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Mode vikwazo ni juu, hivyo plugins kutoka nje ya programu si kukimbia. Kugeuka off juu ya ukurasa huu kutumia hii moja.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Hali yenye vizuizi imewashwa, kwa hivyo programu jalizi za nje ya programu haziendeshwi. Izime kwenye ukurasa wa Programu jalizi ili utumie hii.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Hali yenye vizuizi imewashwa. Izime ili usasishe programu jalizi.",

@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Плагіни спільноти вимкнено. Щоб користуватися ними, вимкніть обмежений режим.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Увімкнено обмежений режим, тому плагіни спільноти не працюють. Щоб скористатися цим плагіном, вимкніть режим угорі цієї сторінки.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Увімкнено обмежений режим, тому плагіни спільноти не працюють. Щоб скористатися цим плагіном, вимкніть режим на сторінці «Плагіни».",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Увімкніть обмежений режим, щоб користуватися програмою без плагінів спільноти.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nСпробувано всі графічні рушії. Може допомогти оновлення графічного драйвера.",
     ),
@@ -1085,10 +1101,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Кількість сусідніх кадрів"),
     ("Onion skin opacity", "Непрозорість сусідніх кадрів"),
     ("Only https addresses can be used.", "Можна використовувати лише https-адреси."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Запускати лише додатки, що постачаються з ProCraft. Вимкніть, щоб використовувати додатки з будь- якого іншого джерела.",
-    ),
     ("Opacity", "Непрозорість"),
     ("Open", "Відкрити"),
     ("Open Adjustments", "Відкрити коригування"),
@@ -1207,10 +1219,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Додатки можуть виконувати всі дії, які може виконати ProCraft, включаючи читання і зміну ваших малюнків, а також користуватися Інтернетом, якщо ви дозволите це кожному з них. Увімкніть додатки лише від людей, яким ви довіряєте.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Можна запускати додатки з будь- якого іншого місця. Вони можуть робити все, що може робити ProCraft.",
     ),
     ("Plugins from outside the app will run.", "Плагіни не з програми запускатимуться."),
     ("Polyline", "Ламана"),
@@ -1338,14 +1346,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Відновити зразки палітр"),
     ("Restore the earlier version of “{0}”?", "Відновити попередню версію «{0}»?"),
     ("Restricted mode", "Обмежений режим"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Увімкнено режим обмежень, отже додатки, що не належать до програми, не буде запущено. Вимкніть цей режим у верхній частині цієї сторінки, щоб використовувати цей режим.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Увімкнено обмежений режим, тому плагіни не з програми не працюють. Щоб скористатися цим плагіном, вимкніть режим на сторінці «Плагіни».",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Увімкнено обмежений режим. Вимкніть його, щоб оновити плагіни.",

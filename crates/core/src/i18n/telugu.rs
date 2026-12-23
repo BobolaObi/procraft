@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "కమ్యూనిటీ ప్లగిన్‌లు ఆఫ్‌లో ఉన్నాయి. వాటిని వాడాలంటే పరిమిత మోడ్‌ను ఆఫ్ చేయండి.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "పరిమిత మోడ్ ఆన్‌లో ఉంది, కాబట్టి కమ్యూనిటీ ప్లగిన్‌లు నడవవు. దీన్ని వాడాలంటే ఈ పేజీ పైభాగంలో దాన్ని ఆఫ్ చేయండి.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "పరిమిత మోడ్ ఆన్‌లో ఉంది, కాబట్టి కమ్యూనిటీ ప్లగిన్‌లు నడవవు. దీన్ని వాడాలంటే ప్లగిన్‌లు పేజీలో దాన్ని ఆఫ్ చేయండి.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "కమ్యూనిటీ ప్లగిన్‌లు లేకుండా యాప్‌ను వాడాలంటే పరిమిత మోడ్‌ను ఆన్ చేయండి.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nఅన్ని గ్రాఫిక్స్ బ్యాక్‌ఎండ్‌లను ప్రయత్నించాం. గ్రాఫిక్స్ డ్రైవర్‌ను నవీకరించి చూడండి.",
     ),
@@ -1010,10 +1026,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "చూపించే మసక ఫ్రేమ్‌లు"),
     ("Onion skin opacity", "మసక ఫ్రేమ్‌ల అపారదర్శకత"),
     ("Only https addresses can be used.", "https చిరునామాలు మాత్రమే వాడవచ్చు."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "ProCraft తో వస్తున్న ప్లగిన్లు మాత్రమే నడుస్తాయి. వేరొకచోట నుండి ప్లగిన్లను వుపయోగించుటకు దీనిని ఆఫ్ చేయుము.",
-    ),
     ("Opacity", "అపారదర్శకత"),
     ("Open", "తెరువు"),
     ("Open Adjustments", "సవరణలు తెరువు"),
@@ -1129,10 +1141,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "ప్లగ్‌యిన్లు ProCraft చేయగల ఏదైనా చేయగలవు, మీ ఆర్ట్ వర్క్లను చదవటం మరియు మార్చటం కలుపుకొని, మరియు ఇంటర్నెట్‌ను ఉపయోగించుటకు ఒకసారి మీరు ప్రతి దానిని అనుమతించినప్పుడు. మీరు నమ్మిన వ్యక్తుల నుండి మాత్రమే ప్లగ్‌యిన్లను ఆన్ చేయుము.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "ప్లగ్‌యిన్లను ఎక్కడినుండి అయినా నడుపవచ్చు. ProCraft చేయగల ఏదైనా వాటిని చేయవచ్చు.",
     ),
     ("Plugins from outside the app will run.", "యాప్ బయటి నుంచి వచ్చిన ప్లగిన్‌లు నడుస్తాయి."),
     ("Polyline", "కలిసిన గీతలు"),
@@ -1257,14 +1265,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "నమూనా ప్యాలెట్‌లను తిరిగి తెచ్చు"),
     ("Restore the earlier version of “{0}”?", "\"{0}\" యొక్క మునుపటి వర్షన్‌ను తిరిగివుంచమంటారా?"),
     ("Restricted mode", "పరిమిత మోడ్"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "నిషేధిత స్థితి క్రియాశీలము చేయబడింది, కాబట్టి అనువర్తనము బయట నుండి ప్లగిన్లు నడుపబడవు. దీనిని వుపయోగించుటకు ఈ పేజీ యొక్క పైభాగమునందు దానిని ఆఫ్ చేయుము.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "పరిమిత మోడ్ ఆన్‌లో ఉంది, కాబట్టి యాప్ బయటి నుంచి వచ్చిన ప్లగిన్‌లు నడవవు. దీన్ని వాడాలంటే ప్లగిన్‌లు పేజీలో దాన్ని ఆఫ్ చేయండి.",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "పరిమిత మోడ్ ఆన్‌లో ఉంది. ప్లగిన్‌లను అప్‌డేట్ చేయడానికి దాన్ని ఆఫ్ చేయండి."),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "சமூகச் செருகுநிரல்கள் அணைக்கப்பட்டுள்ளன. அவற்றைப் பயன்படுத்த, கட்டுப்படுத்தப்பட்ட பயன்முறையை அணைக்கவும்.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "கட்டுப்படுத்தப்பட்ட பயன்முறை இயக்கத்தில் உள்ளதால் சமூகச் செருகுநிரல்கள் இயங்காது. இதைப் பயன்படுத்த, இந்தப் பக்கத்தின் மேலே அதை அணைக்கவும்.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "கட்டுப்படுத்தப்பட்ட பயன்முறை இயக்கத்தில் உள்ளதால் சமூகச் செருகுநிரல்கள் இயங்காது. இதைப் பயன்படுத்த, செருகுநிரல்கள் பக்கத்தில் அதை அணைக்கவும்.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "சமூகச் செருகுநிரல்கள் இல்லாமல் செயலியைப் பயன்படுத்த, கட்டுப்படுத்தப்பட்ட பயன்முறையை இயக்கவும்.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nஎல்லா வரைகலைப் பின்தளங்களும் முயற்சிக்கப்பட்டன. வரைகலை இயக்கியைப் புதுப்பித்துப் பாருங்கள்.",
     ),
@@ -1064,10 +1080,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "மங்கலாகக் காட்டும் சட்டகங்கள்"),
     ("Onion skin opacity", "மங்கல் சட்டகங்களின் ஒளிபுகாமை"),
     ("Only https addresses can be used.", "https முகவரிகளை மட்டுமே பயன்படுத்த முடியும்."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "ProCraft உடன் வரும் சொருகுப்பொருட்கள் மட்டுமே இயங்கும். வேறு எங்கிருந்தும் சொருகுப்பொருட்களை பயன்படுத்த இதை செயல் நீக்கவும்.",
-    ),
     ("Opacity", "ஒளிபுகாமை"),
     ("Open", "திற"),
     ("Open Adjustments", "சரிசெய்தல்களைத் திற"),
@@ -1189,10 +1201,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "சொருகுப்பொருள்கள் ProCraft செய்யக்கூடிய எல்லாவற்றையும் செய்ய முடியும், உங்கள் ஓவியங்களை படிக்கவும் மாற்றவும், மற்றும் இணையத்தை பயன்படுத்தவும் நீங்கள் ஒவ்வொன்றையும் அனுமதிக்கும் போது. நீங்கள் நம்பும் மக்களிடமிருந்து மட்டுமே சொருகுப்பொருள்களை இயக்கவும்.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "எங்கு இருந்தாலும் செருகல்களை இயக்க முடியும். அவை ProCraft செய்யக்கூடிய எல்லாவற்றையும் செய்ய முடியும்.",
     ),
     ("Plugins from outside the app will run.", "செயலிக்கு வெளியிலிருந்து வரும் செருகுநிரல்கள் இயங்கும்."),
     ("Polyline", "இணைந்த கோடுகள்"),
@@ -1320,14 +1328,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "மாதிரி நிறத்தட்டுகளை மீட்டமை"),
     ("Restore the earlier version of “{0}”?", "\"{0}\" ன் முந்தைய பதிப்பிற்கு மீட்டெடுக்க வேண்டுமா?"),
     ("Restricted mode", "கட்டுப்படுத்தப்பட்ட பயன்முறை"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "தடைசெய்யப்பட்ட வகை செயல்படுத்தப்பட்டுள்ளது, எனவே பயன்பாட்டிற்கு வெளியே உள்ள செருகல்கள் இயங்காது. இந்த ஒன்றை பயன்படுத்த இந்த பக்கத்தின் மேல் பகுதியில் அதை செயல் நீக்கவும்.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "கட்டுப்படுத்தப்பட்ட பயன்முறை இயக்கத்தில் உள்ளதால் செயலிக்கு வெளியிலிருந்து வரும் செருகுநிரல்கள் இயங்காது. இதைப் பயன்படுத்த, செருகுநிரல்கள் பக்கத்தில் அதை அணைக்கவும்.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "கட்டுப்படுத்தப்பட்ட பயன்முறை இயக்கத்தில் உள்ளது. செருகுநிரல்களைப் புதுப்பிக்க அதை அணைக்கவும்.",

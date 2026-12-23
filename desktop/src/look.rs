@@ -740,6 +740,19 @@ pub fn take_fitted() -> Vec<(String, bool)> {
 
 /// Text of one weight, `size` points, wrapped `width` wide, laid out to be drawn.
 pub fn wrapped(painter: &Painter, text: &str, size: f32, weight: Weight, colour: Color32, width: f32) -> TextLayout {
+    wrapped_rows(painter, text, size, weight, colour, width, usize::MAX)
+}
+
+/// [`wrapped`], in at most `rows` lines, what doesn't fit cut off with an ellipsis.
+pub fn wrapped_rows(
+    painter: &Painter,
+    text: &str,
+    size: f32,
+    weight: Weight,
+    colour: Color32,
+    width: f32,
+    rows: usize,
+) -> TextLayout {
     let mut job = LayoutJob::default();
     let format = TextFormat {
         font_id: weight.font(size),
@@ -749,6 +762,7 @@ pub fn wrapped(painter: &Painter, text: &str, size: f32, weight: Weight, colour:
     };
     job.append(text, 0.0, format);
     job.wrap.max_width = width;
+    job.wrap.max_rows = rows;
     layout_job(painter, job)
 }
 

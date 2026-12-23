@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Wtyczki społeczności są wyłączone. Wyłącz tryb ograniczony, aby ich używać.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Tryb ograniczony jest włączony, więc wtyczki społeczności nie są uruchamiane. Wyłącz go na górze tej strony, aby użyć tej.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Tryb ograniczony jest włączony, więc wtyczki społeczności nie są uruchamiane. Wyłącz go na stronie Wtyczki, aby użyć tej.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Włącz tryb ograniczony, aby używać aplikacji bez wtyczek społeczności.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nWypróbowano wszystkie mechanizmy renderowania. Może pomóc aktualizacja sterownika graficznego.",
     ),
@@ -1103,10 +1119,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Liczba sąsiednich klatek"),
     ("Onion skin opacity", "Krycie sąsiednich klatek"),
     ("Only https addresses can be used.", "Można używać tylko adresów https."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Tylko wtyczki dostarczane z ProCraft są uruchamiane. Wyłącz tę opcję, aby używać wtyczek z innych źródeł.",
-    ),
     ("Opacity", "Krycie"),
     ("Open", "Otwórz"),
     ("Open Adjustments", "Otwórz korekty"),
@@ -1231,10 +1243,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Wtyczki mogą robić wszystko, co ProCraft może, włączając w to odczytywanie i zmienianie twoich grafik oraz korzystanie z Internetu, jeśli pozwolisz im na to.Włączaj tylko wtyczki od osób, którym ufasz.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Wtyczki z dowolnego innego miejsca mogą działać. Mogą robić wszystko, co ProCraft może zrobić.",
     ),
     ("Plugins from outside the app will run.", "Wtyczki spoza aplikacji będą uruchamiane."),
     ("Polyline", "Linia łamana"),
@@ -1362,14 +1370,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Przywróć przykładowe palety"),
     ("Restore the earlier version of “{0}”?", "Przywrócić wcześniejszą wersję pliku „{0}\"?"),
     ("Restricted mode", "Tryb ograniczony"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Tryb ograniczony jest włączony, więc wtyczki spoza aplikacji nie są uruchamiane.Wyłącz go na górze tej strony, aby użyć tego.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Tryb ograniczony jest włączony, więc wtyczki spoza aplikacji nie są uruchamiane. Wyłącz go na stronie Wtyczki, aby użyć tej.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Tryb ograniczony jest włączony. Wyłącz go, aby aktualizować wtyczki.",

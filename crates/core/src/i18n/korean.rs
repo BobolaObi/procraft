@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "커뮤니티 플러그인이 꺼져 있습니다. 사용하려면 제한 모드를 끄십시오.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "제한 모드가 켜져 있으므로 커뮤니티 플러그인은 실행되지 않습니다. 이 플러그인을 사용하려면 이 페이지 상단에서 제한 모드를 끄십시오.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "제한 모드가 켜져 있으므로 커뮤니티 플러그인은 실행되지 않습니다. 이 플러그인을 사용하려면 플러그인 페이지에서 제한 모드를 끄십시오.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "커뮤니티 플러그인 없이 앱을 사용하려면 제한 모드를 켜십시오.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\n모든 그래픽 백엔드를 시도했습니다. 그래픽 드라이버를 업데이트하면 문제가 해결될 수 있습니다.",
     ),
@@ -1055,10 +1071,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "어니언 스킨 프레임 수"),
     ("Onion skin opacity", "어니언 스킨 불투명도"),
     ("Only https addresses can be used.", "https 주소만 사용할 수 있습니다."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "ProCraft과 함께 제공되는 플러그인만 실행됩니다. 다른 곳에서 플러그인을 사용하려면 끄십시오.",
-    ),
     ("Opacity", "불투명도"),
     ("Open", "열기"),
     ("Open Adjustments", "조정 열기"),
@@ -1177,10 +1189,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "플러그인은 아트워크를 읽고 변경하는 것과 인터넷을 사용하는 것을 포함하여 ProCraft이 할 수 있는 모든 일을 할 수 있습니다. 각 플러그인을 허용하면 플러그인을 켜십시오. 믿는 사람에게서만 플러그인을 켜십시오.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "다른 곳에서 플러그인을 실행할 수 있습니다. 그들은 ProCraft이 할 수 있는 모든 것을 할 수 있습니다.",
     ),
     ("Plugins from outside the app will run.", "앱 외부의 플러그인이 실행됩니다."),
     ("Polyline", "폴리라인"),
@@ -1308,14 +1316,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "예시 팔레트 복원"),
     ("Restore the earlier version of “{0}”?", "\"{0}\"의 이전 버전으로 복원하시겠습니까?"),
     ("Restricted mode", "제한 모드"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "제한 모드가 켜져 있으므로 앱 외부의 플러그인은 실행되지 않습니다. 이 앱을 사용하려면 이 페이지 상단에서 제한 모드를 끄십시오.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "제한 모드가 켜져 있으므로 앱 외부의 플러그인은 실행되지 않습니다. 이 플러그인을 사용하려면 플러그인 페이지에서 제한 모드를 끄십시오.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "제한 모드가 켜져 있습니다. 플러그인을 업데이트하려면 끄십시오.",

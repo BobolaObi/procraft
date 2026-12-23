@@ -372,7 +372,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                     }
                 }
             }
-            NoticeBand(vm)
+            if (!vm.pluginBrowse.windowOpen) NoticeBand(vm)
             DropBandUi(vm)
             // a full-screen page covers the timeline, as it covers the canvas; the panels open over it
             val pageOver = vm.canvasInfoOpen || vm.gestureControlsOpen || vm.cropRect != null || vm.timeLapseReplaying ||
@@ -557,6 +557,8 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                 enter = androidx.compose.animation.slideInVertically(Motion.studioIn()) { it },
                 exit = androidx.compose.animation.slideOutVertically(Motion.studioOut()) { it },
             ) { Box(Modifier.fillMaxSize()) { GestureControls(vm) } }
+            // the plugin store, over all the canvas has
+            PluginStoreWindow(vm)
             // a plugin's own panel, while its action keeps it open: a ring where the pen was, or a card
             val ring = vm.pluginPanel?.takeIf { it.ring }
             if (ring != null) {

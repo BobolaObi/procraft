@@ -68,6 +68,7 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/StorePictures.kt",
     "io/github/artcraftandroid/procraft/ui/ReadmeView.kt",
     "io/github/artcraftandroid/procraft/ui/StorePageUi.kt",
+    "io/github/artcraftandroid/procraft/ui/StoreWindowUi.kt",
     // the strokes' sound a plugin makes, played on a thread of its own
     "io/github/artcraftandroid/procraft/canvas/StrokeSound.kt",
     // a sound picked for a plugin's file control, read into the one kind the plugins take

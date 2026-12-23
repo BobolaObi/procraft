@@ -72,8 +72,8 @@ private struct RestrictedModeCard: View {
                     .tint(Pc.accent)
             }
             Text(verbatim: plugins.restricted
-                ? tr("Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.")
-                : tr("Plugins from anywhere else can run. They can do anything ProCraft can do."))
+                ? tr("Community plugins are off. Turn off Restricted mode to use them.")
+                : tr("Turn on Restricted mode to use the app without community plugins."))
                 .font(.system(size: 14))
                 .foregroundStyle(Pc.actionsRow)
         }

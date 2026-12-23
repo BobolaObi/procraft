@@ -329,6 +329,8 @@ class MainActivity : ComponentActivity() {
         // a pen's side button that comes as a key
         val penButton = event.device?.let { penKeyButton(keyCode, it.sources or event.source, it.keyboardType, it.name) }
         if (penButton != null && (event.repeatCount > 0 || vm.penKey(penButton))) return true
+        // Escape goes back in the plugin store's window, out of its search too
+        if (keyCode == android.view.KeyEvent.KEYCODE_ESCAPE && vm.pluginBrowse.windowOpen) return event.repeatCount > 0 || vm.pluginBrowse.back()
         // typing in a text field (a name, the text tool's words): what the field leaves (Ctrl+J,
         // Alt) is still typing, not the canvas's
         if (typing()) return super.onKeyDown(keyCode, event)

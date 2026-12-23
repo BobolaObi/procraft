@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "إضافات المجتمع متوقفة. أوقف الوضع المقيّد لاستخدامها.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "الوضع المقيّد مُشغّل، لذا لا تعمل إضافات المجتمع. أوقفه في أعلى هذه الصفحة لاستخدام هذه الإضافة.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "الوضع المقيّد مُشغّل، لذا لا تعمل إضافات المجتمع. أوقفه في صفحة الإضافات لاستخدام هذه الإضافة.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "شغّل الوضع المقيّد لاستخدام التطبيق بدون إضافات المجتمع.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nجُرّبت جميع واجهات الرسوميات. قد يساعد تحديث برنامج تشغيل بطاقة الرسوميات.",
     ),
@@ -1049,10 +1065,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "عدد الإطارات المجاورة المعروضة"),
     ("Onion skin opacity", "عتامة الإطارات المجاورة"),
     ("Only https addresses can be used.", "لا يمكن استخدام سوى عناوين https."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "فقط الملحقات التي تأتي مع ProCraft تشغيل. إطفاء استخدام الملحقات من أي مكان آخر.",
-    ),
     ("Opacity", "العتامة"),
     ("Open", "فتح"),
     ("Open Adjustments", "فتح التعديلات"),
@@ -1168,10 +1180,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "الملحقات يمكن أن تفعل أي شيء ProCraft يمكن أن تفعل، بما في ذلك قراءة وتغيير أعمالك الفنية، واستخدام الإنترنت بمجرد السماح لكل واحد. فقط تشغيل الملحقات من الأشخاص الذين تثق بهم.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "الملحقات من أي مكان آخر يمكن تشغيلها. يمكن أن تفعل أي شيء ProCraft يمكن أن تفعله.",
     ),
     ("Plugins from outside the app will run.", "ستعمل الإضافات من خارج التطبيق."),
     ("Polyline", "خط متعدد المقاطع"),
@@ -1299,14 +1307,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "استعادة لوحات الألوان النموذجية"),
     ("Restore the earlier version of “{0}”?", "هل تريد استعادة النسخة السابقة من \"{0}\"؟"),
     ("Restricted mode", "الوضع المقيّد"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "الوضع المقيّد مُشغّل، لذا لا تُشغّل الملحقات من خارج التطبيق. أطفئها في أعلى هذه الصفحة لاستخدام هذه الملحقة.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "الوضع المقيّد مُشغّل، لذا لا تعمل الإضافات من خارج التطبيق. أطفئه في صفحة الإضافات لاستخدام هذه الإضافة.",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "الوضع المقيّد مُشغّل. أطفئه لتحديث الإضافات."),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

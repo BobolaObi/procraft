@@ -83,7 +83,7 @@ class ActionsTabsTest {
         assertFalse(prefs, prefs.contains("tr(\"Plugins\")"))
         assertFalse(prefs, prefs.contains("ActionsPage.PLUGIN"))
         // no page of its own behind a row: the tab is the way in
-        assertEquals(listOf("TABS", "PRESSURE", "CURSOR", "PEN_BUTTONS", "PLUGIN_BROWSE", "PLUGIN_PAGE"), ActionsPage.entries.map { it.name })
+        assertEquals(listOf("TABS", "PRESSURE", "CURSOR", "PEN_BUTTONS"), ActionsPage.entries.map { it.name })
     }
 
     @Test
@@ -93,7 +93,6 @@ class ActionsTabsTest {
         assertTrue(panel.contains("        PLUGINS_TAB -> emptyList()"))
         val list = panel.substringAfter("// the Plugins tab: its list in place of rows").substringBefore("return@Column")
         assertTrue(list, list.contains("if (shownTab == PLUGINS_TAB) {") && list.contains("PluginList(vm, "))
-        assertTrue(list, list.contains("{ page = ActionsPage.PLUGIN_BROWSE }"))
         val title = panel.substringAfter("// on the Plugins tab, a plugin file brought in").substringBefore("Row(Modifier.padding(start = ActionsTabRow.Start)")
         assertTrue(title, title.contains("if (shownTab == PLUGINS_TAB) {") && title.contains("pluginImporter.launch(") && title.contains("tr(\"Import\")"))
         // the list reads the plugins as it comes in, as the page did
@@ -103,14 +102,11 @@ class ActionsTabsTest {
 
     @Test
     fun everyWayIntoThePluginsLandsOnTheTab() {
-        // a plugin's page goes back to the store, the store to the tabs
-        assertEquals(ActionsPage.PLUGIN_BROWSE, backFrom(ActionsPage.PLUGIN_PAGE))
-        assertEquals(ActionsPage.TABS, backFrom(ActionsPage.PLUGIN_BROWSE))
-        // and the store's back chooses the Plugins tab
+        // the store's window comes up over the panel, which stays on its Plugins tab for when it closes
         val panel = source("ui/ActionsPanel.kt")
-        val back = panel.substringAfter("fun backToPlugins() {").substringBefore("    }")
-        assertTrue(back, back.contains("vm.actionsTab = PLUGINS_TAB") && back.contains("page = backFrom(ActionsPage.PLUGIN_BROWSE)"))
-        assertTrue(panel.contains("PluginBrowsePage(vm.pluginBrowse, onBack = ::backToPlugins)"))
+        for (gone in listOf("PLUGIN_BROWSE", "PluginBrowsePage", "PluginStorePage", "actionsTab = PLUGINS_TAB")) assertFalse(gone, panel.contains(gone))
+        assertTrue(source("ui/PluginStoreUi.kt").contains("clickable { browse.openWindow() }"))
+        assertTrue(source("ui/AppRoot.kt").contains("PluginStoreWindow(vm)"))
         // the words that send people there name the tab (the core's message, and each catalog's)
         val core = File("../../crates/core/src/brush_files.rs").readText()
         assertTrue(core.contains("crate::tr(\"Turn on ibisPaint brushes in Actions › Plugins to use their original settings.\")"))

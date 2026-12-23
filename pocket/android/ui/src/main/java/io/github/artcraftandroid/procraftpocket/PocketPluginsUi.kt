@@ -318,7 +318,7 @@ fun PluginsList(vm: PocketViewModel) {
         RowGroup {
             GroupRow(tr("Import"), onClick = { runCatching { picker.launch(arrayOf("*/*")) } }) {}
             // the plugin store: its list, each plugin's page, Install from URL, and updates
-            GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowse.enter(); vm.pluginBrowseOpen = true }) {
+            GroupRow(tr("Browse plugins"), onClick = { vm.pluginBrowse.openWindow() }) {
                 browseRowEnd(vm.pluginBrowse.updates)?.let { Text(it, color = accent, fontSize = 15.sp, maxLines = 1) }
             }
             GroupRow(if (vm.pluginBrowse.reading) tr("Checking…") else tr("Check for updates"), enabled = !vm.pluginBrowse.reading, onClick = { vm.pluginBrowse.checkUpdates() }) {}
@@ -330,6 +330,10 @@ fun PluginsList(vm: PocketViewModel) {
             GroupRow(tr("Restricted mode")) {
                 PocketSwitch(vm.plugins.restricted) { on -> if (on) vm.plugins.changeRestricted(true) else askRestrictedOff(vm) }
             }
+            Text(
+                if (vm.plugins.restricted) tr("Community plugins are off. Turn off Restricted mode to use them.") else tr("Turn on Restricted mode to use the app without community plugins."),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = LocalPocketColors.current.secondaryText, fontSize = 13.sp,
+            )
         }
         SectionHeader(tr("Installed plugins"))
         if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search plugins"), { search = it }) }

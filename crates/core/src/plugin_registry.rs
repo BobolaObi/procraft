@@ -21,6 +21,10 @@ use crate::plugins::{PluginHeader, PluginOffer, PluginRequest, PluginResponse, P
 /// `plugins.json` and `stats.json` on its `main` branch, and the plugins kept in it, a folder each.
 pub(crate) const REGISTRY_REPO: &str = "bearcraft-studios/procraft-plugins";
 
+/// Whether the store shows how often a plugin was downloaded, and has the order by it. Off for now:
+/// it comes back later. The counts are read and kept all the same ([`RegistryCard::downloads`]).
+pub(crate) const SHOW_DOWNLOADS: bool = false;
+
 /// Where the store reads from: ProCraft's list on GitHub.
 pub(crate) fn sources() -> shared::Sources {
     shared::Sources::github(REGISTRY_REPO)
@@ -70,15 +74,30 @@ impl From<Sort> for RegistrySort {
     }
 }
 
-/// What Browse's sort choices are called, in their order.
+impl RegistrySort {
+    /// This order, or the most recently updated first for the one by downloads while they aren't shown.
+    fn offered(self) -> RegistrySort {
+        if self == RegistrySort::Downloads && !SHOW_DOWNLOADS { RegistrySort::Updated } else { self }
+    }
+}
+
+/// Browse's sort choices, in their order.
+#[uniffi::export]
+pub fn registry_sorts() -> Vec<RegistrySort> {
+    let all = [RegistrySort::Downloads, RegistrySort::Updated, RegistrySort::Listed, RegistrySort::Name];
+    all.into_iter().filter(|sort| sort.offered() == *sort).collect()
+}
+
+/// What Browse's sort choices ([`registry_sorts`]) are called.
 #[uniffi::export]
 pub fn registry_sort_names() -> Vec<String> {
-    vec![
-        crate::tr("Most downloaded").to_owned(),
-        crate::tr("Recently updated").to_owned(),
-        crate::tr("Recently listed").to_owned(),
-        crate::tr("Name").to_owned(),
-    ]
+    let name = |sort| match sort {
+        RegistrySort::Downloads => crate::tr("Most downloaded"),
+        RegistrySort::Updated => crate::tr("Recently updated"),
+        RegistrySort::Listed => crate::tr("Recently listed"),
+        RegistrySort::Name => crate::tr("Name"),
+    };
+    registry_sorts().into_iter().map(|sort| name(sort).to_owned()).collect()
 }
 
 /// Which plugins Browse shows, by whether they are installed.
@@ -128,8 +147,8 @@ pub struct RegistryCard {
     /// `owner/name` on GitHub: its author's, or the list's own for a plugin kept in it; nothing for
     /// one the app comes with that the list doesn't have.
     pub repo: String,
-    /// How often it was downloaded; none (nor the two below) for one the app comes with that the list
-    /// doesn't have: nobody counted.
+    /// How often it was downloaded; none for one the app comes with that the list doesn't have: nobody
+    /// counted. Not for showing: the two below are, and are none while the store shows no downloads.
     pub downloads: Option<u64>,
     /// Its downloads as a number set apart by thousands: "1,234".
     pub downloads_count: Option<String>,
@@ -235,7 +254,7 @@ impl From<shared::pictures::Picture> for RegistryPicture {
 }
 
 /// A line of a plugin's page: what it says of the plugin, up to and with its colon and the space
-/// after it ("Last update: "), that ("3 days ago"), which is what a line that opens a page shows as
+/// after it ("Repository: "), that (its address), which is what a line that opens a page shows as
 /// its link, and what comes after it, if anything (" (currently installed: 1.0.0)").
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RegistryLine {
@@ -265,10 +284,8 @@ pub struct RegistryPage {
     /// one the app comes with that the list doesn't have.
     pub repo_line: Option<RegistryLine>,
     pub repo_url: Option<String>,
-    /// When it was last updated: "Last update: 3 days ago", and its releases' page on GitHub, which
-    /// the line opens in the system's browser.
+    /// When it was last updated: "Last update: 3 days ago".
     pub updated_line: Option<RegistryLine>,
-    pub updated_url: Option<String>,
     /// While Restricted mode keeps it from being turned on: why.
     pub restricted_note: Option<String>,
     pub readme: Vec<ReadmeBlock>,
@@ -482,6 +499,7 @@ fn card(listing: &Listing) -> RegistryCard {
     };
     let e = &listing.entry;
     let downloads = (!e.repo.is_empty()).then_some(listing.downloads);
+    let shown = downloads.filter(|_| SHOW_DOWNLOADS);
     RegistryCard {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -490,8 +508,8 @@ fn card(listing: &Listing) -> RegistryCard {
         description: e.description.clone(),
         repo: e.repo.clone(),
         downloads,
-        downloads_count: downloads.map(grouped),
-        downloads_text: downloads.map(downloads_text),
+        downloads_count: shown.map(grouped),
+        downloads_text: shown.map(downloads_text),
         updated_text: listing.updated.as_deref().and_then(ago_of).map(|ago| crate::trf("Updated {0}", &[("0", &ago)])),
         tags: e.tags.clone(),
         installed: listing.installed.clone(),
@@ -714,7 +732,7 @@ impl PluginRegistry {
         let restricted_note = info
             .as_ref()
             .filter(|p| !p.on && self.plugins.restricted() && !self.plugins.is_apps_own(&p.id))
-            .map(|_| crate::tr("Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.").to_owned());
+            .map(|_| crate::tr("Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.").to_owned());
         let home = listing.entry.home();
         let mut readme_blocks_read = readme.as_deref().map(|r| readme_blocks(r, &home)).unwrap_or_default();
         // none there, or not to be had: the one in the app's own file of it, its words (its pictures
@@ -724,12 +742,7 @@ impl PluginRegistry {
         }
         let updated_line =
             updated.as_deref().and_then(ago_of).map(|ago| page_line(crate::tr("Last update: {0}"), &ago));
-        // a folder's releases are the list repository's, many plugins' among them
         let listed = !listing.entry.repo.is_empty();
-        let updated_url = updated_line.as_ref().map(|_| match &listing.entry.folder {
-            Some(_) => format!("https://github.com/{}/releases", listing.entry.repo),
-            None => format!("https://github.com/{}/releases/latest", listing.entry.repo),
-        });
         let card = card(listing);
         let notes = release.as_ref().filter(|_| card.update).map(|r| notes_blocks(&r.notes)).unwrap_or_default();
         RegistryPage {
@@ -740,7 +753,6 @@ impl PluginRegistry {
             repo_line: listed.then(|| page_line(&format!("{}{{0}}", crate::tr("Repository: ")), &home.web())),
             repo_url: listed.then(|| home.web()),
             updated_line,
-            updated_url,
             restricted_note,
             readme: readme_blocks_read,
             notes,
@@ -967,6 +979,7 @@ impl PluginRegistry {
 
     /// Browse in the order `sort` (quick), kept for the next run.
     pub fn sort_by(&self, sort: RegistrySort) -> RegistryList {
+        let sort = sort.offered();
         locked(&self.browse).sort = sort.into();
         self.store.set_sort(sort.into());
         self.come_back()
@@ -1308,7 +1321,7 @@ impl PluginRegistry {
         network: Arc<dyn RegistryNetwork>,
         folder: String,
     ) -> PluginRegistry {
-        let sort = store.sort();
+        let sort = RegistrySort::from(store.sort()).offered().into();
         PluginRegistry {
             plugins,
             store,

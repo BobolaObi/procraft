@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "コミュニティプラグインはオフです。使うには制限モードを無効にしてください。",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "制限モードが有効なため、コミュニティプラグインは実行されません。このプラグインを使うには、このページの上部で制限モードを無効にしてください。",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "制限モードが有効なため、コミュニティプラグインは実行されません。このプラグインを使うには、プラグインページで制限モードを無効にしてください。",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "コミュニティプラグインなしでアプリを使うには、制限モードを有効にしてください。",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nすべてのグラフィックスバックエンドを試しました。グラフィックスドライバーを更新すると解決する場合があります。",
     ),
@@ -1079,10 +1095,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "オニオンスキンのフレーム数"),
     ("Onion skin opacity", "オニオンスキンの不透明度"),
     ("Only https addresses can be used.", "https アドレスのみ使用できます。"),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "ProCraft で提供されているプラグインのみが実行されます。他の場所からプラグインを使用するには、このオプションを無効にしてください。",
-    ),
     ("Opacity", "不透明度"),
     ("Open", "開く"),
     ("Open Adjustments", "調整を開く"),
@@ -1201,10 +1213,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "プラグインはあなたのアートワークを読み込んだり変更したり、インターネットを使ったりするなど ProCraft ができるすべてのことを行うことができます。信頼できる人からのプラグインを有効にするだけです。",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "他の場所からのプラグインは実行できます。 ProCraft ができることはすべて実行できます。",
     ),
     ("Plugins from outside the app will run.", "アプリ外のプラグインが実行されるようになります。"),
     ("Polyline", "ポリライン"),
@@ -1332,14 +1340,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "サンプルパレットを復元"),
     ("Restore the earlier version of “{0}”?", "{0} の以前のバージョンに復元しますか？"),
     ("Restricted mode", "制限モード"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "制限モードが有効になり、アプリケーション以外のプラグインは実行されません。このプラグインを使用するには、このページの上部で制限モードを無効にしてください。",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "制限モードが有効なため、アプリ外のプラグインは実行されません。このプラグインを使うには、プラグインページで制限モードを無効にしてください。",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "制限モードが有効です。プラグインをアップデートするには無効にしてください。",

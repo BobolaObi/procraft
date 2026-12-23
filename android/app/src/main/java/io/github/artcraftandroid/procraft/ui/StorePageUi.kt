@@ -43,7 +43,8 @@ import io.github.artcraftandroid.procraft.tr
 /**
  * The colours a plugin's page is drawn in: [ink] for its facts, [title] for its name, description and README,
  * [faint] for the line across, quotes' bars and captions, [accent] for links and the filled button (its words
- * [onAccent]), [fill] for the other buttons, [disabled] for words of one that does nothing now, [code] behind code.
+ * [onAccent]), [fill] for the other buttons, [disabled] for words of one that does nothing now, [code] behind code,
+ * [flair] for "Installed" beside a name, on a tint of [faint].
  */
 class StorePageInks(
     val ink: Color,
@@ -54,6 +55,7 @@ class StorePageInks(
     val fill: Color,
     val disabled: Color,
     val code: Color,
+    val flair: Color = title,
 )
 
 /** The buttons a plugin's page can have. */
@@ -74,7 +76,7 @@ fun storePageLines(page: RegistryPage): List<Pair<RegistryLine, String?>> = list
     page.versionLine?.let { it to null },
     page.authorLine to page.authorUrl,
     page.repoLine?.let { it to page.repoUrl },
-    page.updatedLine?.let { it to page.updatedUrl },
+    page.updatedLine?.let { it to null },
 )
 
 private val RemoveRed = Color(0xFFFF453A)
@@ -93,7 +95,7 @@ fun StorePage(page: RegistryPage, busy: Boolean, pictures: StorePictures, inks: 
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
             Text(card.name, color = inks.title, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
-            if (card.installed != null) InstalledFlair(inks.faint, inks.accent)
+            if (card.installed != null) InstalledFlair(inks.faint, inks.flair)
         }
         card.downloadsCount?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,10 +167,13 @@ internal fun DownloadMark(ink: Color) {
     }
 }
 
+/** What "Installed" stands on: a tint of [faint]. */
+internal fun flairGround(faint: Color) = faint.copy(alpha = faint.alpha * 0.22f)
+
 /** "Installed" beside a plugin's name, in [ink] on a tint of [faint]. */
 @Composable
 internal fun InstalledFlair(faint: Color, ink: Color) {
-    Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp)).background(faint.copy(alpha = 0.22f)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+    Box(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp)).background(flairGround(faint)).padding(horizontal = 6.dp, vertical = 1.dp)) {
         Text(tr("Installed"), color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

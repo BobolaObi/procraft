@@ -1,4 +1,14 @@
 pub(super) const MESSAGES: &super::Messages = &[
+    ("Community plugins are off. Turn off Restricted mode to use them.", "ปลั๊กอินจากชุมชนปิดอยู่ ปิดโหมดจำกัดเพื่อใช้ปลั๊กอินเหล่านี้"),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "โหมดจำกัดเปิดอยู่ ปลั๊กอินจากชุมชนจึงไม่ทำงาน ปิดโหมดนี้ที่ด้านบนของหน้านี้เพื่อใช้ปลั๊กอินนี้",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "โหมดจำกัดเปิดอยู่ ปลั๊กอินจากชุมชนจึงไม่ทำงาน ปิดโหมดนี้ในหน้าปลั๊กอินเพื่อใช้ปลั๊กอินนี้",
+    ),
+    ("Turn on Restricted mode to use the app without community plugins.", "เปิดโหมดจำกัดเพื่อใช้แอปโดยไม่มีปลั๊กอินจากชุมชน"),
     (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nลองใช้ระบบกราฟิกทุกแบบแล้ว ลองอัปเดตไดรเวอร์กราฟิก",
@@ -995,10 +1005,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "จำนวนเฟรมซ้อน"),
     ("Onion skin opacity", "ความทึบของภาพซ้อนเฟรม"),
     ("Only https addresses can be used.", "ใช้ได้เฉพาะที่อยู่ https"),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "มีเพียงโปรแกรมเสริมที่มาพร้อมกับ ProCraft เท่านั้นที่จะทำงาน ปิดการใช้งานเพื่อใช้โปรแกรมเสริมจากที่อื่น",
-    ),
     ("Opacity", "ความทึบ"),
     ("Open", "เปิด"),
     ("Open Adjustments", "เปิดแผงปรับภาพ"),
@@ -1114,10 +1120,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "ปลั๊กอินสามารถทำทุกอย่างที่ ProCraft สามารถทำได้ รวมถึงอ่านและเปลี่ยนแปลงงานศิลปะของคุณ และใช้อินเทอร์เน็ต เมื่อคุณอนุญาตให้มันทำ โปรดเปิดใช้งานปลั๊กอินจากผู้ที่คุณไว้ใจเท่านั้น",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "ปลั๊กอินจากที่อื่น ๆ สามารถทำงานได้ มันสามารถทำอะไรก็ได้ที่ ProCraft ทำได้",
     ),
     ("Plugins from outside the app will run.", "ปลั๊กอินจากภายนอกแอปจะทำงาน"),
     ("Polyline", "เส้นหลายท่อน"),
@@ -1242,14 +1244,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "คืนจานสีตัวอย่าง"),
     ("Restore the earlier version of “{0}”?", "ต้องการเรียกคืนรุ่นก่อนหน้าของ \"{0}\" หรือไม่?"),
     ("Restricted mode", "โหมดจำกัด"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "เปิดใช้งานโหมดจำกัด ดังนั้น ส่วนเสริมจากภายนอกแอพพลิเคชันจะไม่ทำงาน ปิดการใช้งานมันที่ด้านบนของหน้านี้ เพื่อใช้ส่วนนี้",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "โหมดจำกัดเปิดอยู่ ปลั๊กอินจากภายนอกแอปจึงไม่ทำงาน ปิดโหมดนี้ในหน้าปลั๊กอินเพื่อใช้ปลั๊กอินนี้",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "โหมดจำกัดเปิดอยู่ ปิดโหมดนี้เพื่ออัปเดตปลั๊กอิน"),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

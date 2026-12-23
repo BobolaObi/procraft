@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Tiện ích cộng đồng đang tắt. Hãy tắt chế độ hạn chế để dùng chúng.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Chế độ hạn chế đang bật nên tiện ích cộng đồng không chạy. Hãy tắt chế độ này ở đầu trang này để dùng tiện ích này.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Chế độ hạn chế đang bật nên tiện ích cộng đồng không chạy. Hãy tắt chế độ này trên trang Tiện ích để dùng tiện ích này.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Bật chế độ hạn chế để dùng ứng dụng mà không có tiện ích cộng đồng.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nĐã thử mọi hệ đồ họa. Bạn có thể thử cập nhật trình điều khiển đồ họa.",
     ),
@@ -1067,10 +1083,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Số khung hình lân cận"),
     ("Onion skin opacity", "Độ đục của khung hình lân cận"),
     ("Only https addresses can be used.", "Chỉ dùng được địa chỉ https."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Chỉ các bổ sung đi kèm với ProCraft mới chạy. Tắt nó để sử dụng các bổ sung từ bất kỳ nơi nào khác.",
-    ),
     ("Opacity", "Độ đục"),
     ("Open", "Mở"),
     ("Open Adjustments", "Mở bảng Điều chỉnh"),
@@ -1189,10 +1201,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Bổ sung có thể làm mọi thứ ProCraft có thể làm, bao gồm đọc và thay đổi tác phẩm của bạn, và sử dụng Internet khi bạn cho phép chúng. Chỉ bật bổ sung từ những người bạn tin tưởng.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Bổ sung từ bất kỳ nơi nào khác có thể chạy. Chúng có thể làm bất cứ điều gì ProCraft có thể làm.",
     ),
     ("Plugins from outside the app will run.", "Tiện ích từ bên ngoài ứng dụng sẽ chạy."),
     ("Polyline", "Đường gấp khúc"),
@@ -1320,14 +1328,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Khôi phục bảng màu mẫu"),
     ("Restore the earlier version of “{0}”?", "Phục hồi phiên bản trước của «{0}»?"),
     ("Restricted mode", "Chế độ hạn chế"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Chế độ hạn chế đã được bật, vì vậy các bổ sung từ bên ngoài ứng dụng sẽ không chạy. Tắt nó ở trên cùng trang này để sử dụng cái này.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Chế độ hạn chế đang bật nên tiện ích từ bên ngoài ứng dụng không chạy. Hãy tắt chế độ này trên trang Tiện ích để dùng tiện ích này.",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "Chế độ hạn chế đang bật. Hãy tắt để cập nhật tiện ích."),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

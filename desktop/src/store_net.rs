@@ -107,6 +107,20 @@ pub(crate) mod fixture {
     use std::io::{Read, Write};
     use std::sync::Mutex;
 
+    /// Nowhere to read the store from: nothing leaves this computer.
+    pub fn nowhere() -> procraft_core::RegistrySources {
+        let nowhere = "http://127.0.0.1:9".to_owned();
+        procraft_core::RegistrySources {
+            repo: "example/list".to_owned(),
+            web: nowhere.clone(),
+            list: format!("{nowhere}/plugins.json"),
+            stats: format!("{nowhere}/stats.json"),
+            api: format!("{nowhere}/api"),
+            raw: format!("{nowhere}/raw"),
+            hosts: vec!["127.0.0.1".to_owned()],
+        }
+    }
+
     /// Each server's address, and its paths' answers.
     type Routes = Vec<(String, HashMap<String, Vec<u8>>)>;
     static ROUTES: Mutex<Routes> = Mutex::new(Vec::new());

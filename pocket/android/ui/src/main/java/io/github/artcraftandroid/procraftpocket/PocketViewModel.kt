@@ -103,9 +103,6 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         keepOff = { key -> io.github.artcraftandroid.procraft.canvas.PluginValues.keepOffNow(io.github.artcraftandroid.procraft.canvas.PluginStore.prefs(app), key) },
     ).also { it.start() }
 
-    /** Browse plugins is open over Actions › Plugins. */
-    var pluginBrowseOpen by mutableStateOf(false)
-
     /** The store's download offered, accepted: installed (off), and shows at once. */
     fun acceptStorePlugin() {
         pluginBrowse.accept()?.let { tell(it) }
@@ -906,8 +903,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         alert = null
         delaysOpen = false
         texturesFor = null
-        pluginBrowseOpen = false
-        pluginBrowse.closePage()
+        pluginBrowse.closeWindow()
         brushScalingOpen = false
     }
 

@@ -249,7 +249,7 @@ impl State {
     /// `making`, if what it laid is still of its layer: its data unchanged, or changed in what comes
     /// after the items laid already only (a stroke added), which it then goes on to. Begun anew at
     /// each stroke, a layer drawn on and on was never all laid.
-    fn still_of(&self, mut making: Making) -> Option<Making> {
+    fn still_of(&mut self, mut making: Making) -> Option<Making> {
         let layer = making.layer;
         if !self.laid_beside.is_rough(layer) {
             return None;

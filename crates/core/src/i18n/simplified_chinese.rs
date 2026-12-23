@@ -1,4 +1,17 @@
 pub(super) const MESSAGES: &super::Messages = &[
+    ("Community plugins are off. Turn off Restricted mode to use them.", "社区插件已关闭。关闭受限模式即可使用。"),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "受限模式已开启，因此社区插件不会运行。要使用此插件，请在此页面顶部将其关闭。",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "受限模式已开启，因此社区插件不会运行。要使用此插件，请在“插件”页面将其关闭。",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "开启受限模式，即可在不使用社区插件的情况下使用本应用。",
+    ),
     (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\n已尝试所有图形后端。更新显卡驱动程序可能有帮助。",
@@ -992,10 +1005,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "洋葱皮帧数"),
     ("Onion skin opacity", "洋葱皮不透明度"),
     ("Only https addresses can be used.", "只能使用 https 地址。"),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "只有 ProCraft 附带的插件才能运行。 关闭它以使用其他地方的插件。",
-    ),
     ("Opacity", "不透明度"),
     ("Open", "打开"),
     ("Open Adjustments", "打开调整面板"),
@@ -1108,10 +1117,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "插件可以做 ProCraft 可以做的一切,包括读取和更改您的艺术作品,并在您允许每个插件后使用互联网。 只有您信任的人才能启用插件。",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "来自其他地方的插件可以运行,它们可以做 ProCraft 能做的任何事情。",
     ),
     ("Plugins from outside the app will run.", "应用以外的插件将会运行。"),
     ("Polyline", "折线"),
@@ -1239,14 +1244,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "恢复示例调色板"),
     ("Restore the earlier version of “{0}”?", "恢复\"{0} \" 的早期版本?"),
     ("Restricted mode", "受限模式"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "限制模式已打开,因此应用程序外部的插件不会运行。 要使用此插件,请在此页面顶部关闭该模式。",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "受限模式已开启，因此应用以外的插件不会运行。要使用此插件，请在“插件”页面将其关闭。",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "受限模式已开启。请关闭后再更新插件。"),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

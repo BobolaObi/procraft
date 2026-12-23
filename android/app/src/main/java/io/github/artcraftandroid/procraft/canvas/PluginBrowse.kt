@@ -49,7 +49,7 @@ class PluginBrowse(
     var query by mutableStateOf("")
         private set
 
-    val sort: RegistrySort get() = list?.sort ?: RegistrySort.DOWNLOADS
+    val sort: RegistrySort get() = list?.sort ?: RegistrySort.UPDATED
     val show: RegistryShow get() = list?.show ?: RegistryShow.ALL
 
     /** The list is being read again. */
@@ -88,6 +88,37 @@ class PluginBrowse(
     /** Whether the import screen shows one of the store's downloads (else a file's). */
     var offering = false
         private set
+
+    /** Browse plugins' window is over the app. */
+    var windowOpen by mutableStateOf(false)
+        private set
+
+    /** The Plugins page's Browse plugins: its window comes up over the app, with all the plugins. */
+    fun openWindow() {
+        enter()
+        windowOpen = true
+    }
+
+    /** The window closed: the cross, a tap beside it, or Back from its list. A page open goes with it ([windowGone]). */
+    fun closeWindow() {
+        windowOpen = false
+    }
+
+    /** Back or Escape: from a plugin's page to the list, from the list out of the window. False with no window open. */
+    fun back(): Boolean {
+        if (!windowOpen) return false
+        when {
+            pictures.opened != null -> pictures.close()
+            page != null -> closePage()
+            else -> closeWindow()
+        }
+        return true
+    }
+
+    /** The window has left the screen: closed (not only drawn anew, the screen turned), its page is done with. */
+    fun windowGone() {
+        if (!windowOpen && page != null) closePage()
+    }
 
     /** Browse opened: the list kept at once, then read again (if it's over an hour old) with the updates. */
     fun open() {
@@ -169,8 +200,9 @@ class PluginBrowse(
         runCatching { registry.show(which) }.getOrNull()?.let(::shown)
     }
 
-    /** Browse is opened from the Plugins page: it starts with all of them. */
-    fun enter() {
+    /** Browse is opened from the Plugins page: it starts with all of them, on the list. */
+    private fun enter() {
+        if (page != null) closePage()
         if (show != RegistryShow.ALL) show(RegistryShow.ALL)
     }
 

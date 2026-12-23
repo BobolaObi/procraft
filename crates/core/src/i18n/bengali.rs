@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "কমিউনিটি প্লাগইন বন্ধ আছে। এগুলি ব্যবহার করতে সীমিত মোড নিষ্ক্রিয় করুন।",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "সীমিত মোড সক্রিয়, তাই কমিউনিটি প্লাগইন চলে না। এটি ব্যবহার করতে এই পৃষ্ঠার উপরে মোডটি নিষ্ক্রিয় করুন।",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "সীমিত মোড সক্রিয়, তাই কমিউনিটি প্লাগইন চলে না। এটি ব্যবহার করতে প্লাগইন পৃষ্ঠায় মোডটি নিষ্ক্রিয় করুন।",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "কমিউনিটি প্লাগইন ছাড়া অ্যাপটি ব্যবহার করতে সীমিত মোড সক্রিয় করুন।",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nসব গ্রাফিক্স ব্যাকএন্ড চেষ্টা করা হয়েছে। গ্রাফিক্স ড্রাইভার আপডেট করলে সমস্যাটি ঠিক হতে পারে।",
     ),
@@ -1031,10 +1047,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "আভাসে দেখানো ফ্রেম"),
     ("Onion skin opacity", "পাশের ফ্রেমের অস্বচ্ছতা"),
     ("Only https addresses can be used.", "শুধু https ঠিকানা ব্যবহার করা যাবে।"),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "শুধুমাত্র ProCraft-এর সাথে যুক্ত প্লাগ-ইনগুলিই চলবে। অন্য কোথাও থেকে প্লাগ-ইন ব্যবহার করতে এটি নিষ্ক্রিয় করুন।",
-    ),
     ("Opacity", "অস্বচ্ছতা"),
     ("Open", "খুলুন"),
     ("Open Adjustments", "সমন্বয় খুলুন"),
@@ -1150,10 +1162,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "প্লাগ-ইন ProCraft-এর যেকোন কাজ করতে পারে, যেমন আপনার শিল্পকর্ম পড়া ও পরিবর্তন করা, এবং ইন্টারনেট ব্যবহার করা। শুধুমাত্র আপনি যাদেরকে বিশ্বাস করেন তাদের প্লাগ-ইন সক্রিয় করুন।",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "অন্য কোথাও থেকে প্লাগ-ইন চালানো যেতে পারে। তারা ProCraft-এর যেকোন কাজ করতে পারে।",
     ),
     ("Plugins from outside the app will run.", "অ্যাপের বাইরের প্লাগইন চলবে।"),
     ("Polyline", "রেখার ধারা"),
@@ -1281,14 +1289,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "নমুনা প্যালেটগুলো ফেরান"),
     ("Restore the earlier version of “{0}”?", "\"{0}\"-এর পূর্ববর্তী সংস্করণ পুনরুদ্ধার করা হবে কি?"),
     ("Restricted mode", "সীমিত মোড"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "সীমিত মোড সক্রিয় করা হয়েছে, ফলে অ্যাপলিকেশনের বাইরের প্লাগ-ইন চালানো হবে না। এটি ব্যবহার করতে হলে এই পৃষ্ঠার উপরে এটি নিষ্ক্রিয় করুন।",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "সীমিত মোড সক্রিয়, তাই অ্যাপের বাইরের প্লাগইন চলে না। এটি ব্যবহার করতে প্লাগইন পৃষ্ঠায় মোডটি নিষ্ক্রিয় করুন।",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "সীমিত মোড সক্রিয়। প্লাগইন আপডেট করতে এটি নিষ্ক্রিয় করুন।"),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

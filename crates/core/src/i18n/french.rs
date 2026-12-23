@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Les plugins de la communauté sont désactivés. Désactivez le mode restreint pour les utiliser.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Le mode restreint est activé, les plugins de la communauté ne s'exécutent donc pas. Désactivez-le en haut de cette page pour utiliser celui-ci.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Le mode restreint est activé, les plugins de la communauté ne s'exécutent donc pas. Désactivez-le sur la page Plugins pour utiliser celui-ci.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Activez le mode restreint pour utiliser l'application sans les plugins de la communauté.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nTous les moteurs graphiques ont été essayés. Essayez de mettre à jour le pilote graphique.",
     ),
@@ -1124,10 +1140,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Images de la pelure d'oignon"),
     ("Onion skin opacity", "Opacité de la pelure d'oignon"),
     ("Only https addresses can be used.", "Seules les adresses https peuvent être utilisées."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Seuls les plugins fournis avec ProCraft sont exécutés. Désactivez-le pour utiliser des plugins provenant d'autres sources.",
-    ),
     ("Opacity", "Opacité"),
     ("Open", "Ouvrir"),
     ("Open Adjustments", "Ouvrir les réglages"),
@@ -1262,10 +1274,6 @@ pub(super) const MESSAGES: &super::Messages = &[
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Les plugins peuvent faire tout ce que ProCraft peut faire, y compris lire et modifier vos œuvres d'art, et utiliser Internet une fois que vous les avez autorisés.N'activez que les plugins de personnes en qui vous avez confiance.",
     ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Les plugins de n'importe où ailleurs peuvent être exécutés. Ils peuvent faire tout ce que ProCraft peut faire.",
-    ),
     ("Plugins from outside the app will run.", "Les plugins extérieurs à l'application s'exécuteront."),
     ("Polyline", "Ligne brisée"),
     ("Portside", "Bâbord"),
@@ -1392,14 +1400,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Restaurer les palettes d'exemple"),
     ("Restore the earlier version of “{0}”?", "Restaurer la version antérieure de « {0} »?"),
     ("Restricted mode", "Mode restreint"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Le mode restreint est activé, donc les plugins extérieurs à l'application ne s'exécutent pas.Désactivez-le en haut de cette page pour utiliser celui-ci.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Le mode restreint est activé, les plugins extérieurs à l'application ne s'exécutent donc pas. Désactivez-le sur la page Plugins pour utiliser celui-ci.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Le mode restreint est activé. Désactivez-le pour mettre à jour les plugins.",

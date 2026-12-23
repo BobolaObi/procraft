@@ -142,7 +142,7 @@ impl Menu {
     }
 
     /// How it shows now, opacity and scale; none once it has closed.
-    fn presence(&self) -> Option<(f32, f32)> {
+    pub(crate) fn presence(&self) -> Option<(f32, f32)> {
         let t = (self.since?.elapsed().as_secs_f32() / MENU_TIME).clamp(0.0, 1.0);
         if self.open {
             let k = cubic_bezier(0.26, 1.22, 0.39, 1.01, t);

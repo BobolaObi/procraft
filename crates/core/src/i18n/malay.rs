@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Pemalam komuniti dimatikan. Matikan mod terhad untuk menggunakannya.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Mod terhad dihidupkan, jadi pemalam komuniti tidak berjalan. Matikannya di bahagian atas halaman ini untuk menggunakan yang ini.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Mod terhad dihidupkan, jadi pemalam komuniti tidak berjalan. Matikannya di halaman Pemalam untuk menggunakan yang ini.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Hidupkan mod terhad untuk menggunakan aplikasi tanpa pemalam komuniti.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nSemua enjin grafik telah dicuba. Kemas kini pemacu grafik mungkin membantu.",
     ),
@@ -1109,10 +1125,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Bilangan bingkai bersebelahan"),
     ("Onion skin opacity", "Kelegapan bingkai bersebelahan"),
     ("Only https addresses can be used.", "Hanya alamat https boleh digunakan."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Hanya pemalam yang datang dengan ProCraft berjalan. Matikan untuk menggunakan pemalam dari mana-mana tempat lain.",
-    ),
     ("Opacity", "Kelegapan"),
     ("Open", "Buka"),
     ("Open Adjustments", "Buka Pelarasan"),
@@ -1237,10 +1249,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Plug masuk boleh melakukan apa sahaja yang ProCraft boleh lakukan, termasuk membaca dan mengubah karya seni anda, dan menggunakan internet apabila anda benarkan setiap satu. Hanya aktifkan plug masuk dari orang yang anda percayai.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Plug masuk dari mana-mana boleh dilaksanakan. Mereka boleh lakukan apa-apa yang ProCraft boleh lakukan.",
     ),
     ("Plugins from outside the app will run.", "Pemalam dari luar aplikasi akan berjalan."),
     ("Polyline", "Garisan bersegmen"),
@@ -1368,14 +1376,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Pulihkan palet contoh"),
     ("Restore the earlier version of “{0}”?", "Pulihkan versi terdahulu \"{0}\"?"),
     ("Restricted mode", "Mod terhad"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Mod terhad dihidupkan, jadi pemalam dari luar aplikasi tidak berjalan. Matikan ia di atas halaman ini untuk menggunakan yang ini.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Mod terhad dihidupkan, jadi pemalam dari luar aplikasi tidak berjalan. Matikannya di halaman Pemalam untuk menggunakan yang ini.",
-    ),
     (
         "Restricted mode is on. Turn it off to update plugins.",
         "Mod terhad dihidupkan. Matikannya untuk mengemas kini pemalam.",

@@ -1,5 +1,21 @@
 pub(super) const MESSAGES: &super::Messages = &[
     (
+        "Community plugins are off. Turn off Restricted mode to use them.",
+        "Plugin komunitas nonaktif. Matikan mode terbatas untuk menggunakannya.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.",
+        "Mode terbatas aktif, jadi plugin komunitas tidak berjalan. Matikan di bagian atas halaman ini untuk menggunakan plugin ini.",
+    ),
+    (
+        "Restricted mode is on, so community plugins don't run. Turn it off on the Plugins page to use this one.",
+        "Mode terbatas aktif, jadi plugin komunitas tidak berjalan. Matikan di halaman Plugin untuk menggunakan plugin ini.",
+    ),
+    (
+        "Turn on Restricted mode to use the app without community plugins.",
+        "Aktifkan mode terbatas untuk menggunakan aplikasi tanpa plugin komunitas.",
+    ),
+    (
         "\n\nEach graphics backend has been tried. Updating the graphics driver may help.",
         "\n\nSemua backend grafis sudah dicoba. Memperbarui driver grafis mungkin dapat membantu.",
     ),
@@ -1100,10 +1116,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Onion skin frames", "Jumlah bingkai bayangan"),
     ("Onion skin opacity", "Opasitas bayangan bingkai"),
     ("Only https addresses can be used.", "Hanya alamat https yang dapat digunakan."),
-    (
-        "Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.",
-        "Hanya plugin yang datang dengan ProCraft berjalan. Matikan untuk menggunakan plugin dari tempat lain.",
-    ),
     ("Opacity", "Opasitas"),
     ("Open", "Buka"),
     ("Open Adjustments", "Buka Penyesuaian"),
@@ -1228,10 +1240,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "Plugins can do anything ProCraft can do, including reading and changing your artworks, and use the internet once you let each one. Only turn on plugins from people you trust.",
         "Plugin dapat melakukan apapun yang ProCraft dapat lakukan, termasuk membaca dan mengubah karya seni Anda, dan menggunakan internet setelah Anda mengizinkan masing-masing. Hanya aktifkan plugin dari orang yang Anda percayai.",
-    ),
-    (
-        "Plugins from anywhere else can run. They can do anything ProCraft can do.",
-        "Plugin dari tempat lain dapat berjalan. Mereka dapat melakukan apapun yang ProCraft bisa lakukan.",
     ),
     ("Plugins from outside the app will run.", "Plugin dari luar aplikasi akan dijalankan."),
     ("Polyline", "Poligaris"),
@@ -1359,14 +1367,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Restore example palettes", "Pulihkan palet contoh"),
     ("Restore the earlier version of “{0}”?", "Memulihkan versi sebelumnya dari \"{0}\"?"),
     ("Restricted mode", "Mode terbatas"),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off at the top of this page to use this one.",
-        "Mode terbatas diaktifkan, sehingga plugin dari luar aplikasi tidak berjalan. Matikan di bagian atas halaman ini untuk menggunakan yang ini.",
-    ),
-    (
-        "Restricted mode is on, so plugins from outside the app don't run. Turn it off on the Plugins page to use this one.",
-        "Mode terbatas aktif, jadi plugin dari luar aplikasi tidak berjalan. Matikan di halaman Plugin untuk menggunakan plugin ini.",
-    ),
     ("Restricted mode is on. Turn it off to update plugins.", "Mode terbatas aktif. Matikan untuk memperbarui plugin."),
     (
         "Restricted mode is on: turn it off on the Plugins page to use this plugin.",

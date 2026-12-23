@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -100,7 +102,7 @@ class StorePageTest {
         versionLine = RegistryLine("Version: ", "1.0.25", installed?.let { " (currently installed: $it)" }.orEmpty()),
         authorLine = RegistryLine("By ", "Jane"), authorUrl = "https://example.com/jane",
         repoLine = if (repo) RegistryLine("Repository: ", "https://github.com/jane/grid") else null, repoUrl = if (repo) "https://github.com/jane/grid" else null,
-        updatedLine = RegistryLine("Last update: ", "3 days ago"), updatedUrl = "https://github.com/jane/grid/releases/latest",
+        updatedLine = RegistryLine("Last update: ", "3 days ago"),
         restrictedNote = null, readme = readme, notes = if (update) listOf(ReadmeBlock.Item(level(0), null, words("A finer grid."))) else emptyList(), note = null,
     )
 
@@ -146,6 +148,39 @@ class StorePageTest {
         compose.onNodeWithText("Link copied").assertExists()
     }
 
+    /** Without a count (the core gives none for now) the version is right under the name, no gap between them. */
+    @Test
+    fun aPageWithoutACountHasNoGapWhereItWas() {
+        show(page().let { it.copy(card = it.card.copy(downloadsCount = null, downloadsText = null)) })
+        // (the first: its README's heading has the same words)
+        val name = compose.onAllNodes(androidx.compose.ui.test.hasText("Grid tools"))[0].getUnclippedBoundsInRoot()
+        assertEquals(14f, (top("Version: 1.0.25") - name.bottom).value, 1f)
+    }
+
+    /** "Installed" reads on its tint, on a page and on a card, in both looks. */
+    @Test
+    fun installedReadsOnItsGroundDarkAndLight() {
+        try {
+            for (light in listOf(false, true)) {
+                Pc.light = light
+                val look = storeWindowLook()
+                for (under in listOf(look.fill, look.group.compositeOver(look.fill))) {
+                    val ground = flairGround(look.faint).compositeOver(under)
+                    val (hi, lo) = listOf(look.page.flair.luminance(), ground.luminance()).sortedDescending()
+                    assertTrue("light: $light, ${(hi + 0.05f) / (lo + 0.05f)}", (hi + 0.05f) / (lo + 0.05f) >= 4.5f)
+                }
+            }
+        } finally {
+            Pc.light = false
+        }
+    }
+
+    /** Only the lines that open a page have a link's colour: who made it and its repository. */
+    @Test
+    fun whenItWasUpdatedIsPlainWords() {
+        assertEquals(listOf("By ", "Repository: "), storePageLines(page()).filter { it.second != null }.map { it.first.label })
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeTestRule.onAllNodesWithTextTop(text: String) =
         onAllNodes(androidx.compose.ui.test.hasText(text))[0].getUnclippedBoundsInRoot().top
 
@@ -155,7 +190,7 @@ class StorePageTest {
         compose.onNodeWithText("What's new").assertDoesNotExist()
         for ((line, to) in listOf(
             "By Jane" to "https://example.com/jane", "Repository: https://github.com/jane/grid" to "https://github.com/jane/grid",
-            "Last update: 3 days ago" to "https://github.com/jane/grid/releases/latest", "Version: 1.0.25 (currently installed: 1.0.25)" to null,
+            "Last update: 3 days ago" to null, "Version: 1.0.25 (currently installed: 1.0.25)" to null,
         )) {
             // (its middle: past the words of a short one)
             compose.onNodeWithText(line).performClick()

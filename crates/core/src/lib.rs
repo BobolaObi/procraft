@@ -204,6 +204,7 @@ mod plugin_registry;
 mod plugin_registry_tests;
 mod plugin_run;
 mod plugin_v2;
+mod plugin_window;
 mod plugin_work;
 mod plugins;
 mod pour;
@@ -432,9 +433,10 @@ pub use plugin_panel::{PanelBrush, PanelPoint, PanelRow, PluginPanel};
 pub use plugin_registry::{
     PluginNote, PluginRegistry, PluginTurnedOff, PluginUpdate, ReadmeBlock, ReadmeRun, RegistryCard, RegistryLine,
     RegistryList, RegistryNetwork, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, UpdateFailure,
-    UpdateReport, plugin_byline, plugin_matches, registry_show_names, registry_sort_names,
+    UpdateReport, plugin_byline, plugin_matches, registry_show_names, registry_sort_names, registry_sorts,
 };
 pub use plugin_run::set_memory_available;
+pub use plugin_window::{StoreWindowPlace, store_list_row, store_window};
 pub use plugins::{
     DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING, InterfacePart, NoticeKind,
     PickedFile, PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader,

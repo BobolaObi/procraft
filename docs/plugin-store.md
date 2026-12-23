@@ -257,20 +257,39 @@ hosts (`github.com`, `*.github.com`, `*.githubusercontent.com`).
 
 ## 5. Browse
 
-Plugins › Browse plugins (a page of its own on the Full interface and the desktop, a sheet on
-Pocket):
+Plugins › Browse plugins opens a window over the whole app, drawn as the app's panels are, the same on
+the Full interface, Pocket and the desktop. The core lays it out (`store_window`), so all three agree:
+
+- **Over the app**, 92 % of it each way, the app dimmed behind it and taking no touch. The cross, a tap
+  beside it, Back and Escape close it; Back and Escape on a plugin's page go to the list first. The
+  Actions panel it came from is there after.
+- **The cards** go across in as many columns as fit at 300 points or more, each row as tall as its
+  tallest. The search, Sort by and Show are in one row from 760 points on, else under one another, and
+  stay as the cards scroll.
+- **A card tapped**: the list narrows to one column at the left (30 %, 280 to 380 points), where it was,
+  that card in the accent colour, and the plugin's page shows beside it, scrolling on its own, its words
+  at most 720 points wide. The arrow over it goes back to the whole list, where it was.
+- **In less than 700 points** (a phone, a tablet's half, a small desktop window) it is the whole screen
+  and shows the list or a page, not both. On a phone on its side (less than 480 high) it is the whole
+  screen with both, and what is over the cards scrolls with them.
+- Turning the device or changing the window's size keeps the plugin, the search and the place.
+- **Install** asks on the import screen over the window, which is there after it.
+
+In it:
 
 - **A search field**: what is typed is split into words, and each must be in the plugin's name,
   author, description, id or tags (any case). Once there are words, a mark at its right clears them.
-- **Sort by**, four orders, the one last used kept between runs (in the store's `state.json`):
-  - **Most downloaded** (as it first comes);
-  - **Recently updated**: its newest release first; plugins never released last;
+- **Sort by**, three orders, the one last used kept between runs (in the store's `state.json`):
+  - **Recently updated** (as it first comes): its newest release first; plugins never released last;
   - **Recently listed**: the list's own order from its end (entries are added at the end);
   - **Name**, A to Z.
 - **Show**: **All** (each time Browse is opened from the Plugins page), **Installed only** (with their
   updates) or **Not installed**, together with the search and the order. A plugin installed or removed
   on its page comes or goes by it once the person is back on the list.
 - **How many show**: "Showing 12 plugins".
+- No downloads for now: the counts are read and kept, but neither a card nor a page shows them and
+  no order goes by them (`SHOW_DOWNLOADS` in `crates/core/src/plugin_registry.rs` brings back the
+  number, on both, and the order **Most downloaded**, which is then the first).
 - **The list**: the plugins that run in this app (`apps` names it) and in this version of it
   (`minAppVersion`), and the plugins the app comes with, whether or not the list has them or can be
   read at all. Each of those shows once: by the list's entry if it is in a folder of the list's
@@ -279,8 +298,6 @@ Pocket):
   shown for one. A card each:
   - its **name**, with **Installed** beside it once it is;
   - **By** its author;
-  - its **downloads**, a download mark and the number set apart by thousands (`4,321`; no count at
-    all for one the list doesn't have);
   - **Updated** and how long ago its newest release came out ("Updated 3 days ago"), when known:
     a few seconds, a minute, minutes to 45, an hour, hours to 22, a day, days to 26, a month,
     months to 11, a year, then years (each step's one below 90 seconds, 90 minutes, 36 hours,
@@ -299,15 +316,13 @@ found without opening each plugin.
 A card tapped opens its page, in the app (never the browser). It shows, in this order and nothing else:
 
 - its **name**, with **Installed**, and under it:
-  - its **downloads** (no line where nobody counted);
   - **Version** of its newest release, with the one installed after it ("Version: 1.2.0 (currently
     installed: 1.0.0)");
   - **By** its author, the name a link to their page on GitHub: the owner's of its repository, or the
     `authorUrl` its entry has if it is in a folder; for one the list doesn't have, its manifest's;
   - **Repository**, its whole address (`https://github.com/owner/name`, the plugin's folder if it is
     in one), which it opens;
-  - **Last update** and how long ago, which opens its releases on GitHub (the newest, or for a plugin
-    in a folder the list repository's releases);
+  - **Last update** and how long ago, plain words;
   - its description, brighter; then, while Restricted mode keeps it from running, why, and why its
     page couldn't be read again, if it couldn't.
 
@@ -423,7 +438,7 @@ forgets where it came from.
   store adds no permission and takes none away; it shows what a plugin can do before it's
   installed and before every update.
 - **Restricted mode** (on as the app is installed): Browse and Install work, but a plugin from the
-  store is from outside the app, so it can't be turned on until Restricted mode is off, and the
+  store is a community plugin (one from outside the app), so it can't be turned on until Restricted mode is off, and the
   import screen and its page say so.
 - **Safe mode** covers store plugins as any other: an app that ended with them running asks
   whether to start with them off.

@@ -119,10 +119,7 @@ private class Slide(val label: String, val value: String, val fraction: Float, v
  * The pages the panel shows: its tabs, or a page reached from one of them (the Plugins tab's plugin
  * store, and a plugin's page in it, go deeper in that order).
  */
-internal enum class ActionsPage { TABS, PRESSURE, CURSOR, PEN_BUTTONS, PLUGIN_BROWSE, PLUGIN_PAGE }
-
-/** Where Back goes from [page]: a plugin's page to the store, the rest to the tabs (the store's to its Plugins tab). */
-internal fun backFrom(page: ActionsPage): ActionsPage = if (page == ActionsPage.PLUGIN_PAGE) ActionsPage.PLUGIN_BROWSE else ActionsPage.TABS
+internal enum class ActionsPage { TABS, PRESSURE, CURSOR, PEN_BUTTONS }
 
 private val CurveFill get() = if (Pc.light) Color(0xFFE7E7E9) else Color(0xFF262626)
 
@@ -220,11 +217,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         }
     }
     var page by remember { mutableStateOf(ActionsPage.TABS) }
-    // back from the store, on the Plugins tab
-    fun backToPlugins() {
-        vm.actionsTab = PLUGINS_TAB
-        page = backFrom(ActionsPage.PLUGIN_BROWSE)
-    }
     // a plugin file from the Plugins tab's Import
     val pluginImporter = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::offerPlugin)
@@ -435,7 +427,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
     Popover(ActionsWidth, arrowX, modifier) {
         androidx.compose.animation.AnimatedContent(
             page,
-            // (the pages go deeper in their order: the tabs, Browse, a plugin's page)
             transitionSpec = { Motion.panelPage(forward = targetState.ordinal > initialState.ordinal) },
             label = "page",
         ) { shown ->
@@ -446,24 +437,6 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                 }
                 if (shown == ActionsPage.CURSOR) {
                     CursorPage(vm) { page = ActionsPage.TABS }
-                    return@Column
-                }
-                if (shown == ActionsPage.PLUGIN_BROWSE) {
-                    PluginBrowsePage(vm.pluginBrowse, onBack = ::backToPlugins) { id ->
-                        vm.pluginBrowse.openPage(id)
-                        page = ActionsPage.PLUGIN_PAGE
-                    }
-                    return@Column
-                }
-                if (shown == ActionsPage.PLUGIN_PAGE) {
-                    PluginStorePage(
-                        vm.pluginBrowse,
-                        onBack = {
-                            vm.pluginBrowse.closePage()
-                            page = backFrom(ActionsPage.PLUGIN_PAGE)
-                        },
-                        onRemove = { id -> vm.pluginList.firstOrNull { it.id == id }?.let { removingPlugin = it } },
-                    )
                     return@Column
                 }
                 if (shown == ActionsPage.PEN_BUTTONS) {
@@ -510,7 +483,7 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
                 }
                 // the Plugins tab: its list in place of rows
                 if (shownTab == PLUGINS_TAB) {
-                    PluginList(vm, Modifier.graphicsLayer { alpha = rowsShown.value }, onRemove = { removingPlugin = it }) { page = ActionsPage.PLUGIN_BROWSE }
+                    PluginList(vm, Modifier.graphicsLayer { alpha = rowsShown.value }, onRemove = { removingPlugin = it })
                     return@Column
                 }
                 Column(
@@ -586,34 +559,11 @@ fun ActionsPanel(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier)
         icon = PcIcons.AlertQuestion,
         cancel = tr("Don't Purge"),
     )
-    // Install from URL, asked from Browse: a repository or a plugin file's address
-    Alert(
-        if (vm.pluginBrowse.askingUrl) Unit else null,
-        title = { tr("Install from URL") },
-        message = { tr("A GitHub repository (owner/name or its address), or the https address of a plugin file.") },
-        action = tr("Install"),
-        onCancel = vm.pluginBrowse::cancelUrl,
-        onAction = { vm.pluginBrowse.installUrl() },
-        destructive = false,
-        field = vm.pluginBrowse.urlText,
-        onField = { vm.pluginBrowse.urlText = it },
-    )
     // asked from the Plugins tab, over the whole screen as the panel's other alerts are (one placed
     // in the page's scrolled cards was centred on its card, partly off the screen: on some devices
     // it never showed, and the next tap cancelled it unseen)
     RestrictedOffAlert(vm)
-    Alert(
-        removingPlugin,
-        title = { tr("Remove this plugin?") },
-        message = { tr("“{0}” goes, and its settings with it.", it.name) },
-        action = tr("Remove"),
-        icon = PcIcons.Trash,
-        onCancel = { removingPlugin = null },
-        onAction = {
-            removingPlugin = null
-            vm.removePlugin(it)
-        },
-    )
+    RemovePluginAlert(vm, removingPlugin) { removingPlugin = null }
     PdfQualityAlert(pdfAsking != null, onCancel = { pdfAsking = null }) { quality ->
         pdfAsking?.let { share(it, quality.jpeg) }
         pdfAsking = null
@@ -803,7 +753,7 @@ private fun PenButtonsPage(vm: CanvasViewModel, onBack: () -> Unit) {
  * over another card, it takes that one's place. Remove asks first.
  */
 @Composable
-private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (PluginInfo) -> Unit, onBrowse: () -> Unit) {
+private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (PluginInfo) -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.readPlugins() }
     // the search over the plugins installed: each word in a name or a description; while it has
     // words the cards can't be moved (their places are in the whole list)
@@ -882,9 +832,9 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
             } }
             RestrictedModeCard(vm)
             // the plugin store: its list, each plugin's page, Install from URL, and updates
-            BrowsePluginsRow(vm.pluginBrowse, vm.pluginsRestricted, onBrowse)
+            BrowsePluginsRow(vm.pluginBrowse, vm.pluginsRestricted)
             PluginsSection(tr("Installed plugins"))
-            if (vm.pluginList.size > 1 || searching) StoreSearch(search) { search = it }
+            if (vm.pluginList.size > 1 || searching) StoreSearch(search, storeWindowLook(), Modifier.fillMaxWidth()) { search = it }
             if (shown.isEmpty() && !searching) Text(tr("No plugins installed yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
             shown.forEach { cardFor(it) }
         }
@@ -917,7 +867,7 @@ private fun RestrictedModeCard(vm: CanvasViewModel) {
             Switch(vm.pluginsRestricted, true)
         }
         Text(
-            if (vm.pluginsRestricted) tr("Only the plugins that come with ProCraft run. Turn it off to use plugins from anywhere else.") else tr("Plugins from anywhere else can run. They can do anything ProCraft can do."),
+            if (vm.pluginsRestricted) tr("Community plugins are off. Turn off Restricted mode to use them.") else tr("Turn on Restricted mode to use the app without community plugins."),
             color = Pc.ActionsRow,
             fontSize = 14.sp,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),

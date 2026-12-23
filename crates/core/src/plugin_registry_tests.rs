@@ -10,7 +10,8 @@ use serde_json::json;
 
 use crate::plugin_registry::{
     PluginRegistry, PluginTurnedOff, ReadmeBlock, ReadmeRun, RegistryLine, RegistryList, RegistryNetwork, RegistryShow,
-    RegistrySort, day_of, downloads_text, page_line, plugin_byline, plugin_matches,
+    RegistrySort, day_of, downloads_text, page_line, plugin_byline, plugin_matches, registry_sort_names,
+    registry_sorts,
 };
 use crate::plugins::{PluginHeader, PluginRequest, PluginResponse, Plugins};
 
@@ -163,11 +164,9 @@ fn browse_lists_the_plugins_for_this_app_with_their_downloads_found_and_sorted()
     let list = registry.refresh(false);
     assert_eq!(list.note, None);
     let card = &list.cards[0];
-    assert_eq!(
-        (card.id.as_str(), card.downloads_text.as_deref().unwrap(), card.badge.as_deref()),
-        (HELLO, "1,234 downloads", None)
-    );
-    assert_eq!((card.author_line.as_str(), card.downloads_count.as_deref()), ("By Jane Doe", Some("1,234")));
+    assert_eq!((card.id.as_str(), card.author_line.as_str(), card.badge.as_deref()), (HELLO, "By Jane Doe", None));
+    // its downloads read, but not for showing
+    assert_eq!((card.downloads, &card.downloads_count, &card.downloads_text), (Some(1234), &None, &None));
     assert!(card.updated_text.as_deref().is_some_and(|u| u.starts_with("Updated ") && u.ends_with(" ago")), "{card:?}");
     assert_eq!(card.tags, ["example"]);
     assert_eq!(list.summary, "Showing 1 plugin");
@@ -182,6 +181,21 @@ fn browse_lists_the_plugins_for_this_app_with_their_downloads_found_and_sorted()
     let none = registry.search("nothing like it".to_owned());
     assert!(none.cards.is_empty());
     assert_eq!(none.empty, "No plugins found.");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn no_order_goes_by_the_downloads_while_they_aren_t_shown_and_browse_starts_with_the_recently_updated() {
+    use RegistrySort::{Downloads, Listed, Name, Updated};
+    assert_eq!(registry_sorts(), [Updated, Listed, Name]);
+    assert_eq!(registry_sort_names(), ["Recently updated", "Recently listed", "Name"]);
+    let (registry, plugins, net, folder) = registry("orders");
+    assert_eq!(registry.list().sort, Updated, "a store never opened, whose own first order is by downloads");
+    assert_eq!(registry.sort_by(Downloads).sort, Updated);
+    // one kept is the next run's
+    registry.sort_by(Listed);
+    let again = PluginRegistry::new(plugins, format!("{folder}/plugin-store"), net);
+    assert_eq!(again.list().sort, Listed);
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -301,14 +315,13 @@ fn an_update_is_known_shown_and_installed_keeping_the_plugin_on() {
 }
 
 #[test]
-fn a_page_links_its_releases_and_once_installed_its_author_and_a_funding_address_is_no_trouble() {
+fn a_page_links_its_author_and_a_funding_address_is_no_trouble() {
     let (registry, _plugins, net, folder) = registry("links");
     let links = json!({ "authorUrl": "https://example.com/jane", "fundingUrl": "https://example.com/support" });
     serve(&net, "1.0.0", &plugin_file_with(HELLO, "1.0.0", links));
     registry.refresh(true);
     let page = registry.load_page(HELLO.to_owned()).unwrap();
     assert!(page.updated_line.is_some());
-    assert_eq!(page.updated_url.as_deref(), Some("https://github.com/jane/hello/releases/latest"));
     // its author's page is whose repository it is, whatever its manifest says once it's installed
     assert_eq!(page.author_url.as_deref(), Some("https://github.com/jane"));
     // the address copied from the page is one Install from URL takes
@@ -442,9 +455,6 @@ fn a_plugin_in_a_folder_of_the_list_s_repository_shows_installs_and_updates_like
         Some(format!("Repository: https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools"))
     );
     assert_eq!(page.repo_url, Some(format!("https://github.com/{LIST_REPO}/tree/HEAD/plugins/tools")));
-    // a folder's releases are the list repository's
-    let releases = format!("https://github.com/{LIST_REPO}/releases");
-    assert_eq!(page.updated_url.as_deref(), page.updated_line.as_ref().map(|_| releases.as_str()));
     assert_eq!(
         page.readme,
         [
@@ -650,7 +660,7 @@ fn a_plugin_of_the_app_s_the_list_has_shows_its_picture_downloads_date_and_readm
             assert_eq!(list.cards.len(), 1, "{what}");
             let card = &list.cards[0];
             assert_eq!(card.installed.is_some(), !removed, "{what}");
-            assert_eq!(card.downloads_count.as_deref(), Some("12"), "{what}");
+            assert_eq!((card.downloads, &card.downloads_count), (Some(12), &None), "{what}");
             assert!(card.updated_text.as_ref().is_some_and(|t| t.starts_with("Updated ")), "{what}: {card:?}");
             let page = registry.load_page(TOOLS.to_owned()).unwrap();
             assert!(page.updated_line.is_some() && page.repo_url.is_some(), "{what}: {page:?}");
@@ -668,7 +678,7 @@ fn a_plugin_of_the_app_s_the_list_has_shows_its_picture_downloads_date_and_readm
     let (registry, _, net) = app_with_tools(&folder, "1.1.0");
     serve_folder(&net, "1.1.0", &plugin_file(TOOLS, "1.1.0"));
     net.answer(STATS, 200, &[], br#"{"plugins": {}}"#);
-    assert_eq!(registry.refresh(true).cards[0].downloads_count.as_deref(), Some("0"));
+    assert_eq!(registry.refresh(true).cards[0].downloads, Some(0));
     let _ = std::fs::remove_dir_all(folder);
 }
 
