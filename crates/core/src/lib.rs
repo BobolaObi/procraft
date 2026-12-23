@@ -159,6 +159,8 @@ mod open_memory_tests;
 mod open_twice_tests;
 mod pacing;
 mod palettes;
+#[cfg(test)]
+mod pen_pressure_tests;
 mod pick;
 mod pickers;
 #[cfg(test)]
