@@ -217,6 +217,7 @@ pub(crate) fn flipped(pixels: &[u8], width: usize, horizontal: bool) -> Vec<u8> 
 impl CanvasSession {
     /// The current layer within the selection, to paste later.
     pub fn copy_layer(&self) -> Option<ThumbnailImage> {
+        self.keep_text_and_fill();
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
@@ -231,6 +232,7 @@ impl CanvasSession {
 
     /// The whole canvas as it shows, to paste later.
     pub fn copy_canvas(&self) -> Option<ThumbnailImage> {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock_finished();
         let st = &mut *guard;
         st.finish_stroke();
@@ -355,6 +357,7 @@ impl CanvasSession {
     /// one undo step. The drawing guide is mirrored with them, so it stays where it was on the
     /// picture.
     pub fn flip_canvas(&self, horizontal: bool) {
+        self.keep_text_and_fill();
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
@@ -458,6 +461,7 @@ impl CanvasSession {
     /// `image` on a new layer above the current one, `named` (its layer's name and its undo step's;
     /// none: as a new layer is), or in the current layer if it is empty and `named` says so.
     fn add_picture(&self, image: ThumbnailImage, fit: bool, private: bool, named: Option<Named>) -> Option<u64> {
+        self.keep_text_and_fill();
         let (w, h) = {
             let st = self.shared.lock();
             (st.doc.width(), st.doc.height())

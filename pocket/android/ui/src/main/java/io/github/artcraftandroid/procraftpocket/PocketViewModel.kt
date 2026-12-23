@@ -926,6 +926,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         session?.let(::keepColour)
         // a stroke's colour went into the history as it ended
         history = colourHistory.colours().map { it.toInt() }
+        // text being edited, ended by something else done to the artwork, which kept it
+        if (text.editing && session?.editingText() == null) text.end(true)
         // a colour picked while text is edited went to its letters chosen
         if (text.editing) text.reread()
         // drawing assist is the current layer's

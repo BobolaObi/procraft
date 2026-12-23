@@ -11582,6 +11582,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         watchFill(s)
         refreshReference()
         recordFrame()
+        // a transform ended by something else done to the artwork, which kept it: its box and bar go
+        if (transforming && !s.transformOpen()) return endTransform(commit = true)
+        // and so text being edited
+        if (textInfo != null && s.editingText() == null) endText(keep = true)
         // undo and redo keep a snapped shape as drawn first
         if (quickShape != null && s.quickshapeInfo() == null) {
             quickShape = null

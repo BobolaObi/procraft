@@ -733,6 +733,7 @@ impl CanvasSession {
     /// Copies of the current and picked layers, together above the top of them; the copies are
     /// what is chosen then. False if there is no room for them.
     pub fn duplicate_picked(&self) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -844,6 +845,7 @@ impl CanvasSession {
 
     /// Replaces group `id` with one layer showing the same; returns the layer's id.
     pub fn flatten_group(&self, id: u64) -> Option<u64> {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -1068,6 +1070,7 @@ impl CanvasSession {
 
     /// Blends layer or group `id` into the layer below and removes it.
     pub fn merge_down(&self, id: u64) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -1506,6 +1509,7 @@ impl CanvasSession {
     /// A copy of layer `id` above it, and made current: an undo step called `name`, `then` seeing
     /// to the document with the copy in it. None if there is no room.
     pub(crate) fn duplicated(&self, id: u64, name: &str, then: impl FnOnce(&mut Document, LayerId)) -> Option<u64> {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -1670,6 +1674,7 @@ impl CanvasSession {
         moved: Option<Option<LayerId>>,
         f: impl FnOnce(&mut Document) -> Option<T>,
     ) -> Option<T> {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
@@ -1707,6 +1712,7 @@ impl CanvasSession {
         dragged: Option<LayerId>,
         f: impl FnOnce(&mut Document) -> bool,
     ) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();

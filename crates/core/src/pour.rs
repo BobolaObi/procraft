@@ -111,7 +111,7 @@ pub(crate) struct Pour {
     /// The flood as a plugin left it, once one has.
     closed: Option<Mask>,
     /// Being finished by a plugin: nothing more changes it.
-    finishing: Option<Arc<Finishing>>,
+    pub(crate) finishing: Option<Arc<Finishing>>,
 }
 
 impl Pour {

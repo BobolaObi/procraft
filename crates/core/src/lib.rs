@@ -148,6 +148,8 @@ mod memory_ceiling;
 #[cfg(test)]
 mod memory_tests;
 mod modes;
+#[cfg(test)]
+mod modes_open_tests;
 mod named_layouts;
 mod odd_strokes;
 #[cfg(test)]
@@ -5559,6 +5561,7 @@ impl CanvasSession {
     }
 
     pub fn clear_layer(&self) {
+        self.keep_text_and_fill();
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;

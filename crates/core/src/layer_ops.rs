@@ -113,6 +113,7 @@ pub(crate) fn painted_rect(pixels: &[u8], width: u32) -> Option<IRect> {
 impl CanvasSession {
     /// Selects what is on layer `id` (by its coverage), as one undo step.
     pub fn select_layer_contents(&self, id: u64) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         let (w, h) = (st.doc.width(), st.doc.height());
@@ -148,9 +149,13 @@ impl CanvasSession {
     /// Fills layer `id` with the colour, within the selection if there is one (only where it
     /// already has paint when alpha-locked), as one undo step.
     pub fn fill_layer(&self, id: u64) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         let id = LayerId(id);
+        // what is being transformed or adjusted is kept first, a step of its own
+        st.finish_stroke();
+        st.settle();
         let Some(layer) = st.doc.layer(id).cloned() else { return false };
         if st.doc.is_locked(id) || layer.drawn_from_data() {
             return false;
@@ -197,6 +202,7 @@ impl CanvasSession {
 
     /// Inverts layer `id`'s colours (its coverage kept), as one undo step.
     pub fn invert_layer(&self, id: u64) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         let id = LayerId(id);
@@ -216,8 +222,11 @@ impl CanvasSession {
     /// Makes layer `id` the reference layer, or (not `on`) leaves none: one step, named as
     /// measured ("Undo reference layer on").
     pub fn set_layer_reference(&self, id: u64, on: bool) -> bool {
+        self.keep_text_and_fill();
         let mut guard = self.shared.lock();
         let st = &mut *guard;
+        st.finish_stroke();
+        st.settle();
         let before = st.doc.clone();
         if !st.doc.set_reference(LayerId(id), on) {
             return false;

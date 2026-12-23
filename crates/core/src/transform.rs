@@ -674,6 +674,7 @@ impl CanvasSession {
 
     /// [`CanvasSession::transform_begin`], before the trail notes it.
     fn transform_begin_now(&self) -> Option<TransformBox> {
+        self.keep_text_and_fill();
         self.frames_laid_first();
         let mut guard = self.shared.lock();
         let st = &mut *guard;

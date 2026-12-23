@@ -1960,6 +1960,15 @@ final class CanvasModel {
     }
 
     func refresh() {
+        // a transform ended by something else done to the artwork, which kept it: its box and bar go
+        if transforming && !session.transformOpen() {
+            endTransform(commit: true)
+            return
+        }
+        // and so text being edited
+        if text.info != nil && session.editingText() == nil {
+            text.end(keep: true)
+        }
         reference.refresh()
         timeLapse.record()
         animationAssist.refresh()

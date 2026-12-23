@@ -1173,6 +1173,11 @@ impl Interface {
             &ctx,
             Some((procraft_core::LayoutPiece::Transform, self.bottom_at(&ctx, procraft_core::LayoutPiece::Transform))),
         );
+        // ended by something else done to the artwork, which kept it: its box and bar go
+        if self.transform.on && !session.transform_open() {
+            self.transform.end(session, true);
+            self.selection.changed(session);
+        }
         let transforming = self.transform.on;
         self.transform.show(&ctx, &mut self.look, session, &mut backdrops);
         // left by its toolbar (Reset held), it ends the selection too, as by its button
@@ -1503,6 +1508,10 @@ impl Interface {
     /// Text being edited, and the question about rasterizing a text layer.
     fn text_editor(&mut self, ctx: &egui::Context, session: &CanvasSession) {
         use crate::text::Said;
+        // (ended by something else done to the artwork, which kept it)
+        if self.text.editing() && session.editing_text().is_none() {
+            self.text.end(session, true);
+        }
         match self.text.show(ctx, &mut self.look, session) {
             Some(Said::Notice(text, warning)) => self.overlays.done(text, warning),
             Some(Said::Undo) => self.undo(session),
@@ -5344,6 +5353,29 @@ mod tests {
         (Key::J, false, false),
         (Key::U, false, false),
     ];
+
+    /// With Transform open, a key that works on the artwork ends it first, keeping what it moved:
+    /// what the interface shows open is what the core has open.
+    #[test]
+    fn a_key_under_transform_never_leaves_its_box_up_with_nothing_in_it() {
+        let mut wrong = Vec::new();
+        for (key, ctrl, shift) in WORKING_KEYS {
+            let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+            w.stroke();
+            w.key(Key::V, false, false);
+            assert!(w.ui.transform.on);
+            w.key(Key::ArrowRight, false, false);
+            w.key(key, ctrl, shift);
+            for _ in 0..5 {
+                w.frame();
+            }
+            let inside = w.session.transform_arrow(0.0, 0.0).is_some();
+            if w.ui.transform.on != inside {
+                wrong.push(format!("{key:?} ctrl {ctrl}: shown {}, open {inside}", w.ui.transform.on));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 
     /// In Crop and Resize the turn's slider dragged is one step, however many moves, and another drag
     /// another; Ctrl+Z takes them back one at a time and Ctrl+Shift+Z makes them again. So in the

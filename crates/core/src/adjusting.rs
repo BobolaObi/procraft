@@ -849,6 +849,7 @@ impl CanvasSession {
 
     /// [`CanvasSession::adjustment_start`], before the trail notes it.
     fn adjustment_start_now(&self, adjustment: Adjustment) -> bool {
+        self.keep_text_and_fill();
         self.frames_laid_first();
         // Liquify leaves an alpha locked layer alone; the others take one layer
         use crate::layers::Blocked;

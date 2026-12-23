@@ -34,6 +34,29 @@ impl CanvasSession {
         self.shared.lock().recolor = Some(r);
     }
 
+    /// Before something else is done to the artwork: text being edited is kept, a step of its own (as
+    /// it now reads, though its last drawing was still on its way), and so is an open fill, Recolor's
+    /// (which stays on) or a dropped colour's. Their steps would otherwise come after what was done,
+    /// and text whose layer was deleted or merged would leave none: undone past it, its layer stayed.
+    pub(crate) fn keep_text_and_fill(&self) {
+        let (typing, filling, recolor) = {
+            let st = self.shared.lock();
+            let filling = st.pour.as_ref().is_some_and(|pour| pour.finishing.is_none());
+            (st.text_edit.is_some(), filling, st.recolor.filter(|r| r.open))
+        };
+        if typing {
+            self.draw_text_into_layer();
+            self.text_end(true);
+        }
+        if let Some(mut recolor) = recolor {
+            self.pour_end(true, Some(STEP.to_owned()));
+            recolor.open = false;
+            self.keep_recolor(recolor);
+        } else if filling {
+            self.pour_end(true, None);
+        }
+    }
+
     /// A fill under window pixel `at` with `r`'s colour and Flood; false where there is nothing to
     /// fill.
     fn recolor_fill(&self, (x, y): (f32, f32), r: &Recolor) -> bool {
