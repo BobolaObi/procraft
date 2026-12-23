@@ -474,6 +474,14 @@ final class CanvasModel {
         // time on it counts from now (the core counts it, and each save keeps what has counted)
         session.setTracking(on: true)
         watchSaves()
+        // its canvas is made after this, on threads of its own, with the undo history it was saved
+        // with: Undo and Redo show what there is to step once it is there
+        Task { @MainActor [weak self] in
+            while let model = self, !model.session.canvasMade() {
+                try? await Task.sleep(for: .milliseconds(32))
+            }
+            self?.refreshFlags()
+        }
     }
 
     deinit {

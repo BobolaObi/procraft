@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -25,4 +26,20 @@ internal suspend fun <T : Any> askUntil(scope: CoroutineScope, limitMs: Long, po
     } finally {
         asking.cancel()
     }
+}
+
+/**
+ * Waits for what an artwork's opening makes on threads of its own: asks [made], off the app's
+ * thread, every [pollMs], ten times as seldom once [slowAfterMs] went by (a large artwork on a slow
+ * device). True once it is there, false as soon as [open] says the artwork was left.
+ */
+internal suspend fun awaitMade(pollMs: Long, slowAfterMs: Long, open: () -> Boolean, made: () -> Boolean): Boolean {
+    var waited = 0L
+    while (open()) {
+        if (withContext(Dispatchers.IO) { made() }) return open()
+        val pause = if (waited < slowAfterMs) pollMs else pollMs * 10
+        delay(pause)
+        waited += pause
+    }
+    return false
 }
