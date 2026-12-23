@@ -78,19 +78,17 @@ mod tests {
     }
 
     /// What a plugin's packed file is made from, as `tools/pack_plugin.py` digests it: its folder,
-    /// and the plugin kit too when it is built with it, or for a version 2 plugin the SDK.
+    /// the SDK for a version 2 plugin, and the plugin kit when it is built with it.
     fn source_digest(folder: &Path) -> String {
-        let mine = digest(folder);
+        let mut parts = vec![digest(folder)];
         if is_v2(folder) {
-            let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/procraft-plugin");
-            return sha256(format!("{mine}{}", digest(&sdk)).as_bytes());
+            parts.push(digest(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/procraft-plugin")));
         }
         let cargo = std::fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
         if cargo.contains("path = \"../kit\"") {
-            sha256(format!("{mine}{}", digest(&plugins_folder().join("kit"))).as_bytes())
-        } else {
-            mine
+            parts.push(digest(&plugins_folder().join("kit")));
         }
+        if parts.len() == 1 { parts.remove(0) } else { sha256(parts.concat().as_bytes()) }
     }
 
     /// Whether `folder` is a version 2 plugin's: a manifest.json and no craft-extension.json.

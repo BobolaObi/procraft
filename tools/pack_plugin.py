@@ -109,16 +109,17 @@ def digest(folder):
 
 
 def source_digest(name):
-    """What `name`'s packed file is made from: its folder, and the plugin kit too when it is built
-    with it (a change to the kit is a change to it). The core's tests work it out the same way."""
+    """What `name`'s packed file is made from: its folder, the SDK for a version 2 plugin, and the
+    plugin kit when it is built with it (a change to either is a change to it). The core's tests work
+    it out the same way."""
     folder = os.path.join(PLUGINS, name)
-    mine = digest(folder)
+    parts = [digest(folder)]
     if is_v2(name):
-        return hashlib.sha256(f'{mine}{digest(SDK)}'.encode()).hexdigest()
+        parts.append(digest(SDK))
     cargo = os.path.join(folder, 'Cargo.toml')
     if os.path.isfile(cargo) and 'path = "../kit"' in open(cargo, encoding='utf-8').read():
-        return hashlib.sha256(f'{mine}{digest(os.path.join(PLUGINS, "kit"))}'.encode()).hexdigest()
-    return mine
+        parts.append(digest(os.path.join(PLUGINS, 'kit')))
+    return parts[0] if len(parts) == 1 else hashlib.sha256(''.join(parts).encode()).hexdigest()
 
 
 def is_v2(name):
