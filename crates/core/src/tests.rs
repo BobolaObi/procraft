@@ -16280,6 +16280,88 @@ fn a_zip_of_brushes_is_told_from_other_zips() {
     assert!(!crate::brush_files::is_brush_zip(b"not a zip".to_vec()));
 }
 
+/// Packs of brushes from the web are zips of brush files: each set file comes in as its own set,
+/// another app's file as a set called after it, brushes each in a file as one set called after
+/// their folder, in the zip's order from the top; what can't be read is named and the rest comes in.
+#[test]
+fn a_zip_of_brush_files_brings_each_of_them_in() {
+    let dir = std::env::temp_dir().join(format!("procraft-brush-pack-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = CanvasSession::new(64, 64);
+    let gbr = {
+        let mut b = Vec::new();
+        for x in [28 + 4_u32, 2, 16, 16, 1] {
+            b.extend_from_slice(&x.to_be_bytes());
+        }
+        b.extend_from_slice(b"GIMP");
+        b.extend_from_slice(&25_u32.to_be_bytes());
+        b.extend_from_slice(b"tip\0");
+        b.resize(b.len() + 256, 200);
+        b
+    };
+    let zipped = |files: &[(&str, &[u8])]| {
+        let mut zip = procraft_engine::zip::ZipWriter::new();
+        files.iter().for_each(|(name, bytes)| zip.add(name, bytes));
+        zip.finish()
+    };
+    let (one, two) = (s.brush_as_file(0, 0).unwrap(), s.brush_as_file(0, 1).unwrap());
+    let set = s.brush_set_as_file(1).unwrap();
+    let pack = zipped(&[
+        ("Read me.txt", b"hello"),
+        ("Pack/Mine.brushset", &set),
+        ("__MACOSX/Pack/._Mine.brushset", b"x"),
+        ("Pack/Loose/One.brush", &one),
+        ("Pack/Round.gbr", &gbr),
+        ("Pack/Loose/Two.BRUSH", &two),
+        ("Pack/Broken.brushset", b"not a zip"),
+    ]);
+    assert!(crate::brush_files::is_brush_zip(pack.clone()));
+    let sets = |s: &CanvasSession| -> Vec<(String, usize)> {
+        s.brush_library().into_iter().map(|set| (set.name, set.brushes.len())).collect()
+    };
+    let before = sets(&s);
+    let came = [(before[1].0.clone(), before[1].1), ("Loose".to_owned(), 2), ("Round".to_owned(), 1)];
+    let expected: Vec<_> = came.iter().chain(&before).cloned().collect();
+    // from its file, as the apps read it
+    let path = dir.join("Pack.zip");
+    std::fs::write(&path, &pack).unwrap();
+    let reading = crate::BrushFileReading::default();
+    let read = crate::read_brushes_from(&path, Some("Pack.zip".to_owned()), &reading).unwrap();
+    assert_eq!(reading.progress(), 1.0, "with its last file one that can't be read");
+    let read = s.brush_engines().make_following(read, &reading);
+    assert_eq!(reading.notice().as_deref(), Some("Broken.brushset couldn't be read"));
+    assert_eq!(s.add_read_brushes(read, 0), Some(0));
+    assert_eq!(sets(&s), expected);
+    // the same from its bytes
+    let t = CanvasSession::new(64, 64);
+    assert_eq!(t.import_any_brushes(pack, Some("Pack.zip".to_owned()), 0), Some(0));
+    assert_eq!(sets(&t), expected);
+    // brushes beside each other in the zip are a set called after it
+    let read = crate::read_any_brushes(&zipped(&[("One.brush", &one), ("Two.brush", &two)]), Some("Inks.zip".into()));
+    let Some(crate::ReadBrushes::Set { name, brushes, .. }) = read else { panic!("not one set") };
+    assert_eq!((name.as_str(), brushes.len()), ("Inks", 2));
+    // one file zipped comes in as it would alone
+    let read = |files: &[(&str, &[u8])]| crate::read_any_brushes(&zipped(files), Some("Z.zip".into()));
+    assert!(matches!(read(&[("a/One.brush", &one)]), Some(crate::ReadBrushes::One(_))));
+    let library = s.brush_library_as_file().unwrap();
+    assert!(matches!(read(&[("My.brushlibrary", &library)]), Some(crate::ReadBrushes::Library { .. })));
+    // beside others, a library's sets come in with theirs, the library in use staying
+    let Some(crate::ReadBrushes::Several { sets: with, unread }) =
+        read(&[("My.brushlibrary", &library), ("One.brush", &one)])
+    else {
+        panic!("not a pack")
+    };
+    assert_eq!((with.len(), unread.len()), (expected.iter().filter(|(_, n)| *n > 0).count() + 1, 0));
+    // none that can be read, or none at all: no brushes
+    assert!(read(&[("Broken.brushset", b"not a zip")]).is_none());
+    assert!(read(&[("Inner.zip", &set), ("notes.txt", b"x")]).is_none());
+    // stopped, it brings nothing in
+    let reading = crate::BrushFileReading::default();
+    reading.cancel();
+    assert!(crate::read_brushes_from(&path, Some("Pack.zip".to_owned()), &reading).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn kept_brush_choices_with_entries_it_cant_read_keep_the_rest() {
     let s = CanvasSession::new(64, 64);

@@ -666,6 +666,11 @@ pub(crate) fn data_id(data: &[u8]) -> u64 {
 pub enum BrushFileBytes {
     Memory(Arc<[u8]>),
     Disk(std::path::PathBuf),
+    /// The file called `file` in the zip at `zip` (one of a pack's).
+    Packed {
+        zip: std::path::PathBuf,
+        file: String,
+    },
 }
 
 /// The record a file called `name` (`file`) is handed to an engine as: its name and its bytes, and
@@ -677,6 +682,9 @@ fn file_record(name: &str, file: &BrushFileBytes, most: usize) -> Result<(Vec<u8
         BrushFileBytes::Memory(bytes) => bytes.len(),
         BrushFileBytes::Disk(path) => {
             usize::try_from(std::fs::metadata(path).map_err(|_| false)?.len()).map_err(|_| true)?
+        }
+        BrushFileBytes::Packed { zip, file } => {
+            procraft_engine::zip::ZipReader::open(zip).and_then(|zip| zip.size(file)).ok_or(false)?
         }
     };
     if len > most || u32::try_from(len).is_err() {
@@ -697,6 +705,10 @@ fn file_record(name: &str, file: &BrushFileBytes, most: usize) -> Result<(Vec<u8
         BrushFileBytes::Disk(path) => {
             let mut f = std::fs::File::open(path).map_err(|_| false)?;
             f.read_to_end(&mut record).map_err(|_| false)?;
+        }
+        BrushFileBytes::Packed { zip, file } => {
+            let bytes = procraft_engine::zip::ZipReader::open(zip).and_then(|zip| zip.read(file)).ok_or(false)?;
+            record.extend_from_slice(&bytes);
         }
     }
     if record.len() != from + len {

@@ -151,7 +151,8 @@ pub const OTHER_BRUSH_EXTENSIONS: [&str; 8] = ["abr", "gbr", "gih", "vbr", "kpp"
 /// file is called: a brush or set file sent on as a plain zip.
 #[uniffi::export]
 pub fn is_brush_zip(bytes: Vec<u8>) -> bool {
-    procraft_engine::zip::ZipReader::new(&bytes).is_some_and(|zip| brush_names(zip.names()))
+    procraft_engine::zip::ZipReader::new(&bytes)
+        .is_some_and(|zip| brush_names(zip.names()) || !packed_files(zip.names()).is_empty())
 }
 
 /// Whether a zip holding `names` holds brushes (a library's among them).
@@ -159,6 +160,129 @@ pub(crate) fn brush_names<'n>(names: impl Iterator<Item = &'n str>) -> bool {
     let names: Vec<&str> = names.collect();
     names.iter().any(|n| *n == "Brush.archive" || *n == "brushset.plist" || n.ends_with("/Brush.archive"))
         || brushlibrary::is_library(names.iter().copied())
+}
+
+/// The brush files (ours and other apps', by their endings) in a zip holding `names`, in its order:
+/// a pack of them, as packs are handed around. None in an artwork's archive; what a Mac's zip
+/// keeps beside each file isn't one.
+pub(crate) fn packed_files<'n>(names: impl Iterator<Item = &'n str>) -> Vec<&'n str> {
+    let names: Vec<&str> = names.collect();
+    if names.contains(&"Document.archive") {
+        return Vec::new();
+    }
+    let is_brushes = |name: &&str| {
+        let file = file_in(name);
+        let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
+        !name.starts_with("__MACOSX/")
+            && !file.starts_with('.')
+            && ["brush", "brushset", brushlibrary::EXTENSION]
+                .iter()
+                .chain(&OTHER_BRUSH_EXTENSIONS)
+                .any(|e| e.eq_ignore_ascii_case(ending))
+    };
+    names.into_iter().filter(is_brushes).collect()
+}
+
+/// The file's own name in `path`, a zip's.
+fn file_in(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The most of a file in a pack that is unpacked, bytes: it is held whole while it is read, so a
+/// third of what the device can spare (where it can say).
+fn most_packed() -> usize {
+    let spare = crate::plugin_run::memory_available().map_or(1 << 30, |bytes| bytes / 3);
+    usize::try_from(spare).unwrap_or(1 << 30).clamp(64 << 20, 1 << 30)
+}
+
+/// The brushes in the brush files in `zip` ([`packed_files`]; the zip at `path`, if it is a file),
+/// read one after another, so that no more than one is held: a set file's as its own set, another
+/// app's as a set called after its file, and brushes each in a file as a set called after their
+/// folder (`stem` with none). A zip in the zip isn't looked into. None if none could be read, or
+/// `reading` was stopped.
+fn read_pack(
+    zip: &procraft_engine::zip::ZipReader<'_>,
+    path: Option<&std::path::Path>,
+    stem: &str,
+    reading: &BrushFileReading,
+) -> Option<ReadBrushes> {
+    let files = packed_files(zip.names());
+    let set = |name: String, brushes| ReadBrushes::Set { name, brushes, file: None, note: None, missed: None };
+    let (mut sets, mut unread) = (Vec::new(), Vec::new());
+    // the sets of brushes each in a file: where among the sets, their folder and name, the brushes
+    let mut loose: Vec<(usize, &str, Vec<Brush>)> = Vec::new();
+    for (i, &file) in files.iter().enumerate() {
+        reading.part(i, files.len());
+        let fits = zip.size(file).is_some_and(|size| size <= most_packed());
+        let bytes = if fits { zip.read(file) } else { None };
+        let read = bytes.and_then(|bytes| read_packed(bytes, file, path, reading));
+        if reading.cancelled() {
+            return None;
+        }
+        match read {
+            None => unread.push(file_in(file).to_owned()),
+            Some(ReadBrushes::One(brush)) => {
+                let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+                match loose.iter_mut().find(|(_, f, _)| *f == folder) {
+                    Some((_, _, brushes)) => brushes.push(*brush),
+                    None => loose.push((sets.len(), folder, vec![*brush])),
+                }
+            }
+            // (its sets beside the others': the library in use stays)
+            Some(ReadBrushes::Library { sets: inside, .. }) if files.len() > 1 => {
+                sets.extend(
+                    inside.into_iter().filter(|s| !s.2.is_empty()).map(|(name, _, brushes)| set(name, brushes)),
+                );
+            }
+            Some(read) => sets.push(read),
+        }
+    }
+    // (all read, the last too where it couldn't be)
+    reading.part(files.len(), files.len());
+    // (from the last, so that the places before hold)
+    for (at, folder, mut brushes) in loose.into_iter().rev() {
+        if files.len() == 1
+            && let Some(brush) = brushes.pop()
+        {
+            return Some(ReadBrushes::One(Box::new(brush)));
+        }
+        let name = if folder.is_empty() { stem } else { file_in(folder) };
+        sets.insert(at, set(name.to_owned(), brushes));
+    }
+    if sets.len() <= 1 && unread.is_empty() {
+        return sets.pop();
+    }
+    (!sets.is_empty()).then_some(ReadBrushes::Several { sets, unread })
+}
+
+/// The brushes in `bytes`, the file called `file` in the pack at `path` (if it is a file).
+fn read_packed(
+    bytes: Vec<u8>,
+    file: &str,
+    path: Option<&std::path::Path>,
+    reading: &BrushFileReading,
+) -> Option<ReadBrushes> {
+    let name = file_in(file);
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    let stem = stem.trim();
+    if !OTHER_BRUSH_EXTENSIONS.iter().any(|o| o.eq_ignore_ascii_case(ending)) {
+        let zip = procraft_engine::zip::ZipReader::new(&bytes)?;
+        return read_archive(&zip, ending, stem, reading).or_else(|| {
+            let brush = reading.made(Some(brushfile::read_zip(&zip)?))?;
+            Some(ReadBrushes::One(Box::new(brush)))
+        });
+    }
+    // (one the app reads no brush from still comes, for the brush engines of plugins on)
+    let (set_name, brushes, note, missed) = match other_brushes(&bytes, stem.to_owned()) {
+        Ok(read) => read,
+        Err(_) => (stem.to_owned(), Vec::new(), None, None),
+    };
+    // (read from the pack again as an engine gets it, not held till then)
+    let from = match path {
+        Some(path) => BrushFileBytes::Packed { zip: path.to_owned(), file: file.to_owned() },
+        None => BrushFileBytes::Memory(bytes.into()),
+    };
+    Some(ReadBrushes::Set { name: set_name, brushes, file: Some((name.to_owned(), from)), note, missed })
 }
 
 /// Brushes read from a file, not yet in the library: reading another app's takes a while, so it
@@ -185,6 +309,9 @@ pub enum ReadBrushes {
     /// A library of their own called `name` (numbered if another has it): its sets (name, icon,
     /// brushes) and its tools' brushes (paint, erase, smudge).
     Library { name: String, sets: Vec<(String, u32, Vec<Brush>)>, tools: [(usize, usize); 3] },
+    /// A pack's: the sets of the brush files in a zip (each a [`ReadBrushes::Set`]), the first to
+    /// come at the top, and the names of those that couldn't be read.
+    Several { sets: Vec<ReadBrushes>, unread: Vec<String> },
 }
 
 /// A library file's sets in `bytes`, as a library called `name`; none if it isn't one.
@@ -278,6 +405,10 @@ fn read_any_brushes_saying(bytes: &[u8], file_name: Option<String>) -> Result<Re
         let text = std::str::from_utf8(bytes).ok().filter(|t| crate::brush_library::is_brush_text(t))?;
         Some(ReadBrushes::Text(text.to_owned()))
     });
+    let ours = ours.or_else(|| {
+        let zip = procraft_engine::zip::ZipReader::new(bytes).filter(|zip| !is_bundle(zip))?;
+        read_pack(&zip, None, &stem, &BrushFileReading::default())
+    });
     match ours {
         Some(read) => Ok(read),
         None => read_other_saying(bytes, if stem.is_empty() { IMPORTED.into() } else { stem }, &name),
@@ -344,6 +475,14 @@ impl CanvasSession {
             }
             ReadBrushes::Text(text) => self.import_brush_file(shown, text),
             ReadBrushes::Library { name, sets, tools } => self.add_brush_library(name, sets, tools),
+            ReadBrushes::Several { sets, .. } => {
+                // each goes to the top: the last first
+                let mut into = None;
+                for set in sets.into_iter().rev() {
+                    into = self.add_read_brushes(set, shown).or(into);
+                }
+                into
+            }
         }
     }
 }
@@ -381,6 +520,33 @@ impl BrushEngines {
         limits: crate::plugin_run::ImportLimits,
     ) -> ReadBrushes {
         match (read, &self.0) {
+            (ReadBrushes::Several { sets, mut unread }, _) => {
+                // each as if alone; what they say then said together
+                let (mut made, mut title, mut said) = (Vec::new(), None, Vec::<String>::new());
+                for set in sets {
+                    let file = match &set {
+                        ReadBrushes::Set { file: Some((file, _)), .. } => file.clone(),
+                        _ => String::new(),
+                    };
+                    reading.told(None);
+                    let set = self.make_within(set, reading, limits);
+                    if reading.cancelled() {
+                        reading.told(Some((None, crate::tr(IMPORT_CANCELLED).to_owned())));
+                        return ReadBrushes::Several { sets: Vec::new(), unread: Vec::new() };
+                    }
+                    // one neither the app nor an engine made a brush of
+                    if matches!(&set, ReadBrushes::Set { brushes, .. } if brushes.is_empty()) {
+                        unread.push(file);
+                        continue;
+                    }
+                    title = title.or_else(|| reading.notice_title());
+                    said.extend(reading.notice().filter(|n| !said.contains(n)));
+                    made.push(set);
+                }
+                said.extend(unread_said(&unread));
+                reading.told((!said.is_empty()).then(|| (title, said.join("\n"))));
+                ReadBrushes::Several { sets: made, unread: Vec::new() }
+            }
             (ReadBrushes::Set { name, mut brushes, file: Some((file_name, bytes)), note, missed }, Some(hooks)) => {
                 reading.told(None);
                 reading.engine_starts(&bytes);
@@ -442,6 +608,16 @@ fn and_missed(said: Option<String>, missed: Option<String>) -> Option<String> {
         (Some(said), Some(missed)) => Some(format!("{said} {missed}")),
         (said, missed) => said.or(missed),
     }
+}
+
+/// What a pack some of whose files couldn't be read says: their names, the first few of many.
+fn unread_said(unread: &[String]) -> Option<String> {
+    const NAMED: usize = 3;
+    let mut names = unread.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+    if unread.len() > NAMED {
+        names.push('\u{2026}');
+    }
+    (!unread.is_empty()).then(|| crate::trf(crate::message!("{0} couldn't be read"), &[("0", &names)]))
 }
 
 /// What an import stopped with Cancel says.
@@ -513,6 +689,9 @@ pub struct BrushFileReading {
     /// Brushes read so far, of how many there are (none known yet: 0).
     done: std::sync::atomic::AtomicUsize,
     of: std::sync::atomic::AtomicUsize,
+    /// Which of a pack's files is being read, of how many (0: not a pack).
+    part: std::sync::atomic::AtomicUsize,
+    parts: std::sync::atomic::AtomicUsize,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// While a plugin's brush engine makes its brushes of the file: the file's size (0 while none
     /// is at it), and how far into it the engine has read.
@@ -540,7 +719,11 @@ impl BrushFileReading {
     pub fn progress(&self) -> f32 {
         let of = self.of.load(std::sync::atomic::Ordering::Relaxed);
         let done = self.done.load(std::sync::atomic::Ordering::Relaxed);
-        if of == 0 { 0.0 } else { (done as f32 / of as f32).min(1.0) }
+        let read = if of == 0 { 0.0 } else { (done as f32 / of as f32).min(1.0) };
+        match self.parts.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => read,
+            parts => ((self.part.load(std::sync::atomic::Ordering::Relaxed) as f32 + read) / parts as f32).min(1.0),
+        }
     }
 
     /// Stops the reading: it reads no more brushes, and what it read is let go.
@@ -595,6 +778,9 @@ impl BrushFileReading {
         let size = match file {
             BrushFileBytes::Memory(bytes) => bytes.len() as u64,
             BrushFileBytes::Disk(path) => std::fs::metadata(path).map_or(1, |m| m.len().max(1)),
+            BrushFileBytes::Packed { zip, file } => procraft_engine::zip::ZipReader::open(zip)
+                .and_then(|zip| zip.size(file))
+                .map_or(1, |size| (size as u64).max(1)),
         };
         self.engine_read.store(0, std::sync::atomic::Ordering::Relaxed);
         self.engine_size.store(size, std::sync::atomic::Ordering::Relaxed);
@@ -608,6 +794,13 @@ impl BrushFileReading {
         if let Ok(mut told) = self.notice.lock() {
             *told = notice;
         }
+    }
+
+    /// File `at` of a pack's `parts` is read next (0 of 0: not a pack's).
+    fn part(&self, at: usize, parts: usize) {
+        self.begin(0);
+        self.part.store(at, std::sync::atomic::Ordering::Relaxed);
+        self.parts.store(parts, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// There are `of` brushes to read.
@@ -664,6 +857,52 @@ impl BrushFileReading {
 /// only as many at once as fit in it too ([`decoding_bytes`]).
 const BRUSH_READ_BYTES: usize = 8 << 20;
 
+/// A library's or a set file's brushes in `zip` (its name's ending `ending`, `stem` without it), a
+/// brush at a time, `reading` following; none if it is neither, or the reading was stopped.
+fn read_archive(
+    zip: &procraft_engine::zip::ZipReader<'_>,
+    ending: &str,
+    stem: &str,
+    reading: &BrushFileReading,
+) -> Option<ReadBrushes> {
+    if ending.eq_ignore_ascii_case(brushlibrary::EXTENSION) || brushlibrary::is_library(zip.names()) {
+        reading.begin(zip.names().filter(|n| n.ends_with(".brush")).count());
+        let file = brushlibrary::read_with(zip, |f| reading.made(Some(f)));
+        if reading.cancelled() {
+            return None;
+        }
+        if let Some(file) = file {
+            return Some(library_brushes(file, stem.to_owned()));
+        }
+    }
+    let (set_name, folders) = brushfile::set_folders(zip)?;
+    reading.begin(folders.len());
+    // as many side by side as their files fit, by the biggest brush's (their pictures held
+    // to the budget as they are decoded)
+    let mut sizes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for f in zip.facts() {
+        if let Some((folder, _)) = f.name.split_once('/') {
+            let size = sizes.entry(folder).or_default();
+            *size = size.saturating_add(f.size);
+        }
+    }
+    let each = sizes.values().max().map_or(0, |&s| s.saturating_mul(2)).max(BRUSH_READ_BYTES);
+    let made = procraft_engine::par::side_by_side_within(&folders, each, |folder| {
+        reading.made(brushfile::read_folder(zip, folder))
+    });
+    if reading.cancelled() {
+        return None;
+    }
+    let brushes: Vec<Brush> = made.into_iter().flatten().flatten().collect();
+    (!brushes.is_empty()).then_some(ReadBrushes::Set { name: set_name, brushes, file: None, note: None, missed: None })
+}
+
+/// Whether `zip` is another app's bundle of brushes, whatever it is called: read as one, not as a
+/// pack of the files in it.
+fn is_bundle(zip: &procraft_engine::zip::ZipReader<'_>) -> bool {
+    zip.names().any(|n| n == "META-INF/manifest.xml")
+}
+
 /// The brushes in the file at `path` the user chose, called `file_name` (if known), as
 /// [`read_any_brushes`] reads them, not yet added. A brush, set or library file (an archive) is
 /// read a brush at a time, each made a brush as it is read and its file's bytes let go, so however
@@ -680,45 +919,25 @@ pub fn read_brushes_from(
     let other = OTHER_BRUSH_EXTENSIONS.iter().any(|o| o.eq_ignore_ascii_case(ext));
     // (nothing said of a file read before)
     reading.told(None);
+    reading.part(0, 0);
     // each brush's pictures put in their files as it is read, so however many there are only a
     // few are held (thousands of them closed the app on a phone, #415)
     *reading.spill_to.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::brush_pictures::spill_folder();
     if !other && let Some(zip) = procraft_engine::zip::ZipReader::open(path) {
-        if ext.eq_ignore_ascii_case(brushlibrary::EXTENSION) || brushlibrary::is_library(zip.names()) {
-            reading.begin(zip.names().filter(|n| n.ends_with(".brush")).count());
-            let file = brushlibrary::read_with(&zip, |f| reading.made(Some(f)));
-            if reading.cancelled() {
-                return None;
-            }
-            if let Some(file) = file {
-                return Some(library_brushes(file, stem));
-            }
+        if let Some(read) = read_archive(&zip, ext, &stem, reading) {
+            return Some(read);
         }
-        if let Some((set_name, folders)) = brushfile::set_folders(&zip) {
-            reading.begin(folders.len());
-            // as many side by side as their files fit, by the biggest brush's (their pictures held
-            // to the budget as they are decoded)
-            let mut sizes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-            for f in zip.facts() {
-                if let Some((folder, _)) = f.name.split_once('/') {
-                    let size = sizes.entry(folder).or_default();
-                    *size = size.saturating_add(f.size);
-                }
-            }
-            let each = sizes.values().max().map_or(0, |&s| s.saturating_mul(2)).max(BRUSH_READ_BYTES);
-            let made = procraft_engine::par::side_by_side_within(&folders, each, |folder| {
-                reading.made(brushfile::read_folder(&zip, folder))
-            });
-            if reading.cancelled() {
-                return None;
-            }
-            let brushes: Vec<Brush> = made.into_iter().flatten().flatten().collect();
-            if !brushes.is_empty() {
-                return Some(ReadBrushes::Set { name: set_name, brushes, file: None, note: None, missed: None });
-            }
+        if reading.cancelled() {
+            return None;
         }
         if let Some(file) = brushfile::read_zip(&zip) {
             return Some(ReadBrushes::One(Box::new(brush_from(&file))));
+        }
+        // a pack: the brush files in a zip
+        if !is_bundle(&zip)
+            && let Some(read) = read_pack(&zip, Some(path), &stem, reading)
+        {
+            return Some(read);
         }
     }
     if reading.cancelled() {

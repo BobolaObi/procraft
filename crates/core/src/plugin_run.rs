@@ -933,7 +933,7 @@ static MEMORY_AVAILABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 /// How much memory the device can spare now, bytes: what the app told (Android's), else what the
 /// system says it has free (Linux's); none where it can't be told.
-fn memory_available() -> Option<u64> {
+pub(crate) fn memory_available() -> Option<u64> {
     let told = MEMORY_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed);
     if told > 0 {
         return Some(told);
