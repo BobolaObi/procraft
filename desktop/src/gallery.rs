@@ -817,7 +817,12 @@ impl Gallery {
         match action {
             // the first stack picked takes in the rest; with none, a new stack
             SelectAction::Stack => {
+                // all of them or none: short of one, the rest would be a stack never asked for
+                let all = pick.dirs.len();
                 let dirs = self.not_open_elsewhere(pick.dirs, tr("ProCraft"));
+                if dirs.len() < all {
+                    return;
+                }
                 self.store.stack_picked(dirs);
                 self.end_selecting();
             }
@@ -1823,7 +1828,16 @@ impl Gallery {
         self.rest = DragRest::default();
         // (put elsewhere in the same folder, its folder stays as it is)
         let moves = back || matches!((&target, here), (Some((Some(_), _)), _) | (Some((None, _)), None));
-        if moves && self.not_open_elsewhere(vec![dir.clone()], tr("ProCraft")).is_empty() {
+        let mut moved = vec![dir.clone()];
+        // (an artwork let go onto another goes with it into a new stack: that one's folder moves too)
+        if !back
+            && let Some((Some(onto), _)) = &target
+            && entries.iter().any(|e| matches!(e, GalleryEntry::Artwork { artwork } if artwork.dir == *onto))
+        {
+            moved.push(onto.clone());
+        }
+        let all = moved.len();
+        if moves && self.not_open_elsewhere(moved, tr("ProCraft")).len() < all {
             return;
         }
         if back {
@@ -3072,6 +3086,59 @@ mod tests {
         assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
         other.keep_only(&[]);
         assert_eq!(shown.gallery.not_open_elsewhere(vec![stack.clone()], "").len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An artwork open in another ProCraft stays where it is, which that one saves into: neither one let
+    /// go onto it nor Select's Stack puts it into a stack. Let go of there, both do.
+    #[test]
+    fn an_artwork_open_in_another_procraft_is_put_in_no_stack() {
+        let (mut shown, _stack, root) = with_a_stack("onto");
+        shown.gallery.locks = std::path::Path::new(&root).join("open");
+        let store = Arc::clone(&shown.gallery.store);
+        let more = |name: &str| {
+            let dir = store.new_folder(None);
+            let json = format!(r#"{{"name":"{name}","document":{{"width":64,"height":32}}}}"#);
+            std::fs::write(std::path::Path::new(&dir).join("artwork.json"), json).unwrap();
+            dir
+        };
+        let (c, d, e) = (more("C"), more("D"), more("E"));
+        shown.gallery.refresh();
+        let there = |dir: &str| std::path::Path::new(dir).join("artwork.json").exists();
+        let mut other = crate::held_artwork::Held::default();
+        assert!(other.take(&c, &shown.gallery.locks));
+        shown.page(Vec::new());
+        shown.page(Vec::new());
+        let d_onto_c = |shown: &mut Shown| {
+            let cell = |shown: &Shown, dir: &str| {
+                let cells = &shown.gallery.drawn_cells;
+                Gallery::thumb_box(cells.iter().find(|(e, _)| entry_dir(e) == dir).expect("shown").1).center()
+            };
+            let (from, onto) = (cell(shown, &d), cell(shown, &c));
+            shown.page(vec![Event::PointerMoved(from), Shown::button(from, true)]);
+            shown.wait_at(from, HOLD_S + 0.1);
+            assert!(shown.gallery.lifted.is_some());
+            shown.wait_at(onto, 0.1);
+            shown.page(vec![Shown::button(onto, false)]);
+        };
+        let pick = |shown: &mut Shown| {
+            shown.gallery.selecting = true;
+            shown.gallery.picked = vec![c.clone(), e.clone()];
+            shown.gallery.act(SelectAction::Stack);
+        };
+        d_onto_c(&mut shown);
+        assert!(there(&c) && there(&d), "stacked under the other window");
+        assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
+        shown.gallery.elsewhere_alert = crate::alert::Alert::default();
+        pick(&mut shown);
+        assert!(there(&c) && there(&e), "a stack made of the rest");
+        assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
+        shown.gallery.elsewhere_alert = crate::alert::Alert::default();
+        shown.gallery.end_selecting();
+        other.keep_only(&[]);
+        shown.page(Vec::new());
+        d_onto_c(&mut shown);
+        assert!(!there(&c) && !there(&d), "not stacked, though no longer open");
         let _ = std::fs::remove_dir_all(&root);
     }
 

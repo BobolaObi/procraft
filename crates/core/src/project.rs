@@ -3286,7 +3286,7 @@ fn outside_path(dir: &Path, id: LayerId, hash: u64) -> PathBuf {
     dir.join("layers").join(format!("{}-{hash:016x}.outside", id.0))
 }
 
-fn layer_path(dir: &Path, id: LayerId) -> PathBuf {
+pub(crate) fn layer_path(dir: &Path, id: LayerId) -> PathBuf {
     dir.join("layers").join(format!("{}.png", id.0))
 }
 

@@ -5370,6 +5370,48 @@ fn an_autosave_after_a_stroke_waits_for_the_frames_to_lay_its_end() {
     assert_eq!(gpu.errors(), 0);
 }
 
+/// The artwork's folder moved away under a session that has it open (put into a stack by another
+/// ProCraft, say): the next save writes all of it anew where it was, the layers it had saved and left
+/// alone too, and the folder moved keeps the artwork whole as last saved.
+#[test]
+fn a_save_after_the_folder_moved_away_writes_the_whole_artwork_again() {
+    let Some(s) = session(256, 256) else { return };
+    let root = std::env::temp_dir().join(format!("procraft-moved-away-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir, moved) = (root.join("artwork"), root.join("stack").join("artwork"));
+    std::fs::create_dir_all(root.join("stack")).unwrap();
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let stroke = |s: &CanvasSession, y: f32| {
+        s.stroke_begin(PointerKind::Stylus, vec![sample(60.0, y, 0.0)]);
+        s.stroke_add((1..20).map(|i| sample(60.0 + i as f32 * 5.0, y, i as f64 * 8.0)).collect());
+        s.stroke_end(vec![]);
+    };
+    let ids = |s: &CanvasSession| s.shared.lock().doc.pixel_layer_ids().collect::<Vec<_>>();
+    // each layer's pixels, as the folder holds them
+    let held = |dir: &std::path::Path, ids: &[procraft_engine::document::LayerId]| -> Vec<Vec<u8>> {
+        let read = |id: &_| image::open(crate::project::layer_path(dir, *id)).expect("a layer's file").to_rgba8();
+        ids.iter().map(|id| read(id).into_raw()).collect()
+    };
+    stroke(&s, 60.0);
+    s.add_layer();
+    stroke(&s, 120.0);
+    s.save(path(&dir)).unwrap();
+    let ids = ids(&s);
+    let before = held(&dir, &ids);
+    assert!(ids.len() >= 2 && before.iter().filter(|l| l.iter().any(|&b| b != 0)).count() >= 2);
+    std::fs::rename(&dir, &moved).unwrap();
+    // only the upper layer painted on since
+    stroke(&s, 180.0);
+    s.save(path(&dir)).unwrap();
+    let after = held(&dir, &ids);
+    assert_eq!(after.iter().zip(&before).filter(|(a, b)| a == b).count(), ids.len() - 1, "the rest as they were");
+    assert_eq!(held(&moved, &ids), before, "the one moved is as last saved");
+    for at in [&dir, &moved] {
+        assert_eq!(CanvasSession::open(path(at)).expect("opens").layers().len(), s.layers().len());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A tool left open keeps no work from being saved: what was painted before a transform, an adjustment,
 /// liquify or a text began is saved with the tool open, as it was before it, and once; the tool stays
 /// open, and what it made is saved once it ends.
