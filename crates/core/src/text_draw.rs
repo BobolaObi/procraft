@@ -541,6 +541,7 @@ struct LaidFor {
 thread_local! {
     /// The text last laid out on this thread. An app asks for the box, the carets and the place under
     /// a finger of the same text many times for each move of a drag.
+    #[allow(clippy::missing_const_for_thread_local)]
     static LAST_LAID: std::cell::RefCell<Option<(LaidFor, Rc<Laid>)>> = const { std::cell::RefCell::new(None) };
 }
 
