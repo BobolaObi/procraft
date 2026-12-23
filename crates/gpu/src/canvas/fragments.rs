@@ -224,6 +224,7 @@ impl FragmentPipelines {
             "stamp rule in fragments",
             concat!(
                 include_str!("../shaders/blend.wgsl"),
+                include_str!("../shaders/grain_combine_flat.wgsl"),
                 include_str!("../shaders/stamp.wgsl"),
                 include_str!("../shaders/stamp_rule.wgsl"),
                 include_str!("../shaders/stamp_rule_frag.wgsl")
@@ -268,6 +269,7 @@ impl FragmentPipelines {
             "smudge in fragments",
             concat!(
                 include_str!("../shaders/blend.wgsl"),
+                include_str!("../shaders/grain_combine_flat.wgsl"),
                 include_str!("../shaders/smudge.wgsl"),
                 include_str!("../shaders/smudge_frag.wgsl")
             ),

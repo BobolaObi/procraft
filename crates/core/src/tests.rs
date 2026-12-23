@@ -24109,7 +24109,9 @@ fn nothing_a_selection_leaves_out_changes_under_a_brush_that_moves_paint() {
 
 /// Stock brushes of wet paint (alone, with a second, building up gradually) and those laid by their
 /// rule (glazes), stroked frame by frame over a picture, come out pixel for pixel as they did when
-/// wet paint went down a stamp a dispatch, on a full GPU and an old one's fragment passes alike.
+/// wet paint went down a stamp a dispatch, on a full GPU and an old one's fragment passes alike; and
+/// the old one's as the full one's, but for a few pixels (an Adreno 750's fragment passes lost the
+/// grain of runs and of two dual brushes' seconds, their strokes solid).
 #[test]
 fn stock_wet_brushes_laid_in_runs_come_out_as_laid_stamp_by_stamp() {
     use procraft_engine::brush::{Brush, Rendering};
@@ -24137,6 +24139,7 @@ fn stock_wet_brushes_laid_in_runs_come_out_as_laid_stamp_by_stamp() {
         pressure: 0.4 + 0.5 * (e as f32 * 0.21).sin().abs(),
         ..sample(30.0 + e as f32 * 2.2, 160.0 + (e as f32 * 0.05).sin() * 110.0, e as f64 * 4.0)
     };
+    let mut on_full: Option<Vec<Vec<u8>>> = None;
     for gpu in [full, old] {
         // each way in a session of its own, the same strokes in the same order (a stroke's jitter
         // goes on from the last's)
@@ -24185,7 +24188,20 @@ fn stock_wet_brushes_laid_in_runs_come_out_as_laid_stamp_by_stamp() {
             (strokes, dispatches)
         };
         let ((runs, fewer), (one_by_one, more)) = (laid(false), laid(true));
-        assert!(!gpu.computes() || fewer < more, "{fewer} dispatches against {more}");
+        // (one by one either way on a GPU that lays no runs: an Adreno's OpenGL ES)
+        if gpu.lays_runs_in_place() {
+            assert!(!gpu.computes() || fewer < more, "{fewer} dispatches against {more}");
+        } else {
+            assert_eq!(fewer, more, "dispatches, no runs laid on this GPU");
+        }
+        for (k, (name, runs)) in runs.iter().enumerate() {
+            let Some(full) = on_full.as_ref().and_then(|f| f.get(k)) else { continue };
+            // (22 channels at most on a PC, 30 on an Adreno 750, where a second's edge falls a texel
+            // otherwise in 8 bits; 8,000 and more with the grain lost)
+            let apart = runs.iter().zip(full).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+            assert!(apart <= 100, "{name}: {apart} channels over 2 levels from a full GPU's");
+        }
+        on_full.get_or_insert_with(|| runs.iter().map(|(_, px)| px.clone()).collect());
         for ((name, runs), (_, one_by_one)) in runs.into_iter().zip(one_by_one) {
             assert_ne!(runs, rgba, "{name}: painted");
             let (worst, channels) = differ(&runs, &one_by_one);
@@ -30050,7 +30066,15 @@ fn a_wet_dual_brushs_stroke_gone_back_to_a_mark_ends_as_with_its_second_put_toge
         Some(layer_rgba(&s, current))
     };
     let (Some(joined), Some(apart)) = (drawn(true), drawn(false)) else { return };
-    assert_eq!(differ(&joined, &apart), (0, 0), "its second put together with its paint, against apart");
+    // (an Adreno's OpenGL ES rounds a few channels in 16 million the other way, the same ones each
+    // time: 21 by one level, the least there is, on a Legion; the same GPU's Vulkan none)
+    let adreno_gl = Gpu::headless().is_ok_and(|gpu| !gpu.lays_runs_in_place());
+    let most = if adreno_gl { (1, 64) } else { (0, 0) };
+    let (worst, channels) = differ(&joined, &apart);
+    assert!(
+        worst <= most.0 && channels <= most.1,
+        "its second put together with its paint, against apart: {channels} channels differ, by {worst} at most"
+    );
 }
 
 /// A thin brush's stroke painting in place keeps its layer in tiles a thin brush's side across, a

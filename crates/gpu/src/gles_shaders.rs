@@ -15,8 +15,22 @@ const STORAGE_BUFFERS_MOST: usize = 8;
 /// (`Pipelines::new`, `FragmentPipelines::new`), the brush store's, 3D painting's, the sphere's
 /// and the lighting's.
 pub(crate) const SHADERS: &[(&str, &str)] = &[
-    ("stamp", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/stamp.wgsl"))),
-    ("composite", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/composite.wgsl"))),
+    (
+        "stamp",
+        concat!(
+            include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
+            include_str!("shaders/stamp.wgsl")
+        ),
+    ),
+    (
+        "composite",
+        concat!(
+            include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
+            include_str!("shaders/composite.wgsl")
+        ),
+    ),
     ("display", include_str!("shaders/display.wgsl")),
     ("board", include_str!("shaders/board.wgsl")),
     ("surround", include_str!("shaders/surround.wgsl")),
@@ -34,6 +48,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
         "smudge",
         concat!(
             include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
             include_str!("shaders/smudge.wgsl"),
             include_str!("shaders/smudge_compute.wgsl")
         ),
@@ -42,6 +57,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
         "resident wet paint",
         concat!(
             include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
             include_str!("shaders/smudge.wgsl"),
             include_str!("shaders/smudge_resident.wgsl")
         ),
@@ -51,6 +67,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
         "stamp rule",
         concat!(
             include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
             include_str!("shaders/stamp.wgsl"),
             include_str!("shaders/stamp_rule.wgsl"),
             include_str!("shaders/stamp_rule_compute.wgsl")
@@ -60,6 +77,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
         "stamp rule in fragments",
         concat!(
             include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine_flat.wgsl"),
             include_str!("shaders/stamp.wgsl"),
             include_str!("shaders/stamp_rule.wgsl"),
             include_str!("shaders/stamp_rule_frag.wgsl")
@@ -69,6 +87,7 @@ pub(crate) const SHADERS: &[(&str, &str)] = &[
         "smudge in fragments",
         concat!(
             include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine_flat.wgsl"),
             include_str!("shaders/smudge.wgsl"),
             include_str!("shaders/smudge_frag.wgsl")
         ),

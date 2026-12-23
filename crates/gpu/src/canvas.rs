@@ -19126,10 +19126,22 @@ impl Pipelines {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let stamp_module =
-            module("stamp", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/stamp.wgsl")));
-        let composite_module =
-            module("composite", concat!(include_str!("shaders/blend.wgsl"), include_str!("shaders/composite.wgsl")));
+        let stamp_module = module(
+            "stamp",
+            concat!(
+                include_str!("shaders/blend.wgsl"),
+                include_str!("shaders/grain_combine.wgsl"),
+                include_str!("shaders/stamp.wgsl")
+            ),
+        );
+        let composite_module = module(
+            "composite",
+            concat!(
+                include_str!("shaders/blend.wgsl"),
+                include_str!("shaders/grain_combine.wgsl"),
+                include_str!("shaders/composite.wgsl")
+            ),
+        );
         let display_module = module("display", include_str!("shaders/display.wgsl"));
         let surround_module = module("surround", include_str!("shaders/surround.wgsl"));
         let surround_picture_module = module("surround picture", include_str!("shaders/surround_picture.wgsl"));
@@ -19438,6 +19450,7 @@ impl Pipelines {
                 "smudge",
                 concat!(
                     include_str!("shaders/blend.wgsl"),
+                    include_str!("shaders/grain_combine.wgsl"),
                     include_str!("shaders/smudge.wgsl"),
                     include_str!("shaders/smudge_compute.wgsl")
                 ),
@@ -19553,6 +19566,7 @@ impl Pipelines {
             };
             let rule_source = concat!(
                 include_str!("shaders/blend.wgsl"),
+                include_str!("shaders/grain_combine.wgsl"),
                 include_str!("shaders/stamp.wgsl"),
                 include_str!("shaders/stamp_rule.wgsl"),
                 include_str!("shaders/stamp_rule_compute.wgsl")
@@ -22430,13 +22444,15 @@ mod tests {
                 .sum()
         }
         let blend = include_str!("shaders/blend.wgsl");
+        let combine = include_str!("shaders/grain_combine.wgsl");
+        let flat = include_str!("shaders/grain_combine_flat.wgsl");
         let stamp = include_str!("shaders/stamp.wgsl");
         let rule = include_str!("shaders/stamp_rule.wgsl");
         let shaders = [
-            ("stamp", format!("{blend}{stamp}")),
-            ("composite", format!("{blend}{}", include_str!("shaders/composite.wgsl"))),
-            ("stamp rule", format!("{blend}{stamp}{rule}{}", include_str!("shaders/stamp_rule_compute.wgsl"))),
-            ("stamp rule frag", format!("{blend}{stamp}{rule}{}", include_str!("shaders/stamp_rule_frag.wgsl"))),
+            ("stamp", format!("{blend}{combine}{stamp}")),
+            ("composite", format!("{blend}{combine}{}", include_str!("shaders/composite.wgsl"))),
+            ("stamp rule", format!("{blend}{combine}{stamp}{rule}{}", include_str!("shaders/stamp_rule_compute.wgsl"))),
+            ("stamp rule frag", format!("{blend}{flat}{stamp}{rule}{}", include_str!("shaders/stamp_rule_frag.wgsl"))),
         ];
         let mut found = Vec::new();
         for (name, source) in &shaders {
@@ -22464,11 +22480,13 @@ mod tests {
     fn the_rule_shaders_validate() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
         let blend = include_str!("shaders/blend.wgsl");
+        let combine = include_str!("shaders/grain_combine.wgsl");
+        let flat = include_str!("shaders/grain_combine_flat.wgsl");
         let stamp = include_str!("shaders/stamp.wgsl");
         let rule = include_str!("shaders/stamp_rule.wgsl");
         for (name, source) in [
-            ("stamp rule", format!("{blend}{stamp}{rule}{}", include_str!("shaders/stamp_rule_compute.wgsl"))),
-            ("stamp rule frag", format!("{blend}{stamp}{rule}{}", include_str!("shaders/stamp_rule_frag.wgsl"))),
+            ("stamp rule", format!("{blend}{combine}{stamp}{rule}{}", include_str!("shaders/stamp_rule_compute.wgsl"))),
+            ("stamp rule frag", format!("{blend}{flat}{stamp}{rule}{}", include_str!("shaders/stamp_rule_frag.wgsl"))),
         ] {
             let module = wgpu::naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
@@ -24750,6 +24768,43 @@ mod tests {
         assert_eq!(gpu.errors(), 0);
     }
 
+    /// A grain combined as the fragment passes take it (`grain_combine_flat.wgsl`, every way worked out
+    /// and one picked) comes to what the other passes' branches come to, in every mode; and it has no
+    /// branch of its own, which an Adreno 750's compiler got wrong in the fragment passes' loops over
+    /// a pixel's stamps (grained strokes laid solid there).
+    #[test]
+    fn a_grain_combined_without_branches_comes_to_the_same() {
+        use wgpu::naga::{Block, Statement};
+        fn branches(block: &Block) -> bool {
+            block.iter().any(|s| match s {
+                Statement::If { .. } | Statement::Switch { .. } | Statement::Loop { .. } => true,
+                Statement::Block(b) => branches(b),
+                _ => false,
+            })
+        }
+        let (blend, stamp) = (include_str!("shaders/blend.wgsl"), include_str!("shaders/stamp.wgsl"));
+        let flat = include_str!("shaders/grain_combine_flat.wgsl");
+        let module = wgpu::naga::front::wgsl::parse_str(&format!("{blend}{flat}{stamp}")).unwrap();
+        let combine = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("grain_combine")).unwrap().1;
+        assert!(!branches(&combine.body), "the fragment passes' grain_combine branches");
+
+        let Ok(gpu) = Gpu::headless() else { return };
+        // coverage, grain and depth from none to all, each mode there is (and one past them)
+        let steps = &[0.0, 0.004, 0.13, 0.25, 0.5, 0.61, 0.87, 1.0_f32];
+        let modes = (0..=28).chain(32..=46).chain(48..=62).map(|m| m as f32);
+        let inputs: Vec<[f32; 4]> = modes
+            .flat_map(|m| steps.iter().flat_map(move |&a| steps.iter().map(move |&g| (m, a, g))))
+            .flat_map(|(m, a, g)| [0.0, 0.3, 1.0].map(|depth| [a, g, depth, m]))
+            .collect();
+        let of = |name: &str| probe_on_gpu(&gpu, &format!("{name}(v.x, v.y, v.z, u32(v.w))"), &inputs);
+        let (branching, flat) = (of("grain_combine"), of("grain_combine_flat"));
+        assert_eq!(branching.len(), inputs.len());
+        for ((v, a), b) in inputs.iter().zip(&branching).zip(&flat) {
+            assert!((a - b).abs() <= 1e-6, "coverage, grain, depth, mode {v:?}: {a} by branches, {b} without");
+        }
+        assert_eq!(gpu.errors(), 0);
+    }
+
     /// What the shaders' `pooled_over` gives for each of `cs` on this GPU.
     fn pooled_on_gpu(gpu: &Gpu, cs: &[f32]) -> Vec<f32> {
         let inputs: Vec<[f32; 4]> = cs.iter().map(|&c| [c, 0.0, 0.0, 0.0]).collect();
@@ -24769,7 +24824,16 @@ mod tests {
             "    }",
             "}",
         ];
-        let source = format!("{}\n{}\n", include_str!("shaders/blend.wgsl"), probe.join("\n"));
+        // (the grain's combine as the fragment passes take it by its own name)
+        let flat =
+            include_str!("shaders/grain_combine_flat.wgsl").replace("fn grain_combine(", "fn grain_combine_flat(");
+        let source = [
+            include_str!("shaders/blend.wgsl"),
+            include_str!("shaders/grain_combine.wgsl"),
+            flat.as_str(),
+            &probe.join("\n"),
+        ]
+        .join("\n");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shader probe"),
             source: wgpu::ShaderSource::Wgsl(source.into()),

@@ -169,6 +169,7 @@ impl WetPipelines {
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("../shaders/blend.wgsl"),
+                    include_str!("../shaders/grain_combine.wgsl"),
                     include_str!("../shaders/smudge.wgsl"),
                     include_str!("../shaders/smudge_resident.wgsl")
                 )
