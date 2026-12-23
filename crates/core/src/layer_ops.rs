@@ -226,7 +226,7 @@ impl CanvasSession {
         let mut guard = self.shared.lock();
         let st = &mut *guard;
         st.finish_stroke();
-        st.settle();
+        st.settle_but_beside();
         let before = st.doc.clone();
         if !st.doc.set_reference(LayerId(id), on) {
             return false;

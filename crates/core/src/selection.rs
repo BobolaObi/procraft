@@ -92,7 +92,7 @@ impl State {
     pub(crate) fn record_selection(&mut self, before: Option<Mask>, name: &str) {
         self.let_go_of_colour_drag();
         self.finish_stroke();
-        self.settle();
+        self.settle_but_beside();
         if self.selection.as_ref().is_some_and(Mask::is_empty) {
             self.selection = None;
         }
@@ -213,7 +213,7 @@ impl State {
     /// brings the selection back with what it undoes. Otherwise as a step of its own.
     pub(crate) fn drop_selection_with_step(&mut self, made: Option<u64>) {
         self.finish_stroke();
-        self.settle();
+        self.settle_but_beside();
         let Some(before) = self.selection.take() else { return };
         self.feather_base = None;
         self.settle_shapes();
@@ -607,7 +607,7 @@ impl CanvasSession {
             return;
         }
         st.finish_stroke();
-        st.settle();
+        st.settle_but_beside();
         let mask = st.saved_selections.remove(index);
         let Some(canvas) = st.canvas.as_mut() else { return };
         canvas.record_outside_change(crate::message!("delete selection"));

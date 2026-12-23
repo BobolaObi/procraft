@@ -382,7 +382,7 @@ impl State {
         let owner = self.assist_owner();
         if self.doc.layer(owner).is_some_and(|l| l.assisted != on) {
             self.finish_stroke();
-            self.settle();
+            self.settle_but_beside();
             let before = self.doc.clone();
             self.doc.set_assisted(owner, on);
             let name = if on { crate::message!("Drawing Assist on") } else { crate::message!("Drawing Assist off") };
@@ -409,7 +409,7 @@ impl CanvasSession {
         let steps = st.guide_before.is_none() && st.transform.is_none() && !st.adjusting;
         if steps && st.doc.guide.on != on {
             st.finish_stroke();
-            st.settle();
+            st.settle_but_beside();
             let before = st.doc.clone();
             st.doc.guide.on = on;
             st.doc.guide.set_up |= on;
@@ -652,7 +652,7 @@ impl CanvasSession {
             let edited = start.is_some_and(|start| Guide { radial, ..start } != st.doc.guide);
             if keep && edited {
                 st.finish_stroke();
-                st.settle();
+                st.settle_but_beside();
                 let mut before = st.doc.clone();
                 before.guide = Guide { radial, ..guide.clone() };
                 if let Some(a) = assist {

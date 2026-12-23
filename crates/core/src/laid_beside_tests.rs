@@ -591,6 +591,27 @@ fn the_history_and_the_mark_agree_after_opening() {
     as_laid(&laid(), &plain, "both undone");
 }
 
+/// Right after a transform, layers chosen, hidden, renamed and added are the document's alone: none
+/// has the app's thread lay the turned layer.
+#[test]
+fn another_layer_chosen_after_a_transform_waits_for_none_of_the_laying() {
+    let Some(mut d) = Drawing::new("Dunlin", 40, "chosen") else { return eprintln!("skipped: no GPU") };
+    let other = d.s.add_layer();
+    assert!(d.s.select_layer(d.layer));
+    d.shown();
+    procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
+    d.transformed(20.0);
+    let before = work_here();
+    assert!(d.s.select_layer(other));
+    assert!(d.s.set_layer_visible(d.layer, false) && d.s.set_layer_visible(d.layer, true));
+    assert!(d.s.rename_layer(other, "Colour".to_owned()));
+    d.s.add_layer();
+    let took = work_here().since(before);
+    println!("  on the app's thread: {took:?}");
+    assert!(took.gpu_ms < APP_GPU_MS && took.waits == 0, "the app's thread laid it: {took:?}");
+    assert!(d.s.shared.lock().laid_beside.waiting(), "still being laid");
+}
+
 /// A turned layer deleted before it was laid, and brought back, is laid then.
 #[test]
 fn a_turned_layer_deleted_and_brought_back_is_laid() {
@@ -604,6 +625,19 @@ fn a_turned_layer_deleted_and_brought_back_is_laid() {
     assert!(d.s.undo().is_some());
     d.laid();
     as_laid(&d.pixels(), &once, "brought back");
+}
+
+/// Rasterized, a turned layer is laid first: it has no items to lay after.
+#[test]
+fn a_turned_layer_rasterized_is_laid_first() {
+    let Some(once) = turned_at_once(24) else { return eprintln!("skipped: no GPU") };
+    let mut d = Drawing::new("Dunlin", 24, "rasterized").unwrap();
+    d.shown();
+    d.transformed(20.0);
+    assert!(d.s.shared.lock().laid_beside.waiting(), "still being laid");
+    assert!(d.s.rasterize_layer(d.layer));
+    assert!(!d.s.shared.lock().laid_beside.waiting(), "left as turned");
+    as_laid(&d.pixels(), &once, "rasterized");
 }
 
 /// A stroke added while a layer is being laid beside is laid after the rest, which isn't begun anew.
