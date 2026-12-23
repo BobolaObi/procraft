@@ -133,6 +133,9 @@ pub(crate) struct LaidBeside {
     busy_since: Option<Instant>,
     /// Where the open transform's box was at the last frame, and since when.
     box_at: Option<((Quad, Option<Mesh>), Instant)>,
+    /// A save long overdue keeps the pen waiting: the frames lay nothing meanwhile, which its reads
+    /// would wait their turn behind.
+    makes_way: bool,
     /// A layer was laid since the autosave was last told so.
     pub(crate) to_save: bool,
     /// How many layers were laid so: as many of the session's edits (`State::revision`) are these,
@@ -227,7 +230,7 @@ impl State {
     /// A frame's share of laying the rough layers again, unless the pen, a shape or an adjustment is
     /// under way, or a transform's box moves (they come first; the frames go on with it after).
     pub(crate) fn lay_beside(&mut self) {
-        if !self.laid_beside.waiting() {
+        if !self.laid_beside.waiting() || self.laid_beside.makes_way {
             return;
         }
         let box_moves = self.box_moves();
@@ -416,7 +419,28 @@ impl State {
     }
 }
 
+/// While it is held, the frames lay nothing beside the canvas (see [`crate::Shared::beside_makes_way`]).
+/// Not to be let go under the canvas's lock.
+pub(crate) struct MadeWay<'a>(&'a crate::Shared);
+
+impl Drop for MadeWay<'_> {
+    fn drop(&mut self) {
+        let mut st = self.0.lock();
+        st.laid_beside.makes_way = false;
+        if st.laid_beside.waiting() {
+            self.0.frame(&mut st);
+        }
+    }
+}
+
 impl crate::Shared {
+    /// The frames lay nothing beside the canvas till what this gives is let go: for a save the pen
+    /// waits for, the GPU its own.
+    pub(crate) fn beside_makes_way(&self) -> MadeWay<'_> {
+        self.lock().laid_beside.makes_way = true;
+        MadeWay(self)
+    }
+
     /// The layers an artwork was saved rough with laid, its canvas just made for a picture of it (an
     /// export from the gallery, a package, Preview), unless `stop` says it is wanted no more. Opened so
     /// it has no plugins of its own: those the app has are lent to it for this.

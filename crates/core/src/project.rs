@@ -1354,7 +1354,7 @@ impl CanvasSession {
         // long overdue: the next touch kept from now (see `crate::touch::mail::Moment`), and once the
         // stroke under way ends, what is left of it laid, so the layers are read with nothing
         // changing them (read beside strokes that never stop, they were read again and again)
-        let moment = overdue.then(|| self.shared.moment.want());
+        let moment = overdue.then(|| (self.shared.moment.want(), self.shared.beside_makes_way()));
         if moment.is_some() {
             let until = std::time::Instant::now() + SNAPSHOT_WAIT;
             while !self.shared.lock().idle() {
