@@ -648,12 +648,18 @@ impl PluginRegistry {
         }
     }
 
-    /// The updates known from what is kept, but one to a version `broken.json` lists.
+    /// The updates known from what is kept, but one to a version `broken.json` lists, or of a plugin
+    /// whose entry says it needs a newer app than this.
     fn known_updates(&self, catalogue: Option<&Catalogue>) -> Vec<Update> {
         let mut updates = self.store.kept_updates(catalogue, &self.installed());
         if !updates.is_empty() {
             let broken = self.notices.broken();
             updates.retain(|u| !broken.iter().any(|b| b.id == u.id && b.versions.contains(&u.latest)));
+            // (an entry of its id in another repository says nothing of it)
+            let app = crate::plugin_v2::app();
+            let too_new = |e: &Entry, repo: &str| e.repo.eq_ignore_ascii_case(repo) && !e.runs_in(&app);
+            let entry = |id: &str| catalogue.and_then(|c| c.registry.entry(id));
+            updates.retain(|u| !entry(&u.id).is_some_and(|e| too_new(e, &u.repo)));
         }
         updates
     }

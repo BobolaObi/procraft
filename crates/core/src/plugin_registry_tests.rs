@@ -962,3 +962,25 @@ fn update_all_never_installs_an_older_version_or_a_broken_one_whatever_the_relea
     }
     let _ = std::fs::remove_dir_all(folder);
 }
+
+/// A plugin whose newest release needs a newer app: its entry says so, and an app too old for it
+/// neither lists it nor offers it as an update to the one it has.
+#[test]
+fn a_plugin_whose_entry_needs_a_newer_app_is_neither_listed_nor_offered_as_an_update() {
+    let (registry, plugins, net, folder) = registry("newer-app");
+    install_hello(&registry, &plugins, &net, "1.0.0");
+    let needs = |least: &str| {
+        serve(&net, "2.0.0", &plugin_file_with(HELLO, "2.0.0", json!({ "minAppVersion": least })));
+        let list = json!({ "schema": 1, "plugins": [{
+            "id": HELLO, "name": "Hello", "author": "Jane Doe", "description": "Says hello.",
+            "repo": "jane/hello", "apps": ["procraft"], "minAppVersion": { "procraft": least }
+        }]});
+        net.answer(LIST, 200, &[], list.to_string().as_bytes());
+        check_again(&registry);
+        (registry.refresh(true).cards.len(), registry.updates_known(), registry.updates().len())
+    };
+    assert_eq!(needs("999.0.0"), (0, 0, 0));
+    assert_eq!(needs("0.0.1"), (1, 1, 1));
+    drop((registry, plugins));
+    let _ = std::fs::remove_dir_all(&folder);
+}
