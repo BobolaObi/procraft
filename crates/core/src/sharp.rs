@@ -179,7 +179,13 @@ impl State {
         match self.sharp.pending {
             Some((pending, since)) if pending == key && since.elapsed() >= SETTLE => {
                 self.sharp.pending = None;
+                let canvases = self.sharp.canvases;
                 match self.begin_sharp(key, to_screen) {
+                    // (a canvas made for it sent as much as a frame may: laid on from the next)
+                    Some(making) if self.sharp.canvases > canvases && self.sharp.slice() < Duration::from_secs(1) => {
+                        self.sharp.making = Some(making);
+                        self.needs_frame = true;
+                    }
                     Some(making) => self.go_on_making(making),
                     None => self.sharp.failed = Some(key),
                 }
@@ -202,7 +208,7 @@ impl State {
 
     /// Takes the sharp picture away, and what was being made (and with `all`, the canvas it is
     /// made on).
-    fn drop_sharp(&mut self, all: bool) {
+    pub(crate) fn drop_sharp(&mut self, all: bool) {
         if self.sharp.shown.take().is_some()
             && let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref())
         {
@@ -229,6 +235,7 @@ impl State {
             && self.shape.is_none()
             && self.transform.is_none()
             && !self.adjusting
+            && !self.laid_beside.waiting()
             && self.reveal.is_none()
             && self.colour_fill_preview().is_none()
             && self.view_motion.is_none()
@@ -291,6 +298,8 @@ impl State {
             (origin.y + h as f32 / scale).ceil() as i32,
         );
         canvas.draw_scaled([origin.x, origin.y], scale);
+        canvas.set_record_most(SLICE);
+        canvas.set_share_sends(crate::laid_beside::SHARE_SENDS);
         // each plugin layer's items that reach it laid there, and every other layer's pixels
         // redrawn there as shown
         let shown = layers.iter().copied().filter(|id| self.doc.unseen(*id).is_none()).collect();
@@ -318,6 +327,12 @@ impl State {
     /// frame asked for at once till then).
     fn go_on_making(&mut self, mut making: Making) {
         let slice = self.sharp.slice();
+        // (the GPU still at work: laid on by a later frame, see `laid_beside.rs`)
+        if slice < Duration::from_secs(1) && !self.gpu_idle_beside() {
+            self.sharp.making = Some(making);
+            self.needs_frame = true;
+            return;
+        }
         let done = self.make_sharp(&mut making, slice);
         // the canvas's layers read for it were brought up to date: as it is now, it goes on
         let composites = self.canvas.as_deref().map_or(0, Canvas::composites);
@@ -377,8 +392,9 @@ impl State {
             }
             (making.items, making.at, worked) = (None, making.at + 1, true);
         }
-        // what was queued on it drawn now, a slice at a time
-        if let Some(canvas) = making.canvas.as_mut() {
+        // what was queued on it drawn now (what is left of its items' stamps by the next slices: all
+        // of a slice's laid here, a heavy brush's held the canvas half a second a frame)
+        if done && let Some(canvas) = making.canvas.as_mut() {
             canvas.render(&gpu, &mut making.doc, None);
         }
         Some(done)
@@ -400,8 +416,25 @@ impl State {
         }
         let mut done = true;
         let mut laid = false;
-        while let Some(item) = making.items.as_ref().and_then(|items| items.get(making.next)) {
-            if laid && started.elapsed() >= slice {
+        let shares = self.gpu.clone();
+        let (mut share, mut another) = (crate::laid_beside::GpuShare::default(), true);
+        loop {
+            // what was handed over is laid first, a share at a time
+            if let (Some(gpu), Some(canvas)) = (shares.as_ref(), self.canvas.as_mut())
+                && (canvas.lays_over_frames() || canvas.busy())
+            {
+                if laid && (!another || started.elapsed() >= slice) {
+                    done = false;
+                    break;
+                }
+                canvas.render_share(gpu, &mut self.doc);
+                self.laid_beside.sent = true;
+                another = share.another(canvas.last_ms(), gpu.queue.filling(), slice);
+                laid = true;
+                continue;
+            }
+            let Some(item) = making.items.as_ref().and_then(|items| items.get(making.next)) else { break };
+            if laid && (!another || started.elapsed() >= slice) {
                 done = false;
                 break;
             }

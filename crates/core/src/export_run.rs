@@ -310,6 +310,7 @@ impl crate::Shared {
         &self,
         run: &ExportRun<'_>,
     ) -> Result<parking_lot::MutexGuard<'_, crate::State>, MobileError> {
+        self.lay_beside_with(|| self.lock_for_export(run))?;
         for _ in 0..1000 {
             self.finish_caches_with(|| self.lock_for_export(run))?;
             let guard = self.lock_for_export(run)?;

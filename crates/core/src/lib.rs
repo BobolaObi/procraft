@@ -178,6 +178,9 @@ mod app_api;
 mod desktop_trail_bench;
 #[cfg(test)]
 mod heavy_tests;
+mod laid_beside;
+#[cfg(test)]
+mod laid_beside_tests;
 mod layer_fingers;
 #[cfg(test)]
 mod outline_tests;
@@ -958,6 +961,8 @@ pub(crate) struct State {
     pub(crate) sharp: sharp::Sharp,
     /// While items are laid on the sharp picture's canvas: canvas pixels to its pixels.
     pub(crate) lay_to: Option<procraft_engine::geom::Affine>,
+    /// Plugins' layers laid again beside the canvas (see `laid_beside.rs`; boxed, the state kept small).
+    pub(crate) laid_beside: Box<laid_beside::LaidBeside>,
     /// Plugins' layers whose data couldn't be read (or their plugin couldn't take it): they take no
     /// strokes, and their data files are left as they are.
     pub(crate) layer_data_unread: std::collections::HashSet<procraft_engine::document::LayerId>,
@@ -1602,8 +1607,15 @@ impl State {
         self.note_kept_shape(shape);
     }
 
-    /// Ends a continuous change still open (a slider drag, a transform): it becomes one undo step.
+    /// [`State::settle_but_beside`], and the plugins' layers still being laid again beside the canvas
+    /// laid whole: what comes next reads the layers' pixels.
     fn settle(&mut self) {
+        self.settle_but_beside();
+        self.finish_beside();
+    }
+
+    /// Ends a continuous change still open (a slider drag, a transform): it becomes one undo step.
+    fn settle_but_beside(&mut self) {
         self.end_transform(true);
         self.end_adjustment(true);
         let name = self.pending_name.take();
@@ -3171,10 +3183,42 @@ impl Shared {
         let st = self.lock();
         // (nor while the GPU is still at what the frames sent it: the save's reads would wait their
         // turn behind it, the first of them under the lock)
+        // (nor while plugins' layers are still being laid again beside the canvas: a save that can wait
+        // waits for the frames to lay them; one long overdue has them laid: see `lock_finished`)
         st.idle()
+            && !(st.laid_beside.waiting() && st.frames_drawn())
             && !(st.frames_drawn() && st.canvas.as_deref().is_some_and(procraft_gpu::Canvas::lays_over_frames))
             && !st.gpu_behind_frames()
             && !st.stamps_for_frames()
+    }
+
+    /// Plugins' layers still being laid again beside the canvas laid (but one a tool is on, which stays
+    /// rough: see `laid_beside.rs`), a share at a time, the lock (taken by `lock`, which may fail)
+    /// let go while the GPU gets through each. Not on a device lost.
+    pub(crate) fn lay_beside_with<'s, E>(
+        &'s self,
+        lock: impl Fn() -> Result<parking_lot::MutexGuard<'s, State>, E>,
+    ) -> Result<(), E> {
+        // each share lays part of an item at least, so this ends well before the bound
+        for _ in 0..100_000 {
+            let mut guard = lock()?;
+            // (far behind, the GPU would keep this share waiting under the lock)
+            if let Some(gpu) = guard.gpu.clone().filter(|gpu| guard.laid_beside.waiting() && gpu.queue.nearly_full()) {
+                parking_lot::MutexGuard::unlock_fair(guard);
+                gpu.queue.catch_up();
+                continue;
+            }
+            if !guard.lay_beside_for(std::time::Duration::ZERO) {
+                return Ok(());
+            }
+            let sent = guard.gpu.clone().map(|gpu| (gpu.sent(), gpu));
+            parking_lot::MutexGuard::unlock_fair(guard);
+            if let Some((sent, gpu)) = sent {
+                await_sent(&gpu, &sent);
+            }
+        }
+        log::warn!("plugins' layers beside the canvas: never all laid");
+        Ok(())
     }
 
     /// The lock, taken once the canvas has laid all of its ended strokes and finished remaking its
@@ -3183,6 +3227,7 @@ impl Shared {
     /// at once.
     #[track_caller]
     pub(crate) fn lock_finished(&self) -> parking_lot::MutexGuard<'_, State> {
+        let Ok(()) = self.lay_beside_with(|| Ok::<_, std::convert::Infallible>(self.lock()));
         for _ in 0..1000 {
             self.finish_caches();
             let guard = self.lock();
@@ -3716,6 +3761,7 @@ impl CanvasSession {
             drawn_items: std::cell::RefCell::new(Vec::new()),
             items_asked: std::cell::Cell::new(0),
             sharp: sharp::Sharp::default(),
+            laid_beside: Box::default(),
             lay_to: None,
             layer_data_unread: std::collections::HashSet::new(),
             pending_stores: Vec::new(),
@@ -4257,7 +4303,7 @@ impl CanvasSession {
         }
         let current = st.doc.current();
         st.finish_stroke();
-        st.settle();
+        st.settle_but_beside();
         // locked layers, those that don't show (hidden themselves or by a group, or left out
         // while another is shown alone), groups, text layers and plugins' layers their plugins
         // can't take strokes on take no paint
@@ -5569,7 +5615,7 @@ impl CanvasSession {
         let st = &mut *guard;
         let current = st.doc.current();
         st.finish_stroke();
-        st.settle();
+        st.settle_but_beside();
         // a plugin's layer: the strokes the selection takes (every one, with nothing selected) go
         if st.plugin_layer_kind(current).is_some() {
             if st.delete_taken_items(current) {
@@ -5713,7 +5759,7 @@ impl CanvasSession {
             self.shared.frame(st);
             return moved;
         }
-        st.settle();
+        st.settle_but_beside();
         // the step a stroke whose end the frames are still laying (a share at a time): taken back,
         // or brought back, by an undo (redo) queued behind it, shown by the frame that lays it. Its
         // history, as it will be, is what the app reads meanwhile (see `Canvas::can_undo`)

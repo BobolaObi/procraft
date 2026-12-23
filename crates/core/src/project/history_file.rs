@@ -1293,10 +1293,12 @@ impl State {
         let layer_steps = &self.layer_steps;
         let changed_on = |canvas: &Canvas| {
             let mut changed = gives::Changed::new();
-            for (on, made, layer, before, after) in layer_steps.iter().map(crate::plugin_layers::LayerStep::change) {
+            for (on, made, layer, [before, after], rough) in
+                layer_steps.iter().map(crate::plugin_layers::LayerStep::change)
+            {
                 if on == canvas.id() {
                     let data = |pieces: Option<&crate::plugin_layers::Pieces>| pieces.cloned().map(gives::Data::cut);
-                    changed.entry(made).or_default().push((layer, data(before), data(after)));
+                    changed.entry(made).or_default().push((layer, [data(before), data(after)], rough));
                 }
             }
             changed
@@ -1527,7 +1529,9 @@ impl State {
         for (layer, data) in built {
             let now = self.doc.layer(layer).and_then(|l| l.plugin.as_ref()).and_then(|p| p.data.clone());
             let (before, after) = if undo { (data, now) } else { (now, data) };
-            self.note_kept_layer_step(id, step.made, layer, before, after);
+            // (the side the canvas has now is told as the step is taken)
+            let rough = step.rough.contains(&layer);
+            self.note_kept_layer_step(id, step.made, layer, before, after, (undo && rough, !undo && rough));
         }
         true
     }
@@ -2405,6 +2409,7 @@ mod tests {
         let lists = gives::Lists {
             data: vec![(LayerId(2), gives::DataKept::Built { hash: 7, from: vec![gives::Run::Here(3)] })],
             outside: vec![(LayerId(1), 9)],
+            rough: vec![LayerId(2)],
         };
         let gives = gives::Read { lists, here: vec![1, 2, 3] };
         let with = step_file(&step, Some(&gives)).unwrap();
@@ -2479,7 +2484,7 @@ mod tests {
             };
             let from = vec![gives::Run::Same(0, length(n) as u64)];
             let data = vec![(id, gives::DataKept::Built { hash: hash(&top[..length(n)]), from })];
-            let gives = gives::Read { lists: gives::Lists { data, outside: Vec::new() }, here: Vec::new() };
+            let gives = gives::Read { lists: gives::Lists { data, ..Default::default() }, here: Vec::new() };
             let name = format!("s-{n}.step");
             fs::write(at.join(&name), step_file(&step, Some(&gives)).unwrap()).unwrap();
             names.push(name);

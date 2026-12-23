@@ -38,6 +38,10 @@ pub(super) struct Lists {
     pub(super) data: Vec<(LayerId, DataKept)>,
     /// The paint the step's document's layers keep off the canvas, by its hash.
     pub(super) outside: Vec<(LayerId, u64)>,
+    /// Of a step that changes pixels only, the layers it gives back as a transform turned them, their
+    /// items not laid again yet (see `laid_beside.rs`): laid so once it is taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) rough: Vec<LayerId>,
 }
 
 /// A layer's data as a step gives it back.
@@ -232,6 +236,8 @@ pub(crate) struct Waiting {
     /// The step puts a document back, whose plugins' layers the data is for; else it changes
     /// pixels, and the layers' data with them.
     pub(crate) document: bool,
+    /// The layers it gives back only turned (see [`Lists`]).
+    pub(crate) rough: Vec<LayerId>,
     data: Vec<(LayerId, DataKept)>,
     here: Vec<u8>,
 }
@@ -265,6 +271,8 @@ pub(super) type WaitingBy = HashMap<(u64, bool), Arc<Waiting>>;
 pub(super) struct Gives {
     pub(super) data: Vec<(LayerId, Option<Data>)>,
     pub(super) outside: Vec<(LayerId, Arc<Paint>)>,
+    /// The layers it gives back only turned (see [`Lists`]).
+    rough: Vec<LayerId>,
     /// Its layers' data as the step's file had it, in place of `data`: of a step read back that
     /// undo hasn't reached.
     pub(super) kept: Option<Arc<Waiting>>,
@@ -280,6 +288,7 @@ impl Gives {
                 .filter_map(|l| Some((l.id, l.plugin.as_ref()?.data.clone().map(Data::whole))))
                 .collect(),
             outside: layers.filter_map(|l| Some((l.id, Arc::clone(l.outside.as_ref()?)))).collect(),
+            rough: Vec::new(),
             kept: None,
         }
     }
@@ -299,8 +308,8 @@ pub(super) struct SideGives {
 }
 
 /// The changes to layers' data a canvas's steps make, by their numbers: each layer's data before
-/// the step and after it.
-pub(super) type Changed = HashMap<u64, Vec<(LayerId, Option<Data>, Option<Data>)>>;
+/// the step and after it, and whether its pixels were only turned then (see [`Lists`]).
+pub(super) type Changed = HashMap<u64, Vec<(LayerId, [Option<Data>; 2], (bool, bool))>>;
 
 /// What the steps of `now`, a history of `doc`'s canvas, give back, and how many of each stack
 /// give back all they change, counted from the nearest to now: `documents` and `numbers` as the
@@ -342,16 +351,18 @@ pub(super) fn of<'a>(
                 }
                 None if kept.is_some() => Gives { kept, ..Gives::default() },
                 None => {
-                    let changes = changed.get(&made).into_iter().flatten();
-                    let side = |(id, before, after): &(LayerId, Option<Data>, Option<Data>)| {
+                    let changes = changed.get(&made).map_or(&[][..], Vec::as_slice);
+                    let side = |(id, [before, after], _): &(LayerId, [Option<Data>; 2], (bool, bool))| {
                         (*id, if undo { before.clone() } else { after.clone() })
                     };
-                    let data: Vec<(LayerId, Option<Data>)> = changes.map(side).collect();
+                    let data: Vec<(LayerId, Option<Data>)> = changes.iter().map(side).collect();
+                    let turned = changes.iter().filter(|(.., rough)| if undo { rough.0 } else { rough.1 });
+                    let rough = turned.map(|(id, ..)| *id).collect();
                     let plugin = |id: &&LayerId| in_effect.layer(**id).is_some_and(|l| l.plugin.is_some());
                     if step.changes.iter().filter(plugin).any(|id| !data.iter().any(|(layer, _)| layer == id)) {
                         break;
                     }
-                    Gives { data, ..Gives::default() }
+                    Gives { data, rough, ..Gives::default() }
                 }
             };
             gives.steps.insert(step.key, given);
@@ -382,10 +393,11 @@ impl InEffect {
             for (id, _) in &kept.data {
                 self.0.remove(id);
             }
-            let lists = Lists { data: kept.data.clone(), outside: Vec::new() };
+            let lists = Lists { data: kept.data.clone(), outside: Vec::new(), rough: kept.rough.clone() };
             return write.then(|| Read { lists, here: kept.here.clone() });
         }
         let mut read = Read::default();
+        read.lists.rough.clone_from(&given.rough);
         for (id, data) in &given.data {
             let mut data = data.clone();
             if write {
@@ -513,7 +525,14 @@ pub(super) fn resolve(
             // (a document as it was read has no data in its plugins' layers: nothing to give those)
             let Read { lists, here } = read;
             if lists.data.iter().any(|(_, kept)| !document || *kept != DataKept::None) {
-                out.waiting.push(Arc::new(Waiting { made: step.made, undo, document, data: lists.data, here }));
+                out.waiting.push(Arc::new(Waiting {
+                    made: step.made,
+                    undo,
+                    document,
+                    rough: lists.rough,
+                    data: lists.data,
+                    here,
+                }));
             }
             in_effect.extend(given);
             whole += 1;

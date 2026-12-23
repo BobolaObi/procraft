@@ -134,6 +134,7 @@ impl Queue {
     #[track_caller]
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, command_buffers: I) -> wgpu::SubmissionIndex {
         sent_here();
+        crate::work_here::count(|w| w.submissions = w.submissions.wrapping_add(1));
         self.steps.add("submit", Location::caller());
         let index = if self.refuses.load(std::sync::atomic::Ordering::Relaxed) {
             drop(command_buffers.into_iter().collect::<Vec<_>>());
@@ -164,8 +165,24 @@ impl Queue {
         in_flight + MOST_IN_FLIGHT / 4 >= MOST_IN_FLIGHT
     }
 
+    /// Whether a quarter of [`MOST_IN_FLIGHT`] submissions or more could still be at work: a frame
+    /// laying shares beside begins no other then. One share more may take the queue up to
+    /// [`Queue::nearly_full`], and the frame's own render comes after.
+    pub fn filling(&self) -> bool {
+        self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).len() >= MOST_IN_FLIGHT / 4
+    }
+
+    /// The GPU was seen idle: all that was sent is known to be done, so that what is sent next is
+    /// counted from none ([`Queue::nearly_full`]) and waits for none of its own. Only a wait past
+    /// [`MOST_IN_FLIGHT`] looked at what was done otherwise: a frame that sent more than half as
+    /// many then waited for its own first ones.
+    pub fn seen_idle(&self) {
+        self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     /// Past `most` submissions not known to be done, waits for all but the newest half of
     /// [`MOST_IN_FLIGHT`] of them (the GPU finishes them in order).
+    #[track_caller]
     fn wait_past(&self, most: usize) {
         let wait_for = {
             let mut in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
@@ -263,6 +280,21 @@ mod tests {
             gpu.queue.note_step("filler");
         }
         assert_eq!(gpu.queue.last_steps(Instant::now()).split("; ").count(), STEPS_KEPT);
+    }
+
+    /// Submissions long done count as at work until the GPU is seen idle: then the queue is counted
+    /// from none.
+    #[test]
+    fn a_queue_seen_idle_is_counted_from_none() {
+        let Ok(gpu) = crate::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        for _ in 0..MOST_IN_FLIGHT {
+            gpu.queue.submit(std::iter::empty());
+        }
+        gpu.wait().unwrap();
+        assert!(gpu.queue.nearly_full() && gpu.queue.filling());
+        assert!(gpu.idle());
+        gpu.queue.seen_idle();
+        assert!(!gpu.queue.nearly_full() && !gpu.queue.filling());
     }
 
     /// Each submission and write is counted on the thread that makes it, and only there.

@@ -5395,6 +5395,12 @@ pub struct Canvas {
     /// The most GPU time (ms, by the rates it went by) a render that showed the canvas gave a
     /// stroke's stamps, and the stamps the last render uploaded: for tests.
     paced_spent_most: f64,
+    /// What the last render's stamps take the GPU, ms (see [`Canvas::last_ms`]).
+    last_ms: Option<f64>,
+    /// This thread's submissions as the share being laid began, and the most it sends, if told (see
+    /// [`Canvas::set_share_sends`]).
+    share_from: u64,
+    share_sends: Option<u64>,
     uploaded_last: u64,
     /// What the render under way has laid of strokes' stamps so far (paint laid in place, the rest)
     /// and the submissions it has sent; and what the last render that showed the canvas did (see
@@ -5761,6 +5767,7 @@ impl Canvas {
         if width > max || height > max {
             return Err(GpuError::TooLarge(width, height, max));
         }
+        crate::work_here::count(|w| w.canvases = w.canvases.wrapping_add(1));
         let device = &gpu.device;
         let pipelines = gpu.canvas_pipelines();
         let stroke_format = pipelines.stroke_format;
@@ -6048,6 +6055,9 @@ impl Canvas {
             kept_up_since: std::time::Instant::now(),
             keeps_up_proven: true,
             paced_spent_most: 0.0,
+            last_ms: Some(0.0),
+            share_from: 0,
+            share_sends: None,
             render_laid: (0, 0),
             work_laid: (0, 0),
             render_sent: 0,
@@ -8663,6 +8673,30 @@ impl Canvas {
         (self.paced_spent_most, self.uploaded_last)
     }
 
+    /// Has a share (see [`Canvas::render_share`]) end once it sent `most` submissions of any kind, not
+    /// [`SHARE_PIECES`] pieces: for shares laid within a frame. A piece takes several where textures
+    /// are cleared for it, and a frame's then came to more than the queue lets be behind, the last
+    /// waiting for the first of them. (A save's shares wait for the GPU between them, nothing held:
+    /// ended as soon, they came too slowly beside a drawing going on.)
+    pub fn set_share_sends(&mut self, most: u64) {
+        self.share_sends = Some(most);
+    }
+
+    /// Whether the share being laid has sent all it may, `pieces_before` the pieces sent before it.
+    fn share_sent_all(&self, pieces_before: u64) -> bool {
+        self.share_sends.map_or_else(
+            || self.pieces_sent.wrapping_sub(pieces_before) >= SHARE_PIECES,
+            |most| crate::work_here().submissions.wrapping_sub(self.share_from) >= most,
+        )
+    }
+
+    /// What the stamps the last render (or share) laid take the GPU, ms, as the rates it went by take
+    /// them; none where the GPU hasn't been seen at such work yet: for whoever lays shares one after
+    /// another, to end before they come to more than a frame's while.
+    pub fn last_ms(&self) -> Option<f64> {
+        self.last_ms
+    }
+
     /// The stamps renders that showed nothing have laid, all told: for tests.
     #[doc(hidden)]
     pub fn laid_unshown(&self) -> u64 {
@@ -10915,6 +10949,7 @@ impl Canvas {
     pub fn render_share(&mut self, gpu: &Gpu, doc: &mut Document) -> bool {
         (self.render_laid, self.render_sent) = ((0, 0), 0);
         self.a_share = true;
+        self.share_from = crate::work_here().submissions;
         // (what it held back is the next share's, not a render's of its own after it)
         let more = self.render_piece(gpu, doc, None);
         self.a_share = false;
@@ -11310,7 +11345,6 @@ impl Canvas {
         let mut relay_sent_at = started;
         // the pieces sent with the rule's lists they took, not yet waited for (see `send_piece`)
         let mut lists_in_flight: VecDeque<(wgpu::SubmissionIndex, u64)> = VecDeque::new();
-        let pieces_before = self.pieces_sent;
         self.relaying = false;
         let mut in_place_laid = 0u64;
         // and stamps in a stroke's textures, so too; the two together in no more of the GPU's time
@@ -11331,6 +11365,7 @@ impl Canvas {
             (Some(rate), None) => Some(self.dry_seen.rate_beside(rate)),
             (rate, _) => rate,
         };
+        let pieces_before = self.pieces_sent;
         let mut spent_ms = 0.0f64;
         // whether a stroke's stamps (not a tip's) have been recorded yet (see `RECORD_MOST`)
         let mut recorded_stamps = false;
@@ -11367,7 +11402,7 @@ impl Canvas {
             // see `send_piece`, and `sent::MOST_IN_FLIGHT`)
             let share_over = self.a_share
                 && (started.elapsed() >= SHARE_RECORD
-                    || self.pieces_sent.wrapping_sub(pieces_before) >= SHARE_PIECES
+                    || self.share_sent_all(pieces_before)
                     || gpu.queue.nearly_full()
                     || lists_in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() >= self.rule_lists_at_once);
             if target_shown
@@ -12982,6 +13017,9 @@ impl Canvas {
         self.render_laid =
             (self.render_laid.0.saturating_add(in_place_laid), self.render_laid.1.saturating_add(dry_laid));
         self.work_laid = (self.work_laid.0.saturating_add(in_place_laid), self.work_laid.1.saturating_add(dry_laid));
+        crate::work_here::count(|w| w.stamps = w.stamps.wrapping_add(in_place_laid).wrapping_add(dry_laid));
+        let unseen = (in_place_laid > 0 && in_place_rate.is_none()) || (dry_laid > 0 && dry_rate.is_none());
+        self.last_ms = (!unseen).then_some(spent_ms);
         self.render_sent = self.render_sent.saturating_add(1);
         self.second_shared(waited_before);
         // what is left for the renders after: what comes before the next is what came since

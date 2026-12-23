@@ -1318,7 +1318,19 @@ impl CanvasSession {
         let mut reading = std::time::Duration::ZERO;
         // long overdue: the next touch kept from now (see `crate::touch::mail::Moment`), and once the
         // stroke under way ends, what is left of it laid, so the layers are read with nothing
-        // changing them (read beside strokes that never stop, they were read again and again)
+        // changing them (read beside strokes that never stop, they were read again and again).
+        // Plugins' layers being laid again beside the canvas are left to the frames for a while
+        // first, between the strokes: the touch would wait for all of them
+        if overdue {
+            let until = std::time::Instant::now() + SNAPSHOT_WAIT;
+            let lays = || {
+                let st = self.shared.lock();
+                st.laid_beside.waiting() && st.frames_drawn()
+            };
+            while lays() && std::time::Instant::now() < until {
+                std::thread::sleep(SNAPSHOT_LOOK);
+            }
+        }
         let moment = overdue.then(|| self.shared.moment.want());
         if moment.is_some() {
             let until = std::time::Instant::now() + SNAPSHOT_WAIT;
@@ -1328,7 +1340,7 @@ impl CanvasSession {
                 }
                 std::thread::sleep(SNAPSHOT_LOOK);
             }
-            self.shared.finish_caches();
+            drop(self.shared.lock_finished());
         }
         loop {
             // a model's layers are its colour's only while the snapshot is taken: read in its hold
@@ -1349,7 +1361,8 @@ impl CanvasSession {
             if self.shared.quiet() || (moment.is_some() && self.shared.lock().idle()) {
                 let mut guard = self.shared.lock_finished();
                 let st = &mut *guard;
-                if st.idle() {
+                // (a plugin's layer still as a transform turned it would be saved so, its items moved)
+                if st.idle() && !st.laid_beside.waiting() {
                     // a model saves its colour as the artwork's document
                     let ahead = (flat && st.scene.is_none()).then_some(&mut ahead);
                     let bounded = ahead.is_some();

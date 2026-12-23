@@ -507,7 +507,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
                 st.trim_memory_now();
             }
             #[cfg(test)]
-            let input_began = Instant::now();
+            let (input_began, work_before) = (Instant::now(), procraft_gpu::work_here());
             shared.take_queued_input(st);
             #[cfg(test)]
             let input_took = input_began.elapsed();
@@ -527,7 +527,9 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             let draw_began = Instant::now();
             st.draw_frame(&view, format, size, profile, started);
             left = unshown(st);
-            laid_light = light(st.canvas.as_deref().map(procraft_gpu::Canvas::last_render));
+            // (what it laid beside the canvas, on another, is never light)
+            laid_light = !std::mem::take(&mut st.laid_beside.sent)
+                && light(st.canvas.as_deref().map(procraft_gpu::Canvas::last_render));
             #[cfg(test)]
             let draw_took = draw_began.elapsed();
             #[cfg(test)]
@@ -544,6 +546,10 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             last_present = Some(now);
             // everything else waits on the lock meanwhile
             took = held.elapsed();
+            #[cfg(test)]
+            if let Some(frames) = st.laid_beside.frames.as_mut() {
+                frames.push((procraft_gpu::work_here().since(work_before), took));
+            }
             #[cfg(test)]
             holds::note(
                 took,

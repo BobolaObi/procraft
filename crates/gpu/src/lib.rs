@@ -28,6 +28,7 @@ mod sphere;
 #[cfg(not(target_vendor = "apple"))]
 mod spirv_shapes;
 mod stale;
+mod work_here;
 mod work_said;
 
 pub use filter_times::take_filter_times;
@@ -37,9 +38,11 @@ pub use fresh_check::FreshFound;
 #[doc(hidden)]
 pub use pass_times::PASS_TIMES_BYTES;
 pub use pass_times::{PASSES, Pass, PassTimesSaid};
-pub use slow_model::{SlowModel, model_slow, model_slow_by_piece};
+pub use slow_model::{SlowModel, model_slow, model_slow_by_piece, take_most_behind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+#[doc(hidden)]
+pub use work_here::{WorkHere, work_here};
 pub use work_said::WorkSaid;
 
 pub use canvas::filter_layers::{FilterReach, FilterTable, LayerFilterProgram, MOST_LAYER_FILTER_VALUES};
@@ -148,6 +151,7 @@ fn caught<T>(call: impl FnOnce() -> T) -> std::thread::Result<T> {
 /// [`WAIT_SLICE`]); one without end gives up after [`WAIT_MOST`]: a GPU that hasn't finished by then
 /// never will (a hung driver), and what waits on it (an export, a save) fails, saying so, rather
 /// than wait for good.
+#[track_caller]
 pub fn poll(device: &wgpu::Device, how: wgpu::PollType) -> Result<wgpu::PollStatus, GpuError> {
     let waits = matches!(how, wgpu::PollType::Wait { .. });
     let began = std::time::Instant::now();
