@@ -5,22 +5,31 @@
 //! ringed. A colour or a brush tapped is taken, and the ring closes unless its switch says
 //! otherwise; a tap off it closes it. It's a plugin, not part of the app: `tools/pack_plugin.py`
 //! makes a `.procraft-plugin` file of it.
+//!
+//! A version 2 plugin (`docs/plugins/v2.md`), its card its manifest's: its action comes as a command,
+//! and a tap on its ring as a panel's touch.
 
-use std::sync::Mutex;
+use procraft_plugin::serde_json::{Map, Value, json};
+use procraft_plugin::{Plugin, Result, brush, call, ui};
 
-use kit::app::{self, Brush, Panel};
+/// Its card's controls by key: how many colours and brushes the ring shows, and whether it closes
+/// once one is picked.
+const COLOURS: &str = "colours";
+const BRUSHES: &str = "brushes";
+const CLOSE: &str = "close";
 
-/// The controls by their place, as the manifest starts them: how many colours and brushes the ring
-/// shows, and whether it closes once one is picked.
-static CONTROLS: kit::Controls<3> = kit::Controls::new([8.0, 8.0, 1.0]);
-kit::controls!(CONTROLS);
-const COLOURS: usize = 0;
-const BRUSHES: usize = 1;
-const CLOSE: usize = 2;
-
-/// The most a ring shows of each.
+/// As many of each as the manifest starts with, and the most a ring shows of each.
+const STARTS: usize = 8;
 const MOST_COLOURS: usize = 10;
 const MOST_BRUSHES: usize = 12;
+
+/// Its panel, and the action that shows it (a pen's button, or its card's row).
+const PANEL: &str = "ring";
+const OPEN: &str = "open";
+
+/// A brush by its key, as `brush.get` and `brushes.recent` give it and a panel's row of brushes and
+/// `brushes.choose` take it.
+type Brush = i64;
 
 /// What the ring shows: its colours (0xRRGGBB) and its brushes, either empty when it has no row of
 /// them.
@@ -30,12 +39,9 @@ struct Ring {
     brushes: Vec<Brush>,
 }
 
-/// The ring shown last, which a tap on it picks from.
-static SHOWN: Mutex<Ring> = Mutex::new(Ring { colours: Vec::new(), brushes: Vec::new() });
-
-/// How many its slider at `control` asks for, up to `most`.
-fn wanted(control: usize, most: usize) -> usize {
-    let n = CONTROLS.get(control);
+/// How many slider `key` of the card's `values` asks for, up to `most`.
+fn wanted(values: &Map<String, Value>, key: &str, most: usize) -> usize {
+    let n = values.get(key).and_then(Value::as_f64).unwrap_or(STARTS as f64);
     if n.is_finite() && n > 0.0 { (n.round() as usize).min(most) } else { 0 }
 }
 
@@ -74,57 +80,98 @@ fn ring(
     shown
 }
 
-/// The panel showing `ring`, the colour `current` and the brush `in_use` ringed where they are.
-fn panel(ring: &Ring, current: u32, in_use: Option<Brush>) -> Panel {
-    let mut panel = Panel::new(kit::message!("Pop-up palette")).ring();
+/// What `ui.show_panel` is asked for `ring`: the colour `current` and the brush `in_use` ringed where
+/// they are.
+fn panel(ring: &Ring, current: u32, in_use: Option<Brush>) -> Value {
+    let mut rows = Vec::new();
     if !ring.colours.is_empty() {
         let chosen = ring.colours.iter().position(|&c| c == current & 0xFF_FFFF);
-        panel = panel.colours(kit::message!("Recent colours"), &ring.colours, chosen);
+        rows.push(json!({ "type": "colours", "key": COLOURS, "label": "Recent colours",
+            "colours": ring.colours, "chosen": chosen }));
     }
     if !ring.brushes.is_empty() {
         let chosen = in_use.and_then(|b| ring.brushes.iter().position(|&r| r == b));
-        panel = panel.brushes(kit::message!("Recent brushes"), &ring.brushes, chosen);
+        rows.push(json!({ "type": "brushes", "key": BRUSHES, "label": "Recent brushes",
+            "brushes": ring.brushes, "chosen": chosen }));
     }
-    panel
+    json!({ "id": PANEL, "title": "Pop-up palette", "rows": rows, "ring": true })
 }
 
-kit::actions!(|_| {
-    let (current, in_use) = (app::brush_colour(), app::current_brush());
-    let shown = ring(
-        current,
-        (0..MOST_COLOURS).map_while(app::recent_colour),
-        wanted(COLOURS, MOST_COLOURS),
-        (0..MOST_BRUSHES).map_while(app::recent_brush),
-        wanted(BRUSHES, MOST_BRUSHES),
-        in_use,
-    );
-    panel(&shown, current, in_use).show();
-    *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = shown;
-});
+/// The colour history, the latest first; none from an app before `colour.recent`.
+fn recent_colours() -> Vec<u32> {
+    let reply = call("colour.recent", &Value::Null).unwrap_or_default();
+    let colours = reply.get("colours").and_then(Value::as_array);
+    colours.into_iter().flatten().filter_map(|c| u32::try_from(c.as_u64()?).ok()).collect()
+}
 
-kit::panel!(|row, value| {
-    let shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if value < 0.0 {
-        return;
+/// The Recent set's brushes, the pinned first; none from an app before `brushes.recent`.
+fn recent_brushes() -> Vec<Brush> {
+    let reply = call("brushes.recent", &Value::Null).unwrap_or_default();
+    let brushes = reply.get("brushes").and_then(Value::as_array);
+    brushes.into_iter().flatten().filter_map(|b| b.get("brush")?.as_i64()).collect()
+}
+
+/// The brush in use.
+fn brush_in_use() -> Option<Brush> {
+    call("brush.get", &Value::Null).ok()?.get("brush")?.as_i64().filter(|&brush| brush != 0)
+}
+
+#[derive(Default)]
+struct PopUpPalette {
+    /// The ring shown last, which a tap on it picks from.
+    shown: Ring,
+}
+
+impl PopUpPalette {
+    fn open(&mut self) -> Result<()> {
+        let values = ui::setting_values()?;
+        let (current, in_use) = (brush::colour()?, brush_in_use());
+        self.shown = ring(
+            current,
+            recent_colours().into_iter(),
+            wanted(&values, COLOURS, MOST_COLOURS),
+            recent_brushes().into_iter(),
+            wanted(&values, BRUSHES, MOST_BRUSHES),
+            in_use,
+        );
+        call("ui.show_panel", &panel(&self.shown, current, in_use)).map(|_| ())
     }
-    let at = value as usize;
-    // the rows as shown: the colours' first, if there are any
-    let brushes_row = usize::from(!shown.colours.is_empty());
-    if row == brushes_row && !shown.brushes.is_empty() {
-        let Some(&brush) = shown.brushes.get(at) else { return };
-        app::choose_brush(brush);
-    } else if row == 0 && !shown.colours.is_empty() {
-        let Some(&rgb) = shown.colours.get(at) else { return };
-        app::set_brush_colour(rgb);
-    } else {
-        return;
+
+    /// The colour or brush at `at` of row `key` taken; false if there is none there.
+    fn take(&self, key: &str, at: usize) -> bool {
+        // (one gone from the library since the ring opened takes nothing, and closes it all the same)
+        match key {
+            COLOURS => self.shown.colours.get(at).map(|&rgb| brush::set_colour(rgb)).is_some(),
+            BRUSHES => {
+                let brush = self.shown.brushes.get(at);
+                brush.map(|&brush| call("brushes.choose", &json!({ "brush": brush }))).is_some()
+            }
+            _ => false,
+        }
     }
-    if CONTROLS.on(CLOSE) {
-        app::close_panel();
-    } else {
-        panel(&shown, app::brush_colour(), app::current_brush()).show();
+}
+
+impl Plugin for PopUpPalette {
+    fn command(&mut self, name: &str, _args: Value) {
+        if name == OPEN {
+            let _ = self.open();
+        }
     }
-});
+
+    fn panel(&mut self, panel: &str, key: Option<&str>, value: f64) {
+        let Some(key) = key.filter(|_| panel == PANEL && value >= 0.0) else { return };
+        if !self.take(key, value as usize) {
+            return;
+        }
+        // left open, the app has ringed the one tapped already
+        let closes = ui::setting_values().map_or(true, |v| v.get(CLOSE).and_then(Value::as_bool).unwrap_or(true));
+        if closes {
+            let _ = ui::close_panel();
+        }
+    }
+}
+
+procraft_plugin::export!(PopUpPalette);
 
 #[cfg(test)]
 mod tests {
@@ -132,15 +179,15 @@ mod tests {
 
     #[test]
     fn the_ring_starts_with_the_colour_in_use_then_the_history_each_once() {
-        let brushes = [Brush(1 << 32), Brush((1 << 32) | 1), Brush(2 << 32)];
+        let brushes = [1 << 32, (1 << 32) | 1, 2 << 32];
         let recent = [0x445566, 0x112233, 0x778899, 0x445566];
         let shown = ring(0x112233, recent.into_iter(), 3, brushes.into_iter(), 2, None);
         assert_eq!(shown.colours, [0x112233, 0x445566, 0x778899]);
         assert_eq!(shown.brushes, brushes[..2]);
         // as many as asked, and as there are
-        let few = ring(0x000001, [0x000002].into_iter(), 8, core::iter::empty(), 8, Some(Brush(9)));
+        let few = ring(0x000001, [0x000002].into_iter(), 8, core::iter::empty(), 8, Some(9));
         assert_eq!(few.colours, [1, 2]);
-        assert_eq!(few.brushes, [Brush(9)], "the brush in use when nothing is recent");
+        assert_eq!(few.brushes, [9], "the brush in use when nothing is recent");
         // none of one: no row of it; none of either: the colour in use alone
         let no_colours = ring(5, [6].into_iter(), 0, brushes.into_iter(), 1, None);
         assert_eq!((no_colours.colours.len(), no_colours.brushes.len()), (0, 1));
@@ -150,25 +197,41 @@ mod tests {
 
     #[test]
     fn its_panel_is_a_ring_of_colours_then_brushes_the_ones_in_use_chosen() {
-        let shown = Ring { colours: vec![0xFF0000, 0x00FF00], brushes: vec![Brush(1 << 32), Brush(7)] };
-        let json = panel(&shown, 0x00FF00, Some(Brush(7))).json();
+        let shown = Ring { colours: vec![0xFF0000, 0x00FF00], brushes: vec![1 << 32, 7] };
+        let json = panel(&shown, 0x00FF00, Some(7));
         assert_eq!(
             json,
-            r#"{"title":"Pop-up palette","rows":[{"type":"colours","label":"Recent colours","colours":[16711680,65280],"chosen":1},{"type":"brushes","label":"Recent brushes","brushes":[4294967296,7],"chosen":1}],"ring":true}"#
+            json!({ "id": "ring", "title": "Pop-up palette", "ring": true, "rows": [
+                { "type": "colours", "key": "colours", "label": "Recent colours",
+                    "colours": [0xFF0000, 0x00FF00], "chosen": 1 },
+                { "type": "brushes", "key": "brushes", "label": "Recent brushes",
+                    "brushes": [4_294_967_296_i64, 7], "chosen": 1 },
+            ] })
         );
         // brushes alone, none in use there
-        let brushes = Ring { colours: Vec::new(), brushes: vec![Brush(7)] };
-        let json = panel(&brushes, 0, None).json();
-        assert!(json.contains(r#""rows":[{"type":"brushes""#) && !json.contains("chosen"), "{json}");
+        let brushes = Ring { colours: Vec::new(), brushes: vec![7] };
+        let json = panel(&brushes, 0, None);
+        assert_eq!(json["rows"].as_array().map(Vec::len), Some(1));
+        assert_eq!((&json["rows"][0]["type"], &json["rows"][0]["chosen"]), (&json!("brushes"), &Value::Null));
     }
 
     #[test]
     fn its_sliders_ask_for_as_many_as_they_say_up_to_the_most() {
-        assert_eq!((wanted(COLOURS, MOST_COLOURS), wanted(BRUSHES, MOST_BRUSHES)), (8, 8));
-        procraft_control(COLOURS as i32, 40.0);
-        procraft_control(BRUSHES as i32, -3.0);
-        assert_eq!((wanted(COLOURS, MOST_COLOURS), wanted(BRUSHES, MOST_BRUSHES)), (MOST_COLOURS, 0));
-        procraft_control(COLOURS as i32, 8.0);
-        procraft_control(BRUSHES as i32, 8.0);
+        let values = |colours: f64, brushes: f64| {
+            json!({ "colours": colours, "brushes": brushes }).as_object().cloned().unwrap_or_default()
+        };
+        let asked = |values: &Map<String, Value>| {
+            (wanted(values, COLOURS, MOST_COLOURS), wanted(values, BRUSHES, MOST_BRUSHES))
+        };
+        assert_eq!(asked(&Map::new()), (8, 8), "as the manifest starts them");
+        assert_eq!(asked(&values(3.0, 5.0)), (3, 5));
+        assert_eq!(asked(&values(40.0, -3.0)), (MOST_COLOURS, 0));
+    }
+
+    #[test]
+    fn a_tap_takes_what_is_there_and_nothing_past_the_end() {
+        let palette = PopUpPalette { shown: Ring { colours: vec![1, 2], brushes: vec![7] } };
+        assert!(palette.take(COLOURS, 1) && palette.take(BRUSHES, 0));
+        assert!(!palette.take(COLOURS, 2) && !palette.take(BRUSHES, 1) && !palette.take("other", 0));
     }
 }

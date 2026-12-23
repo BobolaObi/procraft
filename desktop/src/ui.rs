@@ -4713,6 +4713,8 @@ fn piece_title(piece: procraft_core::LayoutPiece) -> &'static str {
 #[cfg(test)]
 mod fit_walk;
 #[cfg(test)]
+mod palette_tests;
+#[cfg(test)]
 mod reference_tests;
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 [package]
 name = "pop-up-palette"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -10,7 +10,7 @@ description = "A plugin for ProCraft: a ring of your recent colours and brushes 
 crate-type = ["cdylib"]
 
 [dependencies]
-kit = { package = "procraft-plugin-kit", path = "../kit" }
+procraft-plugin = { path = "../../sdk/procraft-plugin" }
 
 # Not a member of the app's workspace, and linked into nothing: it builds to a module of its own.
 [workspace]

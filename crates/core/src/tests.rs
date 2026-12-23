@@ -23213,6 +23213,8 @@ fn an_inbetween_frame_goes_between_a_frame_and_the_next_as_a_plugin_draws_it() {
     let (_, bytes) = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "tweening").unwrap();
     assert_eq!(plugins.install(bytes.to_vec()), None);
     assert!(plugins.set_on("io.github.artcraftandroid.tweening".to_owned(), true));
+    // (its door opens on its own thread)
+    crate::plugin_migrate_tests::settled(&plugins);
     assert!(plugins.tweens());
     s.use_plugins(std::sync::Arc::clone(&plugins));
     // the last frame has no next

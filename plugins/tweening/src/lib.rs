@@ -1,10 +1,13 @@
 //! Tweening: In-between in Animation Assist's frame options. The app hands over two frames (the
-//! part either is drawn in) and takes back the frame between them (the plugin kit passes them).
+//! part either is drawn in) and takes back the frame between them, through the `inbetween` door (the
+//! plugin kit passes them).
 //! Here each drawing slides and grows from its own place toward the other's, as far
 //! as the in-between falls, and the two fade from one to the other. It's a plugin, not part of the
 //! app: `tools/pack_plugin.py` makes a `.procraft-plugin` file of it.
 //!
-//! The interface is written down at the top of `crates/core/src/plugin_run.rs`.
+//! A version 2 plugin (`docs/plugins/v2.md`), its card its manifest's. All it does as it starts is
+//! open its door; the copy of this code behind it is told the card's values by their place, and
+//! draws.
 
 /// The controls: whether the drawings slide (0 or 1), and how near the next frame the in-between
 /// falls.
@@ -15,6 +18,17 @@ kit::inbetween!(|this, next, width, height| {
     let near = CONTROLS.get(1).clamp(0.05, 0.95);
     Some(inbetween(this, next, width, height, near, CONTROLS.on(0)))
 });
+
+#[derive(Default)]
+struct Tweening;
+
+impl procraft_plugin::Plugin for Tweening {
+    fn start(&mut self) -> procraft_plugin::Result<()> {
+        procraft_plugin::doors::open("inbetween")
+    }
+}
+
+procraft_plugin::export!(Tweening);
 
 /// What counts as drawn, of 255.
 const DRAWN: u8 = 8;

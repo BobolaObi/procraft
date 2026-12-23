@@ -234,7 +234,7 @@ fn safe_mode_lists_the_app_s_plugins_and_imported_ones_alike() {
 
 #[test]
 fn a_file_of_the_app_s_whose_code_reaches_past_what_it_asks_for_is_refused_as_any_import() {
-    for name in ["colour-tools", "keyboard-shortcuts", "layer-toolbox", "pop-up-palette"] {
+    for name in ["colour-tools", "keyboard-shortcuts", "layer-toolbox"] {
         let asks = plugin_file::read_package(shipped(name)).unwrap().manifest.permissions;
         assert!(!asks.is_empty(), "{name} asks for nothing");
         let refused_file = changed(name, |m| m["permissions"] = json!([]));

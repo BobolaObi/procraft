@@ -6285,10 +6285,14 @@ mod tests {
         assert!(plugins.set_on(PALETTE.to_owned(), true));
         let listed: Vec<String> = plugins.actions_in(PluginPlace::Pen).into_iter().map(|a| a.label).collect();
         assert_eq!(listed, ["Pop-up palette"]);
+        // (it runs on a thread of its own: what it is told, it does by the time it is settled)
+        let settled = || crate::plugin_migrate_tests::settled(&plugins);
+        settled();
         // at the pen: the colour in use, then the history after it; the Recent set's brushes, newest
         // first; the ones in use ringed
         let t = std::time::Instant::now();
         assert!(plugins.run_action_at(open.clone(), Arc::clone(&s), 300.0, 200.0));
+        settled();
         let opened = t.elapsed();
         let panel = plugins.panel().unwrap();
         assert!(panel.ring);
@@ -6306,14 +6310,17 @@ mod tests {
         assert_eq!(*chosen, Some(0));
         // a brush tapped: in use, and the ring closes
         let t = std::time::Instant::now();
-        assert!(!plugins.panel_touched(1, 1.0, Arc::clone(&s)));
+        assert!(plugins.panel_touched(1, 1.0, Arc::clone(&s)));
+        settled();
         let picked = t.elapsed();
         assert_eq!((s.current_brush().set, s.current_brush().index), (0, 3));
         assert!(plugins.panel().is_none());
         // kept open: a colour tapped paints in it, and the ring shows it chosen
         assert!(plugins.set_switch(format!("{PALETTE}.close"), false));
         assert!(plugins.run_action_at(open.clone(), Arc::clone(&s), 1.0, 2.0));
+        settled();
         assert!(plugins.panel_touched(0, 2.0, Arc::clone(&s)));
+        settled();
         assert_eq!(crate::history::hex(s.shared.lock().color), 0x0000FF);
         let panel = plugins.panel().unwrap();
         assert!(matches!(&panel.rows[0], crate::PanelRow::Colours { chosen: Some(2), .. }), "{:?}", panel.rows);
@@ -6323,6 +6330,7 @@ mod tests {
         plugins.set_slider(format!("{PALETTE}.brushes"), 0.0).unwrap();
         let t = std::time::Instant::now();
         assert!(plugins.run_action(open.clone(), Arc::clone(&s)));
+        settled();
         // the quicker of its two openings, so a busy machine's pauses don't count against it
         let opened = opened.min(t.elapsed());
         let panel = plugins.panel().unwrap();

@@ -1,24 +1,12 @@
 {
-  "schema": 1,
   "id": "io.github.artcraftandroid.tweening",
   "name": "Tweening",
-  "version": "1.1.24",
-  "holds": [
-    "hooks"
-  ],
-  "publisher": {
-    "name": "ProCraft"
-  },
+  "version": "2.0.0",
+  "minAppVersion": "0.0.9",
+  "api": 1,
+  "author": "ProCraft",
+  "repo": "artcraft-android/procraft",
   "description": "Animation Assist's frame options get In-between: a frame drawn between a frame and the next, the drawings slid and faded between them. Tap again for more.",
-  "compat": {
-    "procraft": {
-      "interface": 1
-    }
-  },
-  "permissions": [],
-  "hooks": [
-    "inbetween"
-  ],
   "controls": [
     {
       "key": "slide",

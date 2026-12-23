@@ -1,25 +1,12 @@
 {
-  "schema": 1,
   "id": "io.github.artcraftandroid.pop-up-palette",
   "name": "Pop-up palette",
-  "version": "1.0.24",
-  "holds": [
-    "hooks"
-  ],
-  "publisher": {
-    "name": "ProCraft"
-  },
+  "version": "2.0.0",
+  "minAppVersion": "0.0.9",
+  "api": 1,
+  "author": "ProCraft",
+  "repo": "artcraft-android/procraft",
   "description": "A ring of your recent colours and brushes that opens where the pen is: set a pen button to Pop-up palette in Prefs, Pen buttons, then tap a colour or a brush to take it.",
-  "compat": {
-    "procraft": {
-      "interface": 11
-    }
-  },
-  "permissions": [
-    "brush",
-    "panel"
-  ],
-  "hooks": [],
   "controls": [
     {
       "key": "colours",

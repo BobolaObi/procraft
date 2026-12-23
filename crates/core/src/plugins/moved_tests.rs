@@ -379,3 +379,261 @@ fn storage_folder_on_version_2_goes_on_from_what_its_version_1_file_kept_and_not
     assert!(noted["files"]["Dog.procraft"]["revision"].is_string(), "{noted}");
     drop(after);
 }
+
+/// The app before `name` moved and the app now, each with it installed (off) in a store of its own.
+fn before_and_now(name: &str, version: &str) -> [(Arc<Plugins>, String); 2] {
+    let (a, b) = (store(&format!("{name}-v1")), store(&format!("{name}-v2")));
+    let old = Plugins::with_store(a.clone());
+    assert_eq!(old.install(version_1(name, version)), None);
+    let new = Plugins::with_bundled(b.clone());
+    let id = bundled_id(name);
+    assert_eq!((card(&old, &id).api, card(&new, &id).api), (0, 1), "the app comes with {name} on version 2");
+    [(old, a), (new, b)]
+}
+
+/// The app before with `name` on and `set` done, then the app now with what that kept read back, on
+/// or off first: `check` is asked of it each time, once `name` runs.
+fn carried_across(name: &str, version: &str, set: &dyn Fn(&Plugins, &str), check: &dyn Fn(&Arc<Plugins>, &str)) {
+    let id = bundled_id(name);
+    let old_file = version_1(name, version);
+    for on_first in [true, false] {
+        let dir = store(&format!("{name}-carry-{on_first}"));
+        let before_files = shipped_with_version_1(name, &old_file);
+        let before = Plugins::shipping(Some(PathBuf::from(&dir)), &as_files(&before_files));
+        assert_eq!(card(&before, &id).api, 0);
+        assert!(before.set_on(id.clone(), true));
+        set(&before, &id);
+        let kept = format!("{:?}", card(&before, &id).controls);
+        let mut lines = before.kept_lines();
+        drop(before);
+        lines.sort_by_key(|l| l.starts_with(&format!("{id}.on")) != on_first);
+        let after = Plugins::with_bundled(dir.clone());
+        read_back(&after, &lines);
+        until("it runs", || after.hooks().v2_host(&id).is_some());
+        settled(&after);
+        let shown = card(&after, &id);
+        assert!(shown.on && shown.api == 1 && shown.problem.is_none(), "{shown:?}");
+        assert_eq!(format!("{:?}", shown.controls), kept, "on first: {on_first}");
+        check(&after, &id);
+        // and kept by the app now as it was by the one before
+        let mut again = after.kept_lines();
+        again.sort();
+        lines.sort();
+        let own = |lines: &[String]| lines.iter().filter(|l| l.starts_with(&id)).cloned().collect::<Vec<_>>();
+        assert_eq!(own(&again), own(&lines));
+        drop(after);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A frame `w` by `h` with a square `side` across painted at (`x`, `y`).
+fn square_frame(w: usize, h: usize, x: usize, y: usize, side: usize) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    for row in y..y + side {
+        out[(row * w + x) * 4..(row * w + x + side) * 4].fill(200);
+    }
+    out
+}
+
+#[test]
+fn tweening_on_version_2_draws_as_its_version_1_file_did() {
+    let id = bundled_id("tweening");
+    let both = before_and_now("tweening", "1.1.24");
+    let frames: Vec<(usize, usize, Vec<u8>, Vec<u8>)> = vec![
+        (64, 48, square_frame(64, 48, 4, 6, 9), square_frame(64, 48, 40, 20, 21)),
+        (33, 70, square_frame(33, 70, 1, 50, 8), vec![0; 33 * 70 * 4]),
+        (512, 512, square_frame(512, 512, 20, 40, 100), square_frame(512, 512, 300, 260, 180)),
+    ];
+    let mut answers = Vec::new();
+    let mut times = Vec::new();
+    for (plugins, _) in &both {
+        let mut said = Vec::new();
+        let ask = |said: &mut Vec<Option<String>>| {
+            for (w, h, this, next) in &frames {
+                let made = plugins.hooks().inbetween(this, next, *w, *h);
+                said.push(made.map(|made| crate::plugin_file::sha256(&made)));
+            }
+        };
+        assert!(!plugins.tweens());
+        ask(&mut said);
+        assert!(plugins.set_on(id.clone(), true));
+        settled(plugins);
+        assert!(plugins.tweens());
+        ask(&mut said);
+        for (slide, near) in [(true, 0.1), (true, 0.9), (false, 0.9), (false, 0.35)] {
+            plugins.set_switch(format!("{id}.slide"), slide);
+            plugins.set_slider(format!("{id}.near"), near);
+            settled(plugins);
+            ask(&mut said);
+        }
+        // what a frame costs, at the quickest of five
+        let (w, h, this, next) = &frames[2];
+        let took = (0..5).map(|_| {
+            let t = Instant::now();
+            assert!(plugins.hooks().inbetween(this, next, *w, *h).is_some());
+            t.elapsed()
+        });
+        times.push(took.min().unwrap());
+        assert!(plugins.set_on(id.clone(), false));
+        assert!(!plugins.tweens());
+        ask(&mut said);
+        answers.push(said);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[1].iter().filter(|a| a.is_some()).count(), 15, "drawn while on: {:?}", answers[1]);
+    println!("an in-between of 512 x 512: {:?} on version 1, {:?} on version 2", times[0], times[1]);
+    assert!(times[1] < times[0] * 2 + Duration::from_millis(20), "{times:?}");
+    for (plugins, dir) in both {
+        drop(plugins);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn what_someone_set_on_tweening_version_1_comes_across_to_version_2() {
+    let (this, next) = (square_frame(64, 48, 4, 6, 9), square_frame(64, 48, 40, 20, 21));
+    let as_set = |plugins: &Plugins, id: &str| {
+        assert!(plugins.set_switch(format!("{id}.slide"), false));
+        assert!(plugins.set_slider(format!("{id}.near"), 0.8).is_some());
+    };
+    let version_1_draws = {
+        let [(old, a), (new, b)] = before_and_now("tweening", "1.1.24");
+        assert!(old.set_on(bundled_id("tweening"), true));
+        as_set(&old, &bundled_id("tweening"));
+        let made = old.hooks().inbetween(&this, &next, 64, 48).unwrap();
+        drop((old, new));
+        let _ = (std::fs::remove_dir_all(a), std::fs::remove_dir_all(b));
+        made
+    };
+    carried_across("tweening", "1.1.24", &as_set, &|plugins, _| {
+        assert!(plugins.hooks().inbetween(&this, &next, 64, 48).unwrap() == version_1_draws);
+    });
+}
+
+/// The tablet asks what plugins do again as it is woken: once a plugin's door is open it is, so
+/// In-between is offered with nothing else touched.
+#[test]
+fn the_app_is_woken_once_tweening_s_door_is_open() {
+    struct Woken(std::sync::Mutex<std::sync::Weak<Plugins>>, std::sync::atomic::AtomicBool);
+    impl PluginPlatform for Woken {
+        fn wake(&self) {
+            let plugins = self.0.lock().unwrap().upgrade();
+            if plugins.is_some_and(|p| p.tweens()) {
+                self.1.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn fetch(&self, _: PluginRequest) -> PluginResponse {
+            PluginResponse { status: 0, headers: Vec::new(), body: Vec::new(), error: Some("none".into()) }
+        }
+        fn pick_file(&self, _: String, _: u64, _: PluginPick) -> bool {
+            false
+        }
+        fn save_file(&self, _: String, _: u64, _: String, _: String) -> bool {
+            false
+        }
+        fn pick_folder(&self, _: String, _: u64) -> bool {
+            false
+        }
+    }
+    let dir = store("tweening-woken");
+    let plugins = Plugins::with_bundled(dir.clone());
+    let woken = Arc::new(Woken(std::sync::Mutex::new(Arc::downgrade(&plugins)), false.into()));
+    plugins.use_platform(Arc::clone(&woken) as Arc<dyn PluginPlatform>);
+    assert!(plugins.set_on(bundled_id("tweening"), true));
+    until("woken with the door open", || woken.1.load(std::sync::atomic::Ordering::Relaxed));
+    drop(plugins);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An artwork with three colours and three brushes painted with before, going by `plugins`.
+fn painted_with(plugins: &Arc<Plugins>) -> Arc<crate::CanvasSession> {
+    let s = crate::CanvasSession::new(10, 10);
+    s.use_plugins(Arc::clone(plugins));
+    let history = crate::ColourHistory::new();
+    s.use_colour_history(Arc::clone(&history));
+    for rgb in [0x12_3456, 0x00_FF00, 0xFF_0000] {
+        history.painted(rgb);
+    }
+    s.set_color(0.0, 1.0, 0.0);
+    for place in [(0, 3), (1, 0), (0, 1)] {
+        s.shared.lock().note_recent(place);
+    }
+    assert!(s.select_brush(0, 1));
+    s
+}
+
+#[test]
+fn pop_up_palette_on_version_2_opens_and_picks_as_its_version_1_file_did() {
+    let id = bundled_id("pop-up-palette");
+    let both = before_and_now("pop-up-palette", "1.0.24");
+    let mut answers = Vec::new();
+    for (plugins, _) in &both {
+        let s = painted_with(plugins);
+        let mut said = Vec::new();
+        let open = format!("{id}.open");
+        assert!(plugins.set_on(id.clone(), true));
+        settled(plugins);
+        said.push(format!("{:?}", plugins.actions_in(PluginPlace::Pen)));
+        for (colours, brushes, close) in
+            [(8.0, 8.0, true), (2.0, 0.0, false), (0.0, 1.0, false), (0.0, 0.0, false), (10.0, 12.0, false)]
+        {
+            plugins.set_slider(format!("{id}.colours"), colours);
+            plugins.set_slider(format!("{id}.brushes"), brushes);
+            plugins.set_switch(format!("{id}.close"), close);
+            settled(plugins);
+            for (row, value) in [(0, 0.0), (0, 1.0), (0, 11.0), (1, 2.0), (1, 0.0)] {
+                assert!(plugins.run_action_at(open.clone(), Arc::clone(&s), 30.0, 40.0));
+                settled(plugins);
+                said.push(format!("{colours} {brushes} {close} opened {:?}", plugins.panel()));
+                plugins.panel_touched(row, value, Arc::clone(&s));
+                settled(plugins);
+                let (brush, colour) = (s.current_brush(), s.color());
+                said.push(format!(
+                    "touched {row} {value}: {:?} {} {} {colour:?}",
+                    plugins.panel(),
+                    brush.set,
+                    brush.index
+                ));
+            }
+        }
+        // from its card: in the window's middle; closed by a tap off it
+        assert!(plugins.run_action(open.clone(), Arc::clone(&s)));
+        settled(plugins);
+        said.push(format!("{:?}", plugins.panel()));
+        plugins.close_panel();
+        said.push(format!("{:?}", plugins.panel()));
+        assert!(plugins.set_on(id.clone(), false));
+        said.push(format!("{} {:?}", plugins.run_action(open, Arc::clone(&s)), plugins.actions_in(PluginPlace::Pen)));
+        answers.push(said);
+    }
+    for (old, new) in answers[0].iter().zip(&answers[1]) {
+        assert_eq!(old, new);
+    }
+    assert_eq!(answers[0].len(), answers[1].len());
+    assert!(answers[1][1].contains("Brushes") && answers[1][1].contains("ring: true"), "{}", answers[1][1]);
+    for (plugins, dir) in both {
+        drop(plugins);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn what_someone_set_on_pop_up_palette_version_1_comes_across_to_version_2() {
+    let set = |plugins: &Plugins, id: &str| {
+        assert!(plugins.set_slider(format!("{id}.colours"), 2.0).is_some());
+        assert!(plugins.set_slider(format!("{id}.brushes"), 1.0).is_some());
+        assert!(plugins.set_switch(format!("{id}.close"), false));
+    };
+    carried_across("pop-up-palette", "1.0.24", &set, &|plugins, id| {
+        let s = painted_with(plugins);
+        // (a pen's button keeps the action by this name)
+        assert!(plugins.run_action_at(format!("{id}.open"), Arc::clone(&s), 1.0, 2.0));
+        settled(plugins);
+        let rows = plugins.panel().unwrap().rows;
+        assert!(matches!(&rows[0], crate::PanelRow::Colours { colours, .. } if colours.len() == 2), "{rows:?}");
+        assert!(matches!(&rows[1], crate::PanelRow::Brushes { brushes, .. } if brushes.len() == 1), "{rows:?}");
+        assert!(plugins.panel_touched(0, 1.0, Arc::clone(&s)));
+        settled(plugins);
+        assert!(plugins.panel().is_some(), "it stays open, as set");
+    });
+}
