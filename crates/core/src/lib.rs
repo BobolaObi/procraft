@@ -2459,7 +2459,7 @@ pub(crate) struct Shared {
     glass: parking_lot::Mutex<Glass>,
     glass_new: std::sync::atomic::AtomicBool,
     /// What the interface reads of the canvas each frame, as last read (see [`Shared::read_seen`]).
-    pub(crate) seen: parking_lot::Mutex<Seen>,
+    pub(crate) seen: Box<parking_lot::Mutex<Seen>>,
     /// The longest a read beside the frames waits for them (ms; see
     /// [`Shared::lock_beside_frames`]): [`FRAMES_LAY_MOST`], shorter in tests.
     read_wait_ms: std::sync::atomic::AtomicU64,
@@ -4022,7 +4022,7 @@ impl CanvasSession {
                 ))),
                 glass: parking_lot::Mutex::new(Glass::default()),
                 glass_new: std::sync::atomic::AtomicBool::new(false),
-                seen: parking_lot::Mutex::new(Seen::default()),
+                seen: Box::new(parking_lot::Mutex::new(Seen::default())),
                 read_wait_ms: std::sync::atomic::AtomicU64::new(
                     u64::try_from(FRAMES_LAY_MOST.as_millis()).unwrap_or(u64::MAX),
                 ),
