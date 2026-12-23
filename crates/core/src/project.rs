@@ -1269,6 +1269,8 @@ impl CanvasSession {
     /// (looked at again later).
     fn save_before_tool(&self, saved: &mut Saved, dir: &str) -> Result<bool, MobileError> {
         let dir = Path::new(dir);
+        // plugins' layers a transform turned are laid first (not one the tool is on)
+        let Ok(()) = self.shared.lay_beside_with(|| Ok::<_, std::convert::Infallible>(self.shared.lock()));
         let now = self.shared.lock().apart_from_tool();
         let Some(now) = now.filter(|now| saved.apart.as_ref() != Some(now)) else { return Ok(false) };
         let known = saved.known(dir);
@@ -1276,8 +1278,9 @@ impl CanvasSession {
         self.read_layers_ahead(&mut ahead, dir, &known)?;
         let (snapshot, edits) = {
             let mut st = self.shared.lock();
-            // (ended meanwhile, or changed: the next look's)
-            if st.settled() || st.apart_from_tool().as_ref() != Some(&now) {
+            // (ended meanwhile, or changed: the next look's; nor with the layer the tool is on still as
+            // a transform turned it, which would be saved so)
+            if st.settled() || st.laid_beside.waiting() || st.apart_from_tool().as_ref() != Some(&now) {
                 return Ok(false);
             }
             let before = Some(now.0.clone());
