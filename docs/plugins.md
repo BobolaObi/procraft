@@ -74,7 +74,8 @@ once was: `colour-tools`, `interface-look`, `view-tools`, `brush-extras`, `layer
 
 `keyboard-shortcuts` rebinds keys from a panel of its own and keeps what it binds, and
 `pop-up-palette` has an action a pen's button runs, which shows a ring of the recent colours and
-brushes where the pen is. `storage-folder` has a [folder](#folders) at the top of its card and three
+brushes where the pen is (version 2 now, as `tweening`, `radial-segments`, `view-tools` and
+`krita-brushes` are). `storage-folder` has a [folder](#folders) at the top of its card and three
 features: its artworks kept there, the time-lapse videos exported put there too, and what changed
 there brought into the gallery. Its version 1 named the folder on a hook for each (interface 22); it
 is version 2 now and does that work itself through the app's generic methods (see
@@ -1342,7 +1343,8 @@ procraft_between_out(y: i32)
 the next (`frame` 1) there, calling `row` after each; calls `run`, which draws the frame between (0 for
 none); and for each row calls `out` and reads it back from the same place. It is a long call, on fuel
 by the area, with up to 256 MB of memory; one that runs out stops. The Tweening plugin the app comes
-with slides each drawing from its own place and size toward the other's and fades between them.
+with (version 2 now, through the door of the same name) slides each drawing from its own place and
+size toward the other's and fades between them.
 
 ### `stroke_kept` and `layer_added`
 
