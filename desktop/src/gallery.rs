@@ -2954,6 +2954,24 @@ mod tests {
             asked
         }
 
+        /// The gallery as the window shows it: deletes under way gone on with and what is asked or told
+        /// over it too.
+        fn whole(&mut self, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                events,
+                ..RawInput::default()
+            };
+            let colours = crate::colours::Colours::default();
+            let Shown { ctx, look, gallery, .. } = self;
+            let mut output = ctx.clone().run_ui(raw, |ui| {
+                let _ = gallery.show(ui.ctx(), look, &colours);
+            });
+            output.textures_delta.clear();
+        }
+
         /// A frame of the whole page, its header too.
         fn page(&mut self, events: Vec<Event>) {
             self.time += 1.0 / 60.0;
@@ -3168,7 +3186,7 @@ mod tests {
         while shown.gallery.deletes.under_way() {
             assert!(Instant::now() < until, "never refused");
             std::thread::sleep(Duration::from_millis(20));
-            shown.page(Vec::new());
+            shown.whole(Vec::new());
         }
         // OK clicked, wherever under the middle it is
         assert!(shown.gallery.elsewhere_alert.is_open(), "nothing is said");
@@ -3176,14 +3194,14 @@ mod tests {
         for y in 0..40 {
             let at = pos2(middle.x, middle.y + y as f32 * 6.0);
             if shown.gallery.elsewhere_alert.is_open() {
-                shown.page(vec![Event::PointerMoved(at), Shown::button(at, true)]);
-                shown.page(vec![Shown::button(at, false)]);
+                shown.whole(vec![Event::PointerMoved(at), Shown::button(at, true)]);
+                shown.whole(vec![Shown::button(at, false)]);
             }
         }
         assert!(!shown.gallery.elsewhere_alert.is_open(), "OK wasn't found");
         assert!(there(&c) && there(&d), "OK erased one");
         // asked about by name
-        shown.page(Vec::new());
+        shown.whole(Vec::new());
         let asked = shown.gallery.refused_alert.asking().expect("asked about").message.clone();
         assert!(asked.starts_with("\u{201c}D\u{201d} couldn't"), "{asked}");
         assert!(there(&d));
