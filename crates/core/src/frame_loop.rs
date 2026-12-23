@@ -527,6 +527,10 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             let draw_began = Instant::now();
             st.draw_frame(&view, format, size, profile, started);
             left = unshown(st);
+            // (a layer laid whole again is something to save, though nothing else changed)
+            if std::mem::take(&mut st.laid_beside.to_save) {
+                shared.nudge.nudge();
+            }
             // (what it laid beside the canvas, on another, is never light)
             laid_light = !std::mem::take(&mut st.laid_beside.sent)
                 && light(st.canvas.as_deref().map(procraft_gpu::Canvas::last_render));

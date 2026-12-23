@@ -2017,7 +2017,10 @@ impl State {
         self.opened_laid = if ids.is_empty() {
             std::collections::HashMap::new()
         } else {
-            let opened = |l: &&procraft_engine::document::Layer| l.plugin.is_some() && !unread.contains(&l.id);
+            let rough = &self.laid_beside;
+            let opened = |l: &&procraft_engine::document::Layer| {
+                l.plugin.is_some() && !unread.contains(&l.id) && !rough.is_rough(l.id)
+            };
             self.doc.layers().iter().filter(opened).map(|l| (l.id, (c.id(), c.layer_version(l.id)))).collect()
         };
         self.layers_unread(unread);
@@ -3186,9 +3189,9 @@ impl Shared {
         // (nor while the GPU is still at what the frames sent it: the save's reads would wait their
         // turn behind it, the first of them under the lock)
         // (nor while plugins' layers are still being laid again beside the canvas: a save that can wait
-        // waits for the frames to lay them; one long overdue has them laid: see `lock_finished`)
+        // waits for the frames to lay them; one long overdue saves them as they show)
         st.idle()
-            && !(st.laid_beside.waiting() && st.frames_drawn())
+            && !(st.frames_drawn() && st.lays_left())
             && !(st.frames_drawn() && st.canvas.as_deref().is_some_and(procraft_gpu::Canvas::lays_over_frames))
             && !st.gpu_behind_frames()
             && !st.stamps_for_frames()
@@ -3211,6 +3214,9 @@ impl Shared {
                 continue;
             }
             if !guard.lay_beside_for(std::time::Duration::ZERO) {
+                if std::mem::take(&mut guard.laid_beside.to_save) {
+                    self.nudge.nudge();
+                }
                 return Ok(());
             }
             let sent = guard.gpu.clone().map(|gpu| (gpu.sent(), gpu));
@@ -3230,6 +3236,13 @@ impl Shared {
     #[track_caller]
     pub(crate) fn lock_finished(&self) -> parking_lot::MutexGuard<'_, State> {
         let Ok(()) = self.lay_beside_with(|| Ok::<_, std::convert::Infallible>(self.lock()));
+        self.lock_laid()
+    }
+
+    /// [`Shared::lock_finished`], but plugins' layers still being laid again beside the canvas are as
+    /// they show (see `laid_beside.rs`): for a save, which says so of them.
+    #[track_caller]
+    pub(crate) fn lock_laid(&self) -> parking_lot::MutexGuard<'_, State> {
         for _ in 0..1000 {
             self.finish_caches();
             let guard = self.lock();

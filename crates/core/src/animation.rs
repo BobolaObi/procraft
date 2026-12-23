@@ -130,10 +130,15 @@ impl CanvasSession {
         st.gpu = gpu;
         st.turn = Some(turn);
         st.ensure_canvas_unless(&stop);
-        if st.canvas.is_none() {
+        let made = st.canvas.is_some();
+        if !made {
             st.turn = None;
         }
-        st.canvas.is_some()
+        drop(st);
+        if made {
+            self.shared.lay_opened(&stop);
+        }
+        made
     }
 
     /// How many frames the animation plays (a background or foreground frame is not one of them).

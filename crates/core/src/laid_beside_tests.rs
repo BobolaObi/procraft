@@ -363,8 +363,85 @@ fn turned_at_once(n: usize) -> Option<Vec<u8>> {
     Some(whole.pixels())
 }
 
-/// Drawn on and on while its strokes are still being laid after a transform, a vector layer is
-/// saved all the same, laid whole first.
+/// What the artwork saved in `path` says: the layers its file has as rough, and how many saves changed it.
+fn said(path: &str) -> (Vec<u64>, u64) {
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{path}/artwork.json")).unwrap()).unwrap();
+    let rough = json.get("rough").and_then(|r| r.as_array()).map(|r| r.iter().filter_map(|id| id.as_u64()).collect());
+    (rough.unwrap_or_default(), json.get("changes").and_then(|c| c.as_u64()).unwrap_or_default())
+}
+
+/// The folder `from` as it is now at `to` too, as the app ended now would leave it.
+fn copied(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copied(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// The artwork saved in `path` opened again, with `d`'s plugins and GPU, no frames drawn.
+fn opened(d: &Drawing, path: &str) -> Arc<CanvasSession> {
+    let o = CanvasSession::open(path.to_owned()).unwrap();
+    o.use_plugins(Arc::clone(&d.plugins));
+    {
+        let mut st = o.shared.lock();
+        st.window_size = WINDOW;
+        st.view = Some(View::fit(CANVAS, WINDOW));
+        st.gpu = Some(d.gpu.clone());
+        st.ensure_canvas();
+    }
+    o
+}
+
+impl Drawing {
+    /// `stroke`, through the touches a pen makes over 100 ms: the longest call on this thread, and how
+    /// long after the lift its input was still kept.
+    fn pen(&self, k: usize, n: usize, began_ms: f64) -> (Duration, Duration) {
+        const SAMPLES: usize = 24;
+        let s = &self.s;
+        let (w, h) = (WINDOW.0 as f32, WINDOW.1 as f32);
+        let (x, y) = (w * (0.12 + 0.12 * (k % 6) as f32), h * (0.25 + 0.45 * (k / 6) as f32 / n.div_ceil(6) as f32));
+        let at = |i: usize| {
+            let t = i as f32 / SAMPLES as f32;
+            sample(x + w * 0.16 * t, y + h * 0.03 * (t * 6.0).sin(), began_ms + i as f64 / 0.24)
+        };
+        let mut longest = Duration::ZERO;
+        let mut timed = |f: &mut dyn FnMut()| {
+            let t = Instant::now();
+            f();
+            longest = longest.max(t.elapsed());
+        };
+        let began = Instant::now();
+        timed(&mut || drop(s.touch_down(1, PointerKind::Stylus, vec![at(0)])));
+        for i in 1..SAMPLES {
+            let due = began + Duration::from_secs_f64(i as f64 / 240.0);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            timed(&mut || drop(s.touch_move(1, vec![at(i)])));
+            if s.kept_input_due().is_some() {
+                timed(&mut || drop(s.touch_tick(at(i).time_ms + 1.0)));
+            }
+        }
+        timed(&mut || drop(s.touch_up(1, vec![at(SAMPLES)])));
+        let lifted = Instant::now();
+        for i in 0..2000 {
+            if s.kept_input_due().is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+            timed(&mut || drop(s.touch_tick(at(SAMPLES).time_ms + 4.0 * f64::from(i + 1))));
+        }
+        (longest, lifted.elapsed())
+    }
+}
+
+/// Drawn on and on after a transform, on a GPU with no time over to lay its strokes again, a vector
+/// layer is saved within seconds all the same: as it shows, the artwork's file saying so. The pen waits
+/// for none of the laying.
 #[test]
 fn an_autosave_comes_while_a_turned_layer_is_drawn_on() {
     let Some(mut d) = Drawing::new("Dunlin", 40, "autosave") else { return eprintln!("skipped: no GPU") };
@@ -374,20 +451,159 @@ fn an_autosave_comes_while_a_turned_layer_is_drawn_on() {
     d.s.save(path.clone()).unwrap();
     d.transformed(20.0);
     assert!(d.s.shared.lock().laid_beside.waiting(), "still being laid");
+    d.s.shared.set_touch_mail_on(true);
     let before = d.s.edits_saved();
-    Arc::clone(&d.s).keep_saved(path, Duration::from_millis(300), Duration::from_millis(50));
-    d.s.set_brush_size(0.05);
+    Arc::clone(&d.s).keep_saved(path.clone(), Duration::from_millis(300), Duration::from_millis(50));
     let (t, mut k) = (Instant::now(), 0);
+    let (mut call, mut kept) = (Duration::ZERO, Duration::ZERO);
     while d.s.edits_saved() == before && t.elapsed() < Duration::from_secs(60) {
-        d.stroke(k % 40, 40, Duration::from_millis(100));
-        std::thread::sleep(Duration::from_millis(40));
+        let took = d.pen(k % 40, 40, 1000.0 + 300.0 * k as f64);
+        (call, kept) = (call.max(took.0), kept.max(took.1));
+        std::thread::sleep(Duration::from_millis(120));
         k += 1;
     }
+    let after = t.elapsed();
     d.s.stop_autosave();
     let laid = d.s.shared.lock().laid_beside.made;
-    println!("saved after {k} strokes, {:.1} s, {laid} laid beside", t.elapsed().as_secs_f64());
+    println!("saved after {k} strokes, {after:.1?}, {laid} laid beside; a call {call:.0?}, input kept {kept:.0?}");
     assert!(d.s.edits_saved() != before, "never saved over {k} strokes");
-    assert!(laid > 0, "saved as the transform turned it");
+    assert!(after < Duration::from_secs(10), "saved only after {after:?}");
+    assert!(call < Duration::from_millis(100) && kept < Duration::from_secs(1), "the pen held: {call:?}, {kept:?}");
+    assert!(laid > 0 || said(&path).0 == [d.layer], "saved as the transform turned it, and nothing says so");
+}
+
+/// With a transform open on the turned layer itself, what was painted before it is saved, the layer
+/// said to be rough.
+#[test]
+fn an_autosave_comes_with_a_transform_open_on_the_turned_layer() {
+    let Some(mut d) = Drawing::new("Dunlin", 40, "held") else { return eprintln!("skipped: no GPU") };
+    d.shown();
+    procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
+    let path = format!("{}/art", d.dir);
+    d.s.save(path.clone()).unwrap();
+    d.transformed(20.0);
+    assert!(d.s.transform_begin().is_some());
+    d.s.transform_nudge(50.0, 10.0);
+    Arc::clone(&d.s).keep_saved(path.clone(), Duration::from_millis(300), Duration::from_millis(50));
+    wait_for("a save with the transform open", || said(&path).0 == [d.layer]);
+    assert!(d.s.transform_open(), "the save ended the transform");
+    d.s.stop_autosave();
+    d.s.transform_end(false);
+}
+
+/// The app ended between a save of a layer still as a transform turned it, drawn on since, and its
+/// laying: opened again it is laid as if it had never been closed. That is no undo step and no change
+/// of the artwork's, and the next save says no more of it; a picture made of the folder without opening
+/// it to paint (an export, a preview) is laid first; and a mark that can't be read opens all the same.
+#[test]
+fn a_layer_saved_as_turned_is_laid_once_opened() {
+    let Some(whole) = Drawing::new("Dunlin", 40, "whole") else { return eprintln!("skipped: no GPU") };
+    whole.transformed(20.0);
+    whole.stroke(3, 40, Duration::ZERO);
+    let once = whole.pixels();
+    let mut d = Drawing::new("Dunlin", 40, "killed").unwrap();
+    d.shown();
+    procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
+    d.transformed(20.0);
+    d.stroke(3, 40, Duration::ZERO);
+    let (path, killed) = (format!("{}/art", d.dir), format!("{}/killed", d.dir));
+    let t = Instant::now();
+    d.s.save(path.clone()).unwrap();
+    println!("saved in {:.1?}", t.elapsed());
+    copied(path.as_ref(), killed.as_ref());
+    procraft_gpu::model_slow(&d.gpu.device, None);
+    let (rough, changes) = said(&killed);
+    assert_eq!(rough, [d.layer], "the save says which layer is rough");
+    let layer = LayerId(d.layer);
+
+    // a picture of it, with no plugins of its own
+    let read = CanvasSession::open_to_read(killed.clone()).unwrap();
+    assert!(read.prepare_offscreen() && !read.shared.lock().laid_beside.waiting(), "exported as turned");
+    as_laid(&read.shared.lock().layer_pixels(layer).unwrap(), &once, "exported");
+    read.release_canvas();
+
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let file = format!("{killed}/artwork.json");
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(long_ago).unwrap();
+    let edited = || std::fs::metadata(&file).unwrap().modified().unwrap();
+    let was = edited();
+    let o = opened(&d, &killed);
+    assert!(o.shared.lock().laid_beside.is_rough(layer), "opened as if laid");
+    let edits = o.edits();
+    drop(o.shared.lock_finished());
+    assert!(!o.shared.lock().laid_beside.waiting());
+    assert_eq!(o.edits(), edits + 1, "laying it is to be saved, and is no step");
+    as_laid(&o.shared.lock().layer_pixels(layer).unwrap(), &once, "opened");
+    o.save(killed.clone()).unwrap();
+    assert_eq!(said(&killed), (Vec::new(), changes), "saved laid, nothing of it changed");
+    assert_eq!(edited(), was, "shown as edited when it was only laid");
+    assert!(o.rename_layer(d.layer, "Ink".to_owned()));
+    o.save(killed.clone()).unwrap();
+    assert!(said(&killed).1 == changes + 1 && edited() > was, "an edit is one");
+    let again = opened(&d, &killed);
+    as_laid(&again.shared.lock().layer_pixels(layer).unwrap(), &once, "saved laid");
+
+    // marks that say nothing, and a layer that isn't there
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{path}/artwork.json")).unwrap()).unwrap();
+    for bad in [serde_json::json!("all"), serde_json::json!([{}]), serde_json::json!([999_999])] {
+        let mut json = json.clone();
+        json["rough"] = bad.clone();
+        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+        let o = opened(&d, &killed);
+        assert!(!o.shared.lock().lays_left() && o.layers().len() == d.s.layers().len(), "opened with {bad}");
+    }
+}
+
+/// A save made between two transforms' ends and their laying, and the undo history with it: after
+/// opening, the layer and each step say which pictures are only turned, undone and redone.
+#[test]
+fn the_history_and_the_mark_agree_after_opening() {
+    let Some(whole) = Drawing::new("Dunlin", 40, "both") else { return eprintln!("skipped: no GPU") };
+    let plain = whole.pixels();
+    whole.transformed(20.0);
+    let once = whole.pixels();
+    whole.transformed(-35.0);
+    let twice = whole.pixels();
+    let mut d = Drawing::new("Dunlin", 40, "agree").unwrap();
+    d.shown();
+    procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
+    d.transformed(20.0);
+    d.transformed(-35.0);
+    let path = format!("{}/art", d.dir);
+    d.s.save(path.clone()).unwrap();
+    procraft_gpu::model_slow(&d.gpu.device, None);
+    assert_eq!(said(&path).0, [d.layer]);
+    let o = opened(&d, &path);
+    let layer = LayerId(d.layer);
+    let rough = || o.shared.lock().laid_beside.is_rough(layer);
+    let laid = || {
+        drop(o.shared.lock_finished());
+        assert!(!rough());
+        o.shared.lock().layer_pixels(layer).unwrap()
+    };
+    assert!(rough() && o.undo().is_some() && rough(), "the first transform's picture is only turned");
+    as_laid(&laid(), &once, "undone");
+    assert!(o.redo().is_some() && rough(), "the second's too");
+    as_laid(&laid(), &twice, "redone");
+    assert!(o.undo().is_some() && o.undo().is_some());
+    assert!(!rough(), "before both it was as laid");
+    as_laid(&laid(), &plain, "both undone");
+}
+
+/// A turned layer deleted before it was laid, and brought back, is laid then.
+#[test]
+fn a_turned_layer_deleted_and_brought_back_is_laid() {
+    let Some(once) = turned_at_once(24) else { return eprintln!("skipped: no GPU") };
+    let mut d = Drawing::new("Dunlin", 24, "deleted").unwrap();
+    d.shown();
+    procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
+    d.transformed(20.0);
+    assert!(d.s.delete_layer(d.layer));
+    assert!(!d.s.shared.lock().lays_left(), "a layer that isn't there can't be laid");
+    assert!(d.s.undo().is_some());
+    d.laid();
+    as_laid(&d.pixels(), &once, "brought back");
 }
 
 /// A stroke added while a layer is being laid beside is laid after the rest, which isn't begun anew.
@@ -506,15 +722,7 @@ fn a_step_read_back_says_which_layers_it_gives_back_only_turned() {
     d.laid();
     let path = format!("{}/art", d.dir);
     d.s.save(path.clone()).unwrap();
-    let o = CanvasSession::open(path).unwrap();
-    o.use_plugins(Arc::clone(&d.plugins));
-    {
-        let mut st = o.shared.lock();
-        st.window_size = WINDOW;
-        st.view = Some(View::fit(CANVAS, WINDOW));
-        st.gpu = Some(d.gpu.clone());
-        st.ensure_canvas();
-    }
+    let o = opened(&d, &path);
     assert!(o.undo().is_some(), "the second transform undone");
     let mut st = o.shared.lock();
     assert!(st.laid_beside.is_rough(LayerId(d.layer)), "taken as laid");

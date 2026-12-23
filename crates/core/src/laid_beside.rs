@@ -4,10 +4,13 @@
 //! (its pixels turned, a step to undo at once), and its items are laid on a canvas of their own, a
 //! share a frame, while the canvas draws and takes input; once all are laid their pixels take the
 //! place of the turned ones, with no step of their own. Till then the layer is rough: anything that
-//! needs its pixels as its items lay them (a save, a merge, a copy) has them laid first
+//! needs its pixels as its items lay them (an export, a merge, a copy) has them laid first
 //! ([`State::finish_beside`]). A stroke added meanwhile is laid after the rest; items laid already
 //! that change, by a transform, an undo or a redo, begin it anew. A layer a transform is open on, or
 //! the pen, stays rough till that is over: a transform cancelled puts back the pixels it began with.
+//! A save waits for none of it: the layer is saved as it shows, and the artwork's file says it is
+//! rough, so that it is laid once opened. (Waited for, a save never came where one drew on and on and
+//! the GPU had no time over for the laying.)
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -130,13 +133,16 @@ pub(crate) struct LaidBeside {
     busy_since: Option<Instant>,
     /// Where the open transform's box was at the last frame, and since when.
     box_at: Option<((Quad, Option<Mesh>), Instant)>,
-    /// How many layers were laid so.
+    /// A layer was laid since the autosave was last told so.
+    pub(crate) to_save: bool,
+    /// How many layers were laid so: as many of the session's edits (`State::revision`) are these,
+    /// to be saved, but no change of what the artwork holds.
     pub(crate) made: u64,
 }
 
 impl LaidBeside {
-    /// Whether `layer`'s pixels aren't yet as its items lay them: not to be read for a save, or
-    /// anything else that keeps them with its items.
+    /// Whether `layer`'s pixels aren't yet as its items lay them (or, of a layer deleted since, those
+    /// the step that brings it back has).
     pub(crate) fn is_rough(&self, layer: LayerId) -> bool {
         self.rough.contains(&layer)
     }
@@ -162,6 +168,13 @@ impl LaidBeside {
         Some((m.laid.len(), m.items.len(), left))
     }
 
+    /// The rough layers, for the artwork's file to say.
+    pub(crate) fn rough_layers(&self) -> Vec<LayerId> {
+        let mut layers: Vec<LayerId> = self.rough.iter().copied().collect();
+        layers.sort_unstable();
+        layers
+    }
+
     /// Whether any layer is rough.
     pub(crate) fn waiting(&self) -> bool {
         !self.rough.is_empty()
@@ -185,9 +198,15 @@ impl State {
         turning || drawing || self.recording.as_ref().is_some_and(|r| r.layer == layer)
     }
 
-    /// Whether any rough layer can be laid now: one that no tool is on.
-    fn lays_left(&self) -> bool {
-        self.laid_beside.rough.iter().any(|id| !self.held_by_tool(*id))
+    /// Whether `layer`, a rough one, can be laid now: there, its plugin on, no tool on it.
+    fn can_be_laid(&self, layer: LayerId) -> bool {
+        let plugin = self.doc.layer(layer).and_then(|l| l.plugin.as_ref());
+        plugin.is_some_and(|p| p.data.is_some()) && !self.plugin_layer_off(layer) && !self.held_by_tool(layer)
+    }
+
+    /// Whether any rough layer can be laid now.
+    pub(crate) fn lays_left(&self) -> bool {
+        self.laid_beside.rough.iter().any(|id| self.can_be_laid(*id))
     }
 
     /// Whether the open transform's box moved in the last [`STILL`].
@@ -249,7 +268,7 @@ impl State {
     /// `making`, if what it laid is still of its layer: its data unchanged, or changed in what comes
     /// after the items laid already only (a stroke added), which it then goes on to. Begun anew at
     /// each stroke, a layer drawn on and on was never all laid.
-    fn still_of(&mut self, mut making: Making) -> Option<Making> {
+    fn still_of(&self, mut making: Making) -> Option<Making> {
         let layer = making.layer;
         if !self.laid_beside.is_rough(layer) {
             return None;
@@ -267,27 +286,25 @@ impl State {
         Some(making)
     }
 
-    /// Lays the rough layers for `slice` (a share at least), but those a tool is on: whether more is
+    /// Lays the rough layers for `slice` (a share at least), those that can be now: whether more is
     /// left. Nothing on a device lost: they stay rough.
     pub(crate) fn lay_beside_for(&mut self, slice: Duration) -> bool {
         let Some(gpu) = self.gpu.clone().filter(|gpu| !gpu.is_lost()) else { return false };
-        let doc = &self.doc;
-        let data_of = |id: LayerId| doc.layer(id).and_then(|l| l.plugin.as_ref()).and_then(|p| p.data.clone());
-        self.laid_beside.rough.retain(|id| data_of(*id).is_some());
-        if !self.lays_left() {
+        // (nor before the canvas is there, the opened layers on it)
+        if self.canvas.is_none() || !self.lays_left() {
             return false;
         }
         // (what is being laid of a layer a tool is on now makes way for another layer's)
-        let making = self.laid_beside.making.take().filter(|m| !self.held_by_tool(m.layer));
+        let making = self.laid_beside.making.take().filter(|m| self.can_be_laid(m.layer));
         let making = making.and_then(|m| self.still_of(m));
-        let free = self.laid_beside.rough.iter().copied().filter(|id| !self.held_by_tool(*id)).min();
+        let free = self.laid_beside.rough.iter().copied().filter(|id| self.can_be_laid(*id)).min();
         let Some(layer) = making.as_ref().map(|m| m.layer).or(free) else { return false };
         let making = making.or_else(|| self.begin_beside(layer)).and_then(|mut making| {
             let ready = making.has_canvas(slice == Duration::MAX)?;
             Some((making, ready))
         });
         let Some((mut making, ready)) = making else {
-            // it can't be (no memory for its canvas, its plugin off): it stays as it shows
+            // it can't be (no memory for its canvas): it stays as it shows
             log::warn!(
                 "a plugin's layer couldn't be laid again beside the canvas: it stays as the transform showed it"
             );
@@ -393,8 +410,39 @@ impl State {
         self.flush();
         self.set_laid(layer, Arc::new(laid));
         self.laid_beside.made += 1;
+        self.laid_beside.to_save = true;
         self.revision += 1;
         self.needs_frame = true;
+    }
+}
+
+impl crate::Shared {
+    /// The layers an artwork was saved rough with laid, its canvas just made for a picture of it (an
+    /// export from the gallery, a package, Preview), unless `stop` says it is wanted no more. Opened so
+    /// it has no plugins of its own: those the app has are lent to it for this.
+    pub(crate) fn lay_opened(&self, stop: &dyn Fn() -> bool) {
+        let lent = {
+            let mut st = self.lock();
+            let rough = st.laid_beside.rough_layers();
+            let kinds: Vec<String> =
+                rough.iter().filter_map(|id| Some(st.doc.layer(*id)?.plugin.as_ref()?.kind.clone())).collect();
+            if kinds.is_empty() {
+                return;
+            }
+            let lent = if st.hooks.is_none() { crate::plugins::hooks_for_layers(&kinds) } else { None };
+            if lent.is_some() {
+                st.hooks.clone_from(&lent);
+            }
+            lent.is_some()
+        };
+        let _ = self.lay_beside_with(|| if stop() { Err(()) } else { Ok(self.lock()) });
+        let mut st = self.lock();
+        if lent {
+            st.hooks = None;
+        }
+        if st.laid_beside.waiting() && !stop() {
+            log::warn!("a layer is shown as a transform turned it: its plugin isn't on");
+        }
     }
 }
 

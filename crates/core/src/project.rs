@@ -201,7 +201,12 @@ impl CanvasSession {
             );
             st.turn = None;
         }
-        st.canvas.is_some()
+        let made = st.canvas.is_some();
+        drop(st);
+        if made {
+            self.shared.lay_opened(&stop);
+        }
+        made
     }
 
     /// The picture [`artwork_preview_png`] makes, of this artwork opened for it.
@@ -266,6 +271,15 @@ struct ArtworkFile {
     /// quarter turn it gives a file without `turns`, never written.
     #[serde(default, deserialize_with = "procraft_engine::document::or_default", skip_serializing)]
     view: Option<LeftView>,
+    /// The plugins' layers whose pixels are as a transform turned them, their items not laid again yet
+    /// (see `laid_beside.rs`): laid once it is opened. Earlier versions open it as ever, those layers a
+    /// little soft.
+    #[serde(
+        default,
+        deserialize_with = "procraft_engine::document::or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    rough: Vec<LayerId>,
     /// The model painted on, if it is one (its current texture set is `document`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<crate::scene3d::SavedModel>,
@@ -407,6 +421,8 @@ pub(crate) fn file_error(context: &str, e: impl std::fmt::Display) -> MobileErro
 pub(crate) struct SaveSnapshot {
     /// The layers that had changed, counted as changed again if the save fails.
     changed: Vec<LayerId>,
+    /// How many layers were laid again beside the canvas by then (see `laid_beside.rs`).
+    laid: u64,
     file: ArtworkFile,
     layers: Vec<(LayerId, u64, Vec<u8>)>,
     /// Layers on their way back from the GPU, to be checked against the folder once here.
@@ -463,6 +479,10 @@ fn read_after_lock() -> usize {
 
 /// The tests' [`READ_AFTER_LOCK`]: small, so their saves go every way (the app's for a benchmark).
 pub(crate) static TESTS_READ_AFTER_LOCK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64 << 10);
+
+/// How long a save asked for (the app going out of sight, the artwork closed) goes on laying plugins'
+/// layers a transform turned (see `laid_beside.rs`) before it saves them as they show.
+const SAVE_LAYS_MOST: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long an autosave, once it has read ahead what changed, waits for a moment with nothing
 /// under way (between strokes) to take its snapshot in, before it gives way and looks again later.
@@ -547,6 +567,8 @@ pub(crate) struct Saved {
     /// The folder it was opened from or last saved into, the count of saves that changed it there
     /// ([`ArtworkFile::changes`]) and the session's edits as of then.
     changed: Option<(PathBuf, u64, u64)>,
+    /// How many layers had been laid again beside the canvas as of then: none of those edits.
+    laid: u64,
     /// The undo history opened with it, being read: the edits in [`Saved::changed`] are without
     /// its steps, which come once it is read.
     plus_opened: Option<Arc<history_file::HistoryReading>>,
@@ -742,6 +764,7 @@ impl crate::State {
             name: self.name.clone(),
             document: self.doc.clone(),
             outside: Vec::new(),
+            rough: self.laid_beside.rough_layers(),
             info: self.info.clone(),
             turns: Some(self.turns).filter(|&t| t != 0),
             view: None,
@@ -983,6 +1006,7 @@ impl crate::State {
         tests_took::note_history(began.elapsed());
         Ok(Some(SaveSnapshot {
             changed: changed_ids,
+            laid: self.laid_beside.made,
             file,
             layers,
             reading,
@@ -1015,8 +1039,15 @@ fn write_or_keep_changed(
 ) -> Result<(), MobileError> {
     let changed = snapshot.changed.clone();
     let pictures: Vec<u64> = snapshot.board.iter().map(|(file, _)| *file).collect();
+    // a layer a transform turned laid again since is saved, but changes nothing the artwork holds: where
+    // nothing else did, the gallery goes on showing when it was last edited
+    let laid = snapshot.laid;
+    let edits = edits.wrapping_sub(laid);
     let count = saved.changes_for(dir, edits);
     snapshot.file.changes = count;
+    let only_laid = laid != saved.laid && saved.changed.as_ref().is_some_and(|(at, was, _)| at == dir && *was == count);
+    let document = dir.join("artwork.json");
+    let edited = only_laid.then(|| fs::metadata(&document).and_then(|m| m.modified()).ok()).flatten();
     // the version the folder holds kept first, once a run and before a canvas-wide change, so a
     // save that writes something wrong can be undone from the gallery (see `previous.rs`); one
     // that can't be kept never holds up the save
@@ -1040,6 +1071,10 @@ fn write_or_keep_changed(
     }
     if result.is_ok() {
         saved.changed = Some((dir.to_path_buf(), count, edits));
+        saved.laid = laid;
+        if let (Some(edited), Ok(file)) = (edited, fs::File::options().write(true).open(&document)) {
+            let _ = file.set_modified(edited);
+        }
         if !pictures.is_empty() {
             session.shared.lock().board.saved(dir, &pictures);
         }
@@ -1269,8 +1304,6 @@ impl CanvasSession {
     /// (looked at again later).
     fn save_before_tool(&self, saved: &mut Saved, dir: &str) -> Result<bool, MobileError> {
         let dir = Path::new(dir);
-        // plugins' layers a transform turned are laid first (not one the tool is on)
-        let Ok(()) = self.shared.lay_beside_with(|| Ok::<_, std::convert::Infallible>(self.shared.lock()));
         let now = self.shared.lock().apart_from_tool();
         let Some(now) = now.filter(|now| saved.apart.as_ref() != Some(now)) else { return Ok(false) };
         let known = saved.known(dir);
@@ -1278,9 +1311,8 @@ impl CanvasSession {
         self.read_layers_ahead(&mut ahead, dir, &known)?;
         let (snapshot, edits) = {
             let mut st = self.shared.lock();
-            // (ended meanwhile, or changed: the next look's; nor with the layer the tool is on still as
-            // a transform turned it, which would be saved so)
-            if st.settled() || st.laid_beside.waiting() || st.apart_from_tool().as_ref() != Some(&now) {
+            // (ended meanwhile, or changed: the next look's)
+            if st.settled() || st.apart_from_tool().as_ref() != Some(&now) {
                 return Ok(false);
             }
             let before = Some(now.0.clone());
@@ -1321,19 +1353,7 @@ impl CanvasSession {
         let mut reading = std::time::Duration::ZERO;
         // long overdue: the next touch kept from now (see `crate::touch::mail::Moment`), and once the
         // stroke under way ends, what is left of it laid, so the layers are read with nothing
-        // changing them (read beside strokes that never stop, they were read again and again).
-        // Plugins' layers being laid again beside the canvas are left to the frames for a while
-        // first, between the strokes: the touch would wait for all of them
-        if overdue {
-            let until = std::time::Instant::now() + SNAPSHOT_WAIT;
-            let lays = || {
-                let st = self.shared.lock();
-                st.laid_beside.waiting() && st.frames_drawn()
-            };
-            while lays() && std::time::Instant::now() < until {
-                std::thread::sleep(SNAPSHOT_LOOK);
-            }
-        }
+        // changing them (read beside strokes that never stop, they were read again and again)
         let moment = overdue.then(|| self.shared.moment.want());
         if moment.is_some() {
             let until = std::time::Instant::now() + SNAPSHOT_WAIT;
@@ -1343,7 +1363,7 @@ impl CanvasSession {
                 }
                 std::thread::sleep(SNAPSHOT_LOOK);
             }
-            drop(self.shared.lock_finished());
+            self.shared.finish_caches();
         }
         loop {
             // a model's layers are its colour's only while the snapshot is taken: read in its hold
@@ -1362,10 +1382,9 @@ impl CanvasSession {
             // the snapshot's render would lay at once, the frames and touches waiting on it)
             // (a moment made: between two strokes, what is left of the last laid here, beside the frames)
             if self.shared.quiet() || (moment.is_some() && self.shared.lock().idle()) {
-                let mut guard = self.shared.lock_finished();
+                let mut guard = self.shared.lock_laid();
                 let st = &mut *guard;
-                // (a plugin's layer still as a transform turned it would be saved so, its items moved)
-                if st.idle() && !st.laid_beside.waiting() {
+                if st.idle() {
                     // a model saves its colour as the artwork's document
                     let ahead = (flat && st.scene.is_none()).then_some(&mut ahead);
                     let bounded = ahead.is_some();
@@ -2232,6 +2251,9 @@ impl CanvasSession {
             st.opened_to_read = !with_history;
             st.opened_thumbnails = thumbnails;
             st.layer_data_unread.extend(data_unread);
+            for layer in file.rough {
+                st.laid_beside.set_rough(layer, true);
+            }
             st.info = file.info;
             st.turns = turns;
             st.scene = scene.map(Box::new);
@@ -2330,7 +2352,7 @@ impl CanvasSession {
         {
             let mut st = self.shared.lock();
             st.finish_stroke();
-            st.settle();
+            st.settle_but_beside();
         }
         let mut failed = None;
         for _ in 0..LEAVE_SAVES {
@@ -2520,6 +2542,11 @@ impl CanvasSession {
         // a stroke still open ends with the save: ended now, its end laid a share at a time before
         // the snapshot rather than at once in its hold
         self.shared.lock().finish_stroke();
+        // plugins' layers still being laid again beside the canvas are, for a while; past that they are
+        // saved as they show (the app may be ended any moment)
+        let until = std::time::Instant::now() + SAVE_LAYS_MOST;
+        let lock = || if std::time::Instant::now() < until { Ok(self.shared.lock()) } else { Err(()) };
+        let _ = self.shared.lay_beside_with(lock);
         self.shared.finish_caches();
         // the layers that changed read ahead first, the canvas held only a moment at a time (as
         // the autosave reads them); after a few rounds, whatever is still left is read in the
@@ -2533,7 +2560,7 @@ impl CanvasSession {
                 self.read_layers_ahead(&mut ahead, dir, &known)?;
                 self.read_history_ahead(&mut ahead);
             }
-            let mut guard = self.shared.lock_finished();
+            let mut guard = self.shared.lock_laid();
             let st = &mut *guard;
             st.finish_stroke();
             let ahead = (flat && st.scene.is_none()).then_some(&mut ahead);

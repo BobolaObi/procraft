@@ -603,6 +603,19 @@ pub fn plugin_slider_shown(slider: PluginSlider, value: f32) -> String {
     format!("{:.*}{}", places, shown, slider.unit)
 }
 
+/// The app's plugins (each it made, in a test), for an artwork opened without any.
+static MADE: Mutex<Vec<std::sync::Weak<Plugins>>> = Mutex::new(Vec::new());
+
+/// The hooks of plugins the app has that draw layers of all of `kinds`: none where one is off.
+pub(crate) fn hooks_for_layers(kinds: &[String]) -> Option<Arc<Hooks>> {
+    let all = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    all.iter()
+        .rev()
+        .filter_map(std::sync::Weak::upgrade)
+        .map(|plugins| plugins.hooks())
+        .find(|hooks| kinds.iter().all(|kind| hooks.layer_kind_label(kind).is_some()))
+}
+
 impl Plugins {
     /// The file the picture round the canvas is read from, as a plugin on the surround picture's
     /// hook says (interface 11): one of its file controls of pictures with one picked. None for
@@ -1347,6 +1360,11 @@ impl Plugins {
             aside: std::sync::atomic::AtomicBool::new(false),
             interface: Mutex::new(PluginInterface::Full),
         });
+        {
+            let mut all = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            all.retain(|p| p.strong_count() > 0);
+            all.push(Arc::downgrade(&plugins));
+        }
         {
             let mut list = plugins.listed();
             plugins.hold_community(&mut list);
