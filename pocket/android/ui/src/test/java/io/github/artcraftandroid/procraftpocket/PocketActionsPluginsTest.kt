@@ -8,8 +8,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The user: "in 'actions' menu add a plugin section instead of having the plugins section in
- * prefs". Actions has a Plugins tab after Help, the plugins' list in place of rows; Prefs lists no
+ * Plugins are in the Actions menu, not in Prefs. Actions has a Plugins tab after Help, the plugins' list in place of rows; Prefs lists no
  * Plugins row; the store opens over the Actions sheet from the tab, with no page of Prefs under it.
  * (Each tab's name measured in every shipped language: the app's ActionsTabsTest.)
  */

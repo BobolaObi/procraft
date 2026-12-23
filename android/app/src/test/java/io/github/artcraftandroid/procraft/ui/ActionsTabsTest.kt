@@ -36,8 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * The user: "in 'actions' menu add a plugin section instead of having the plugins section in
- * prefs". The Actions panel has a Plugins tab after Help, its list in place of rows (the store
+ * Plugins are in the Actions menu, not in Prefs. The Actions panel has a Plugins tab after Help, its list in place of rows (the store
  * reached from it); Prefs lists no Plugins row; the way back from the store lands on the tab. The
  * panel keeps its measured width: the seven tabs share the row, so each name is measured to fit its
  * tab in every language the app ships, drawn smaller where it must be, never cut or wrapped.
