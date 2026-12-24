@@ -150,17 +150,19 @@ mod tests {
     fn decoding_megabytes_is_twice_as_quick_as_a_letter_at_a_time() {
         let bytes: Vec<u8> = (0..16usize << 20).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
         let text = encode(&bytes);
-        let best = |f: &dyn Fn() -> Option<Vec<u8>>| {
-            (0..3)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    assert_eq!(f().as_deref(), Some(&bytes[..]));
-                    t.elapsed().as_secs_f64() * 1000.0
-                })
-                .fold(f64::INFINITY, f64::min)
+        // in turns, each one's best: whatever else the computer is at slows both
+        let timed = |f: &dyn Fn() -> Option<Vec<u8>>| {
+            let t = std::time::Instant::now();
+            let read = f();
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(read.as_deref(), Some(&bytes[..]));
+            ms
         };
-        let quick = best(&|| decode(&text));
-        let slow = best(&|| decode_letter_by_letter(&text));
+        let (mut quick, mut slow) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..12 {
+            quick = quick.min(timed(&|| decode(&text)));
+            slow = slow.min(timed(&|| decode_letter_by_letter(&text)));
+        }
         println!("16 MB of base64 read in {quick:.1} ms, a letter at a time {slow:.1} ms");
         assert!(quick * 2.0 <= slow, "{quick:.1} ms against {slow:.1} ms a letter at a time");
     }
