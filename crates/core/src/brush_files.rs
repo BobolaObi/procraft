@@ -1603,16 +1603,26 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
     (b.min_opacity, b.max_opacity) = (0.0, 1.0);
     b.sliders[0] = Some([size, i.opacity.clamp(0.0, 1.0)]);
     b.flow = i.pattern_opacity.clamp(0.0, 1.0);
-    // pressure, through its curves (the thickness's first, then the opacity's); what scales our
-    // opacity before it is eased is unwound
-    b.pressure_size = i.pressure_thickness.clamp(-1.0, 1.0);
-    b.pressure_opacity = i.pressure_opacity.clamp(-1.0, 1.0);
-    if let Some(points) = i.curves.first() {
-        b.size_curve = Curve::new(points);
-    }
-    if b.pressure_opacity != 0.0 {
+    // pressure, through its curves where they are switched on (the thickness's first, then the
+    // opacity's), an amount past full worked into the curve: nothing is left from there down. The
+    // opacity's amount is always worked in, before what scales our opacity as it is eased is unwound
+    let curve = |which: usize, on: u32| {
         let straight = [Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)];
-        b.opacity_curve = eased_root(&Curve::new(i.curves.get(1).map_or(straight.as_slice(), Vec::as_slice)));
+        let own = i.curves.get(which).filter(|_| i.switches_b & on != 0);
+        Curve::new(own.map_or(straight.as_slice(), Vec::as_slice))
+    };
+    b.pressure_size = i.pressure_thickness.clamp(-1.0, 1.0);
+    b.size_curve = curve(0, IBIS_THICKNESS_CURVE);
+    if i.pressure_thickness > 1.0 {
+        b.size_curve = ibis_pressed(&b.size_curve, i.pressure_thickness);
+    }
+    b.pressure_opacity = i.pressure_opacity.clamp(-1.0, 1.0);
+    if b.pressure_opacity != 0.0 {
+        b.opacity_curve = eased_root(&curve(1, IBIS_OPACITY_CURVE));
+    }
+    if i.pressure_opacity > 0.0 {
+        b.pressure_opacity = 1.0;
+        b.opacity_curve = eased_root(&ibis_pressed(&curve(1, IBIS_OPACITY_CURVE), i.pressure_opacity));
     }
     // its ends, as far as the end that goes furthest
     let taken = |share: f32| (1.0 - share).clamp(0.0, 1.0);
@@ -1674,6 +1684,20 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
         }
     }
     b
+}
+
+/// The switches of an ibisPaint brush's second word that turn its pressure curves on: its
+/// thickness's and its opacity's.
+const IBIS_THICKNESS_CURVE: u32 = 1 << 10;
+const IBIS_OPACITY_CURVE: u32 = 1 << 11;
+
+/// What pressure leaves of an ibisPaint brush's thickness or opacity at an amount `k` (0 to 2),
+/// through its `curve`: 1 - k (1 - curve), nothing where that is less.
+fn ibis_pressed(curve: &Curve, k: f32) -> Curve {
+    use procraft_engine::geom::Vec2;
+    let k = k.clamp(0.0, 2.0);
+    let places = (0..=16).map(|i| i as f32 / 16.0).chain(curve.points().iter().map(|p| p.x));
+    Curve::new(&places.map(|x| Vec2::new(x, (1.0 - k * (1.0 - curve.eval(x))).max(0.0))).collect::<Vec<_>>())
 }
 
 /// The least an ibisPaint brush's end thins or fades by that tapers it.
@@ -2669,6 +2693,8 @@ fn krita_brush(k: &procraft_engine::krita::KritaBrush) -> Brush {
         Some(points) => {
             b.pressure_size = 1.0;
             b.size_curve = Curve::new(points);
+            // (our round pen's least held it at a pixel or more)
+            b.min_size = 0.0;
         }
         None => b.pressure_size = 0.0,
     }
@@ -2689,7 +2715,8 @@ fn krita_brush(k: &procraft_engine::krita::KritaBrush) -> Brush {
     // combined with this one's by the nearest of the modes
     if let Some(m) = &k.masking {
         let mut second = krita_brush(&m.brush);
-        second.min_size = b.min_size * m.size;
+        // (one the pressure thins goes down to nothing, whatever this one does)
+        second.min_size = (b.min_size * m.size).min(second.min_size);
         second.max_size = (b.max_size * m.size).min(second.most_size() * second.size_unit());
         masking_paint(&mut second, m);
         b.secondary = Some(Box::new(second));
@@ -2882,12 +2909,35 @@ fn multiplied(
 
 /// The curve that, eased as a stamp's opacity is (to the power
 /// [`procraft_engine::brush::FLOW_POWER`]), lays what `curve` says: its root, taken across it (at 17
-/// places and at its own points, so a straight one bends as it should).
+/// places and at its own points, so a straight one bends as it should, and between them wherever it
+/// would still lay something else: a root rises steeply from nothing, so at 17 places alone a pen
+/// touching lightly laid a quarter of what it should).
 fn eased_root(curve: &Curve) -> Curve {
     use procraft_engine::brush::FLOW_POWER;
     use procraft_engine::geom::Vec2;
-    let places = (0..=16).map(|i| i as f32 / 16.0).chain(curve.points().iter().map(|p| p.x));
-    Curve::new(&places.map(|x| Vec2::new(x, curve.eval(x).max(0.0).powf(1.0 / FLOW_POWER))).collect::<Vec<_>>())
+    let mut places: Vec<f32> =
+        (0..=16).map(|i| i as f32 / 16.0).chain(curve.points().iter().map(|p| p.x.clamp(0.0, 1.0))).collect();
+    let lays = |x: f32| curve.eval(x).max(0.0);
+    let through = |places: &[f32]| {
+        Curve::new(&places.iter().map(|&x| Vec2::new(x, lays(x).powf(1.0 / FLOW_POWER))).collect::<Vec<_>>())
+    };
+    let mut root = through(&places);
+    for _ in 0..5 {
+        places.sort_by(f32::total_cmp);
+        let missed: Vec<f32> = places
+            .windows(2)
+            .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+            .map(|(a, b)| (a, b, 0.5 * (a + b)))
+            .filter(|&(a, b, x)| b - a > 2e-3 && (root.eval(x).powf(FLOW_POWER) - lays(x)).abs() > 2e-3)
+            .map(|(_, _, x)| x)
+            .collect();
+        if missed.is_empty() {
+            break;
+        }
+        places.extend(missed);
+        root = through(&places);
+    }
+    root
 }
 
 /// Gives `b` a Krita preset's scatter as jitter along the stroke and across it: as far at most
@@ -3807,6 +3857,10 @@ pub(crate) fn sized_gray_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> 
 }
 
 #[cfg(test)]
+#[path = "light_press_tests.rs"]
+mod light_press_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use procraft_engine::brush::GrainMode;
@@ -4318,6 +4372,8 @@ mod tests {
         // the size from its curve's least up to all of it
         let b = krita_brush(&built);
         assert!(b.pressure_size == 1.0 && near(b.size_curve.eval(0.0), 0.2) && near(b.size_curve.eval(1.0), 1.0));
+        // from nothing, whatever the size slider's least: its curve's least is the least there is
+        assert_eq!(b.min_size, 0.0);
         // built up: each stamp lays the opacity times the flow, by the opacity's curve once eased
         assert!(near(b.flow, 0.4) && b.pressure_opacity == 1.0);
         assert!(near(b.opacity_curve.eval(0.5).powf(FLOW_POWER), 0.5));
@@ -4328,6 +4384,34 @@ mod tests {
         assert!(near(most.eval(0.5), 0.4) && near(most.eval(1.0), 0.8));
         // no pressure on the size: it stays as set
         assert_eq!(krita_brush(&KritaBrush { size_pressure: None, ..built }).pressure_size, 0.0);
+    }
+
+    /// A stamp's opacity by pressure is what its file's curve says at a light touch too: the curve
+    /// unwinding the easing rises steeply from nothing, and read off too few places it laid a quarter
+    /// of what the file says pressed 0.02.
+    #[test]
+    fn an_imported_brushs_opacity_is_its_curves_at_the_lightest_touch() {
+        use procraft_engine::brush::FLOW_POWER;
+        use procraft_engine::geom::Vec2;
+        let curves: [(&str, &[(f32, f32)]); 4] = [
+            ("straight", &[(0.0, 0.0), (1.0, 1.0)]),
+            ("from 0.3 on", &[(0.0, 0.0), (0.3, 0.0), (0.31, 0.01), (1.0, 1.0)]),
+            ("bent", &[(0.0, 0.0), (0.25, 0.1), (0.6, 0.8), (1.0, 1.0)]),
+            ("never under a fifth", &[(0.0, 0.2), (1.0, 1.0)]),
+        ];
+        for (name, points) in curves {
+            let curve = Curve::new(&points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>());
+            let root = eased_root(&curve);
+            let lays = |p: f32| root.eval(p).powf(FLOW_POWER);
+            let said: Vec<String> = [0.02, 0.05, 0.1, 0.25, 0.5, 1.0]
+                .map(|p: f32| format!("{p}: {:.4} (file {:.4})", lays(p), curve.eval(p)))
+                .to_vec();
+            println!("{name}, {} points: {}", root.points().len(), said.join(", "));
+            assert!(root.points().len() <= 48, "{name}: {} points", root.points().len());
+            for p in (0..=400).map(|i| i as f32 / 400.0) {
+                assert!((lays(p) - curve.eval(p)).abs() < 6e-3, "{name} at {p}: {} not {}", lays(p), curve.eval(p));
+            }
+        }
     }
 
     #[test]
@@ -6143,6 +6227,39 @@ mod tests {
         assert!((b.pen_taper.opacity - 0.99).abs() < 1e-4 && b.pen_taper.start > 0.0 && b.pen_taper.end > 0.0);
     }
 
+    /// Pressure leaves 1 - k (1 - p) of an ibisPaint brush's thickness and opacity, k up to 2, as its
+    /// app does: a part of it by pressure keeps the rest at a light touch (its opacity came in as
+    /// little as a third of it), and past full nothing is left below 1 - 1/k. Its curves count only
+    /// where they are switched on.
+    #[test]
+    fn an_ibis_brush_thins_and_fades_by_pressure_as_its_app_does() {
+        use procraft_engine::brush::FLOW_POWER;
+        use procraft_engine::geom::Vec2;
+        let mut i = procraft_engine::ibis::read_code(&ibis_code(IBIS_XD_LINE)).unwrap();
+        i.pattern_opacity = 1.0;
+        let bent = vec![Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.2), Vec2::new(1.0, 1.0)];
+        for (curves, on) in [(false, 0), (true, 0), (true, IBIS_THICKNESS_CURVE | IBIS_OPACITY_CURVE)] {
+            i.curves = if curves { vec![bent.clone(); 2] } else { Vec::new() };
+            i.switches_b = (i.switches_b & !(IBIS_THICKNESS_CURVE | IBIS_OPACITY_CURVE)) | on;
+            let through = Curve::new(&bent);
+            for k in [0.25_f32, 0.5, 1.0, 1.5, 2.0] {
+                (i.pressure_thickness, i.pressure_opacity) = (k, k);
+                let b = ibis_brush(&i);
+                let mut said = format!("k {k}, curves {}:", if on != 0 { "on" } else { "off" });
+                for p in [0.0, 0.02, 0.05, 0.1, 0.25, 0.4, 0.5, 0.75, 1.0_f32] {
+                    let c = if on != 0 { through.eval(p) } else { p };
+                    let want = (1.0 - k * (1.0 - c)).max(0.0);
+                    let (size, opacity) = b.pressure_factors(p);
+                    let laid = opacity.max(0.0).powf(FLOW_POWER);
+                    said += &format!(" {p}: {size:.3} {laid:.3} ({want:.3})");
+                    assert!((size - want).abs() < 0.015, "k {k} pressed {p}: {size} of its thickness, not {want}");
+                    assert!((laid - want).abs() < 0.015, "k {k} pressed {p}: {laid} of its opacity, not {want}");
+                }
+                println!("{said}");
+            }
+        }
+    }
+
     #[test]
     fn an_ibis_brush_follows_pressure_and_speed_and_scatters_as_its_code_says() {
         let b = ibis(IBIS_MANGA_LINEART);
@@ -6458,7 +6575,10 @@ mod tests {
             need(was.pattern_opacity != now.pattern_opacity, "flow");
             need(was.spacing != now.spacing, "spacing");
             need(was.pressure_thickness.clamp(-1.0, 1.0) != now.pressure_thickness.clamp(-1.0, 1.0), "pressure_size");
-            need(was.pressure_opacity != now.pressure_opacity, "pressure_opacity");
+            // (an amount above none is worked into the opacity's curve)
+            let worked_in = was.pressure_opacity > 0.0 && now.pressure_opacity > 0.0;
+            let place = if worked_in { "opacity_curve" } else { "pressure_opacity" };
+            need(was.pressure_opacity != now.pressure_opacity, place);
             let ends = |i: &IbisBrush| {
                 [i.start_thickness, i.end_thickness, i.start_opacity, i.end_opacity].map(|e| e.min(1.0))
             };
@@ -6466,8 +6586,13 @@ mod tests {
             need(was.jitter[..4] != now.jitter[..4], "jitter");
             need(was.colour_jitter != now.colour_jitter, "stamp");
             need(was.speed_thickness != now.speed_thickness, "speed_size");
-            need(was.curves.first() != now.curves.first(), "size_curve");
-            need(was.curves.get(1) != now.curves.get(1) && now.pressure_opacity != 0.0, "opacity_curve");
+            // (its curves only where they are on)
+            let on = |i: &IbisBrush, which: usize, switch: u32| {
+                i.curves.get(which).filter(|_| i.switches_b & switch != 0).cloned()
+            };
+            need(on(was, 0, IBIS_THICKNESS_CURVE) != on(now, 0, IBIS_THICKNESS_CURVE), "size_curve");
+            let opacity_curve = on(was, 1, IBIS_OPACITY_CURVE) != on(now, 1, IBIS_OPACITY_CURVE);
+            need(opacity_curve && now.pressure_opacity != 0.0, "opacity_curve");
             for word in ibis_left_out(now) {
                 if !ibis_left_out(was).contains(&word) {
                     need(true, word);
@@ -6514,7 +6639,8 @@ mod tests {
         assert!((b.hardness - Brush::round_pen().hardness * 0.5).abs() < 1e-6, "{}", b.hardness);
         let [_, opacity] = b.sliders[0].unwrap();
         assert!((b.opacity(opacity) - 0.5).abs() < 1e-4 && (b.flow - 0.41).abs() < 1e-6);
-        assert_eq!((b.pressure_size, b.pressure_opacity), (-1.0, 0.8));
+        // (its amount worked into its curve)
+        assert_eq!((b.pressure_size, b.pressure_opacity), (-1.0, 1.0));
         for (key, want) in [
             ("jitter_size", 0.31),
             ("jitter_opacity", 0.41),
