@@ -14,6 +14,7 @@ use procraft_engine::geom::Vec2;
 use procraft_engine::library::{BrushSet, SHELF};
 
 use crate::stock_library::{LEGACY_SET, LEGACY_SETS};
+use crate::storage::Unread;
 
 use crate::{CanvasSession, State};
 
@@ -2119,13 +2120,15 @@ impl CanvasSession {
             .as_deref()
             .map_or_else(|| FIRST_SHIPPED.to_vec(), |t| t.split(',').filter_map(|v| v.trim().parse().ok()).collect());
         // shipped brushes join only the library they join (not in use: at a later start)
-        let stock = self.shared.lock().libraries.stock();
+        let (stock, stands_in) = (self.shared.lock().libraries.stock(), self.brushes_stand_in());
         let shipped = match (loaded, stock) {
             (true, true) => self.add_shipped_brushes(seen.clone()),
             (true, false) => seen.clone(),
             (false, _) => self.shipped_brush_counts(),
         };
-        if shipped != seen || kept_seen.is_none() {
+        // (standing in for a library that can't be read just now, nothing is kept: shipped brushes
+        // written down as seen would never join that one)
+        if !stands_in && (shipped != seen || kept_seen.is_none()) {
             // kept with them, or the next start would put the library back without them (and the
             // choices, as they followed its brushes)
             if loaded {
@@ -2162,8 +2165,9 @@ impl CanvasSession {
         let mut st = self.shared.lock();
         st.warm_tools_brushes();
         st.big_pictures_kept(&dir);
-        // the sets of brushes plugins on come with, now the library is open
-        st.brushes_dir = Some(dir);
+        // the sets of brushes plugins on come with, now the library is open (none for a stand-in: given
+        // there, they would be written down as given)
+        st.brushes_dir = (!stands_in).then_some(dir);
         drop(st);
         self.give_plugin_sets();
         loaded
@@ -2457,6 +2461,10 @@ impl CanvasSession {
     /// [`Self::save_brush_library_file`], holding [`library_writes`]: what the file holds now (see
     /// [`Images::Told`]), or none if it couldn't be written.
     pub(crate) fn save_library_at(&self, path: &std::path::Path) -> Option<u64> {
+        if self.shared.lock().libraries.stands_in_for(path) {
+            log::error!("the brushes aren't kept: {} is there but couldn't be read", path.display());
+            return None;
+        }
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
             self.shared.lock().grain_store.use_folder(dir);
@@ -2491,11 +2499,16 @@ impl CanvasSession {
     /// Puts back the library kept in the file at `path` (see [`Self::library_at`]); false, changing
     /// nothing, if it can't be.
     pub(crate) fn load_library_file(&self, path: &std::path::Path, empty: bool) -> bool {
-        let Some((library, told)) = self.library_at(path, empty) else { return false };
+        self.read_library_file(path, empty).is_ok()
+    }
+
+    /// [`Self::load_library_file`], and why it couldn't be.
+    pub(crate) fn read_library_file(&self, path: &std::path::Path, empty: bool) -> Result<(), Unread> {
+        let (library, told) = self.library_read(path, empty)?;
         let mut st = self.shared.lock();
         st.put_library(library);
         st.library_kept = Some((path.to_path_buf(), told));
-        true
+        Ok(())
     }
 
     /// The library kept in the file at `path`, and what it holds (see [`Images::Told`]): as last
@@ -2503,21 +2516,26 @@ impl CanvasSession {
     /// it names from beside it) and held for next time. None if it can't be read, or holds no set
     /// and `empty` doesn't allow that.
     pub(crate) fn library_at(&self, path: &std::path::Path, empty: bool) -> Option<(Vec<LibrarySet>, u64)> {
+        self.library_read(path, empty).ok()
+    }
+
+    /// [`Self::library_at`], and why it couldn't be read.
+    fn library_read(&self, path: &std::path::Path, empty: bool) -> Result<(Vec<LibrarySet>, u64), Unread> {
         if let Some(dir) = path.parent() {
             self.shared.lock().grain_store.use_folder(dir);
         }
         if let Some((library, told)) = remembered(&LAST_LIBRARY, path) {
-            return (empty || !library.is_empty()).then_some((library, told));
+            return if empty || !library.is_empty() { Ok((library, told)) } else { Err(Unread::Damaged) };
         }
         // (its time before reading: kept again meanwhile, it is read again next time)
         let stamped = stamp(path);
-        let json = std::fs::read_to_string(path).ok()?;
+        let json = crate::storage::read_text(path)?;
         let folder = path.parent().map(|dir| dir.join(crate::brush_pictures::FOLDER));
-        let library = read_library(self, &json, folder.as_deref(), empty)?;
+        let library = read_library(self, &json, folder.as_deref(), empty).ok_or(Unread::Damaged)?;
         // the file holds this (or more, of what couldn't be read back): kept again once it changes
         let told = self.shared.lock().told_of(&library);
         remember_as(&LAST_LIBRARY, path, stamped, told, library.clone());
-        Some((library, told))
+        Ok((library, told))
     }
 
     /// Holds `library`, as the file at `path` holds it (`told`), for the next artwork to take.
@@ -2592,6 +2610,9 @@ impl CanvasSession {
         let (library, file) = self.files_in_use(std::path::Path::new(&dir));
         if !library.is_file() {
             return self.keep_brushes(dir);
+        }
+        if self.shared.lock().libraries.stands_in_for(&library) {
+            return false;
         }
         let _writing = library_writes();
         Self::write_choices(&file, &self.saved_brush_choices())
@@ -3215,6 +3236,35 @@ mod keeping {
         assert!(next.brush_library().iter().any(|s| s.name == "Mine"));
         assert!((next.info().size - 0.37).abs() < 1e-4, "{}", next.info().size);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A library's file that is there but can't be read (cut short here) is not the library as it
+    /// ships kept over it at the next change: it is set aside beside its place, as it was.
+    #[test]
+    fn a_library_that_cant_be_read_is_set_aside_not_kept_over() {
+        let dir = std::env::temp_dir().join(format!(
+            "procraft-brushes-unreadable-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+        ));
+        let path = dir.to_string_lossy().into_owned();
+        let first = CanvasSession::new(32, 32);
+        first.open_brushes(path.clone());
+        let set = first.new_brush_set();
+        assert!(first.rename_brush_set(set, "Mine".into()));
+        assert!(first.keep_brushes(path.clone()));
+        let file = dir.join(super::LIBRARY_FILE);
+        let whole = std::fs::read(&file).unwrap();
+        let cut = &whole[..whole.len() / 2];
+        std::fs::write(&file, cut).unwrap();
+
+        let next = CanvasSession::new(32, 32);
+        assert!(!next.open_brushes(path.clone()), "it can't be read");
+        next.new_brush_set();
+        assert!(next.keep_brushes(path));
+        let aside = std::fs::read(dir.join(format!("{}.unreadable", super::LIBRARY_FILE))).ok();
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(aside.as_deref(), Some(cut), "what the file held is still there");
     }
 
     #[test]

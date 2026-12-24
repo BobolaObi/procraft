@@ -285,6 +285,8 @@ mod trail_tests;
 mod transform;
 mod turn;
 mod tween;
+#[cfg(test)]
+mod unreadable_tests;
 mod upright;
 #[cfg(test)]
 mod vendored_tests;

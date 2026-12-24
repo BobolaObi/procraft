@@ -421,9 +421,10 @@ struct CanvasScreen: View {
                     },
                     onCancel: { model.question = nil },
                     onAction: {
-                        let perform = model.question?.perform
+                        // before the question goes: brushes that waited for it join the library as
+                        // it does, and what it asks about goes by its place there
+                        model.question?.perform()
                         model.question = nil
-                        perform?()
                     }
                 )
                 AlertView(

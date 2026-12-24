@@ -1603,6 +1603,8 @@ private struct LibraryMenus: View {
                 brushMenu(ask, frame: ask.frame)
             }
         }
+        // the menus go by place: brushes joining from a file, or another library, move the places
+        .onChange(of: model.brushSets) { _, _ in closeAll() }
     }
 
     private func closeAll() {

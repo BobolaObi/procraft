@@ -2,10 +2,12 @@
 //! once; with the default one shown under the colour pickers. Colours are 0xRRGGBB.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use procraft_engine::palette::{self, Palette};
 
+use crate::storage::{self, Unread};
 use crate::{message, tr, trf};
 
 /// A palette as the panels show it: its name and its thirty swatches (empty slots none).
@@ -21,6 +23,11 @@ impl From<&Palette> for PaletteInfo {
     }
 }
 
+/// The palettes kept in `file` and which is the default, or why they can't be had.
+fn read_file(file: &std::path::Path) -> Result<(Vec<Palette>, usize), Unread> {
+    palette::read_store(&storage::read_text(file)?).ok_or(Unread::Damaged)
+}
+
 /// The palettes and which one is the default.
 #[derive(uniffi::Object)]
 pub struct Palettes {
@@ -29,6 +36,9 @@ pub struct Palettes {
     /// Why writing them out failed, not yet asked for, and whether it is failing (told once
     /// until a write works again).
     failure: Mutex<(Option<String>, bool)>,
+    /// The file is there but couldn't be read as it was opened (nor set aside): the palettes here only
+    /// stand in for the ones in it, and are never written over them.
+    unread: AtomicBool,
 }
 
 #[uniffi::export]
@@ -38,11 +48,15 @@ impl Palettes {
     #[uniffi::constructor]
     pub fn open(path: String) -> Arc<Palettes> {
         let file = PathBuf::from(path);
-        let kept = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| palette::read_store(&t))
-            .unwrap_or_else(|| (palette::starters(), 0));
-        Arc::new(Palettes { file: Some(file), kept: Mutex::new(kept), failure: Mutex::default() })
+        let read = storage::read_soon(|| read_file(&file));
+        if read.as_ref().is_err_and(|why| *why == Unread::Damaged) {
+            // set aside before the first change writes the starters over it
+            storage::set_unreadable_aside(&file);
+        }
+        // one that can't be read just now may be whole: it stays, and nothing is written over it
+        let unread = AtomicBool::new(read.is_err() && storage::holds_something(&file));
+        let kept = Mutex::new(read.unwrap_or_else(|_| (palette::starters(), 0)));
+        Arc::new(Palettes { file: Some(file), kept, failure: Mutex::default(), unread })
     }
 
     /// Why writing the palettes out failed, once until a write works and another fails (for the
@@ -52,6 +66,7 @@ impl Palettes {
     }
 
     pub fn list(&self) -> Vec<PaletteInfo> {
+        self.read_again();
         self.kept().0.iter().map(PaletteInfo::from).collect()
     }
 
@@ -267,7 +282,23 @@ impl Palettes {
     /// Palettes kept nowhere (tests).
     #[cfg(test)]
     pub(crate) fn in_memory() -> Arc<Palettes> {
-        Arc::new(Palettes { file: None, kept: Mutex::new((palette::starters(), 0)), failure: Mutex::default() })
+        Arc::new(Palettes {
+            file: None,
+            kept: Mutex::new((palette::starters(), 0)),
+            failure: Mutex::default(),
+            unread: AtomicBool::new(false),
+        })
+    }
+
+    /// The person's palettes in place of the ones standing in for them, once their file can be read.
+    fn read_again(&self) {
+        let Some(file) = self.file.as_deref().filter(|_| self.unread.load(Relaxed)) else { return };
+        match read_file(file) {
+            Ok(read) => *self.kept() = read,
+            Err(Unread::Gone) => {}
+            Err(_) => return,
+        }
+        self.unread.store(false, Relaxed);
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, (Vec<Palette>, usize)> {
@@ -288,7 +319,12 @@ impl Palettes {
                 let _ = std::fs::create_dir_all(dir);
             }
             let tmp = file.with_extension("json.tmp");
-            let written = crate::storage::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file));
+            let stands_in = self.unread.load(Relaxed) && storage::holds_something(file);
+            let written = if stands_in {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                storage::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file))
+            };
             let mut failure = self.failure.lock().unwrap_or_else(|e| e.into_inner());
             match written {
                 Ok(()) => failure.1 = false,
@@ -322,6 +358,25 @@ mod tests {
         assert!(told.is_some(), "a failed write told");
         assert_eq!(again, None, "not told again while failing");
         assert_eq!(p.list().len(), 4, "the palettes as changed, though not kept");
+    }
+
+    /// Palettes whose file is there but can't be read (cut short here) aren't the starters written
+    /// over it at the first change: the file is set aside beside its place, as it was.
+    #[test]
+    fn palettes_that_cant_be_read_are_set_aside_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("procraft-palettes-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("palettes.json");
+        let cut: &[u8] = br#"{"default":0,"palettes":[{"name":"Mine","colors":[255,"#;
+        std::fs::write(&file, cut).unwrap();
+        let p = Palettes::open(file.to_string_lossy().into_owned());
+        p.add();
+        let aside = std::fs::read(dir.join("palettes.json.unreadable")).ok();
+        let written = std::fs::read_to_string(&file).ok().and_then(|t| palette::read_store(&t));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(aside.as_deref(), Some(cut), "what the file held is still there");
+        assert_eq!(written.map(|(list, _)| list.len()), Some(3), "the palettes in use are kept in its place");
     }
 
     #[test]

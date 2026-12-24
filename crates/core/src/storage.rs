@@ -201,6 +201,93 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Why a file of the person's (a library of brushes, the palettes) couldn't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    /// None is there.
+    Gone,
+    /// It was read, and isn't what it should be: cut short by a power cut, or a form a newer version
+    /// of the app gave it.
+    Damaged,
+    /// It is there but can't be read just now (another program has it open, it isn't this user's to
+    /// read, its disk doesn't answer): it may be whole, so it is never moved nor written over.
+    NotNow,
+}
+
+/// The text of the person's file at `path`, or why it can't be had.
+pub(crate) fn read_text(path: &Path) -> Result<String, Unread> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            return Unread::Gone;
+        }
+        log::warn!("{} can't be read just now: {e}", path.display());
+        Unread::NotNow
+    })?;
+    String::from_utf8(bytes).map_err(|_| Unread::Damaged)
+}
+
+/// What `read` reads, tried again for a third of a second while its file can't be read just now: a
+/// virus checker or a backup has it open for a moment, or it is being replaced.
+pub(crate) fn read_soon<T>(mut read: impl FnMut() -> Result<T, Unread>) -> Result<T, Unread> {
+    for wait in [20, 80, 230] {
+        match read() {
+            Err(Unread::NotNow) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+            other => return other,
+        }
+    }
+    read()
+}
+
+/// Whether a file with anything in it is at `path`, or may be (it can't be told).
+pub(crate) fn holds_something(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(meta) => meta.len() > 0,
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+    }
+}
+
+/// What a file of the person's that is there but couldn't be read is called once it is set aside:
+/// its own name with this after it (and a number after that, for a later one of the same name).
+pub(crate) const UNREADABLE: &str = ".unreadable";
+
+/// Sets the file at `path`, there but [`Unread::Damaged`], aside beside itself under a name of its own
+/// ([`UNREADABLE`]) before what is used in its place is written over it: what it held (a library of
+/// brushes, the palettes) can still be got back from it by hand. Where it went; none if no file is
+/// there, it holds nothing, or it couldn't be moved (it stays where it is, said in the log).
+pub(crate) fn set_unreadable_aside(path: &Path) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let held = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    if held.len() == 0 {
+        return None;
+    }
+    let aside = (1..=9999u32)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{name}{UNREADABLE}")),
+            n => path.with_file_name(format!("{name}{UNREADABLE}-{n}")),
+        })
+        .find(|aside| !aside.exists())?;
+    match std::fs::rename(path, &aside) {
+        Ok(()) => {
+            log::warn!("{} couldn't be read: kept as {}", path.display(), aside.display());
+            Some(aside)
+        }
+        Err(e) => {
+            log::error!("{} couldn't be read, nor set aside: {e}", path.display());
+            None
+        }
+    }
+}
+
+/// The files set aside in folder `dir` (see [`set_unreadable_aside`]).
+pub(crate) fn unreadable_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(UNREADABLE)))
+        .collect()
+}
+
 /// The file at `path` made to be written (cut to nothing if it is there), as `File::create`
 /// makes it; a full storage noted as its writes meet it.
 pub(crate) fn create(path: &Path) -> io::Result<File> {

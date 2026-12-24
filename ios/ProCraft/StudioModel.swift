@@ -81,6 +81,9 @@ final class StudioModel {
     @ObservationIgnored private var padSphere = false
     /// The studio is open on a brush just made: cancelling throws it away.
     @ObservationIgnored var brandNew = false
+    /// The brush the studio opened on: the tool can change under it (the Pencil's double-tap), and
+    /// the current brush with it.
+    @ObservationIgnored private var editing: BrushInfo?
     @ObservationIgnored private var previewJob: DispatchWorkItem?
     @ObservationIgnored private var partsJob: DispatchWorkItem?
     /// The page the part not shown was left on.
@@ -105,6 +108,8 @@ final class StudioModel {
     /// Opens on the current tool's brush. The brush library stays open under it, so Cancel and Done
     /// go back to it.
     func open() {
+        // the library may be about to change under the place the studio would hold
+        guard model.librariesChanging == 0 else { return }
         // a brush a plugin's brush engine draws opens in that plugin's own studio
         if let action = session.brushStudioAction() {
             model.runPluginAction(action)
@@ -114,6 +119,7 @@ final class StudioModel {
             model.closePanels()
         }
         name = session.studioBegin()
+        editing = session.currentBrush()
         dual = session.studioIsDual()
         second = false
         otherPartTab = 0
@@ -142,10 +148,11 @@ final class StudioModel {
     func close(keep: Bool) {
         session.studioEnd(keep: keep)
         // a new brush cancelled is thrown away
-        if !keep, brandNew, let b = model.currentBrush {
+        if !keep, brandNew, let b = editing {
             _ = session.deleteBrush(set: b.set, index: b.index)
         }
         brandNew = false
+        editing = nil
         withAnimation(Motion.studioOut) {
             isOpen = false
         }
@@ -272,7 +279,7 @@ final class StudioModel {
     /// The dual brush parted into its two brushes: the studio closes keeping its edits, and the
     /// second follows the first in the set.
     func uncombine() {
-        guard let b = model.currentBrush else { return }
+        guard let b = editing else { return }
         close(keep: true)
         if session.uncombineBrush(set: b.set, index: b.index) {
             model.libraryChanged()
@@ -313,7 +320,7 @@ final class StudioModel {
     /// Draws the brush's sample stroke again, a moment after the last change.
     private func refreshPreview() {
         refreshParts()
-        guard let b = model.currentBrush else { return }
+        guard let b = editing else { return }
         previewJob?.cancel()
         let session = session
         let job = DispatchWorkItem { [weak self] in

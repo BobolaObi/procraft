@@ -363,6 +363,9 @@ final class CanvasModel {
     var showingLibraries = false
     /// The library whose name is being edited (its place), if one is.
     var renamingLibrary: Int?
+    /// Libraries on their way into use, off the main thread: the brush studio, which goes by its
+    /// brush's place, doesn't open until they are.
+    @ObservationIgnored private(set) var librariesChanging = 0
     /// Library cards' brush strokes, drawn small, by "library-set-index".
     private(set) var cardPreviews: [String: UIImage] = [:]
     @ObservationIgnored private var cardPreviewsAsked: Set<String> = []
@@ -795,7 +798,7 @@ final class CanvasModel {
         if shownSet == Self.recentSet {
             shownSet = currentBrush.map { Int($0.set) } ?? 0
         }
-        guard session.newBrush(set: UInt32(shownSet)) != nil else { return }
+        guard librariesChanging == 0, session.newBrush(set: UInt32(shownSet)) != nil else { return }
         libraryChanged()
         studio.brandNew = true
         studio.open()
@@ -899,10 +902,16 @@ final class CanvasModel {
     /// be another, so everything shown of it is read again. Tells `failure` if it didn't work.
     private func libraryWork(changed: Bool, failure: String, _ work: @escaping (CanvasSession) -> Bool) {
         let session = session
+        if changed {
+            librariesChanging += 1
+        }
         Self.libraryWrites.async { [weak self] in
             let ok = work(session)
             DispatchQueue.main.async {
                 guard let self else { return }
+                if changed {
+                    self.librariesChanging -= 1
+                }
                 if !ok {
                     self.showNotice(failure, warning: true)
                 }
@@ -910,24 +919,48 @@ final class CanvasModel {
                     self.libraryChanged()
                     let set = self.currentBrush.map { Int($0.set) } ?? 0
                     self.shownSet = min(max(set, 0), max(self.brushSets.count - 1, 0))
+                    // a question asked of a brush or a set meanwhile was of the library before
+                    if self.panel == .brushes, self.question != nil {
+                        self.question = nil
+                    }
                 }
                 self.readLibraries()
             }
         }
     }
 
+    /// Where the library shown at `i` among `shown` is now: work asked for before (a copy made, one
+    /// deleted) may have moved the places since its card was tapped. None if it can't be told apart.
+    private static func libraryNow(_ i: Int, of shown: [BrushLibraryInfo], in session: CanvasSession) -> UInt32? {
+        guard shown.indices.contains(i) else { return nil }
+        let names = session.brushLibraries().map { $0.name }
+        if names == shown.map({ $0.name }) {
+            return UInt32(i)
+        }
+        let there = names.indices.filter { names[$0] == shown[i].name }
+        return there.count == 1 ? UInt32(there[0]) : nil
+    }
+
     /// Brings library `i` into use and shows it.
     func openLibrary(_ i: Int) {
         showingLibraries = false
         guard brushLibraries.indices.contains(i), !brushLibraries[i].current else { return }
-        libraryWork(changed: true, failure: tr("This library can't be opened.")) { $0.openBrushLibrary(index: UInt32(i)) }
+        let shown = brushLibraries
+        libraryWork(changed: true, failure: tr("This library can't be opened.")) { session in
+            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
+            return session.openBrushLibrary(index: now)
+        }
     }
 
     func renameLibrary(_ i: Int, name: String) {
         renamingLibrary = nil
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, brushLibraries.indices.contains(i), brushLibraries[i].name != trimmed else { return }
-        libraryWork(changed: false, failure: tr("The library couldn't be renamed.")) { $0.renameBrushLibrary(index: UInt32(i), name: name) }
+        let shown = brushLibraries
+        libraryWork(changed: false, failure: tr("The library couldn't be renamed.")) { session in
+            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
+            return session.renameBrushLibrary(index: now, name: name)
+        }
     }
 
     func newLibrary() {
@@ -935,12 +968,21 @@ final class CanvasModel {
     }
 
     func duplicateLibrary(_ i: Int) {
-        libraryWork(changed: false, failure: tr("The library couldn't be copied.")) { $0.duplicateBrushLibrary(index: UInt32(i)) != nil }
+        let shown = brushLibraries
+        libraryWork(changed: false, failure: tr("The library couldn't be copied.")) { session in
+            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
+            return session.duplicateBrushLibrary(index: now) != nil
+        }
     }
 
     func deleteLibrary(_ i: Int) {
-        let current = brushLibraries.indices.contains(i) && brushLibraries[i].current
-        libraryWork(changed: current, failure: tr("The library couldn't be deleted.")) { $0.deleteBrushLibrary(index: UInt32(i)) }
+        let shown = brushLibraries
+        let current = shown.indices.contains(i) && shown[i].current
+        // (one asked for just before may have come into use by then)
+        libraryWork(changed: current || librariesChanging > 0, failure: tr("The library couldn't be deleted.")) { session in
+            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
+            return session.deleteBrushLibrary(index: now)
+        }
     }
 
     /// The library as it ships, back beside the others.

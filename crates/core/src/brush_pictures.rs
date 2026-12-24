@@ -323,11 +323,15 @@ pub(crate) fn forget_unnamed(folder: &Path, libraries: &[PathBuf]) {
     SWEPT.note(folder, libraries, now, stayed);
 }
 
-/// The libraries' files `libraries` read whole; none if one can't be.
+/// The libraries' files `libraries` read whole; none if one can't be. (One set aside damaged may be no
+/// text all through: the names in it are still told apart.)
 pub(crate) fn read_libraries(libraries: &[PathBuf]) -> Option<Vec<String>> {
     #[cfg(test)]
     LIBRARIES_READ.set(LIBRARIES_READ.get() + 1);
-    libraries.iter().map(fs::read_to_string).collect::<Result<Vec<String>, _>>().ok()
+    let text = |bytes: Vec<u8>| {
+        String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    };
+    libraries.iter().map(|file| fs::read(file).map(text)).collect::<Result<Vec<String>, _>>().ok()
 }
 
 #[cfg(test)]
