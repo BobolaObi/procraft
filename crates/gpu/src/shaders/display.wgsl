@@ -243,7 +243,7 @@ fn fs_display_table(i: Out) -> @location(0) vec4<f32> {
 }
 
 // ---- zoomed out, from smaller copies of the composite -----------------------------------------
-// Where a GPU is slow to take many taps a pixel (OpenGL ES's), the canvas zoomed out further than
+// On a tablet, OpenGL ES or a weak GPU (`Copies::wanted`), the canvas zoomed out further than
 // 1.95 canvas pixels a target pixel is shown from copies of the composite 2, 4, 8... times smaller
 // each way, each of their pixels the average of the composite's under it (`fs_reduce`), made
 // again only where the canvas changed (`Copies` in canvas.rs). A target pixel then spans 2 of the
@@ -251,7 +251,8 @@ fn fs_display_table(i: Out) -> @location(0) vec4<f32> {
 // however far out, where the composite alone took 9 at 2.56 canvas pixels a target pixel and 16
 // from 3. From 1.95 to 2 of a copy's pixels the next copy is blended in (8 taps), alone at 2, so
 // nothing jumps as the view zooms from one to the next. The copy bound as `composite` may be the
-// composite itself (blended into the first copy, from 1.95 to 2 canvas pixels).
+// composite itself (blended into the first copy, from 1.95 to 2 canvas pixels). A strong tablet's
+// GPU reads finer copies, to 3 of a copy's pixels (PAIRS 3 past 2, 9 taps; blended from 2.95).
 
 @fragment
 fn fs_copies(i: Out) -> @location(0) vec4<f32> {
@@ -263,9 +264,9 @@ fn fs_copies_table(i: Out) -> @location(0) vec4<f32> {
     return shown_table(copies_at(i.uv)) * edge_cover(i.uv);
 }
 
-// From where the copy's blend into the next begins to where the next shows alone, a target pixel
-// spanning that many of the copy's pixels.
-const COPIES_BLEND: f32 = 1.95;
+// Over how much of a zoom the copy blends into the next, to where the next shows alone: a target
+// pixel spanning PAIRS of the copy's pixels.
+const COPIES_BLEND: f32 = 0.05;
 
 // The composite as the target pixel at `uv` shows it from the copies (see above). A copy whose
 // side isn't a whole number of the composite's pixels reaches a little past the canvas's sides:
@@ -273,14 +274,15 @@ const COPIES_BLEND: f32 = 1.95;
 fn copies_at(uv: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(composite));
     let spans = du.edge.xy * size * du.copies.xy;
-    // (past 2, at the smallest copy kept: its pixels' average by area, a little narrower)
-    let near = averaged(uv * du.copies.xy, size, min(spans, vec2<f32>(2.0)));
+    // (past PAIRS, at the smallest copy kept: its pixels' average by area, a little narrower)
+    let most = f32(PAIRS);
+    let near = averaged(uv * du.copies.xy, size, min(spans, vec2<f32>(most)));
     if (!BLEND_COPIES) {
         return near;
     }
     let size_next = vec2<f32>(textureDimensions(smaller));
     let far = averaged_smaller(uv * du.copies.zw, size_next, du.edge.xy * size_next * du.copies.zw);
-    let t = clamp((max(spans.x, spans.y) - COPIES_BLEND) / (2.0 - COPIES_BLEND), 0.0, 1.0);
+    let t = clamp((max(spans.x, spans.y) - (most - COPIES_BLEND)) / COPIES_BLEND, 0.0, 1.0);
     return mix(near, far, t);
 }
 

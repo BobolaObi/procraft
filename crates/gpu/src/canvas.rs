@@ -2775,8 +2775,8 @@ enum Average {
     /// A grid of 4 by 4 taps along the target's pixels (from 4.1).
     Grid,
     /// From smaller copies of the composite (see [`Copies`]): the exact average of 2 by 2 taps of
-    /// one, or of it blended into the next (`blend`, 8 taps).
-    Copies { blend: bool },
+    /// one (3 by 3 `wide`), or of it blended into the next (`blend`, 4 taps more).
+    Copies { blend: bool, wide: bool },
 }
 
 impl Average {
@@ -2787,7 +2787,12 @@ impl Average {
 
     /// Those from smaller copies of the composite, a pipeline each.
     #[cfg(test)]
-    const COPIES: [Average; 2] = [Average::Copies { blend: false }, Average::Copies { blend: true }];
+    const COPIES: [Average; 4] = [
+        Average::Copies { blend: false, wide: false },
+        Average::Copies { blend: true, wide: false },
+        Average::Copies { blend: false, wide: true },
+        Average::Copies { blend: true, wide: true },
+    ];
 
     /// The display shader's constants for it (`PAIRS`, `GRID`, `BLEND_COPIES`).
     fn constants(self) -> [(&'static str, f64); 3] {
@@ -2796,7 +2801,7 @@ impl Average {
             Average::Exact(pairs) => (pairs.clamp(2, 4), false, false),
             Average::Blend => (4, true, false),
             Average::Grid => (0, true, false),
-            Average::Copies { blend } => (2, false, blend),
+            Average::Copies { blend, wide } => (if wide { 3 } else { 2 }, false, blend),
         };
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         [("PAIRS", f64::from(pairs)), ("GRID", on(grid)), ("BLEND_COPIES", on(blend))]
@@ -2809,13 +2814,7 @@ impl Average {
             Average::Exact(pairs) => u32::from(pairs.clamp(2, 4)).pow(2),
             Average::Blend => 32,
             Average::Grid => 16,
-            Average::Copies { blend } => {
-                if blend {
-                    8
-                } else {
-                    4
-                }
-            }
+            Average::Copies { blend, wide } => (if wide { 9 } else { 4 }) + (if blend { 4 } else { 0 }),
         }
     }
 }
@@ -5689,7 +5688,8 @@ pub struct Canvas {
     /// times it has been drawn.
     frost_stale: IRect,
     frosts: u64,
-    /// Smaller copies of the composite, shown from zoomed out on OpenGL ES (see [`Copies`]).
+    /// Smaller copies of the composite, shown from zoomed out on tablets, OpenGL ES and weak GPUs
+    /// (see [`Copies`]).
     copies: Copies,
     /// The canvas zoomed out as the screen shows it, while the view stands still.
     kept_view: kept_view::KeptView,
@@ -6254,7 +6254,10 @@ impl Canvas {
             windows_glass: None,
             frost_stale: IRect::from_size(width, height),
             frosts: 0,
-            copies: Copies::new(Copies::wanted(gpu.is_gl(), gpu.is_weak())),
+            copies: Copies::new(
+                Copies::wanted(gpu.is_gl(), gpu.is_weak(), !crate::stale::ON_A_COMPUTER),
+                Copies::finer(gpu.is_gl(), gpu.is_weak()),
+            ),
             kept_view: kept_view::KeptView::new(),
             shapes,
             grains,
@@ -6410,6 +6413,8 @@ impl Canvas {
         self.filter_keep.let_go();
         // what the screen shows while traced: drawn whole again at the next render
         self.trace = None;
+        // made again as the canvas is next shown zoomed out
+        self.copies.let_go();
     }
 
     /// Lets go of what its strokes' work grew past `most` bytes a buffer (the lists of tiles the
@@ -13217,8 +13222,9 @@ impl Canvas {
             // zoomed out, from copies of the composite where it has them (see `Copies`)
             let traced = self.trace.is_some() && target.traced;
             let (_, shown) = shown_uniform((self.width, self.height), &target);
-            let copy =
-                self.copy_for(&shown, traced).filter(|&c| self.copies_ready(gpu, &mut encoder, &mut uniforms, c));
+            let copy = self
+                .copy_for(&shown, traced, self.copies.fine)
+                .filter(|&c| self.copies_ready(gpu, &mut encoder, &mut uniforms, c));
             self.copies.read(copy);
             self.board_ready(gpu, board::Where::Display, &target, target.to_screen, target.size);
             self.display(gpu, &mut encoder, &mut uniforms, &target, predicted, glass, copy);
@@ -17441,7 +17447,9 @@ impl Canvas {
         let copies = copy.and_then(|c| self.copies.bind(c).map(|bind| (c, bind)));
         let size = (self.width, self.height);
         let (average, display_uniform) = match copies {
-            Some((c, _)) => (Average::Copies { blend: c.1 }, display_uniform.reading(size, c)),
+            Some((c, _)) => {
+                (display_uniform.copies_average(size, c, self.copies.fine), display_uniform.reading(size, c))
+            }
             None => (display_uniform.average(size), display_uniform),
         };
         let shown_by = (target.format, target.lut.is_some());
@@ -18061,10 +18069,11 @@ impl Canvas {
         )
         .looking(target.look)
         .smoothed(&m, (w, h));
-        // (zoomed out, from copies of the composite where it has them: see `Copies`)
+        // (zoomed out, from copies of the composite where it has them, never finer ones, as it is
+        // blurred: see `Copies`)
         let traced = self.trace.is_some() && target.traced;
         let copy = self
-            .copy_for(&display_uniform, traced || other.is_some())
+            .copy_for(&display_uniform, traced || other.is_some(), false)
             .filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
         if other.is_none() {
             self.board_ready(gpu, board::Where::Panels, target, target.to_screen.then(shrink), size);
@@ -18118,7 +18127,7 @@ impl Canvas {
 
         let canvas_size = (self.width, self.height);
         let (average, display_uniform) = match copy {
-            Some(c) => (Average::Copies { blend: c.1 }, display_uniform.reading(canvas_size, c)),
+            Some(c) => (display_uniform.copies_average(canvas_size, c, false), display_uniform.reading(canvas_size, c)),
             None => (display_uniform.average(canvas_size), display_uniform),
         };
         let display =
@@ -18230,12 +18239,14 @@ impl Canvas {
         )
         .looking(target.look)
         .smoothed(&m, (tw, th));
-        // (zoomed out, from copies of the composite where it has them: see `Copies`)
+        // (zoomed out, from copies of the composite where it has them, never finer ones, as it is
+        // blurred: see `Copies`)
         let traced = self.trace.is_some() && target.traced;
-        let copy = self.copy_for(&display_uniform, traced).filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
+        let copy =
+            self.copy_for(&display_uniform, traced, false).filter(|&c| self.copies_ready(gpu, encoder, uniforms, c));
         let canvas_size = (self.width, self.height);
         let (average, display_uniform) = match copy {
-            Some(c) => (Average::Copies { blend: c.1 }, display_uniform.reading(canvas_size, c)),
+            Some(c) => (display_uniform.copies_average(canvas_size, c, false), display_uniform.reading(canvas_size, c)),
             None => (display_uniform.average(canvas_size), display_uniform),
         };
         self.board_ready(gpu, board::Where::Windows, target, target.to_screen.then(there), size);

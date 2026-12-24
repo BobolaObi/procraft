@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn a_stroke_s_frames_read_the_screen_about_once() {
         let whole = area(IRect::from_size(SIZE.0, SIZE.1));
-        for (zoom, average) in [(0.52, Average::Exact(2)), (0.24, Average::Copies { blend: false })] {
+        for (zoom, average) in [(0.52, Average::Exact(2)), (0.24, Average::Copies { blend: false, wide: false })] {
             for (wide, by) in [(20, (31, 3)), (371, (25, 9)), (120, (24, 32))] {
                 let m = at(zoom);
                 let mut kept = KeptView::new();

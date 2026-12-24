@@ -131,7 +131,7 @@ pub fn starts_stale(info: &wgpu::AdapterInfo) -> bool {
 const CLEARS_A_SUBMIT: usize = 32;
 
 /// Whether the app runs on a computer (Windows, Linux, a Mac), not a tablet or a phone.
-const ON_A_COMPUTER: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+pub(crate) const ON_A_COMPUTER: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 
 /// Whether a GPU's new textures are each cleared as they are made (see the module's note): where
 /// they are known to start stale, and on every GPU of a computer, on any backend.

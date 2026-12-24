@@ -130,10 +130,11 @@ impl Canvas {
     pub(super) fn check_display(&mut self, gpu: &Gpu, target: &super::Target<'_>) {
         let (_, shown) = super::shown_uniform((self.width, self.height), target);
         let traced = self.trace.is_some() && target.traced;
-        if let Some((_, blend)) = self.copy_for(&shown, traced)
+        if let Some(reading) = self.copy_for(&shown, traced, self.copies.fine)
             && !std::mem::replace(&mut self.copies.tried, true)
         {
-            match self.checked(gpu, target, Average::Copies { blend }) {
+            let average = shown.copies_average((self.width, self.height), reading, self.copies.fine);
+            match self.checked(gpu, target, average) {
                 check @ (DisplayCheck::Shows | DisplayCheck::Unread) => {
                     self.display_check.get_or_insert(check);
                 }
