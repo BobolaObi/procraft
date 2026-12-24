@@ -419,7 +419,7 @@ fn requests_pickers_timers_and_notices_go_through_the_platform_and_come_back_as_
     assert!(plugins.set_on(HELLO.into(), true));
     until("the request was made", || fake.asked.lock().unwrap().len() == 1);
     assert_eq!(fake.asked.lock().unwrap()[0], "POST https://example.com/data");
-    assert_eq!(fake.picks.load(Ordering::Relaxed), 1);
+    until("a file was asked for", || fake.picks.load(Ordering::Relaxed) == 1);
     until("an answer or the timer came back", || kept(&dir, HELLO).storage.get("told") == Some(&json!(true)));
     until("the app was woken", || fake.wakes.load(Ordering::Relaxed) > 0);
     assert_eq!(plugins.hooks.take_said().as_deref(), Some("Hello there"));
