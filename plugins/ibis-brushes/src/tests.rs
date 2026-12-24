@@ -569,6 +569,7 @@ fn a_dab_is_laid_as_wide_as_it_is_and_covers_no_more_when_thinner_than_the_app_l
     }
     let hard = Dab { diameter: 1.0, ratio: 1.0, opacity: 0.8, threshold: 0.5, ..Dab::default() };
     assert_eq!(handed(hard).2, 0.8, "hard pixels stay whole");
+    assert_eq!(handed(hard).0, 0.5, "a hard dab stays a pixel across: made thinner, the app paints none of it");
     let asks = Dab { diameter: 6.0, ratio: 1.0, flags: ASKS, ..Dab::default() };
     assert_eq!(handed(asks).0, 3.0);
 }

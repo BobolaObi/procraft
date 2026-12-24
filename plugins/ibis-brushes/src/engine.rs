@@ -162,7 +162,10 @@ impl Dab {
         if self.flags & ASKS != 0 || !(half.is_finite() && half > 0.0) {
             return *self;
         }
-        let fitted = (half - PAST).max(0.01);
+        // (a hard dab is read off its tip's picture made as small as it is laid: under a pixel
+        // across none of that is over the threshold any more, and it painted nothing at all)
+        let least = if self.threshold > 0.0 { half.min(0.5) } else { 0.01 };
+        let fitted = (half - PAST).max(least);
         let squash = ((across - PAST).max(0.01) / fitted).clamp(0.05, 1.0);
         let laid = (fitted + PAST) * (fitted * squash + PAST);
         let covers = if self.threshold > 0.0 { 1.0 } else { (half * across / laid).min(1.0) };
