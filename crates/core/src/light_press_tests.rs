@@ -254,3 +254,47 @@ fn a_krita_pen_touching_lightly_draws_a_hairline() {
     picture(&s, "krita-opacity");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A QR code pen drawn by its plugin lays a line as thick as its thickness at every press, down to a
+/// hairline: the app lays a dab's tip 0.71 px past it each way, which made each line 1.4 px and more
+/// too thick, the lightest a solid two pixels.
+#[test]
+fn a_qr_code_pen_draws_as_thin_as_the_press_says() {
+    let Some(s) = canvas() else { return };
+    let dir = std::env::temp_dir().join(format!("procraft-light-press-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());
+    let packed = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "ibis-brushes").unwrap().1;
+    assert_eq!(plugins.install(packed.to_vec()), None);
+    let id = plugins.plugins().into_iter().find(|p| p.name == "ibisPaint brushes").unwrap().id;
+    assert!(plugins.set_on(id, true));
+    crate::plugin_migrate_tests::settled(&plugins);
+    s.use_plugins(Arc::clone(&plugins));
+    let q = qrcode::QrCode::with_error_correction_level(pen_code(12.0), qrcode::EcLevel::M).unwrap();
+    let (scale, margin) = (4, 16);
+    let side = q.width() * scale + 2 * margin;
+    let grey: Vec<u8> = (0..side * side)
+        .map(|i| {
+            let on = |v: usize| v.checked_sub(margin).map(|v| v / scale).filter(|&v| v < q.width());
+            let dark = on(i % side).zip(on(i / side)).is_some_and(|at| q[at] == qrcode::Color::Dark);
+            if dark { 0 } else { 255 }
+        })
+        .collect();
+    let png = super::sized_gray_png(side as u32, side as u32, &grey);
+    let read = crate::read_brushes(png, Some("pen.png".to_owned())).unwrap();
+    let set = s.add_brushes_read(read, 0).unwrap();
+    assert!(s.select_brush(set, 0));
+    s.wait_for_look();
+    let full = across(&s);
+    let mut wrong = Vec::new();
+    for p in PRESSES {
+        let ((ink, most), want) = (line(&s, p), full * p);
+        println!("QR code pen of {full:.1} px pressed {p}: {want:.2} px thick, {ink:.2} px of ink, {most:.2} at most");
+        if !(want * 0.3 - 0.05..want + 1.1).contains(&ink) {
+            wrong.push(format!("pressed {p}: {ink} px of ink, {want} px thick"));
+        }
+    }
+    picture(&s, "qr-plugin");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

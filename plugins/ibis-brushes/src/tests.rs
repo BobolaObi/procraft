@@ -479,6 +479,8 @@ fn laid(dabs: &[Dab], w: usize, h: usize) -> Vec<f32> {
         let word = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         let (x0, y0, r, angle, ratio, opacity, threshold) =
             (word(0), word(1), word(2) / 2.0, word(3), word(4), word(5), word(16));
+        // its tip laid past it each way, as the app lays it
+        let (r, ry) = (r + crate::engine::PAST, r * ratio + crate::engine::PAST);
         let (c, s) = (angle.cos(), angle.sin());
         for y in (y0 - r - 1.0).max(0.0) as usize..((y0 + r + 2.0) as usize).min(h) {
             for x in (x0 - r - 1.0).max(0.0) as usize..((x0 + r + 2.0) as usize).min(w) {
@@ -486,7 +488,7 @@ fn laid(dabs: &[Dab], w: usize, h: usize) -> Vec<f32> {
                 for k in 0..N * N {
                     let dx = x as f32 + ((k % N) as f32 + 0.5) / N as f32 - x0;
                     let dy = y as f32 + ((k / N) as f32 + 0.5) / N as f32 - y0;
-                    let (u, v) = ((dx * c + dy * s) / r, (-dx * s + dy * c) / (r * ratio));
+                    let (u, v) = ((dx * c + dy * s) / r, (-dx * s + dy * c) / ry);
                     inside += usize::from(u * u + v * v <= 1.0);
                 }
                 let mut cover = inside as f32 / (N * N) as f32;
@@ -538,6 +540,35 @@ fn a_stroke_is_as_wide_as_its_thickness_and_never_under_a_pixel_without_anti_ali
     let painted = px.iter().filter(|&&v| v > 0.5).count();
     println!("0.4 px without anti-aliasing: {painted} pixels painted");
     assert!(painted >= 190, "a pixel-wide line across 200 px: {painted}");
+}
+
+/// A dab is handed to the app smaller by what the app lays its tip past it, so it lies as wide as it
+/// is; one too thin for that (a pen touching lightly) covers as little by being fainter, unless its
+/// pixels are hard. One that asks for the colours under it is handed over as it is.
+#[test]
+fn a_dab_is_laid_as_wide_as_it_is_and_covers_no_more_when_thinner_than_the_app_lays() {
+    use crate::engine::PAST;
+    let handed = |d: Dab| {
+        let mut bytes = Vec::new();
+        d.write(&mut bytes);
+        let word = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        (word(2) / 2.0, word(4), word(5))
+    };
+    for (diameter, ratio) in
+        [(40.0_f32, 1.0_f32), (6.0, 1.0), (2.0, 1.0), (1.0, 1.0), (0.3, 1.0), (40.0, 0.2), (3.0, 0.3)]
+    {
+        let (half, squash, opacity) = handed(Dab { diameter, ratio, opacity: 0.8, ..Dab::default() });
+        let (wide, high) = (2.0 * (half + PAST), 2.0 * (half * squash + PAST));
+        let inked = wide * high * opacity / 0.8;
+        println!("{diameter} x {ratio}: laid {wide:.2} x {high:.2} px at {opacity:.3}");
+        assert!((wide - diameter.max(2.0 * PAST)).abs() < 0.03, "{diameter}: {wide} wide");
+        assert!(inked <= diameter * diameter * ratio * 1.02, "{diameter} x {ratio}: {inked} inked");
+        assert!(opacity == 0.8 || diameter * ratio < 2.0 * PAST, "{diameter} x {ratio}: fainter, {opacity}");
+    }
+    let hard = Dab { diameter: 1.0, ratio: 1.0, opacity: 0.8, threshold: 0.5, ..Dab::default() };
+    assert_eq!(handed(hard).2, 0.8, "hard pixels stay whole");
+    let asks = Dab { diameter: 6.0, ratio: 1.0, flags: ASKS, ..Dab::default() };
+    assert_eq!(handed(asks).0, 3.0);
 }
 
 /// With anti-aliasing off every pixel a stroke lays is painted fully or not at all (hard,

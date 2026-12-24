@@ -132,8 +132,34 @@ pub const SOLID: u32 = 32768;
 /// Laid behind the paint the layer held before the stroke.
 pub const BEHIND: u32 = 131072;
 
+/// How far past a dab the app lays its tip's picture each way (canvas pixels).
+pub const PAST: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
 impl Dab {
+    /// As it is handed to the app: made smaller by what the app lays its tip past it, so that the
+    /// tip lies as wide as the dab is, and fainter where it can't be made small enough (a dab under
+    /// a pixel and a half), as far as it covers less than what is laid: a pen touching lightly draws
+    /// a hairline. One made hard keeps its opacity (its pixels are painted fully or not at all), and
+    /// one that only asks for the colours under it its size.
+    fn as_laid(&self) -> Dab {
+        let half = self.diameter * 0.5;
+        let ratio = self.ratio.clamp(0.05, 1.0);
+        let across = half * ratio;
+        if self.flags & ASKS != 0 || !(half.is_finite() && half > 0.0) {
+            return *self;
+        }
+        let fitted = (half - PAST).max(0.01);
+        let squash = ((across - PAST).max(0.01) / fitted).clamp(0.05, 1.0);
+        let laid = (fitted + PAST) * (fitted * squash + PAST);
+        let covers = if self.threshold > 0.0 { 1.0 } else { (half * across / laid).min(1.0) };
+        Dab { diameter: 2.0 * fitted, ratio: squash, opacity: self.opacity * covers, ..*self }
+    }
+
     pub fn write(&self, out: &mut Vec<u8>) {
+        self.as_laid().write_plain(out);
+    }
+
+    fn write_plain(&self, out: &mut Vec<u8>) {
         let f = |v: f32| v.to_bits();
         let words: [u32; 24] = [
             f(self.x),

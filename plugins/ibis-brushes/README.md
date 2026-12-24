@@ -40,6 +40,8 @@ the photo's own size.
   width).
 - **Taps.** A tap has no ends to thin: it lays one dab as thick as the brush, pressed as hard as the
   pen got, whatever its start and end are set to.
+- **Thin lines.** A stroke is as wide as its thickness down to a fraction of a pixel, so a pen touching
+  lightly draws a hairline.
 - **Square tips.** A code whose pattern is one white pixel means a solid square as wide as the brush,
   upright unless the brush turns it: straight strokes are as thick as the brush, slanted ones up to
   1.41 times, and ends and corners are cut square.
