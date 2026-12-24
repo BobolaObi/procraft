@@ -9,6 +9,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::panic::Location;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -91,6 +92,25 @@ const MOST_IN_FLIGHT: usize = 32;
 /// is let fall further behind (a long piece of work, or a hung driver) rather than hold the app.
 const IN_FLIGHT_WAIT_MOST: Duration = Duration::from_secs(2);
 
+/// How far the submissions reached into [`MOST_IN_FLIGHT`], and what they waited past it, since last
+/// asked (see [`crate::Gpu::take_flight_notes`]).
+#[derive(Debug, Default)]
+struct FlightNotes {
+    most: AtomicUsize,
+    waits: AtomicU64,
+    longest_us: AtomicU64,
+    summed_us: AtomicU64,
+}
+
+impl FlightNotes {
+    fn waited(&self, waited: Duration) {
+        let us = u64::try_from(waited.as_micros()).unwrap_or(u64::MAX);
+        self.waits.fetch_add(1, Ordering::Relaxed);
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+        self.summed_us.fetch_add(us, Ordering::Relaxed);
+    }
+}
+
 /// A device's queue (see the module's notes): wgpu's, each submission and write counted, and the
 /// GPU kept within [`MOST_IN_FLIGHT`] submissions of what is sent.
 #[derive(Clone, Debug)]
@@ -99,6 +119,8 @@ pub struct Queue {
     device: wgpu::Device,
     /// The submissions sent and not yet known to be done, oldest first.
     in_flight: Arc<Mutex<VecDeque<wgpu::SubmissionIndex>>>,
+    /// How many were, at most, and the submissions that waited for them, for measurements.
+    notes: Arc<FlightNotes>,
     /// The last steps sent, for the log of the device lost.
     steps: Steps,
     /// Whether what is sent is left undone, as a test asks (see [`crate::Gpu::refuse_work`]).
@@ -107,7 +129,7 @@ pub struct Queue {
 
 impl Queue {
     pub(crate) fn new(queue: wgpu::Queue, device: wgpu::Device, steps: Steps) -> Queue {
-        Queue { queue, device, in_flight: Arc::default(), steps, refuses: Arc::default() }
+        Queue { queue, device, in_flight: Arc::default(), notes: Arc::default(), steps, refuses: Arc::default() }
     }
 
     /// Leaves what is sent from now on undone (`on`), see [`crate::Gpu::refuse_work`].
@@ -143,9 +165,24 @@ impl Queue {
             self.queue.submit(command_buffers)
         };
         crate::slow_model::submitted(&self.device, &index);
-        self.in_flight.lock().unwrap_or_else(PoisonError::into_inner).push_back(index.clone());
-        self.wait_past(MOST_IN_FLIGHT);
+        let in_flight = {
+            let mut in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
+            in_flight.push_back(index.clone());
+            in_flight.len()
+        };
+        self.notes.most.fetch_max(in_flight, Ordering::Relaxed);
+        if let Some(waited) = self.wait_past(MOST_IN_FLIGHT) {
+            self.notes.waited(waited);
+        }
         index
+    }
+
+    /// See [`crate::Gpu::take_flight_notes`].
+    pub(crate) fn take_flight_notes(&self) -> (usize, u64, f64, f64) {
+        let ms = |us: &AtomicU64| us.swap(0, Ordering::Relaxed) as f64 / 1000.0;
+        let notes = &self.notes;
+        let (most, waits) = (notes.most.swap(0, Ordering::Relaxed), notes.waits.swap(0, Ordering::Relaxed));
+        (most, waits, ms(&notes.longest_us), ms(&notes.summed_us))
     }
 
     /// Waits for all but the newest half of [`MOST_IN_FLIGHT`] submissions not known to be done,
@@ -181,9 +218,10 @@ impl Queue {
     }
 
     /// Past `most` submissions not known to be done, waits for all but the newest half of
-    /// [`MOST_IN_FLIGHT`] of them (the GPU finishes them in order).
+    /// [`MOST_IN_FLIGHT`] of them (the GPU finishes them in order), and says how long that took;
+    /// none: no more than `most`, nothing waited for.
     #[track_caller]
-    fn wait_past(&self, most: usize) {
+    fn wait_past(&self, most: usize) -> Option<Duration> {
         let wait_for = {
             let mut in_flight = self.in_flight.lock().unwrap_or_else(PoisonError::into_inner);
             if in_flight.len() > most {
@@ -193,11 +231,12 @@ impl Queue {
                 None
             }
         };
-        if let Some(older) = wait_for {
-            // (one that runs out of time, or a device lost, is said by the poll if at all)
-            let wait = wgpu::PollType::Wait { submission_index: Some(older), timeout: Some(IN_FLIGHT_WAIT_MOST) };
-            let _ = crate::poll(&self.device, wait);
-        }
+        let older = wait_for?;
+        let began = Instant::now();
+        // (one that runs out of time, or a device lost, is said by the poll if at all)
+        let wait = wgpu::PollType::Wait { submission_index: Some(older), timeout: Some(IN_FLIGHT_WAIT_MOST) };
+        let _ = crate::poll(&self.device, wait);
+        Some(began.elapsed())
     }
 
     /// [`wgpu::Queue::write_buffer`], counted.

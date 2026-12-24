@@ -282,6 +282,27 @@ impl std::fmt::Display for RenderNote {
     }
 }
 
+/// What a render's share of a stroke's textures' stamps went by (see [`Canvas::dry_most`]): the
+/// GPU's rate as last seen and beside a render's own while (work a millisecond), the least share
+/// by that, what the GPU was seen to keep up with (within a share of a render's beginning, and
+/// beside a render's own while), the share itself, the work waiting and what the renders before
+/// left of it, whether the rate was another brush's, and the renders kept seen done with the
+/// newest's work and while (ms). For measurements telling which rule held a share where it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShareSaid {
+    pub rate: Option<f64>,
+    pub beside: f64,
+    pub least: u64,
+    pub kept_up: u64,
+    pub kept_beside: u64,
+    pub most: u64,
+    pub queued: u64,
+    pub held: u64,
+    pub unproven: bool,
+    pub seen: usize,
+    pub newest: (u64, f64),
+}
+
 /// The least share of a kind of a stroke's work (`least`: [`IN_PLACE_LEAST`], [`DRY_LEAST`]) a
 /// render lays, on a GPU seen to get through `rate`
 /// of it a millisecond (none: not seen yet): no more than it gets through in [`PACED_MOST_MS`]. A
@@ -5039,6 +5060,8 @@ pub struct Canvas {
     /// What the GPU is taken as last seen at whatever the renders show (see
     /// [`Canvas::hold_dry_seen`]).
     dry_seen_held: Option<(f64, u64)>,
+    /// What the last render's share of a stroke's textures' stamps went by (see [`ShareSaid`]).
+    dry_said: ShareSaid,
     /// Whether a second that cuts its stroke is shown again only where the stroke's own stamps
     /// reach (see [`Canvas::second_shows`]), and the last stroke put into its layer (as
     /// [`Canvas::strokes_ended`] counts them).
@@ -5351,6 +5374,11 @@ pub struct Canvas {
     /// [`RELAY_AT_ONCE`]), and whether one is being laid over several (the picture held meanwhile).
     relay_at_once: std::time::Duration,
     relaying: bool,
+    /// Which parts (its paint, a dual brush's second) of the stroke the renders have come to have
+    /// had stamps laid, and whether it is being laid from scratch with none laid before (see
+    /// [`Canvas::first_laying`]).
+    laid_parts: [bool; 2],
+    first_whole: bool,
     /// The open stroke was last drawn again from scratch in place of a stroke that no longer stands
     /// (see [`Canvas::replace_drawn_with_shape`]): laid over several renders, it shows as far as it
     /// is laid, the picture as it was not held for it.
@@ -5895,6 +5923,7 @@ impl Canvas {
             lists_about: true,
             passes_tiles: true,
             dry_seen_held: None,
+            dry_said: ShareSaid::default(),
             second_within_first: true,
             second_waits: None,
             seconds_wait: true,
@@ -6035,6 +6064,8 @@ impl Canvas {
             synthesis_due: IRect::EMPTY,
             joins_synthesis: true,
             relay_at_once: RELAY_AT_ONCE,
+            laid_parts: [false; 2],
+            first_whole: false,
             relaying: false,
             drawn_replaced: false,
             record_most: RECORD_MOST,
@@ -8614,8 +8645,21 @@ impl Canvas {
             (self.dry_sent, self.dry_rate, self.dry_unproven) = (None, Some(rate), false);
             (self.kept_up.1, self.kept_beside) = (kept, 0);
         }
+        let said = ShareSaid {
+            rate: self.dry_rate,
+            kept_up: self.kept_up.1,
+            kept_beside: self.kept_beside,
+            queued,
+            held: self.dry_held,
+            seen: self.dry_seen.0.len(),
+            newest: self.dry_seen.0.back().copied().unwrap_or_default(),
+            most: u64::MAX,
+            ..ShareSaid::default()
+        };
+        self.dry_said = said;
         match self.dry_rate_set.or(self.dry_rate) {
             Some(_) if shown && self.dry_paced && self.dry_unproven && self.dry_rate_set.is_none() => {
+                self.dry_said = ShareSaid { unproven: true, most: Self::unproven_most(), ..said };
                 (Self::unproven_most(), Self::unproven_most())
             }
             Some(rate) if shown && self.dry_paced => {
@@ -8623,6 +8667,7 @@ impl Canvas {
                 let beside = if set { rate } else { self.dry_seen.rate_beside(rate) };
                 let least = self.least_share(DRY_LEAST, Some(beside), set).max(self.dry_floor());
                 let most = |queued: u64, held: u64| paced_most(rate, queued, held, least);
+                self.dry_said = ShareSaid { beside, least, most: most(queued, self.dry_held), ..said };
                 (most(queued, self.dry_held), most(u64::MAX, 0))
             }
             _ => (u64::MAX, u64::MAX),
@@ -8634,11 +8679,32 @@ impl Canvas {
     /// scratch or from where it went back to, of which some is laid), unless what it was no longer
     /// stands (see [`Canvas::shows_as_laid`]); else the stroke shown as far as it is laid.
     fn hold_or_catch_up(&mut self, rest: &[Op], relaying: bool) {
-        if holds_picture(rest, relaying) && !self.shows_as_laid(rest) {
+        if holds_picture(rest, relaying) && !self.shows_as_laid(rest) && !self.first_laying(rest) {
             self.relaying = true;
         } else {
             self.catching_up = true;
         }
+    }
+
+    /// Whether the stroke the renders have come to, `ops` left of it, is laid from scratch with none
+    /// of its stamps laid before: one drawn while the stroke before it was still being laid (a
+    /// heavy brush's on a slow GPU, seconds after its lift), which waited behind that and was
+    /// ended meanwhile. It isn't a stroke laid again as it ends: nothing of it shows yet, so
+    /// there is no picture to hold, and it is laid as a drawn stroke's stamps are, as fast as the
+    /// GPU gets through them and shown as far as it is laid. Laid as one laid again, a short
+    /// share a render (see [`RELAY_AT_ONCE`]) and shown only once whole, a light pen's stroke
+    /// drawn behind a heavy brush's on a tablet's Mali on OpenGL ES took 36 to 40 renders and 1.6
+    /// to 2.2 s after its lift, and so did the stroke drawn behind it in turn, where alone it
+    /// took 2 renders: each render's own while paid forty times over.
+    fn first_laying(&self, ops: &[Op]) -> bool {
+        let own = |op: &&Op| !matches!(op, Op::Commit(_) | Op::Cancel);
+        let fresh = self.laid_parts == [false; 2]
+            && ops
+                .iter()
+                .take_while(own)
+                .find(|op| matches!(op, Op::Stamps { tip: false, .. }))
+                .is_some_and(|op| matches!(op, Op::Stamps { clear: true, pencil: false, .. }));
+        self.first_whole || fresh
     }
 
     /// Whether the open stroke, drawn again in place of one that no longer stands (see
@@ -10971,6 +11037,12 @@ impl Canvas {
         self.work_laid
     }
 
+    /// What the last render's share of a stroke's textures' stamps went by: for measurements.
+    #[doc(hidden)]
+    pub fn dry_share_said(&self) -> ShareSaid {
+        self.dry_said
+    }
+
     /// What the last render that showed the canvas laid and sent, and how fast the GPU was last
     /// seen to get through a stroke's stamps: for the log's line of a slow frame.
     pub fn last_render(&self) -> RenderNote {
@@ -11157,7 +11229,9 @@ impl Canvas {
         let rewinds = ops.iter().any(|op| matches!(op, Op::RewindInPlace(_) | Op::RewindSecond(_)));
         // (a share laid with nothing shown is laid as such a render lays it)
         let target_shown = target.is_some() || self.a_share;
-        let relays = target_shown && (self.relaying || rewinds || lays_ended_stroke_again(&ops));
+        // (not one none of whose stamps was laid before: see `first_laying`)
+        let first = self.first_laying(&ops);
+        let relays = target_shown && !first && (self.relaying || rewinds || lays_ended_stroke_again(&ops));
         let relay_most = if relays { self.relay_most(gpu) } else { u64::MAX };
         // stamps in a stroke's textures, in a render that shows the canvas: what came since the last
         // and some of what waits, within what the GPU gets through in a while (see `PACED_MOST_MS`),
@@ -11465,15 +11539,28 @@ impl Canvas {
                 spent_ms += ms;
             }
             match &op {
-                Op::Stamps { tip, instances, .. } => {
+                Op::Stamps { tip, instances, clear, pencil, second, .. } => {
                     relaid = true;
                     recorded_stamps |= !tip;
+                    if !tip {
+                        let part = usize::from(*second);
+                        if *clear && !*pencil {
+                            self.first_whole = self.laid_parts == [false; 2]
+                                || (self.first_whole && !self.laid_parts.get(part).is_some_and(|laid| *laid));
+                        }
+                        if let Some(laid) = self.laid_parts.get_mut(part) {
+                            *laid = true;
+                        }
+                    }
                     if !target_shown || self.a_share {
                         self.unshown_laid += instances.len() as u64;
                     }
                 }
                 Op::ReachSecond { .. } => relaid = true,
-                Op::Commit(_) | Op::Cancel => relay_until = None,
+                Op::Commit(_) | Op::Cancel => {
+                    relay_until = None;
+                    (self.laid_parts, self.first_whole) = ([false; 2], false);
+                }
                 _ => {}
             }
             if live.as_ref().is_some_and(|live| !self.keeps_caches(&op, live, doc)) {
@@ -12833,7 +12920,8 @@ impl Canvas {
         // for the renders after as the work it holds back does: the picture held as it was while a
         // stroke is laid again (see `hold_or_catch_up`)
         if deferred && target_shown && !self.relaying && !self.catching_up {
-            if holds_picture(&self.ops, relay_until.is_some()) && !self.shows_as_laid(&self.ops) {
+            let first = self.first_laying(&self.ops);
+            if holds_picture(&self.ops, relay_until.is_some()) && !self.shows_as_laid(&self.ops) && !first {
                 self.relaying = true;
             } else {
                 self.catching_up = true;

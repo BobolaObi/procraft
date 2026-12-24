@@ -287,6 +287,10 @@ mod upright;
 mod vendored_tests;
 mod view_look;
 mod watch_notes;
+#[cfg(test)]
+mod weak_gpu_carry_tests;
+#[cfg(test)]
+mod weak_gpu_tests;
 #[cfg(target_os = "android")]
 mod window;
 mod window_thread;

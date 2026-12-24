@@ -38,7 +38,7 @@ pub use fresh_check::FreshFound;
 #[doc(hidden)]
 pub use pass_times::PASS_TIMES_BYTES;
 pub use pass_times::{PASSES, Pass, PassTimesSaid};
-pub use slow_model::{SlowModel, model_slow, model_slow_by_piece, take_most_behind};
+pub use slow_model::{SlowModel, model_own_whiles, model_slow, model_slow_by_piece, take_most_behind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 #[doc(hidden)]
@@ -59,9 +59,9 @@ pub use canvas::plugin_picture::{PictureCode, PictureProgram, PictureStop, read_
 pub use canvas::{
     Backdrop, Canvas, CanvasBorder, DisplayLut, FillPreview, Filter, FineThumbnail, LayerStore, LayerThumbnailStep,
     LiquifyMode, LiquifyStamp, MOST_TIPS, OutsideTransform, PendingAlphas, PendingThumbnail, ProvisionalRoom, Readback,
-    ReadyToPark, RemakeStats, RenderNote, Resample, STORE_LIT, SecondStroke, SelectionLook, SharedStroke, SmallScene,
-    Stripes, StrokeLeft, StrokeStyle, StrokeTool, SurroundGrid, Target, Thumbnail, TipKind, VEIL_GRID, VeilCell,
-    VeilCells, grey_levels, most_resident, read_texture, start_reading, textures_bytes,
+    ReadyToPark, RemakeStats, RenderNote, Resample, STORE_LIT, SecondStroke, SelectionLook, ShareSaid, SharedStroke,
+    SmallScene, Stripes, StrokeLeft, StrokeStyle, StrokeTool, SurroundGrid, Target, Thumbnail, TipKind, VEIL_GRID,
+    VeilCell, VeilCells, grey_levels, most_resident, read_texture, start_reading, textures_bytes,
 };
 pub use canvas::{BoardMark, BoardQuad, BoardShown, BoardTexture, board_texture_bytes};
 pub use canvas::{
@@ -1260,6 +1260,16 @@ impl Gpu {
         self.is_lost()
             || (!slow_model::busy(&self.device)
                 && matches!(poll(&self.device, wgpu::PollType::Poll), Ok(wgpu::PollStatus::QueueEmpty)))
+    }
+
+    /// Of the submissions since last asked: the most in flight as one was sent (itself among them,
+    /// and any done that nobody has seen done), how many waited for those before them (past 32, see
+    /// `sent::MOST_IN_FLIGHT`), and the longest and all of those waits, ms. A modelled GPU's full
+    /// queue ([`SlowModel::queue_ms`]) holds a submission before it is counted here: not among them,
+    /// nor are [`Queue::catch_up`]'s waits.
+    #[doc(hidden)]
+    pub fn take_flight_notes(&self) -> (usize, u64, f64, f64) {
+        self.queue.take_flight_notes()
     }
 
     /// When the device was lost, if it has been (as its driver told it, which can be before the

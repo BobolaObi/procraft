@@ -48,6 +48,10 @@ struct Modelled {
     /// The furthest behind it was as work was sent, ms (see [`take_most_behind`]).
     most_behind: f64,
     ends: VecDeque<(u64, Instant)>,
+    /// The whiles renders that show the canvas take beside their stamps, one after another and
+    /// round again, in place of the model's one (see [`model_own_whiles`]); and the next's place.
+    own: Vec<f64>,
+    own_next: usize,
 }
 
 /// The devices modelled, and whether any is (looked at first, so the rest cost nothing).
@@ -90,7 +94,17 @@ fn set(device: &wgpu::Device, model: Option<SlowModel>, by_piece: bool) {
     all.retain(|(d, _)| d != device);
     if let Some(model) = model {
         let (pending_ms, busy_until, ends) = (0.0, Instant::now(), VecDeque::new());
-        let m = Modelled { model, by_piece, pieces: (0, 0), pending_ms, busy_until, most_behind: 0.0, ends };
+        let m = Modelled {
+            model,
+            by_piece,
+            pieces: (0, 0),
+            pending_ms,
+            busy_until,
+            most_behind: 0.0,
+            ends,
+            own: Vec::new(),
+            own_next: 0,
+        };
         all.push((device.clone(), Arc::new(Mutex::new(m))));
     }
     ANY.store(!all.is_empty(), Ordering::Relaxed);
@@ -102,7 +116,14 @@ fn set(device: &wgpu::Device, model: Option<SlowModel>, by_piece: bool) {
 pub(crate) fn laid(device: &wgpu::Device, (in_place, dry, passed): (u64, u64, u64), shown: bool) {
     let Some(m) = of(device) else { return };
     let mut m = lock(&m);
-    let fixed = if shown { m.model.render_ms } else { 0.0 };
+    let fixed = if !shown {
+        0.0
+    } else if m.own.is_empty() {
+        m.model.render_ms
+    } else {
+        m.own_next = (m.own_next + 1) % m.own.len();
+        m.own.get(m.own_next).copied().unwrap_or(m.model.render_ms)
+    };
     let (pieces_in_place, pieces_dry) = std::mem::take(&mut m.pieces);
     let (in_place, dry) = (in_place.saturating_sub(pieces_in_place), dry.saturating_sub(pieces_dry));
     let ms = fixed
@@ -148,6 +169,16 @@ pub(crate) fn submitted(device: &wgpu::Device, index: &wgpu::SubmissionIndex) {
     };
     if let Some(until) = block {
         sleep_until(until);
+    }
+}
+
+/// The modelled device's renders that show the canvas take `whiles` (ms) beside their stamps, one
+/// after another and round again, in place of its model's one while (none: that one again): a
+/// tablet's frames of one brush took 100 to 340 ms whatever they laid. Set after the model.
+pub fn model_own_whiles(device: &wgpu::Device, whiles: &[f64]) {
+    if let Some(m) = of(device) {
+        let mut m = lock(&m);
+        (m.own, m.own_next) = (whiles.to_vec(), 0);
     }
 }
 
