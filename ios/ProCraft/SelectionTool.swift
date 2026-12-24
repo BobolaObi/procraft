@@ -201,7 +201,9 @@ final class SelectionTool {
         changed()
     }
 
+    /// The selection copied to a layer of its own; a freehand path still open is closed first.
     func copyToLayer() {
+        closeFreehand()
         guard model.session.copySelectionToLayer() != nil else { return }
         model.session.selectNone()
         changed()
@@ -240,8 +242,10 @@ final class SelectionTool {
         }
     }
 
-    /// Opens `next`, or closes it if it is open.
+    /// Opens `next`, or closes it if it is open; a freehand path still open is closed first, so
+    /// what the popover does has it.
     func openPopup(_ next: SelectionPopup) {
+        closeFreehand()
         setPopup(popup == next ? .none : next)
         if popup == .feather {
             featherAmount = 0

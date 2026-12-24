@@ -10598,8 +10598,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         selectionChanged()
     }
 
+    /** The selection copied to a layer of its own; a freehand path still open is closed first. */
     fun copySelectionToLayer() {
         val s = session ?: return
+        closeFreehand()
         s.copySelectionToLayer() ?: return
         s.selectNone()
         selectionChanged()
@@ -10621,7 +10623,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         pourThread.execute { s.selectFeatherLetGo() }
     }
 
+    /** Opens [p], or closes it if it is open; a freehand path still open is closed first, so what the popover does has it. */
     fun openSelectionPopup(p: SelectionPopup) {
+        closeFreehand()
         selectionPopup = if (selectionPopup == p) SelectionPopup.NONE else p
         if (selectionPopup == SelectionPopup.FEATHER) featherAmount = 0f
         session?.let { savedSelections = it.savedSelectionCount().toInt() }

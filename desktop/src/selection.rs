@@ -330,6 +330,9 @@ impl Selection {
     }
 
     fn open_popup(&mut self, ctx: &egui::Context, session: &CanvasSession, p: Popup) {
+        // a path still open is closed first, so what the popover does has it
+        session.close_freehand();
+        self.changed(session);
         self.set_popup(session, if self.popup == p { Popup::None } else { p });
         if self.popup == Popup::Feather {
             self.feather = 0.0;
