@@ -55,9 +55,6 @@ use crate::{CanvasSession, PointerKind, Sliders, State, ToolKind};
 /// The most a layer's data may be, and the most its items to draw may take, in bytes.
 pub(crate) const MOST_DATA: usize = 64 << 20;
 const MOST_DRAWN: usize = 96 << 20;
-/// How many of the layers' changes are kept, by the step that made each: more than the canvas
-/// keeps steps.
-const STEPS_KEPT: usize = 256;
 /// How many plugin layers' items are kept as their plugins last gave them to draw.
 const DRAWN_KEPT: usize = 4;
 /// The most samples an item read back may hold, and the most pixels its selection may cover.
@@ -1163,8 +1160,13 @@ fn gear(byte: u8) -> u64 {
 impl Pieces {
     /// `data` in pieces, those `like` has too shared with it.
     pub(crate) fn cut(data: &[u8], like: Option<&Pieces>) -> Pieces {
+        Pieces::cut_like(data, like)
+    }
+
+    /// `data` in pieces, those any of `like` has too shared with it.
+    fn cut_like<'a>(data: &[u8], like: impl IntoIterator<Item = &'a Pieces>) -> Pieces {
         let known: std::collections::HashMap<u64, &Arc<[u8]>> =
-            like.map(|l| l.0.iter().map(|(hash, piece)| (*hash, piece)).collect()).unwrap_or_default();
+            like.into_iter().flat_map(|l| l.0.iter()).map(|(hash, piece)| (*hash, piece)).collect();
         let mut pieces = Vec::new();
         let mut keep = |piece: &[u8]| {
             let mut h = DefaultHasher::new();
@@ -1964,7 +1966,9 @@ impl State {
     }
 
     /// The changes to layers' data of steps no canvas can undo or redo any more go, and the data
-    /// they held with them.
+    /// they held with them. Every change of a step a canvas keeps stays, however many there are (a
+    /// canvas flipped changes each plugin's layer's data, a change a layer): one let go, undoing its
+    /// step put the layer's pixels back and left its items where the step had put them.
     pub(crate) fn forget_layer_steps(&mut self) {
         let canvases = [
             self.canvas.as_ref(),
@@ -1978,12 +1982,12 @@ impl State {
         self.steps_waiting.retain(|(on, step)| {
             canvases.iter().flatten().any(|canvas| canvas.id() == *on && canvas.keeps_step(step.made))
         });
-        let over = self.layer_steps.len().saturating_sub(STEPS_KEPT);
-        self.layer_steps.drain(..over);
     }
 
     /// `layer`'s `data` in pieces for undo, cut once: what it shares with the data cut last is kept
-    /// once (a step's data before is the step before's after).
+    /// once (a step's data before is the step before's after), and with the two sides of the layer's
+    /// last step. (A canvas flipped changes each plugin's layer's data in turn, the data cut last then
+    /// another's: flipped back and forth, each layer kept two whole copies a flip.)
     fn pieces_of(&mut self, layer: LayerId, data: &Arc<Vec<u8>>) -> Pieces {
         if let Some((was, cut, pieces)) = &self.last_cut
             && *was == layer
@@ -1991,7 +1995,9 @@ impl State {
         {
             return pieces.clone();
         }
-        let pieces = Pieces::cut(data, self.last_cut.as_ref().map(|(_, _, pieces)| pieces));
+        let own = self.layer_steps.iter().rev().find(|s| s.layer == layer);
+        let own = own.into_iter().flat_map(|s| [s.before.as_ref(), s.after.as_ref()]).flatten();
+        let pieces = Pieces::cut_like(data, own.chain(self.last_cut.as_ref().map(|(_, _, pieces)| pieces)));
         self.last_cut = Some((layer, Arc::clone(data), pieces.clone()));
         pieces
     }

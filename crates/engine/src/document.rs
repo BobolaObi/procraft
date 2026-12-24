@@ -988,8 +988,17 @@ impl Document {
             d.guide.follow(to_new);
             // (so are the pictures laid round it: each beside what it was beside)
             crate::board::follow(&mut d.board, to_new);
+            d.move_texts(to_new);
         }
         d
+    }
+
+    /// Every layer's text moved as the layers' pixels are by `m` (the canvas cropped, resized or
+    /// flipped), so that a text edited after is drawn, and found by a touch, where it shows.
+    pub fn move_texts(&mut self, m: crate::geom::Affine) {
+        for layer in &mut self.layers {
+            layer.text = layer.text.take().map(|text| text.transformed(m));
+        }
     }
 
     pub fn height(&self) -> u32 {
@@ -1993,6 +2002,11 @@ impl Document {
         self.layers.drain(unit);
         self.layers.insert(start, layer);
         self.current = new;
+        // an animation's frame still, held as long as it was
+        if let Some(a) = self.animation.as_mut() {
+            let held = a.hold(id);
+            a.set_hold(new, held);
+        }
         self.fix_clips();
         Some(new)
     }
@@ -2677,6 +2691,40 @@ mod tests {
             let t = LayerText { transform: bad, ..text.clone() }.sanitized();
             assert_eq!((t.transform, t.origin), (TEXT_UNMOVED, [10.0, 20.0]), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_text_goes_with_the_picture_as_the_canvas_is_cropped_resized_or_flipped() {
+        use crate::geom::{Affine, Vec2};
+        let mut d = Document::new(200, 100);
+        let id = d.add_text_layer(LayerText { text: "Hi".to_owned(), origin: [50.0, 40.0], ..LayerText::default() });
+        // where the box's corner lies on the canvas
+        let corner = |d: &Document| {
+            let text = d.layer(id).unwrap().text.clone().unwrap();
+            text.matrix().apply(Vec2::new(text.origin[0], text.origin[1]))
+        };
+        let near = |p: Vec2, x: f32, y: f32| p.distance(Vec2::new(x, y)) < 1e-2;
+        // 30 off the left and 10 off the top
+        let cropped = d.cropped(&crate::crop::crop([30.0, 10.0, 100.0, 80.0], 0.0, None));
+        assert!(near(corner(&cropped), 20.0, 30.0), "{:?}", corner(&cropped));
+        // the whole canvas made half the size: the text too
+        let half = d.cropped(&crate::crop::crop([0.0, 0.0, 200.0, 100.0], 0.0, Some((100, 50))));
+        assert!(near(corner(&half), 25.0, 20.0), "{:?}", corner(&half));
+        assert!((half.layer(id).unwrap().text.as_ref().unwrap().matrix().a - 0.5).abs() < 1e-4);
+        // mirrored left to right
+        d.move_texts(Affine { a: -1.0, b: 0.0, c: 0.0, d: 1.0, e: 200.0, f: 0.0 });
+        assert!(near(corner(&d), 150.0, 40.0), "{:?}", corner(&d));
+    }
+
+    #[test]
+    fn a_frame_held_longer_stays_held_as_its_group_is_flattened() {
+        let mut d = Document::new(16, 16);
+        let top = d.add_layer();
+        d.animation = Some(crate::animation::Animation::default());
+        let group = d.combine_down(top).unwrap();
+        d.animation.as_mut().unwrap().set_hold(group, 3);
+        let flat = d.flatten(group).unwrap();
+        assert_eq!(d.animation.as_ref().unwrap().hold(flat), 3);
     }
 
     #[test]

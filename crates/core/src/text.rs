@@ -587,7 +587,7 @@ impl CanvasSession {
             st.doc.text_style = st.doc.layer(layer).and_then(|l| l.text.as_ref()).map(LayerText::look);
             // the step made, so undo and redo of it can go back to editing this text
             st.flush();
-            if let Some(step) = st.canvas.as_deref().and_then(procraft_gpu::Canvas::undo_step) {
+            if let Some(step) = st.canvas.as_deref().and_then(|c| Some((c.id(), c.undo_step()?))) {
                 st.text_steps.push((step, layer));
                 let over = st.text_steps.len().saturating_sub(TEXT_STEPS_KEPT);
                 st.text_steps.drain(..over);
@@ -604,7 +604,8 @@ impl CanvasSession {
         if st.text_edit.is_some() || st.editor_open() {
             return None;
         }
-        let step = st.canvas.as_ref()?.undo_step()?;
+        let canvas = st.canvas.as_ref()?;
+        let step = (canvas.id(), canvas.undo_step()?);
         let layer = st.text_steps.iter().rev().find(|(s, _)| *s == step)?.1;
         st.doc.layer(layer).filter(|l| l.text.is_some() && !st.doc.is_locked(layer)).map(|_| layer.0)
     }
@@ -616,7 +617,8 @@ impl CanvasSession {
         if st.editor_open() {
             return None;
         }
-        let step = st.canvas.as_ref()?.redo_step()?;
+        let canvas = st.canvas.as_ref()?;
+        let step = (canvas.id(), canvas.redo_step()?);
         st.text_steps.iter().rev().find(|(s, _)| *s == step).map(|(_, l)| l.0)
     }
 
@@ -1667,6 +1669,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn text_in_a_font_not_on_this_device_keeps_its_letters_as_a_transform_moves_it() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let id = text_layer(&s, "Hello");
+        let covered = |px: &[u8]| px.as_chunks::<4>().0.iter().map(|p| u64::from(p[3])).sum::<u64>();
+        let first = covered(&layer_pixels(&s, id));
+        // as opened from another device: set in a font imported there, and drawn here it would come
+        // out otherwise (here far bigger, whatever typeface stands in for it)
+        {
+            let mut st = s.shared.lock();
+            let layer = procraft_engine::document::LayerId(id);
+            let mut t = st.doc.layer(layer).unwrap().text.clone().unwrap();
+            t.font = "file:/data/fonts/A Font Not Here 91.ttf".to_owned();
+            t.size = 120.0;
+            assert!(st.doc.set_text(layer, t));
+        }
+        let b = s.transform_begin().unwrap();
+        let (cx, cy) = ((b.corners[0] + b.corners[4]) / 2.0, (b.corners[1] + b.corners[5]) / 2.0);
+        s.transform_grab(TransformHandle::Move, cx, cy);
+        s.transform_drag(cx + 30.0, cy + 12.0).unwrap();
+        s.transform_release().unwrap();
+        assert_eq!(s.transform_end(true), None);
+        let now = covered(&layer_pixels(&s, id));
+        assert!(now.abs_diff(first) * 20 < first, "its letters as they were drawn: {first}, {now}");
+        // still text, where it went
+        let t = s.layer_text(id).expect("still text");
+        // (a generic font is drawn in what each device has: such text is drawn again, sharp, as ever)
+        for font in ["inter", "casual", ""] {
+            assert!(crate::text_draw::has_fonts_of(&TextInfo { font: font.to_owned(), ..t.clone() }), "{font:?}");
+        }
+        assert!(!crate::text_draw::has_fonts_of(&t));
+        assert!((t.x - 130.0).abs() < 1e-3 && (t.y - 162.0).abs() < 1e-3, "{} {}", t.x, t.y);
+    }
+
+    #[test]
     fn text_a_transform_turned_is_edited_where_it_is() {
         crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
         let Some(s) = session(Affine::IDENTITY) else { return };
@@ -1715,6 +1752,72 @@ pub(crate) mod tests {
         assert_eq!(s.text_matrix(id), vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         let drawn = crate::text_draw::draw_text_within(&t, Affine::IDENTITY, IRect::from_size(400, 400));
         assert!(most_apart(&layer_pixels(&s, id), &drawn) <= 1);
+    }
+
+    #[test]
+    fn a_text_edited_after_the_canvas_is_flipped_or_cropped_stays_where_it_shows() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let id = text_layer(&s, "Hello");
+        // the columns its letters show in, first and last
+        let shown = |s: &CanvasSession, across: usize| {
+            let px = layer_pixels(s, id);
+            let painted = px.as_chunks::<4>().0.iter().enumerate().filter(|(_, p)| p[3] > 40).map(|(i, _)| i % across);
+            painted.fold((usize::MAX, 0), |(a, b), x| (a.min(x), b.max(x)))
+        };
+        // Edit Text, a letter more, and kept
+        let edit = |s: &CanvasSession, words: &str| {
+            assert_eq!(s.text_begin(Some(id), s.layer_text(id).unwrap()), Some(id));
+            assert!(s.set_text(TextInfo { text: words.to_owned(), ..s.layer_text(id).unwrap() }).is_some());
+            assert!(s.draw_text_into_layer());
+            s.text_end(true);
+        };
+        let first = shown(&s, 400);
+        assert!(first.0 < 120, "{first:?}");
+        s.flip_canvas(true);
+        let flipped = shown(&s, 400);
+        assert!(flipped.1 > 280, "{flipped:?}");
+        edit(&s, "Hellol");
+        let after = shown(&s, 400);
+        assert!(after.1.abs_diff(flipped.1) <= 1, "it begins where it did: {flipped:?}, {after:?}");
+        // the edit and the flip undone: as it was, and where it was
+        s.undo();
+        s.undo();
+        assert_eq!(s.text_matrix(id), vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(shown(&s, 400), first);
+        // 60 off the left
+        assert!(s.crop_canvas(60.0, 0.0, 340.0, 400.0, 0.0, false, 0, 0));
+        assert_eq!(shown(&s, 340).0, first.0 - 60);
+        edit(&s, "Hellol");
+        assert!(shown(&s, 340).0.abs_diff(first.0 - 60) <= 1, "{:?}", shown(&s, 340));
+    }
+
+    #[test]
+    fn undo_after_a_crop_does_not_take_another_step_for_a_text_edit() {
+        crate::add_text_font(include_bytes!("../../../android/app/src/main/assets/fonts/Inter-Regular.ttf").to_vec());
+        let Some(s) = session(Affine::IDENTITY) else { return };
+        let id = text_layer(&s, "Hello");
+        let last = |s: &CanvasSession| {
+            let mut st = s.shared.lock();
+            st.flush();
+            st.canvas.as_ref().unwrap().undo_step()
+        };
+        assert_eq!(s.text_undo_layer(), Some(id));
+        let edited = last(&s).unwrap();
+        // the cropped canvas counts its steps from the first: one numbered as the text's was
+        assert!(s.crop_canvas(0.0, 0.0, 300.0, 300.0, 0.0, false, 0, 0));
+        assert_eq!(last(&s), None);
+        for _ in 0..edited {
+            assert_ne!(s.add_layer(), 0);
+        }
+        assert_eq!(last(&s), Some(edited));
+        assert_eq!(s.text_undo_layer(), None);
+        // the layers and the crop undone, the text's own step is the next again
+        for _ in 0..=edited {
+            s.undo();
+        }
+        assert_eq!(last(&s), Some(edited));
+        assert_eq!(s.text_undo_layer(), Some(id));
     }
 
     #[test]

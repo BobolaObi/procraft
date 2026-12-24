@@ -525,8 +525,9 @@ impl State {
     /// Text layers `layers`, moved by a transform as map `m` does (canvas pixels to canvas
     /// pixels), kept as text there: each text's map takes `m` on, and its letters are drawn again
     /// where it now is, over where the transform showed them (`shown`), sharp at any size and
-    /// turn. Where on the canvas they were drawn; none if nowhere. With no font read in yet they stay as
-    /// the transform left them: drawn, they would be nothing.
+    /// turn. Where on the canvas they were drawn; none if nowhere. With no font read in yet, or one of
+    /// theirs not on this device, they stay as the transform left them: drawn, they would be nothing,
+    /// or in another typeface.
     fn carry_texts(&mut self, layers: &[LayerId], m: Affine, shown: IRect) -> Option<IRect> {
         let full = IRect::from_size(self.doc.width(), self.doc.height());
         let mut drawn: Option<IRect> = None;
@@ -535,7 +536,7 @@ impl State {
             let Some(text) = self.doc.layer(id).and_then(|l| l.text.clone()) else { continue };
             let moved = text.transformed(m);
             let (info, matrix) = (crate::text::TextInfo::from(&moved), moved.matrix());
-            if !self.doc.set_text(id, moved) || !fonts {
+            if !self.doc.set_text(id, moved) || !fonts || !crate::text_draw::has_fonts_of(&info) {
                 continue;
             }
             let region = shown.union(crate::text_draw::text_reach_on_canvas(&info, matrix)).intersect(full);

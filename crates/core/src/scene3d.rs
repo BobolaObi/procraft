@@ -3138,6 +3138,7 @@ impl State {
         if self.scene.as_ref().is_none_or(|s| index == s.current || index >= s.sets.len()) {
             return;
         }
+        let edits = self.edits();
         self.choose_channel(0);
         self.scene_stroke_cancel();
         self.settle();
@@ -3166,6 +3167,15 @@ impl State {
         // meshes picked together share a texture set
         scene.look.active.clear();
         self.ensure_canvas();
+        // the artwork's own layer files hold the set painted on until now, its layers under the same
+        // ids: the next save reads all of this one's, those not painted on since they were last
+        // saved too, or they would be opened again as the other set's
+        if let Some(canvas) = self.canvas.as_mut() {
+            canvas.mark_changed(self.doc.pixel_layer_ids());
+        }
+        // and there is something to save, whatever steps this set's own canvas has counted (neither
+        // count ever goes down: what was noted by one of the other set isn't taken for this one's)
+        self.revision += edits.saturating_sub(self.edits()) + 1;
     }
 
     /// A stroke begins on the model: built in window pixels, drawn on the screen's canvas and
@@ -5781,6 +5791,55 @@ f 1/1 2/2",
         assert!(more > side, "{more} after {side}");
         again.choose_texture_set(0);
         assert_eq!(painted(&again), front);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_texture_set_gone_back_to_and_not_painted_on_is_saved_as_itself() {
+        // the cube's front, top and back in one material, its bottom and sides in another
+        let two = CUBE.replacen("f 1/1", "usemtl front\nf 1/1", 1).replacen("f 1/1 2/2", "usemtl sides\nf 1/1 2/2", 1);
+        let s = CanvasSession::open_model(two.into_bytes(), "two.obj".into(), Vec::new(), "Two".into(), 128).unwrap();
+        if !shown(&s) {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("procraft-model-sets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = || s.save(dir.to_string_lossy().into_owned()).unwrap();
+        let base = |s: &CanvasSession| {
+            let mut guard = s.shared.lock();
+            let st = &mut *guard;
+            let id = st.doc.layers().first().unwrap().id;
+            let (canvas, gpu) = (st.canvas.as_mut().unwrap(), st.gpu.as_ref().unwrap());
+            canvas.render(gpu, &mut st.doc, None);
+            canvas.read_layer(gpu, id).unwrap()
+        };
+        frame(&s, 200);
+        dab(&s);
+        let front = base(&s);
+        save();
+        // the other set painted on, and saved
+        let edits = s.edits();
+        s.choose_texture_set(1);
+        assert!(s.edits() > edits, "something to save");
+        s.turn_model(-100.0, 0.0);
+        frame(&s, 200);
+        dab(&s);
+        let side = base(&s);
+        assert!(side != front);
+        save();
+        // back to the first, only looked at
+        let (edits, revision) = (s.edits(), s.info().revision);
+        s.choose_texture_set(0);
+        assert!(s.edits() > edits && s.info().revision > revision, "something to save, and newly counted");
+        frame(&s, 200);
+        save();
+        let again = CanvasSession::open(dir.to_string_lossy().into_owned()).unwrap();
+        assert!(shown(&again));
+        frame(&again, 200);
+        assert_eq!(again.texture_set(), 0);
+        assert!(base(&again) == front, "the first set is still its own");
+        again.choose_texture_set(1);
+        assert!(base(&again) == side, "and the other");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

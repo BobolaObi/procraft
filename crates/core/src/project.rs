@@ -518,6 +518,9 @@ pub(crate) struct LayersAhead {
 
 /// A layer read ahead (see [`LayersAhead`]).
 struct ReadLayer {
+    /// The canvas it was read on ([`procraft_gpu::Canvas::id`]): another's layers (the canvas across
+    /// a crop, put back by undo while a save reads) number their versions alike.
+    canvas: u64,
     version: u64,
     hash: u64,
     /// None where the folder has these pixels already.
@@ -533,15 +536,15 @@ impl LayersAhead {
         LayersAhead { layers: std::collections::HashMap::new(), history }
     }
 
-    /// Whether layer `id` was read at `version`.
-    fn has(&self, id: LayerId, version: u64) -> bool {
-        self.layers.get(&id).is_some_and(|l| l.version == version)
+    /// Whether layer `id` was read on `canvas` at `version`.
+    fn has(&self, id: LayerId, canvas: u64, version: u64) -> bool {
+        self.layers.get(&id).is_some_and(|l| l.canvas == canvas && l.version == version)
     }
 
-    /// Layer `id` as read, if it was read at `version`: its hash and its pixels (none where the
-    /// folder has them).
-    fn take(&mut self, id: LayerId, version: u64) -> Option<(u64, Option<Vec<u8>>)> {
-        if !self.has(id, version) {
+    /// Layer `id` as read, if it was read on `canvas` at `version`: its hash and its pixels (none
+    /// where the folder has them).
+    fn take(&mut self, id: LayerId, canvas: u64, version: u64) -> Option<(u64, Option<Vec<u8>>)> {
+        if !self.has(id, canvas, version) {
             return None;
         }
         self.layers.remove(&id).map(|l| (l.hash, l.rgba))
@@ -762,6 +765,14 @@ impl crate::State {
             },
             (Some(_), _) => return Ok(None),
         };
+        // one whose file couldn't be read, deleted: its file kept aside before the save tidies it
+        // away (and before the canvas's changed layers are taken: stopped here after, they were
+        // forgotten, and the next save that got through left their files as they were)
+        let gone: Vec<LayerId> = self.unreadable.iter().copied().filter(|id| self.doc.layer(*id).is_none()).collect();
+        for id in gone {
+            keep_unreadable_aside(dir, id)?;
+            self.unreadable.remove(&id);
+        }
         // the time on it up to now saved with it
         self.count_tracked_time();
         let model = self.model_snapshot()?;
@@ -829,7 +840,8 @@ impl crate::State {
             if bounded {
                 let changed = canvas.changed();
                 let read = |id: LayerId| {
-                    !aside.contains(&id) && ahead.as_deref().is_some_and(|a| a.has(id, canvas.layer_version(id)))
+                    !aside.contains(&id)
+                        && ahead.as_deref().is_some_and(|a| a.has(id, canvas.id(), canvas.layer_version(id)))
                 };
                 let unread = before
                     .as_ref()
@@ -860,17 +872,13 @@ impl crate::State {
                         if !changed_now.contains(&id) {
                             continue;
                         }
-                        let (from, to) = (layer_path(dir, id), unreadable_path(dir, id));
-                        if from.exists() && !to.exists() {
-                            fs::copy(&from, &to)
-                                .map_err(|e| file_error(crate::message!("keeping a layer's unreadable file"), e))?;
-                        }
+                        keep_unreadable_aside(dir, id)?;
                         self.unreadable.remove(&id);
                     }
                     // read ahead as it is now: taken as read (its pixels' version hasn't moved)
                     if !aside.contains(&id)
                         && let Some((hash, rgba)) =
-                            ahead.as_deref_mut().and_then(|a| a.take(id, canvas.layer_version(id)))
+                            ahead.as_deref_mut().and_then(|a| a.take(id, canvas.id(), canvas.layer_version(id)))
                     {
                         layers.extend(rgba.map(|rgba| (id, hash, rgba)));
                         continue;
@@ -973,17 +981,6 @@ impl crate::State {
                     Opened::File(_) | Opened::Png(_) => None,
                 });
             }
-        }
-        // one whose file couldn't be read, deleted: its file kept aside before the save tidies it
-        // away
-        let gone: Vec<LayerId> = self.unreadable.iter().copied().filter(|id| self.doc.layer(*id).is_none()).collect();
-        for id in gone {
-            let (from, to) = (layer_path(dir, id), unreadable_path(dir, id));
-            if from.exists() && !to.exists() {
-                fs::copy(&from, &to)
-                    .map_err(|e| file_error(crate::message!("keeping a layer's unreadable file"), e))?;
-            }
-            self.unreadable.remove(&id);
         }
         let gpu = self.gpu.clone();
         let reference_picture = self.reference_picture.clone();
@@ -1513,7 +1510,7 @@ impl CanvasSession {
                 .filter(|&id| changed.contains(&id) || !there.contains(&id))
                 // (one whose file couldn't be read is the snapshot's to see to)
                 .filter(|id| !st.unreadable.contains(id))
-                .filter(|&id| !ahead.has(id, canvas.layer_version(id)))
+                .filter(|&id| !ahead.has(id, canvas.id(), canvas.layer_version(id)))
                 .collect();
             (gpu.clone(), layer_read_bytes(st.doc.width(), st.doc.height()), ids)
         };
@@ -1528,22 +1525,22 @@ impl CanvasSession {
                 let Some(canvas) = st.canvas.as_ref() else { return Ok(()) };
                 let mut reads = Vec::new();
                 for &id in lot {
-                    let version = canvas.layer_version(id);
-                    if st.doc.layer(id).is_none() || ahead.has(id, version) {
+                    let (on, version) = (canvas.id(), canvas.layer_version(id));
+                    if st.doc.layer(id).is_none() || ahead.has(id, on, version) {
                         continue;
                     }
                     // (one the canvas hasn't made yet, added since its last render, is the snapshot's
                     // to read, after its render)
                     let Ok(read) = canvas.start_reading_layer(&gpu, id) else { continue };
-                    reads.push((id, version, read));
+                    reads.push((id, on, version, read));
                 }
                 reads
             };
-            for (id, version, read) in reads {
+            for (id, canvas, version, read) in reads {
                 let rgba = read.pixels().map_err(|e| file_error(crate::message!("reading a layer"), e))?;
                 let hash = pixels_hash(&rgba);
                 let as_there = known.get(&id) == Some(&hash) && there.contains(&id);
-                ahead.layers.insert(id, ReadLayer { version, hash, rgba: (!as_there).then_some(rgba) });
+                ahead.layers.insert(id, ReadLayer { canvas, version, hash, rgba: (!as_there).then_some(rgba) });
             }
             #[cfg(test)]
             std::thread::sleep(std::time::Duration::from_millis(TESTS_READ_AHEAD_PAUSE.get()));
@@ -3959,6 +3956,25 @@ pub(crate) fn unreadable_said(names: &[String]) -> String {
 /// layers (whose folder a save tidies), never written over.
 pub(crate) fn unreadable_path(dir: &Path, id: LayerId) -> PathBuf {
     dir.join(format!("unreadable-{}.png", id.0))
+}
+
+/// Keeps layer `id`'s file in `dir`, which couldn't be read, aside ([`unreadable_path`]) before a
+/// save writes over it or tidies it away: copied, or moved there where it can't be copied (the
+/// storage full, or a file nothing reads at all). A save that stopped at the copy stopped at it
+/// every time, and nothing painted since the artwork was opened could be saved.
+fn keep_unreadable_aside(dir: &Path, id: LayerId) -> Result<(), MobileError> {
+    let (from, to) = (layer_path(dir, id), unreadable_path(dir, id));
+    if !from.exists() || to.exists() {
+        return Ok(());
+    }
+    fs::copy(&from, &to)
+        .map(drop)
+        .or_else(|_| {
+            // (what a copy cut short left there)
+            let _ = fs::remove_file(&to);
+            fs::rename(&from, &to)
+        })
+        .map_err(|e| file_error(crate::message!("keeping a layer's unreadable file"), e))
 }
 
 /// A PNG's RGBA8 pixels, which must be `width` × `height`.

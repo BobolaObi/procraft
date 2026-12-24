@@ -746,6 +746,7 @@ impl CanvasSession {
         }
         st.doc = trial;
         note_layers(crate::message!("duplicate layers"), before.layers().len(), &st.doc);
+        st.copies_made(&pairs);
         if let Some(canvas) = st.canvas.as_mut() {
             canvas.name_next_step(crate::message!("duplicate layers"));
             canvas.duplicate_layers(pairs, before);
@@ -1528,18 +1529,10 @@ impl CanvasSession {
         }
         let (copy, pairs) = st.doc.duplicate(LayerId(id))?;
         then(&mut st.doc, copy);
+        st.copies_made(&pairs);
         if let Some(canvas) = st.canvas.as_mut() {
             canvas.name_next_step(name);
             canvas.duplicate_layers(pairs, before);
-        } else {
-            // its canvas not made yet: each copy waits for it with its layer's pixels as opened
-            let copies: Vec<_> = pairs
-                .iter()
-                .filter_map(|(from, to)| {
-                    st.pending_pixels.iter().find(|(at, _)| at == from).map(|(_, p)| (*to, p.clone()))
-                })
-                .collect();
-            st.pending_pixels.extend(copies);
         }
         st.revision += 1;
         self.shared.frame(st);
@@ -1774,6 +1767,25 @@ pub(crate) fn note_layers(name: &str, before: usize, after: &Document) {
     use crate::trail::{Act, Name, note_named};
     let current = after.layers().iter().position(|l| l.id == after.current()).map_or(-1, |i| i as i64);
     note_named(Act::Layers, Name::step(name), [before as i64, after.layers().len() as i64, current]);
+}
+
+impl crate::State {
+    /// Layers just copied in the document (`pairs`: each layer and its copy) copied in what is kept
+    /// of them beside it and the canvas: with the canvas not made yet, each copy waits for it with
+    /// its layer's pixels as opened; and the copy of a plugin's layer whose data couldn't be read
+    /// takes no strokes either, which would lay it again without what it shows.
+    fn copies_made(&mut self, pairs: &[(LayerId, LayerId)]) {
+        if self.canvas.is_none() {
+            let opened = |id: LayerId| self.pending_pixels.iter().find(|(at, _)| *at == id).map(|(_, p)| p.clone());
+            let copies: Vec<_> = pairs.iter().filter_map(|&(from, to)| Some((to, opened(from)?))).collect();
+            self.pending_pixels.extend(copies);
+        }
+        for &(from, to) in pairs {
+            if self.layer_data_unread.contains(&from) {
+                self.layer_data_unread.insert(to);
+            }
+        }
+    }
 }
 
 impl crate::State {

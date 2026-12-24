@@ -104,6 +104,26 @@ pub(crate) fn has_fonts() -> bool {
     !none_read(&fonts())
 }
 
+/// Whether every font `info` names is here to draw it in: an imported one kept on this device, a
+/// generic one or none (every device draws those in what it has), or a family read in. Drawn
+/// without one, its letters come out in another typeface.
+pub(crate) fn has_fonts_of(info: &TextInfo) -> bool {
+    let f = fonts();
+    let here = |font: &str| {
+        if font.starts_with(FILE) {
+            return font_file(font).is_some();
+        }
+        let generic = ANDROID_GENERIC.iter().chain(&COMPUTER_GENERIC).any(|(name, _)| *name == font);
+        let read_in = |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == font);
+        font.is_empty()
+            || font == INTER
+            || generic
+            || f.aliases.contains_key(font)
+            || f.system.db().faces().any(read_in)
+    };
+    here(&info.font) && info.runs.iter().all(|r| here(&r.font))
+}
+
 /// The family names of faces `ids`.
 fn families_of(db: &fontdb::Database, ids: &[fontdb::ID]) -> Vec<String> {
     let mut names: Vec<String> =

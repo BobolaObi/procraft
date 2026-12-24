@@ -386,6 +386,9 @@ impl CanvasSession {
         // (and the pictures laid round it)
         doc.follow_board(flip);
         let guide_moved = doc.guide != before.guide || doc.board != before.board;
+        // the texts too, so that one edited after stays where it shows
+        doc.move_texts(flip);
+        let texts_moved = doc.layers().iter().any(|l| l.text.is_some());
         // paint kept off the canvas is cut off as the canvas turns over (undone with it)
         let mut outside_dropped = false;
         for id in &ids {
@@ -402,7 +405,7 @@ impl CanvasSession {
             crate::message!("flip canvas vertically")
         });
         // mirrored on the GPU, nothing read back
-        if rasterized || guide_moved || outside_dropped {
+        if rasterized || guide_moved || texts_moved || outside_dropped {
             canvas.flip_layers_and_document(ids, horizontal, before);
         } else {
             canvas.flip_layers(ids, horizontal);

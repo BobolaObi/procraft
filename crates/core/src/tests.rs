@@ -6036,6 +6036,55 @@ fn a_layer_whose_file_cannot_be_read_is_never_saved_over_and_is_kept_aside_once_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A layer whose file nothing reads, nor copies (a folder in its place, standing for a file the
+/// storage gives back no more), deleted while another layer is painted on: its file is moved aside
+/// where it can't be copied, and the save goes through with the paint. It stopped at the copy every
+/// time, so nothing painted since the artwork was opened could be saved.
+#[test]
+fn a_layer_file_that_cannot_be_copied_aside_is_moved_and_the_artwork_still_saves() {
+    let Some(s) = session(100, 100) else { return };
+    s.set_color(0.0, 1.0, 0.0);
+    s.set_brush_size(0.3);
+    s.stroke_begin(PointerKind::Finger, vec![sample(30.0, 30.0, 0.0)]);
+    s.stroke_end(vec![]);
+    let bottom = s.layers().iter().find(|l| l.current).map(|l| l.id).unwrap();
+    let top = s.add_layer();
+    s.stroke_begin(PointerKind::Finger, vec![sample(70.0, 70.0, 0.0)]);
+    s.stroke_end(vec![]);
+    let dir = std::env::temp_dir().join(format!("procraft-unreadable-moved-{}", std::process::id()));
+    let path = dir.to_string_lossy().into_owned();
+    let file = dir.join("layers").join(format!("{bottom}.png"));
+    let aside = dir.join(format!("unreadable-{bottom}.png"));
+    let _ = std::fs::remove_dir_all(&dir);
+    s.save(path.clone()).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let shown = || {
+        let opened = CanvasSession::open(path.clone()).unwrap();
+        {
+            let mut st = opened.shared.lock();
+            st.window_size = (100, 100);
+            st.view = Some(View::fit((100, 100), (100, 100)));
+            st.gpu = Some(Gpu::headless().unwrap());
+        }
+        opened.shared.lock().ensure_canvas();
+        assert!(opened.shared.lock().canvas.is_some());
+        opened
+    };
+    let opened = shown();
+    let told = opened.take_failure().unwrap_or_default();
+    assert!(told.contains("couldn't be read"), "{told}");
+    assert!(opened.select_layer(top));
+    opened.stroke_begin(PointerKind::Finger, vec![sample(50.0, 50.0, 0.0)]);
+    opened.stroke_end(vec![]);
+    assert!(opened.delete_layer(bottom));
+    opened.save(path.clone()).unwrap();
+    assert!(aside.is_dir() && !file.exists(), "moved aside, out of the layers' folder");
+    drop(opened);
+    assert_ne!(pixel(&shown(), 50, 50), [255; 4], "what was painted is in the save");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn straight_alpha_undoes_premultiplying() {
     let px = crate::project::straight_alpha(&[64, 32, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255]);
@@ -12735,8 +12784,14 @@ fn animation_assist_shows_onion_skins_and_plays() {
     s.set_play_frame(None);
     let mut settings = s.animation_settings().unwrap();
     settings.fps = 99;
+    // a change to save, though no undo step (set again as it is, none)
+    let edits = s.edits();
     s.set_animation_settings(settings);
     assert_eq!(s.animation_settings().unwrap().fps, 60);
+    assert_ne!(s.edits(), edits, "the autosave sees it");
+    let edits = s.edits();
+    s.set_animation_settings(s.animation_settings().unwrap());
+    assert_eq!(s.edits(), edits);
     s.set_frame_hold(second, 2);
     assert_eq!(s.frame_hold(second), 2);
     assert!(s.set_animation_assist(false));
@@ -15406,6 +15461,48 @@ fn an_autosave_reads_ahead_and_reads_again_only_what_changed_since() {
     assert_ne!(after, before);
     assert_eq!(shown(&opened(&path)), after);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A crop undone while a save reads the layers ahead: the canvas put back numbers its layers'
+/// versions as the cropped one does (each layer put on it once, in order), so the save took what it
+/// had read of the cropped canvas for the layers of the one put back. A crop that kept the canvas's
+/// size was saved so, the undo gone when the artwork was next opened; any other failed the save.
+/// What was read on another canvas is read again.
+#[test]
+fn a_layer_read_ahead_on_a_cropped_canvas_is_read_again_once_the_crop_is_undone() {
+    let Some(s) = session(100, 100) else { return };
+    s.set_brush_size(0.3);
+    s.stroke_begin(PointerKind::Finger, vec![sample(30.0, 30.0, 0.0)]);
+    s.stroke_end(vec![]);
+    let layer = s.layers().iter().find(|l| l.current).map(|l| l.id).unwrap();
+    let dir = std::env::temp_dir().join(format!("procraft-crop-read-ahead-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.to_string_lossy().into_owned();
+    s.save(path.clone()).unwrap();
+    let opened = CanvasSession::open(path.clone()).unwrap();
+    {
+        let mut st = opened.shared.lock();
+        st.window_size = (100, 100);
+        st.view = Some(View::fit((100, 100), (100, 100)));
+        st.gpu = Some(Gpu::headless().unwrap());
+    }
+    opened.shared.lock().ensure_canvas();
+    // cropped to the same size, ten pixels across: the layer is the new canvas's, to be saved
+    assert!(opened.crop_canvas(10.0, 0.0, 100.0, 100.0, 0.0, false, 0, 0));
+    let known = opened.shared.saving.lock().unwrap().known(&dir);
+    let mut ahead = crate::project::LayersAhead::default();
+    opened.read_layers_ahead(&mut ahead, &dir, &known).unwrap();
+    assert_eq!(ahead.len(), 1, "the cropped layer read ahead");
+    // undone before the snapshot: the canvas from before is back, its layer to be saved again
+    assert_eq!(opened.undo().as_deref(), Some("Crop canvas"));
+    let snapshot = {
+        let mut st = opened.shared.lock();
+        st.save_snapshot(&dir, &known, Some(&mut ahead), false, None).unwrap().expect("a snapshot")
+    };
+    assert_eq!(snapshot.read_again(), vec![layer], "read on the canvas put back, not taken as the cropped one's");
+    drop(snapshot);
+    drop(opened);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A save made while painting goes on is the artwork at one moment, whole: six layers painted a
@@ -27218,6 +27315,47 @@ fn flipping_or_cropping_the_canvas_moves_vector_strokes_as_strokes() {
 }
 
 #[test]
+fn layers_copied_before_the_canvas_is_made_keep_their_pixels() {
+    let rgba = [200, 30, 30, 255].repeat(8 * 8);
+    let image = crate::layers::ThumbnailImage { width: 8, height: 8, rgba };
+    let s = CanvasSession::from_image(image, "Two".to_owned());
+    let first = s.shared.lock().pending_pixels[0].0;
+    assert!(s.duplicate_picked());
+    let st = s.shared.lock();
+    let copy = st.doc.current();
+    assert_ne!(copy, first);
+    let of = |id| st.pending_pixels.iter().find(|(at, _)| *at == id).map(|(_, p)| p.clone());
+    assert!(of(copy).is_some(), "the copy waits for the canvas with its pixels");
+    assert_eq!(of(copy), of(first));
+}
+
+#[test]
+fn a_copy_of_a_vector_layer_whose_strokes_could_not_be_read_takes_no_strokes_either() {
+    let Some((s, _plugins, dir)) = vector_session(160, "unread") else { return };
+    let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
+    s.set_brush_size(0.3);
+    stroke_across(&s, 50.0, 20.0, 100.0);
+    // as opened with its data's file gone: its pixels, and none of its strokes
+    {
+        let mut st = s.shared.lock();
+        let id = procraft_engine::document::LayerId(vector);
+        st.doc.set_plugin_data(id, None);
+        st.layer_data_unread.insert(id);
+    }
+    let one = s.duplicate_layer(vector).unwrap();
+    let drawn = layer_rgba(&s, one);
+    assert!(alpha_in(&drawn, 160, 40, 50) > 0);
+    s.set_tool(ToolKind::Erase);
+    stroke_across(&s, 50.0, 20.0, 100.0);
+    assert!(layer_rgba(&s, one) == drawn, "left as it shows");
+    assert!(s.duplicate_picked());
+    let st = s.shared.lock();
+    assert!(st.plugin_layer_off(st.doc.current()));
+    drop(st);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn laying_a_vector_layer_again_keeps_one_copy_of_it_for_undo() {
     let Some((s, _plugins, dir)) = vector_session(160, "budget") else { return };
     let vector = s.add_plugin_layer(VECTOR_KIND.to_owned());
@@ -28184,6 +28322,52 @@ fn a_vector_layer_keeps_its_data_for_undo_once_and_only_while_the_canvas_keeps_t
     assert_eq!(vector_items(&s, vector).len(), 109);
     s.redo();
     assert_eq!(vector_items(&s, vector).len(), 110);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A canvas with three vector layers flipped again and again: each flip changes every layer's data,
+/// a change a layer, so the steps the canvas keeps come to more changes than it keeps steps. Each
+/// is kept while its step is, and every flip undone, each layer's items are where they were (past
+/// 256 changes the oldest went, and undoing their flips put the pixels back but not the items). They
+/// take little room: a flip and the flip back give the same data, kept once.
+#[test]
+fn flips_undone_put_every_vector_layer_s_items_back_however_many_changes_they_made() {
+    let Some((s, _plugins, dir)) = vector_session(120, "flips") else { return };
+    let layers: Vec<u64> = (0..3u8)
+        .map(|k| {
+            let layer = s.add_plugin_layer(VECTOR_KIND.to_owned());
+            stroke_across(&s, 20.0 + f32::from(k) * 30.0, 10.0, 60.0);
+            layer
+        })
+        .collect();
+    let data = || -> Vec<Option<Vec<u8>>> {
+        let st = s.shared.lock();
+        let of = |id: &u64| {
+            let layer = st.doc.layer(procraft_engine::document::LayerId(*id)).unwrap();
+            layer.plugin.as_ref().unwrap().data.as_deref().cloned()
+        };
+        layers.iter().map(of).collect()
+    };
+    let before = data();
+    assert!(before.iter().all(Option::is_some), "each layer keeps its stroke");
+    let flips = 88;
+    for _ in 0..flips {
+        s.flip_canvas(true);
+    }
+    let whole: usize = data().iter().flatten().map(Vec::len).sum();
+    {
+        let st = s.shared.lock();
+        let canvas = st.canvas.as_ref().unwrap();
+        assert!(st.layer_steps.iter().all(|step| canvas.keeps_step(step.made())));
+        assert!(st.layer_steps.len() > 256, "{} changes kept for the steps the canvas keeps", st.layer_steps.len());
+        let held = crate::plugin_layers::steps_bytes(&st.layer_steps);
+        println!("{} changes hold {held} bytes of the layers' {whole}", st.layer_steps.len());
+        assert!(held <= whole * 6, "{held} bytes held for layers of {whole}");
+    }
+    for _ in 0..flips {
+        s.undo();
+    }
+    assert!(data() == before, "the layers' items once every flip is undone");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
