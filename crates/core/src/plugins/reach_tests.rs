@@ -68,12 +68,15 @@ fn the_phone_has_none_of_the_layout_and_keys_plugins_and_names_what_it_lacks_of_
         ("brush-extras", "randomise_brush"),
         ("brush-extras", "stroke_sound"),
         ("colour-tools", "picker"),
+        // (version 2, their hooks those their features name)
         ("layer-toolbox", "filters"),
+        ("view-tools", "reference_windows"),
     ] {
         let fit = phone_fit(&plugins, name);
         assert_eq!(fit.reach, PluginReach::Part, "{name}: {fit:?}");
         assert!(fit.lacking.iter().any(|l| l == lacks), "{name}: {fit:?}");
     }
+    assert_eq!(phone_fit(&plugins, "layer-toolbox").lacking, ["filters"], "its other tools are there");
     // the folder and the guide's segments (version 2, their parts at run time) reach it all
     for name in ["storage-folder", "radial-segments"] {
         assert_eq!(phone_fit(&plugins, name), PluginFit { reach: PluginReach::All, lacking: vec![], made_for: vec![] });

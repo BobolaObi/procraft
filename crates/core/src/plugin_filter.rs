@@ -603,8 +603,6 @@ mod tests {
         assert!(refused(&huge).is_some());
     }
 
-    /// Every sample in the repo's plugins/ folder, as a file imported and opened on a real canvas:
-    /// a wgpu upgrade can change what WGSL is accepted, and this is what would show it.
     #[test]
     fn a_filter_beside_code_opens_on_a_layer_as_any_other() {
         let Some(s) = session() else { return };
@@ -620,6 +618,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Every filter in the repo's plugins/ folder, as a file imported and opened on a real canvas: a
+    /// wgpu upgrade can change what WGSL is accepted, and this is what would show it. Each filter the
+    /// app comes with must be among them, whichever version its plugin is.
     #[test]
     fn the_samples_compile_and_draw() {
         let Some(s) = session() else { return };
@@ -631,7 +632,7 @@ mod tests {
         // (on a device the repo isn't there: the folder is pushed, and named)
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
         let root = std::env::var_os("PROCRAFT_SAMPLES").map_or(here, std::path::PathBuf::from);
-        let mut count = 0;
+        let mut tried = std::collections::BTreeSet::new();
         // greys across, and clear at the top
         let ramp = (0..64 * 64).flat_map(|i: usize| {
             let (x, y) = (i % 64, i / 64);
@@ -645,8 +646,26 @@ mod tests {
         }
         for sample in std::fs::read_dir(root).unwrap() {
             let folder = sample.unwrap().path();
-            let Ok(manifest) = std::fs::read(folder.join("craft-extension.json")) else { continue };
+            let read = |name: &str| std::fs::read(folder.join(name)).ok();
+            let older = read("craft-extension.json");
+            let version_2 = older.is_none();
+            let Some(manifest) = older.or_else(|| read(crate::plugin_v2::MANIFEST)) else { continue };
             let mut manifest: Value = serde_json::from_slice(&manifest).unwrap();
+            if version_2 {
+                // (its card is a version 1 manifest's: so it is read here, its filters alone)
+                manifest = json!({
+                    "schema": 1,
+                    "id": manifest["id"],
+                    "name": manifest["name"],
+                    "version": manifest["version"],
+                    "publisher": { "name": manifest["author"] },
+                    "description": manifest["description"],
+                    "experimental": false,
+                    "compat": { "procraft": { "interface": 5 } },
+                    "controls": manifest.get("controls").cloned().unwrap_or_else(|| json!([])),
+                    "filters": manifest.get("filters").cloned().unwrap_or_else(|| json!([])),
+                });
+            }
             // its one filter, or each it lists (a filter layer's are tried as the canvas runs them, in
             // plugins.rs)
             let all = manifest["filters"].as_array().cloned().unwrap_or_default();
@@ -710,7 +729,7 @@ mod tests {
                 object.insert("permissions".to_owned(), json!([]));
             }
             let plugin = manifest["id"].as_str().unwrap().to_owned();
-            let dir = store(&format!("sample-{count}"));
+            let dir = store(&format!("sample-{}", tried.len()));
             let plugins = Plugins::with_store(dir.clone());
             let packed: Vec<(&str, &[u8])> =
                 paths.iter().map(String::as_str).zip(codes.iter().map(Vec::as_slice)).collect();
@@ -752,10 +771,20 @@ mod tests {
                 assert_eq!(s.take_failure(), None, "{id}");
                 assert!(s.adjustment_end(false));
                 assert_eq!(layer(&s), before);
-                count += 1;
+                tried.insert(id);
             }
             let _ = std::fs::remove_dir_all(dir);
         }
-        assert!(count >= 4, "{count} samples");
+        let ours = crate::bundled::BUNDLED.iter().flat_map(|(name, bytes)| {
+            let manifest =
+                crate::plugin_file::read_package(bytes).unwrap_or_else(|why| panic!("{name}: {why:?}")).manifest;
+            let alone =
+                manifest.holds.contains(&crate::plugins::PluginPart::Filter) && manifest.shape.filters.is_empty();
+            let listed = manifest.shape.filters.into_iter().filter(|f| f.layer.is_none()).map(|f| f.id);
+            listed.chain(alone.then_some(manifest.id)).collect::<Vec<_>>()
+        });
+        let missed: Vec<String> = ours.filter(|id| !tried.contains(id)).collect();
+        assert!(missed.is_empty(), "never tried: {missed:?}");
+        assert!(tried.len() >= 4, "{tried:?}");
     }
 }

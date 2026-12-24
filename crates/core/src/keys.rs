@@ -447,6 +447,12 @@ impl KeyCombo {
         (1..=MOST_KEY_NAME).contains(&self.key.len()) && self.key.chars().all(fits)
     }
 
+    /// Whether a keyboard can send it: its key a name a press can have, and none of the app's own
+    /// names for the view's moves and its drags ([`VIEW_KEY`], [`DRAGGED`]).
+    pub(crate) fn a_keyboard_sends(&self) -> bool {
+        self.named_plainly() && ![VIEW_KEY, DRAGGED].iter().any(|own| self.key.starts_with(own))
+    }
+
     /// The press as plugins are told it, and write it: its modifiers in this order, each with a `+`
     /// after it, then its key: "command+shift+z", "shift+]", "space".
     pub(crate) fn text(&self) -> String {

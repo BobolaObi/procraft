@@ -2608,8 +2608,15 @@ impl Plugins {
         };
         let places: Vec<PluginPlace> = m.actions.iter().map(|a| a.place).collect();
         let parts = parts_of(&m);
+        // (a version 2 plugin's manifest lists no hooks but those its features name)
+        let mut hooks = m.hooks.clone();
+        for hook in m.shape.features.iter().flat_map(|feature| &feature.hooks) {
+            if !hooks.contains(hook) {
+                hooks.push(*hook);
+            }
+        }
         plugin_fit(
-            (&m.hooks[..], &places[..], &parts[..]),
+            (&hooks[..], &places[..], &parts[..]),
             (&lacking[..], &lacks_places[..], &lacks_parts[..]),
             m.interfaces.clone(),
             here,
@@ -3444,7 +3451,7 @@ impl Plugins {
         let press = KeyCombo::of(&press.key, press.command, press.shift, press.alt);
         // a version 2 plugin's panel: its plugin told, to take in turn
         if self.open_panel().is_none() {
-            return press.named_plainly() && self.v2_panel_key(&press);
+            return press.a_keyboard_sends() && self.v2_panel_key(&press);
         }
         if crate::keys::is_drag(&press) {
             // (looked at with the panel let go: its code may be at work, and shows it when it is done)

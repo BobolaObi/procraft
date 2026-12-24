@@ -54,6 +54,7 @@ fn module(extra: &str) -> Vec<u8> {
         r#"(module
             (memory (export "memory") 4)
             (func (export "procraft_alloc") (param i32) (result i32) (i32.const 32768))
+            (func (export "procraft_start") (result i32) (i32.const 0))
             (func (export "procraft_message") (param i32 i32) (result i32) (i32.const 0))
             {extra})"#
     ))
@@ -445,9 +446,9 @@ fn a_panel_that_asks_for_a_key_is_told_the_next_one_and_no_other() {
     assert!(press("command+y"));
     assert!(!plugins.panel().unwrap().key_press && !press("command+x"));
     assert_eq!(told(&host, "key"), [json!({ "type": "key", "panel": "keys", "press": "command+y" })]);
-    // nor the app's own names for the view's moves, which no keyboard sends
+    // nor the app's own names for the view's moves and its drags, which no keyboard sends
     assert_eq!(show(json!({ "key_press": true, "key_drags": true })), shown);
-    assert!(!press("view:fit"));
+    assert!(!press("view:fit") && !press("shift+drag:brush-size"));
     assert!(press("shift+drag"), "asked for, they are");
     assert_eq!(told(&host, "key"), [json!({ "type": "key", "panel": "keys", "press": "shift+drag" })]);
     for wrong in [json!({ "key_press": 1 }), json!({ "key_drags": "yes" }), json!({ "if_open": 0 })] {
@@ -691,6 +692,7 @@ fn the_app_is_woken_with_another_generation_for_whatever_a_plugin_changes_of_its
                 (memory (export "memory") 2)
                 (data (i32.const 64) "{method}") (data (i32.const 128) "{quoted}")
                 (func (export "procraft_alloc") (param i32) (result i32) (i32.const 32768))
+                (func (export "procraft_start") (result i32) (i32.const 0))
                 (func (export "procraft_message") (param i32 i32) (result i32)
                     (drop (call $call (i32.const 64) (i32.const {}) (i32.const 128) (i32.const {}))) (i32.const 0))
                 (func (export "procraft_control") (param i32 f32))
@@ -728,7 +730,7 @@ fn the_ipad_reads_its_looks_again_as_it_is_woken() {
     };
     let woke = body("    func woke() {");
     assert!(woke.contains("if store.generation() != looksAt {\n            changed()"), "{woke}");
-    let looks = body("    private func followLooks() {");
+    let looks = body("    private func followLooks(");
     let (kept, read) = (looks.find("looksAt = store.generation()"), looks.find("Look.shared"));
     assert!(kept.is_some() && kept < read, "read before the looks are: {looks}");
 }
