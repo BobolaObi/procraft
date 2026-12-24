@@ -2279,7 +2279,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                         // brushes are and the canvas's screen comes up (not a plugin's own artwork,
                         // which its plugin may change)
                         if (it.first.pluginKind() == null) it.first.beginCanvas()
-                        it.first.openBrushes(brushesDir)
+                        keepBrushes.reading { it.first.openBrushes(brushesDir) }
                         // its time-lapse's frames counted here too, not on the app's thread (thousands of files)
                         Triple(it.first, it.second, runCatching { io.github.artcraftandroid.procraft.core.TimeLapse(it.second) }.getOrNull())
                     }

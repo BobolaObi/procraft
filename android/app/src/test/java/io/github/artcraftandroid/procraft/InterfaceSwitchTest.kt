@@ -54,6 +54,19 @@ class InterfaceSwitchTest {
     }
 
     @Test
+    fun a_file_the_app_was_opened_with_comes_in_once() {
+        val opened = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://files/picture.png"), "image/png")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertTrue(InterfaceSwitch.askedNow(opened, restored = false))
+        // the system ended the app, hours later: the activity is made again with the same intent
+        assertFalse(InterfaceSwitch.askedNow(opened, restored = true))
+        // left with Back, then started from Recents: the same intent, marked so
+        val fromRecents = Intent(opened).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        assertFalse(InterfaceSwitch.askedNow(fromRecents, restored = false))
+        assertTrue(InterfaceSwitch.askedNow(null, restored = false))
+    }
+
+    @Test
     fun a_file_opened_with_the_app_goes_on_to_the_interface_chosen_readable() {
         val file = Uri.parse("content://files/picture.procreate")
         val opened = Intent(Intent.ACTION_VIEW).setDataAndType(file, "application/octet-stream").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

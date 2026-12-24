@@ -27,6 +27,7 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -86,6 +87,28 @@ class PocketKeptTest {
     }
 
     @Test
+    fun anArtworkOpenedMeanwhileReadsTheLibraryOnceItIsKept() {
+        val writing = java.util.concurrent.CountDownLatch(1)
+        val held = java.util.concurrent.CountDownLatch(1)
+        val s = session {
+            writing.countDown()
+            held.await()
+            true
+        }
+        runBlocking(kotlinx.coroutines.Dispatchers.Default) {
+            val keep = PocketKeepBrushes("brushes", this) {}
+            keep.changed(s)
+            writing.await()
+            val read = async { keep.reading { calls.add("read") } }
+            kotlinx.coroutines.delay(100)
+            assertFalse(read.isCompleted)
+            held.countDown()
+            read.await()
+        }
+        assertEquals(listOf("keepBrushes(brushes)", "read"), calls)
+    }
+
+    @Test
     fun aLibraryThatCantBeKeptIsToldOnceUntilItIs() {
         var works = false
         val s = session { works }
@@ -114,6 +137,9 @@ class PocketKeptTest {
         for (i in at) assertTrue(lines[i], "vm.libraryChanged()" in lines[i] + lines[i + 1])
         val model = File(dir, "PocketViewModel.kt").readText()
         assertTrue("if (!front) keepBrushes.changed(s)" in model.substringAfter("fun appInFront("))
+        // and an artwork opening reads it in its turn
+        val reads = model.lines().filter { ".openBrushes(" in it }
+        assertTrue("$reads", reads.isNotEmpty() && reads.all { "keepBrushes.reading {" in it })
     }
 
     @Test

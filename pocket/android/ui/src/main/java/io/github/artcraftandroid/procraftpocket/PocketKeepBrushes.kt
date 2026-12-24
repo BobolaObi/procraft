@@ -37,6 +37,12 @@ class PocketKeepBrushes(
     /** [s]'s library kept before going on, after the writes asked for already (the canvas closes next). */
     suspend fun now(s: CanvasSessionInterface) = write(s) { it.keepBrushes(dir) }
 
+    /**
+     * What [read] reads of the library's files, after the writes asked for already: an artwork opened while the last one's
+     * brushes (a big set just brought in) were still being kept read the library without them, and kept it so later.
+     */
+    suspend fun <T> reading(read: () -> T): T = writes.withLock { read() }
+
     private fun later(s: CanvasSessionInterface, waits: AtomicReference<CanvasSessionInterface?>, keep: (CanvasSessionInterface) -> Boolean) {
         if (waits.getAndSet(s) === s) return
         scope.launch {

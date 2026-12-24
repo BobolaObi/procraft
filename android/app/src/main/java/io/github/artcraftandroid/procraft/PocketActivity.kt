@@ -53,8 +53,8 @@ class PocketActivity : ComponentActivity() {
                 shareLog = { shareLog(this, model.viewModelScope) { model.tell(LOG_NOT_READY) } },
             ) { dir -> InterfaceSwitch.switch(this, InterfaceChoice.FULL, dir) }
         }
-        // made again (turned, or the system ended the app meanwhile), what it was started with was done
-        if (savedInstanceState == null) takeIn(intent)
+        // made again (turned, or the system ended the app meanwhile) or back from Recents, what it was started with was done
+        if (InterfaceSwitch.askedNow(intent, savedInstanceState != null)) takeIn(intent)
     }
 
     /**

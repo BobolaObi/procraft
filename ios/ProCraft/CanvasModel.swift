@@ -1170,8 +1170,8 @@ final class CanvasModel {
     }
 
     /// Brush files brought in with no artwork open join the library now: off the main thread, each
-    /// read a brush at a time (a big set is never held whole), oldest first. A file not read yet
-    /// stays for the next canvas if this one closes first.
+    /// read a brush at a time (a big set is never held whole), oldest first. A file whose brushes
+    /// haven't joined yet stays for the next canvas if this one closes first.
     private func addPendingBrushes() {
         let session = session
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1191,9 +1191,14 @@ final class CanvasModel {
                     DeviceMemory.tell()
                     session.makeEngineBrushes(read: read, reading: reading)
                 }
-                try? manager.removeItem(at: file)
                 DispatchQueue.main.async {
-                    guard let self, let read else { return }
+                    // the artwork left meanwhile: the file waits for the next one's canvas
+                    guard let self, OpenCanvas.shared.model === self else { return }
+                    try? FileManager.default.removeItem(at: file)
+                    guard let read else {
+                        self.showNotice(tr("This file has no brushes in it."), warning: true)
+                        return
+                    }
                     self.brushesRead.append(read)
                     self.addBrushesRead()
                     // only what went wrong: what came in is said as it joins

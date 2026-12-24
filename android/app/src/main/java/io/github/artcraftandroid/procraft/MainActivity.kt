@@ -89,12 +89,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val askedNow = InterfaceSwitch.askedNow(intent, savedInstanceState != null)
         // the phone interface chosen (Prefs' Pocket / Full): it shows instead, handed what this was
         // started with, before anything of the full interface's is made
         if (InterfaceSwitch.chosen(this) == io.github.artcraftandroid.procraft.core.InterfaceChoice.PHONE) {
             super.onCreate(savedInstanceState)
             handedOn = true
-            startActivity(InterfaceSwitch.intentFor(this, io.github.artcraftandroid.procraft.core.InterfaceChoice.PHONE, intent, null))
+            startActivity(InterfaceSwitch.intentFor(this, io.github.artcraftandroid.procraft.core.InterfaceChoice.PHONE, intent.takeIf { askedNow }, null))
             finish()
             return
         }
@@ -135,9 +136,11 @@ class MainActivity : ComponentActivity() {
                 window.colorMode = if (wide) android.content.pm.ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT else android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT
             }
         }
-        importOpened(intent)
-        // an artwork the phone interface had open as it switched here
-        if (savedInstanceState == null) openHandedOver(intent)
+        if (askedNow) {
+            importOpened(intent)
+            // an artwork the phone interface had open as it switched here
+            openHandedOver(intent)
+        }
     }
 
     /** Opens the artwork the phone interface switched here with, once. */

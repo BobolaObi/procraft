@@ -43,6 +43,14 @@ object InterfaceSwitch {
     }
 
     /**
+     * Whether an activity made with [intent] is to do what it asks (bring in the file it was opened with): not one made
+     * again after the system ended the app ([restored]), nor one started from Recents. Both are given the intent of long
+     * ago once more, and its file would come in again, the fresh copy open in place of the work done since.
+     */
+    fun askedNow(intent: Intent?, restored: Boolean): Boolean =
+        !restored && ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
+    /**
      * What starts the interface [to]: the one already running brought forward rather than another
      * made; the file [from] was opened with (or shared) handed on, and the artwork in [artworkDir]
      * to open.

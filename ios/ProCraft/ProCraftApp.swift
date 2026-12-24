@@ -316,7 +316,12 @@ struct RootView: View {
                     GalleryModel.shared.importOpened(url)
                     return
                 }
-                open.afterLeaving = { GalleryModel.shared.importOpened(url) }
+                // (with others opened while it was being saved, all of them)
+                let before = open.afterLeaving
+                open.afterLeaving = {
+                    before?()
+                    GalleryModel.shared.importOpened(url)
+                }
                 open.onClose()
             }
         #if DEBUG
