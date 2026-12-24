@@ -617,6 +617,13 @@ impl CanvasSession {
             Entry { id: id.clone(), name: unique_in(&list, tr(STOCK_NAME)), stock_name: Some(true), stock, sets: card };
         self.update_index(&dir, |list, _| list.push(entry)).then(|| self.place_of(&id)).flatten()
     }
+
+    /// What to tell of the brushes just opened ([`CanvasSession::open_brushes`]): the person's own
+    /// library couldn't be read, and the one the app comes with is in its place, or stands in for it.
+    /// Once for each opening, and none if theirs was read, or there was none.
+    pub fn take_brushes_unread(&self) -> Option<String> {
+        self.shared.lock().libraries.said.take().map(str::to_owned)
+    }
 }
 
 impl CanvasSession {
@@ -887,13 +894,6 @@ impl CanvasSession {
             }
         }
         (sets, choices, read.is_ok())
-    }
-
-    /// What to tell of the brushes just opened ([`CanvasSession::open_brushes`]): the person's own
-    /// library couldn't be read, and the one the app comes with is in its place, or stands in for it.
-    /// Once for each opening, and none if theirs was read, or there was none.
-    pub fn take_brushes_unread(&self) -> Option<String> {
-        self.shared.lock().libraries.said.take().map(str::to_owned)
     }
 
     /// Whether the library in use only stands in for the person's own, there but not readable as the

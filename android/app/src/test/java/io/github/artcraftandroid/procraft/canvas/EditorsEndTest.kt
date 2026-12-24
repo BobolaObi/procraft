@@ -22,6 +22,6 @@ class EditorsEndTest {
             assertTrue("$end in $ends", end in ends)
         }
         // the studio's own end forgets that its brush was new, so a later Cancel deletes nothing
-        assertTrue("studioNew = false" in body("private fun studioClosed("))
+        assertTrue("studioNew = null" in body("private fun studioClosed("))
     }
 }
