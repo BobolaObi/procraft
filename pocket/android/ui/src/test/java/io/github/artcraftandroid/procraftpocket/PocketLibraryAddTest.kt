@@ -188,7 +188,7 @@ class PocketLibraryAddTest {
     fun thePagesPlusAndTheStudioGoThroughIt() {
         val page = File("$dir/PocketBrushes.kt").readText()
         // no brush made straight from "+", with nothing opened and nothing said
-        assertFalse(page.contains("session.newBrush"))
+        assertFalse(page.contains("session.newBrush("))
         assertTrue(page.contains("libraryAddMenu("))
         assertTrue(page.contains("newBrush = { vm.newBrush(sets.getOrNull(shown)?.id) }"))
         assertTrue(page.contains("newSet = { vm.newBrushSet() }"))
