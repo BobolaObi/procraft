@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 //! The big pictures of our shapes and grains are drawn one at a time, on a thread of their own,
 //! each within a bound of memory, and what drawing one holds is let go of before the next: brushes
 //! chosen one after another (their pictures drawn as a first start draws a chosen brush's, before

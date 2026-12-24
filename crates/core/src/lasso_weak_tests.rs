@@ -342,6 +342,7 @@ fn a_growing_fill_s_frames_on_a_weak_tablet_cost_what_it_grew_by() {
 /// was drawn, how long apart they were and how long after the pen each showed the region (the middle
 /// one and the most), and how long after the lift it was all laid, ms.
 #[derive(Debug)]
+#[allow(dead_code)] // (printed whole)
 struct Lived {
     frames: usize,
     apart: (f64, f64),

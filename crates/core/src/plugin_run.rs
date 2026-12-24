@@ -1659,20 +1659,8 @@ impl Running {
         Ok(running)
     }
 
-    /// `bytes` started as [`Running::start_on`] does, told `controls`, what it `kept` (if it keeps
-    /// anything), and on the key hook the app's shortcuts.
-    #[cfg(test)]
-    pub(crate) fn start_told(
-        bytes: &[u8],
-        controls: &[f32],
-        hooks: &[Hook],
-        permissions: &[PluginPermission],
-        kept: Option<&[u8]>,
-    ) -> Result<Running, Stop> {
-        Running::start_told_on(&engine(), bytes, controls, hooks, permissions, kept)
-    }
-
-    /// The same, on `engine`.
+    /// `bytes` started on `engine` as [`Running::start_on`] does, told `controls`, what it `kept` (if
+    /// it keeps anything), and on the key hook the app's shortcuts.
     pub(crate) fn start_told_on(
         engine: &Engine,
         bytes: &[u8],

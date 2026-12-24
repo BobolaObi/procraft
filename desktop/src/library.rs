@@ -281,7 +281,7 @@ struct Pinch {
 }
 
 /// What Delete asks about.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Deleting {
     Set(u64),
     Brush(u64),

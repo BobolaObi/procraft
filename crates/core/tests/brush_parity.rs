@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 //! The brushes the app comes with: the stock sets and ours from before (the Legacy set) are there,
 //! each brush draws a stroke of its own, and the pressure, grain and wet controls do what their
 //! names say.
@@ -31,7 +31,7 @@ fn find(s: &CanvasSession, set: &str, name: &str) -> Option<(u32, u32)> {
 
 fn setting(s: &CanvasSession, set: &str, name: &str, key: &str) -> Option<f32> {
     let (set, index) = find(s, set, name)?;
-    assert!(s.select_brush_by_id(number(&s, set, index)));
+    assert!(s.select_brush_by_id(number(s, set, index)));
     s.studio_begin();
     let value = s.studio_settings(vec![key.to_owned()]).first().copied();
     s.studio_end(false);
@@ -42,7 +42,7 @@ fn setting(s: &CanvasSession, set: &str, name: &str, key: &str) -> Option<f32> {
 /// the darkest alpha along its middle.
 fn stroke(s: &CanvasSession, set: &str, name: &str, pressure: f32) -> (usize, u128) {
     let (set, index) = find(s, set, name).expect("the brush");
-    assert!(s.select_brush_by_id(number(&s, set, index)));
+    assert!(s.select_brush_by_id(number(s, set, index)));
     s.studio_begin();
     s.set_studio_setting("streamline".to_owned(), 0.0);
     s.studio_end(true);

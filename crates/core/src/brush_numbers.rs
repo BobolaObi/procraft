@@ -335,10 +335,6 @@ impl CanvasSession {
         self.brush_as_file_by_id(self.shared.lock().brush_id((set as usize, index as usize)))
     }
 
-    pub(crate) fn write_brush_file(&self, set: u32, index: u32, path: String) -> Result<(), MobileError> {
-        self.write_brush_file_by_id(self.shared.lock().brush_id((set as usize, index as usize)), path)
-    }
-
     pub(crate) fn brush_set_as_file(&self, set: u32) -> Option<Vec<u8>> {
         self.brush_set_as_file_by_id(self.set_id(set))
     }
@@ -401,7 +397,9 @@ mod tests {
     }
 
     /// What can land in the library while a brush's menu or question is open.
-    fn meanwhile() -> Vec<(&'static str, fn(&CanvasSession))> {
+    type Landing = (&'static str, fn(&CanvasSession));
+
+    fn meanwhile() -> Vec<Landing> {
         vec![
             ("nothing", |_| ()),
             ("a set joins at the top", |s| _ = s.new_brush_set()),
