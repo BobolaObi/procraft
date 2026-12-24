@@ -475,6 +475,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let took;
         // the GPU it was sent to
         let sent_to;
+        shared.others_first();
         {
             let mut guard = shared.lock();
             // frames held since the image was asked for (the brush studio's pad being drawn again
@@ -533,6 +534,11 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             sent_to = st.gpu.clone();
             st.draw_frame(&view, format, size, profile, started);
             drop(waits_for_none);
+            #[cfg(test)]
+            if let ms @ 1.. = shared.frames_hold_ms.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(ms));
+                st.needs_frame = true;
+            }
             left = unshown(st);
             // (a layer laid whole again is something to save, though nothing else changed)
             if std::mem::take(&mut st.laid_beside.to_save) {

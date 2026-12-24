@@ -133,6 +133,40 @@ pub(crate) fn laid(device: &wgpu::Device, (in_place, dry, passed): (u64, u64, u6
     m.pending_ms += ms.max(0.0);
 }
 
+/// How many pixels a millisecond a modelled GPU goes through (see [`model_pixels`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PixelRates {
+    /// Of the composite made again, all its layers.
+    pub composited: f64,
+    /// Of a fill's region, copied into its stroke's texture.
+    pub uploaded: f64,
+    /// Of the composite's smaller copies, each the average of those under it.
+    pub copied: f64,
+}
+
+/// The rates given (see [`model_pixels`]).
+static PIXELS: Mutex<Vec<(wgpu::Device, PixelRates)>> = Mutex::new(Vec::new());
+
+/// Models `device`, slow already (see [`model_slow`]), as going through pixels as fast as `rates`
+/// say too (none: they cost nothing beside a render's while).
+pub fn model_pixels(device: &wgpu::Device, rates: Option<PixelRates>) {
+    let mut all = PIXELS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|(d, _)| d != device);
+    all.extend(rates.map(|r| (device.clone(), r)));
+}
+
+/// A render about to be sent went from `before` to `after` pixels composited, uploaded and copied:
+/// their time, given to the next submission.
+pub(crate) fn went_over(device: &wgpu::Device, before: [u64; 3], after: [u64; 3]) {
+    let Some(m) = of(device) else { return };
+    let rates =
+        PIXELS.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(d, _)| d == device).map(|(_, r)| *r);
+    let Some(rates) = rates else { return };
+    let each = before.iter().zip(after).zip([rates.composited, rates.uploaded, rates.copied]);
+    let ms: f64 = each.map(|((was, now), rate)| now.saturating_sub(*was) as f64 / rate.max(1e-9)).sum();
+    lock(&m).pending_ms += ms.max(0.0);
+}
+
 /// A piece of a render about to be sent on its own laid `in_place` and `dry` work: its time, given to
 /// the next submission, where the device is modelled so (see [`model_slow_by_piece`]).
 pub(crate) fn piece(device: &wgpu::Device, (in_place, dry): (u64, u64)) {

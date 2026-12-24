@@ -346,3 +346,162 @@ fn filter_layers_cost() {
     assert!(whole.as_millis() < 400, "{whole:?}");
     assert!(square.as_millis() < 40, "{square:?}");
 }
+
+/// #644: a fill growing on a large canvas had the composite made again in the rectangle about all
+/// its changed parts, most of the canvas for a thin wedge across it; now in the parts alone, all of
+/// them in the same passes. It shows the same, byte for byte, at every frame and once laid: the
+/// composite, and the canvas zoomed out from its smaller copies, through layers of every kind
+/// (multiplied, a group, a mask, one clipped to the layer drawn on, plain ones above), composited
+/// from every layer or around cached pictures, with no filter layer, one that reads each pixel alone,
+/// one that reads around it and one that reads anywhere. The parts are a wedge's and its mirror
+/// image's, which cross. Printed: the pixels composited and copied, whole and in parts. Bounds: none
+/// apart; under half the pixels, but where a filter reads around.
+#[test]
+fn a_growing_fill_composited_in_its_parts_shows_as_in_the_rectangle_about_them() {
+    use procraft_engine::geom::{IRect, Vec2};
+    use procraft_engine::view::View;
+    use procraft_gpu::{StrokeStyle, StrokeTool, Target, read_texture, wgpu};
+    const SIDE: u32 = 640;
+    const WINDOW: u32 = 160;
+    let Some(gpu) = gpu() else { return };
+    // a picture see-through here and there (premultiplied)
+    let picture = |seed: u32, colour: [u32; 3]| -> Vec<u8> {
+        let pixels = (0..SIDE * SIDE).flat_map(|i| {
+            let (x, y) = (i % SIDE, i / SIDE);
+            let a = (x * (seed + 2) / 3 + y * seed + (x * y) / 97) % 256;
+            let [r, g, b] = colour.map(|c| (c * a / 255) as u8);
+            [r, g, b, a as u8]
+        });
+        pixels.collect()
+    };
+    // where the region changed at frame `k`: a slanting wedge 32 rows a rectangle, and its mirror image
+    let wedge = |k: i32| -> Vec<(IRect, Vec<u8>)> {
+        let covered = |r: IRect| {
+            let pixels = (0..r.area() as u32).map(|i| if i % 11 == 0 { (i * 7 % 256) as u8 } else { 255 });
+            (r, pixels.collect::<Vec<u8>>())
+        };
+        let bands = (1..19).map(move |b| IRect::new(20 + (28 - k) * b, 32 * b, 60 + (29 - k) * b, 32 * b + 32));
+        let mirrored = |r: IRect| IRect::new(SIDE as i32 - r.x1, r.y0, SIDE as i32 - r.x0, r.y1);
+        bands.flat_map(|r| [r, mirrored(r)]).map(covered).collect()
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let window = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("window"),
+        size: wgpu::Extent3d { width: WINDOW, height: WINDOW, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let window_view = window.create_view(&Default::default());
+    let to_screen = View::fit((SIDE, SIDE), (WINDOW, WINDOW)).to_screen();
+    // each frame's composite and window, the layer once laid; the pixels composited and copied
+    let drawn = |filter: Option<&str>, cached: bool, parted: bool| -> (Vec<Vec<u8>>, u64, u64) {
+        let mut doc = Document::new(SIDE, SIDE);
+        let base = doc.current();
+        let multiplied = doc.add_layer();
+        doc.set_blend(multiplied, BlendMode::Multiply);
+        let green = doc.add_layer();
+        let screened = doc.add_layer();
+        doc.set_blend(screened, BlendMode::Screen);
+        doc.set_current(green);
+        doc.toggle_pick(screened);
+        let group = doc.group_chosen().unwrap();
+        doc.set_opacity(group, 0.7);
+        doc.set_current(group);
+        let on = doc.add_layer();
+        let mask = doc.add_mask(on).unwrap();
+        let clipped = doc.add_layer();
+        doc.set_blend(clipped, BlendMode::Overlay);
+        doc.set_clipped(clipped, true);
+        if let Some(filter) = filter {
+            doc.add_filter_layer(LayerFilter::new(filter, []), "Filter");
+        }
+        let plain = doc.add_layer();
+        doc.set_opacity(plain, 0.6);
+        let top = doc.add_layer();
+        doc.set_current(on);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.set_layer_filters(filters(&gpu));
+        canvas.set_cache_composites(cached);
+        canvas.show_from_copies(true);
+        canvas.set_parted_composite(parted);
+        let pictures = [(base, 1, [250, 240, 200]), (multiplied, 2, [90, 160, 250]), (green, 3, [40, 200, 60])];
+        let more = [(screened, 4, [200, 40, 160]), (on, 5, [240, 230, 40]), (mask, 6, [255, 255, 255])];
+        let above = [(clipped, 7, [30, 120, 220]), (plain, 8, [255, 140, 0]), (top, 9, [20, 20, 20])];
+        for (id, seed, colour) in pictures.into_iter().chain(more).chain(above) {
+            canvas.put_layer(id, picture(seed, colour));
+        }
+        let mut frame = |canvas: &mut Canvas| {
+            // (caches are remade a little each render)
+            for _ in 0..200 {
+                let target = Target {
+                    view: &window_view,
+                    format,
+                    size: (WINDOW, WINDOW),
+                    to_screen,
+                    surround: [0.15; 3],
+                    grid: None,
+                    selection: None,
+                    backdrop: None,
+                    convert: None,
+                    lut: None,
+                    crisp_from: f32::INFINITY,
+                    look: None,
+                    traced: false,
+                };
+                canvas.render(&gpu, &mut doc, Some(target));
+                if !canvas.wants_render() {
+                    break;
+                }
+            }
+            assert_eq!(gpu.errors(), 0, "GPU validation errors");
+            [canvas.read_composite(&gpu).unwrap(), read_texture(&gpu, &window, WINDOW, WINDOW).unwrap()]
+        };
+        let mut shown: Vec<Vec<u8>> = frame(&mut canvas).into();
+        assert!(canvas.composites_cached() == cached || filter.is_some(), "composited around caches: {cached}");
+        let before = (canvas.composited_pixels(), canvas.copied_pixels());
+        canvas.begin_stroke(on, StrokeStyle::new(StrokeTool::Paint, [0.8, 0.2, 0.4], 0.8).as_fill());
+        let first = IRect::new(300, 300, 340, 340);
+        canvas.fill_stroke(first, vec![200; first.area() as usize]);
+        for k in 0..5 {
+            canvas.fill_stroke_parts(wedge(k));
+            shown.extend(frame(&mut canvas));
+        }
+        let after = (canvas.composited_pixels(), canvas.copied_pixels());
+        canvas.end_stroke();
+        shown.extend(frame(&mut canvas));
+        shown.push(canvas.read_layer(&gpu, on).unwrap());
+        assert!(canvas.last_copies_read().is_some(), "shown from the smaller copies");
+        // (the strokes' own places: the crossing's middle is painted)
+        assert!(to_screen.apply(Vec2::new(320.0, 320.0)).is_finite());
+        (shown, after.0 - before.0, after.1 - before.1)
+    };
+    let mut wrong = Vec::new();
+    for filter in [None, Some("t.grey"), Some("t.box"), Some("t.mirror")] {
+        for cached in [false, true] {
+            let what = format!("{} filter, caches {cached}", filter.unwrap_or("no"));
+            let (whole, all, all_copied) = drawn(filter, cached, false);
+            let (parts, few, few_copied) = drawn(filter, cached, true);
+            let apart: Vec<usize> = whole
+                .iter()
+                .zip(&parts)
+                .map(|(a, b)| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b).count())
+                .collect();
+            println!(
+                "{what}: {all} pixels composited whole, {few} in parts; {all_copied} copied, {few_copied} in parts; \
+                 pixels apart in each picture {apart:?}"
+            );
+            if whole.len() != parts.len() || apart.iter().any(|&n| n > 0) {
+                wrong.push(format!("{what}: {apart:?} pixels apart"));
+            }
+            let reads_around = matches!(filter, Some("t.box" | "t.mirror"));
+            if !reads_around && (few * 2 > all || few_copied * 2 > all_copied) {
+                wrong.push(format!("{what}: {few} of {all} pixels composited, {few_copied} of {all_copied} copied"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}

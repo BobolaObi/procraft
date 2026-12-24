@@ -125,6 +125,8 @@ mod lag_table_tests;
 mod lasso_fill;
 #[cfg(test)]
 mod lasso_fill_tests;
+#[cfg(test)]
+mod lasso_weak_tests;
 #[cfg(target_os = "ios")]
 mod layer;
 mod layer_bundle;
@@ -2414,6 +2416,13 @@ pub(crate) struct Shared {
     pub(crate) previews_watched: std::sync::atomic::AtomicBool,
     /// Where `state` was last taken, for the log when a wait on it is long.
     holder: held::Holder,
+    /// How long each frame holds the canvas beside its work, ms, another asked for then: for tests.
+    #[cfg(test)]
+    pub(crate) frames_hold_ms: std::sync::atomic::AtomicU64,
+    /// How often a frame about to take the canvas was held back for others' calls, each a look
+    /// ([`OTHERS_LOOK`]): for tests.
+    #[cfg(test)]
+    pub(crate) frames_held_back: std::sync::atomic::AtomicU64,
     /// What the session's own threads have done (see [`CanvasSession::activity`]).
     pub(crate) counts: activity::Counts,
     /// Changes told to the autosave, which waits for one (shared with its thread, which mustn't
@@ -2657,6 +2666,11 @@ fn tell_v2_frame(st: &mut State, hooks: &Arc<hooks::Hooks>) {
     }
 }
 
+/// The longest a frame leaves the canvas to calls that waited long for it (see
+/// [`Shared::others_first`]), and how often it looks whether they are done.
+const OTHERS_MOST: std::time::Duration = std::time::Duration::from_millis(40);
+const OTHERS_LOOK: std::time::Duration = std::time::Duration::from_micros(500);
+
 impl Shared {
     #[track_caller]
     pub(crate) fn lock(&self) -> parking_lot::MutexGuard<'_, State> {
@@ -2665,13 +2679,28 @@ impl Shared {
             Some(guard) => guard,
             None => {
                 let began = std::time::Instant::now();
-                let guard = self.wait_for(at);
+                let guard = self.holder.waiting(|| self.wait_for(at));
                 held::waited(at, began.elapsed(), &self.holder);
                 guard
             }
         };
         self.holder.took(at);
         self.turns_done(guard)
+    }
+
+    /// Before a frame takes the canvas again: a call kept from it long (by the frames before, on a
+    /// GPU they are slow on) goes first, with those its thread makes right after, [`OTHERS_MOST`] at
+    /// most. The app's own thread reads the layers, the undo steps and more one after another as
+    /// something changes; with a frame begun between each two it waited for as many frames. Never
+    /// while a stroke is drawn: its frames wait for nothing (and its input for none of them, put by
+    /// for the next: see [`Shared::pen_waits_for_frames`]).
+    pub(crate) fn others_first(&self) {
+        let began = std::time::Instant::now();
+        while !self.pen_waits_for_frames() && self.holder.others_due() && began.elapsed() < OTHERS_MOST {
+            #[cfg(test)]
+            self.frames_held_back.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(OTHERS_LOOK);
+        }
     }
 
     /// `guard`, with what waited its turn after the stroke's input done (the stroke's end, left to
@@ -4028,6 +4057,10 @@ impl CanvasSession {
                 previews_pending: std::sync::atomic::AtomicU64::new(0),
                 previews_watched: std::sync::atomic::AtomicBool::new(false),
                 holder: held::Holder::default(),
+                #[cfg(test)]
+                frames_hold_ms: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(test)]
+                frames_held_back: std::sync::atomic::AtomicU64::new(0),
                 counts: activity::Counts::default(),
                 nudge: Arc::new(activity::Nudge::default()),
                 desk: parking_lot::Mutex::default(),

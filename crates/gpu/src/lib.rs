@@ -38,7 +38,9 @@ pub use fresh_check::FreshFound;
 #[doc(hidden)]
 pub use pass_times::PASS_TIMES_BYTES;
 pub use pass_times::{PASSES, Pass, PassTimesSaid};
-pub use slow_model::{SlowModel, model_own_whiles, model_slow, model_slow_by_piece, take_most_behind};
+pub use slow_model::{
+    PixelRates, SlowModel, model_own_whiles, model_pixels, model_slow, model_slow_by_piece, take_most_behind,
+};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 #[doc(hidden)]

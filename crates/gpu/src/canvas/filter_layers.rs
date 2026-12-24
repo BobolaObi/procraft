@@ -24,8 +24,8 @@ use procraft_engine::tone;
 
 use super::plugin_filter::{PROBE_SIZE, rows_at_once};
 use super::{
-    CLIP_ATOP, CLIP_BY_BASE, CLIP_NONE, Canvas, FilterUniform, LayerUniform, Look, Stack, UniformData, copy_at, extent,
-    read_texture, render_pass, scissor,
+    CLIP_ATOP, CLIP_BY_BASE, CLIP_NONE, Canvas, FilterUniform, LayerUniform, Look, Stack, UniformData, copy_at,
+    draw_within, extent, read_texture, render_pass, scissor,
 };
 use crate::{FilterProgram, FilterRun, Gpu};
 
@@ -384,7 +384,7 @@ impl Canvas {
         doc: &Document,
         encoder: &mut wgpu::CommandEncoder,
         uniforms: &mut UniformData,
-        rect: IRect,
+        rects: &[IRect],
         layer: &Layer,
         look: Look,
         role: u32,
@@ -397,7 +397,7 @@ impl Canvas {
         let clip = doc.clip_base(layer.id).filter(|_| role == CLIP_NONE);
         let clip_visible = clip.is_none_or(|id| doc.layer(id).is_some_and(|l| l.visible));
         let opacity = layer.opacity.clamp(0.0, 1.0) * look.opacity;
-        if !layer.visible || !clip_visible || opacity <= 0.0 || rect.is_empty() {
+        if !layer.visible || !clip_visible || opacity <= 0.0 || rects.is_empty() {
             return;
         }
         // what the stack holds through the filter, in a draw no bigger than a filter's piece
@@ -413,19 +413,21 @@ impl Canvas {
         let offset = uniforms.push(&uniform);
         let source = self.filter_source(device, below);
         let before = self.filter_before(device, Some(layer.id));
-        let rows = rows_at_once(rect.width(), program.program.worst()).max(1);
         {
             let mut pass = render_pass(encoder, "filter layer", out, wgpu::LoadOp::Load);
             pass.set_pipeline(program.program.draw_pipeline());
             pass.set_bind_group(0, &source, &[]);
             pass.set_bind_group(1, &self.uniform_bind, &[offset]);
             pass.set_bind_group(2, &before, &[]);
-            let mut y = rect.y0;
-            while y < rect.y1 {
-                let count = i32::try_from(rows).unwrap_or(i32::MAX).min(rect.y1 - y);
-                scissor(&mut pass, IRect::new(rect.x0, y, rect.x1, y + count));
-                pass.draw(0..3, 0..1);
-                y += count;
+            for rect in rects {
+                let rows = rows_at_once(rect.width(), program.program.worst()).max(1);
+                let mut y = rect.y0;
+                while y < rect.y1 {
+                    let count = i32::try_from(rows).unwrap_or(i32::MAX).min(rect.y1 - y);
+                    scissor(&mut pass, IRect::new(rect.x0, y, rect.x1, y + count));
+                    pass.draw(0..3, 0..1);
+                    y += count;
+                }
             }
         }
         // then back onto what it was made from, into the stack's other texture
@@ -456,11 +458,10 @@ impl Canvas {
             clip_mask_view.unwrap_or(&self.stroke_view),
         );
         let mut pass = render_pass(encoder, "filter layer blend", target, wgpu::LoadOp::Load);
-        scissor(&mut pass, rect);
         pass.set_pipeline(&self.pipelines.filter_layer);
         pass.set_bind_group(0, &bind, &[]);
         pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-        pass.draw(0..3, 0..1);
+        draw_within(&mut pass, rects);
         drop(pass);
         *current = 1 - *current;
     }

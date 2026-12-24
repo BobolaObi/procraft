@@ -315,6 +315,101 @@ impl IRect {
         let r = IRect::new(self.x0.max(o.x0), self.y0.max(o.y0), self.x1.min(o.x1), self.y1.min(o.y1));
         if r.is_empty() { IRect::EMPTY } else { r }
     }
+
+    /// Its pixels.
+    pub fn area(self) -> u64 {
+        u64::from(self.width()) * u64::from(self.height())
+    }
+
+    /// What of it lies outside `o`: the rows above that, what is left either side of it, and the
+    /// rows below.
+    pub fn outside(self, o: IRect) -> impl Iterator<Item = IRect> {
+        let met = self.intersect(o);
+        let left = if met.is_empty() {
+            [self, IRect::EMPTY, IRect::EMPTY, IRect::EMPTY]
+        } else {
+            [
+                IRect::new(self.x0, self.y0, self.x1, met.y0),
+                IRect::new(self.x0, met.y0, met.x0, met.y1),
+                IRect::new(met.x1, met.y0, self.x1, met.y1),
+                IRect::new(self.x0, met.y1, self.x1, self.y1),
+            ]
+        };
+        left.into_iter().filter(|r| !r.is_empty())
+    }
+}
+
+/// `rects` as few rectangles that hold them all and never meet: each cut where it meets another,
+/// and two taken together, as the rectangle about both, where that holds at most `spare` pixels more
+/// than the rects taken into it (each part costs a while of its own beside its pixels: `spare` is
+/// what that while is worth). `most` of them at most, more spared until they are.
+pub fn apart(rects: impl IntoIterator<Item = IRect>, spare: u64, most: usize) -> Vec<IRect> {
+    // (each with the pixels of the rects taken into it)
+    let given = rects.into_iter().filter(|r| !r.is_empty()).map(|r| (r, r.area())).collect();
+    let mut parts = take_together(given, spare);
+    let all = parts.iter().fold(IRect::EMPTY, |all, (part, _)| all.union(*part));
+    let mut spare = spare;
+    while parts.len() > most.max(1) {
+        if spare >= all.area() {
+            return vec![all];
+        }
+        spare = spare.max(1).saturating_mul(4);
+        parts = take_together(parts, spare);
+    }
+    parts.into_iter().map(|(part, _)| part).collect()
+}
+
+/// `rects` (each with the pixels of those taken into it) cut and taken together as [`apart`] says,
+/// from the top down, so that each is looked at only beside the few parts just above it: a fill's
+/// changed region comes in hundreds of them, every frame.
+fn take_together(mut rects: Vec<(IRect, u64)>, spare: u64) -> Vec<(IRect, u64)> {
+    let within = |q: IRect, about: IRect| q.intersect(about) == q;
+    rects.sort_unstable_by_key(|(r, _)| (r.y0, r.x0));
+    // the parts the rects from here on may meet or be taken together with, and those too far above
+    let (mut near, mut done): (Vec<(IRect, u64)>, Vec<(IRect, u64)>) = (Vec::new(), Vec::new());
+    let mut left = Vec::new();
+    for (rect, own) in rects {
+        // (the rows between, as wide as the part alone, are more than is spared)
+        near.retain(|&(part, own)| {
+            let rows = u64::try_from(rect.y0.saturating_sub(part.y1)).unwrap_or(0);
+            let far = rows * u64::from(part.width()) > spare;
+            if far {
+                done.push((part, own));
+            }
+            !far
+        });
+        left.push((rect, own));
+        while let Some((rect, mut own)) = left.pop() {
+            if let Some((part, _)) = near.iter().find(|(q, _)| !q.intersect(rect).is_empty()) {
+                left.extend(rect.outside(*part).map(|r| (r, r.area())));
+                continue;
+            }
+            // (those just above it first; not where the rectangle about two would meet another it
+            // doesn't hold all of)
+            let about = near.iter().rev().find_map(|&(part, theirs)| {
+                let about = part.union(rect);
+                let few = about.area() <= theirs.saturating_add(own).saturating_add(spare);
+                let whole = |q: IRect| q.intersect(about).is_empty() || within(q, about);
+                (few && near.iter().chain(&done).all(|(q, _)| whole(*q))).then_some(about)
+            });
+            let Some(about) = about else {
+                near.push((rect, own));
+                continue;
+            };
+            for parts in [&mut near, &mut done] {
+                parts.retain(|&(q, theirs)| {
+                    let taken = within(q, about);
+                    if taken {
+                        own = own.saturating_add(theirs);
+                    }
+                    !taken
+                });
+            }
+            left.push((about, own));
+        }
+    }
+    done.append(&mut near);
+    done
 }
 
 #[cfg(test)]
@@ -372,5 +467,96 @@ mod tests {
         assert_eq!(IRect::EMPTY.union(b), b);
         assert_eq!(IRect::around(Vec2::new(5.5, 5.5), 2.0), IRect::new(2, 2, 9, 9));
         assert!(IRect::around(Vec2::new(f32::NAN, 0.0), 2.0).is_empty());
+    }
+
+    /// Rectangles taken together (see [`apart`]) hold every pixel given, never meet, and come to no
+    /// more than those given and what is spared for each part; no more than the most asked for,
+    /// however far apart. A slanting strip of small ones stays a strip, two crossing stay two; ones
+    /// side by side are one.
+    #[test]
+    fn rectangles_taken_together_hold_them_all_and_never_meet() {
+        // a slanting strip 32 rows a rectangle, a copy of it mirrored across it, and a few anywhere
+        let strip = |i: i32| IRect::new(40 * i, 32 * i, 40 * i + 90, 32 * i + 32);
+        let mirrored = |i: i32| IRect::new(3600 - 40 * i, 32 * i, 3690 - 40 * i, 32 * i + 32);
+        let anywhere =
+            |i: i32| IRect::new((i * 977) % 3000, (i * 1531) % 2800, (i * 977) % 3000 + 70, (i * 1531) % 2800 + 50);
+        let given: Vec<IRect> = (0..90).map(strip).chain((0..90).map(mirrored)).chain((0..40).map(anywhere)).collect();
+        for (spare, most) in [(0, usize::MAX), (4096, usize::MAX), (16_384, 64), (16_384, 7), (0, 1)] {
+            let parts = apart(given.iter().copied().chain([IRect::EMPTY]), spare, most);
+            assert!(!parts.is_empty() && parts.len() <= most, "{} parts of {most}", parts.len());
+            for (i, part) in parts.iter().enumerate() {
+                assert!(parts.iter().skip(i + 1).all(|p| p.intersect(*part).is_empty()), "{part:?} meets another");
+            }
+            for rect in &given {
+                let held: u64 = parts.iter().map(|p| p.intersect(*rect).area()).sum();
+                assert_eq!(held, rect.area(), "{rect:?} at {spare} spared, {most} at most");
+            }
+        }
+        // the strip alone, and as it is again a little further on (as a line dragged): what is spared
+        // for each part, at most, over its own pixels
+        let moved = |i: i32| IRect { y1: 32 * i + 40, ..IRect::new(40 * i + 20, 32 * i - 8, 40 * i + 110, 0) };
+        let two: Vec<IRect> = (0..90).map(strip).chain((0..90).map(moved)).collect();
+        for rects in [&two[..90], &two[..]] {
+            let own: u64 = rects.iter().map(|r| r.area()).sum();
+            for spare in [0, 4096, 16_384] {
+                let parts = apart(rects.iter().copied(), spare, usize::MAX);
+                let all: u64 = parts.iter().map(|p| p.area()).sum();
+                assert!(all <= own + spare * parts.len() as u64, "{all} pixels in {} parts, {own} given", parts.len());
+                assert!(all * 5 < IRect::new(0, 0, 3690, 2888).area(), "{all}");
+            }
+        }
+        let beside = [IRect::new(0, 0, 10, 40), IRect::new(10, 0, 50, 40), IRect::new(0, 40, 50, 90)];
+        assert_eq!(apart(beside, 0, usize::MAX), [IRect::new(0, 0, 50, 90)]);
+        assert!(apart([IRect::EMPTY], 0, 4).is_empty());
+    }
+
+    /// Taking rectangles together costs a frame next to nothing, however many a fill's change across a
+    /// large canvas or a long line dragged about comes in (#644: on a weak tablet the processor's time
+    /// is the frame's). Printed: 90, 250 and 500 of them, a strip of them crossing its mirror image and
+    /// a strip with itself a little further on; the time here, and on a processor six times slower.
+    /// Bound: there under a millisecond (3 where this isn't built for speed); a look at every pair
+    /// went past it.
+    #[test]
+    fn hundreds_of_rectangles_are_taken_together_in_no_time() {
+        for n in [90, 250, 500] {
+            let rows = 4000 / (n / 2);
+            let strip = |i: i32| IRect::new(6 * rows * i / 7, rows * i, 6 * rows * i / 7 + 120, rows * i + rows);
+            let mirrored = |r: IRect| IRect::new(4000 - r.x1, r.y0, 4000 - r.x0, r.y1);
+            let moved = |r: IRect| IRect::new(r.x0 + 30, r.y0 + 9, r.x1 + 30, r.y1 + 9);
+            let half = || (0..n / 2).map(strip);
+            let crossing: Vec<IRect> = half().chain(half().map(mirrored)).collect();
+            let dragged: Vec<IRect> = half().chain(half().map(moved)).collect();
+            for (what, rects) in [("crossing its mirror image", crossing), ("moved on", dragged)] {
+                let mut parts = 0;
+                let times = (0..40).map(|_| {
+                    let began = std::time::Instant::now();
+                    parts = std::hint::black_box(apart(std::hint::black_box(&rects).iter().copied(), 4096, 64)).len();
+                    began.elapsed()
+                });
+                let ms = times.min().unwrap().as_secs_f64() * 1e3;
+                println!("{n} rectangles, a strip {what}: {ms:.4} ms, {:.3} ms on a weak one; {parts} parts", ms * 6.0);
+                let bound = if cfg!(debug_assertions) { 3.0 } else { 1.0 };
+                assert!(ms * 6.0 < bound, "{n} rectangles, a strip {what}: {ms:.4} ms");
+            }
+        }
+    }
+
+    /// What of a rectangle lies outside another: all of its pixels but those they share, none twice.
+    #[test]
+    fn what_is_left_of_a_rectangle_outside_another_is_the_rest_of_it() {
+        let rect = IRect::new(10, 10, 30, 40);
+        for o in [
+            IRect::new(0, 0, 5, 5),
+            IRect::new(15, 20, 20, 25),
+            IRect::new(0, 0, 15, 15),
+            IRect::new(0, 20, 50, 30),
+            IRect::new(20, 0, 60, 60),
+            rect,
+        ] {
+            let left: Vec<IRect> = rect.outside(o).collect();
+            let area: u64 = left.iter().map(|r| r.area()).sum();
+            assert_eq!(area, rect.area() - rect.intersect(o).area(), "{o:?}");
+            assert!(left.iter().all(|r| r.intersect(rect) == *r && r.intersect(o).is_empty()), "{o:?}: {left:?}");
+        }
     }
 }

@@ -24,17 +24,34 @@ std::thread_local! {
     pub(crate) static TAKEN_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Where a lock was last taken, on which thread, and when.
+/// A call kept from a lock this long goes before what takes the lock again and again (the frames),
+/// with those its thread makes right after (see [`Holder::others_due`]).
+const LONG_TURN: Duration = Duration::from_millis(30);
+
+/// How soon after its last a thread's next call counts as right after it.
+const NEXT_CALL: Duration = Duration::from_millis(4);
+
+/// Where a lock was last taken, on which thread, and when; and which calls wait for it.
 #[derive(Default)]
 pub(crate) struct Holder {
     last: parking_lot::Mutex<Option<Taken>>,
+    turns: parking_lot::Mutex<Turns>,
 }
 
 #[derive(Clone, Debug)]
 struct Taken {
     at: &'static Location<'static>,
     thread: Arc<str>,
+    id: std::thread::ThreadId,
     since: Instant,
+}
+
+/// Since when each of the interface's calls waiting for the lock waits, and the thread whose call
+/// last had it after a long wait ([`LONG_TURN`]).
+#[derive(Default)]
+struct Turns {
+    waiting: Vec<Instant>,
+    had: Option<std::thread::ThreadId>,
 }
 
 impl Holder {
@@ -43,7 +60,43 @@ impl Holder {
         #[cfg(test)]
         TAKEN_HERE.with(|n| n.set(n.get() + 1));
         let thread = THREAD.with(Arc::clone);
-        *self.last.lock() = Some(Taken { at, thread, since: Instant::now() });
+        *self.last.lock() = Some(Taken { at, thread, id: std::thread::current().id(), since: Instant::now() });
+    }
+
+    /// `take` waits for the lock and has it: known meanwhile to [`Holder::others_due`], if the
+    /// calling thread is the interface's (work of our own beside the frames can wait for them).
+    pub(crate) fn waiting<T>(&self, take: impl FnOnce() -> T) -> T {
+        if !interface_s() {
+            return take();
+        }
+        let since = Instant::now();
+        self.turns.lock().waiting.push(since);
+        let taken = take();
+        let mut turns = self.turns.lock();
+        if let Some(at) = turns.waiting.iter().position(|w| *w == since) {
+            turns.waiting.swap_remove(at);
+        }
+        if since.elapsed() >= LONG_TURN {
+            turns.had = Some(std::thread::current().id());
+        }
+        taken
+    }
+
+    /// Whether the thread asking, about to take the lock again, is to let others go first: a call
+    /// has waited long for it, or the thread of one that did takes it still, one call right after
+    /// another.
+    pub(crate) fn others_due(&self) -> bool {
+        let mut turns = self.turns.lock();
+        if turns.waiting.iter().any(|since| since.elapsed() >= LONG_TURN) {
+            return true;
+        }
+        let Some(had) = turns.had else { return false };
+        let last = self.last.lock().as_ref().map(|t| (t.id, t.since.elapsed()));
+        let still = had != std::thread::current().id() && last.is_some_and(|(id, ago)| id == had && ago < NEXT_CALL);
+        if !still {
+            turns.had = None;
+        }
+        still
     }
 
     /// How long ago the lock was last taken (not knowing whether it has been let go since).
@@ -108,6 +161,12 @@ pub(crate) fn note_wait(at: &'static Location<'static>, long: Duration, holder: 
         let behind = holder.last.lock().clone();
         crate::watch_notes::canvas_waited(CanvasWait { at, long, ended: Instant::now(), behind });
     }
+}
+
+/// Whether the calling thread is the interface's: one Rust didn't start (the tablets'), or the
+/// program's first (the desktop's). Each thread of our own beside the frames has a name.
+fn interface_s() -> bool {
+    std::thread::current().name().is_none_or(|name| name == "main")
 }
 
 /// `at` as the log says it: the file in the crate and the line.
@@ -228,5 +287,121 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// The app's thread reads the canvas a dozen times as the layers change (as the tablet's
+    /// `refresh` does, a call each, a moment between them), while every frame holds it 60 ms (as a
+    /// weak tablet's do while its layers' cached pictures are made again: 200 to 700 ms each in the
+    /// log of #644, where such reads kept the app from its input for 1 to 1.6 s and a second tap
+    /// closed what the first had opened). They wait for the frame under way, not for one frame more
+    /// at each read. Printed: how long the reads took. Bound: half of the rounds within two frames
+    /// and a half (a round may begin as one frame ends and have the next begin before its first).
+    #[test]
+    fn reads_one_after_another_wait_for_one_long_frame_not_one_each() {
+        use std::sync::atomic::Ordering::Relaxed;
+        const FRAME: u64 = 60;
+        let Some(s) = crate::tests::session(64, 64) else { return };
+        let running = crate::tests::run_loop(&s, crate::tests::READY);
+        crate::tests::settled(&s);
+        s.shared.frames_hold_ms.store(FRAME, Relaxed);
+        s.shared.lock().needs_frame = true;
+        s.shared.wake.notify_all();
+        std::thread::sleep(Duration::from_millis(3 * FRAME));
+        let before = s.activity().frames;
+        let reads = |s: &crate::CanvasSession| {
+            let pause = || std::thread::sleep(Duration::from_micros(300));
+            let began = Instant::now();
+            for _ in 0..3 {
+                let _ = s.layers();
+                pause();
+                let _ = s.background();
+                pause();
+                let _ = s.has_selection();
+                pause();
+                let _ = s.transform_open();
+                pause();
+            }
+            let took = began.elapsed();
+            std::thread::sleep(Duration::from_millis(25));
+            took
+        };
+        // (on a thread with no name, as the tablets' own is to Rust)
+        let app = std::thread::scope(|threads| threads.spawn(|| (0..9).map(|_| reads(&s)).collect()).join());
+        let mut rounds: Vec<Duration> = app.unwrap();
+        let frames = s.activity().frames - before;
+        s.shared.frames_hold_ms.store(0, Relaxed);
+        drop(running);
+        rounds.sort();
+        println!("12 reads while each frame holds the canvas {FRAME} ms: {rounds:?}; {frames} frames meanwhile");
+        assert!(frames >= 5, "{frames} frames: the frames stopped");
+        let middle = rounds[rounds.len() / 2];
+        assert!(middle < Duration::from_millis(FRAME * 5 / 2), "{middle:?} for 12 reads");
+    }
+
+    /// A pen's stroke on a tablet whose frames hold the canvas 60 ms each, its touches handed over as
+    /// they come (240 a second, for a second), is never held back for the app's other calls (see
+    /// `Shared::others_first`): its own ask nothing of the canvas, and with the app's thread reading
+    /// the layers meanwhile every 100 ms, which waits each time as long as lets its calls go first,
+    /// the stroke's frames still come one right after another. Printed: the frames drawn and the looks
+    /// they were held back for, the pen alone and with the reads. Bound: none held back.
+    #[test]
+    fn a_stroke_s_frames_are_never_held_back_for_other_calls() {
+        use crate::PointerKind;
+        use crate::tests::sample;
+        use std::sync::atomic::Ordering::Relaxed;
+        const FRAME: u64 = 60;
+        let Some(s) = crate::tests::session(256, 256) else { return };
+        s.shared.set_touch_mail_on(true);
+        s.shared.set_frames_take_pen(true);
+        let running = crate::tests::run_loop(&s, crate::tests::READY);
+        crate::tests::settled(&s);
+        s.shared.frames_hold_ms.store(FRAME, Relaxed);
+        s.shared.lock().needs_frame = true;
+        s.shared.wake.notify_all();
+        let stroke = |from: f64, reading: bool| -> (u64, u64, u64) {
+            let at = |k: u32| sample(20.0 + k as f32 * 0.9, 100.0, from + f64::from(k) * 1000.0 / 240.0);
+            let began = Instant::now();
+            drop(s.touch_down(1, PointerKind::Stylus, vec![at(0)]));
+            // (its press is taken once the frame under way lets the canvas go)
+            while !s.shared.pen_waits_for_frames() && began.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(4));
+                drop(s.touch_tick(at(0).time_ms + began.elapsed().as_secs_f64() * 1e3));
+            }
+            let open = s.shared.pen_waits_for_frames();
+            std::thread::sleep(Duration::from_millis(2));
+            let (frames, _) = (s.activity().frames, s.shared.frames_held_back.swap(0, Relaxed));
+            let mut reads = 0;
+            for k in 1..240 {
+                std::thread::sleep(Duration::from_secs_f64(1.0 / 240.0));
+                drop(s.touch_move(1, vec![at(k)]));
+                if s.kept_input_due().is_some() {
+                    drop(s.touch_tick(at(k).time_ms + 1.0));
+                }
+                if reading && k % 24 == 0 {
+                    let _ = (s.layers(), s.background(), s.has_selection());
+                    reads += 1;
+                }
+            }
+            let drawn = (s.activity().frames - frames, s.shared.frames_held_back.load(Relaxed), reads);
+            assert!(open && s.shared.pen_waits_for_frames(), "the stroke is open all the while");
+            drop(s.touch_up(1, vec![]));
+            for k in 0..500 {
+                if s.kept_input_due().is_none() && s.shared.lock().stroke.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(4));
+                drop(s.touch_tick(at(240).time_ms + f64::from(k) * 4.0));
+            }
+            drawn
+        };
+        // (on a thread with no name, as the tablets' own is to Rust)
+        let both = std::thread::scope(|t| t.spawn(|| [stroke(1e4, false), stroke(3e4, true)]).join()).unwrap();
+        s.shared.frames_hold_ms.store(0, Relaxed);
+        drop(running);
+        println!("a stroke's frames, looks they were held back for, reads meanwhile: alone, beside reads {both:?}");
+        for (frames, held_back, _) in both {
+            assert!(frames >= 5, "{frames} frames: the frames stopped");
+            assert_eq!(held_back, 0, "held back");
+        }
     }
 }

@@ -60,9 +60,9 @@ pub(crate) struct Filling {
     pen: Option<Vec2>,
     /// What the region last asked for (shown, or being made) was made of.
     shown_at: Option<MadeOf>,
-    /// The region's next change being made on a thread of its own as it grows (a big one takes
-    /// tens of milliseconds, which the frames, on the desktop the window's thread, would wait for),
-    /// and what it is made of: the first frame after it is made lays it.
+    /// The region's next change being made on a thread of its own as it grows, if it is a big one
+    /// (one takes tens of milliseconds, which the frames, on the desktop the window's thread, would
+    /// wait for), and what it is made of: the first frame after it is made lays it.
     making: Option<(Option<MadeOf>, mpsc::Receiver<Grown>)>,
     /// The region laid so far as it grows (none yet, or with the thread making its next change).
     laid: Option<Laid>,
@@ -125,14 +125,24 @@ impl RegionOf {
     /// The region made again where it changed from `laid` (all of it with none laid), as
     /// [`Grown`] has it.
     fn grow(self, laid: Option<Laid>) -> Grown {
-        let edges = edges_of(&self.outlines);
-        let (rects, whole) = match &laid {
-            Some(laid) => (changed(&laid.outlines, &self.outlines, self.width, self.height), false),
+        let rects = self.changes(laid.as_ref());
+        self.grow_in(rects, laid)
+    }
+
+    /// Where the region changed from `laid` (all of it with none laid).
+    fn changes(&self, laid: Option<&Laid>) -> Vec<IRect> {
+        match laid {
+            Some(laid) => changed(&laid.outlines, &self.outlines, self.width, self.height),
             None => {
-                let rect = bounds_of(&self.outlines, self.width, self.height);
-                (if rect.is_empty() { Vec::new() } else { vec![rect] }, true)
+                Some(bounds_of(&self.outlines, self.width, self.height)).filter(|r| !r.is_empty()).into_iter().collect()
             }
-        };
+        }
+    }
+
+    /// [`RegionOf::grow`], given where it changed from `laid` (`rects`, see [`RegionOf::changes`]).
+    fn grow_in(self, rects: Vec<IRect>, laid: Option<Laid>) -> Grown {
+        let edges = edges_of(&self.outlines);
+        let whole = laid.is_none();
         let mut pixels = laid.map(|l| l.pixels).unwrap_or_default();
         let parts: Vec<(IRect, Vec<u8>)> = rects
             .into_iter()
@@ -157,6 +167,11 @@ fn pen_of(samples: &[Sample]) -> Option<Vec2> {
 const SUB_ROWS: usize = 16;
 const STEPS: i64 = 256;
 const FULL: i64 = SUB_ROWS as i64 * STEPS;
+
+/// The most pixels of a growing fill's region its frame makes itself, so that it shows where the
+/// pen is as it is drawn: some milliseconds of a weak tablet, one of a desktop. More of it is made
+/// beside the frames, and shows a frame late at best (see [`State::show_fill`]).
+const MADE_IN_FRAME: u64 = 512 << 10;
 
 /// The rows of a region laid again together where it changes: its parts are this tall.
 const BAND: i64 = 32;
@@ -716,9 +731,12 @@ impl State {
     }
 
     /// The region the fill stroke encloses so far shown, if its path went on since it was last
-    /// shown (once a frame, however many samples came): made again where it changed on a thread of
-    /// its own, one change at a time, and laid by the first frame after it is made (frames go on
-    /// being asked for meanwhile); the path as it went on meanwhile is made next.
+    /// shown (once a frame, however many samples came): made again where it changed, and laid. A
+    /// change of up to [`MADE_IN_FRAME`] pixels is made here, so the frame shows it to where the pen
+    /// is: made beside it, it showed a frame late, however little it was, and a frame of a weak
+    /// tablet is long (#644). A bigger one is made on a thread of its own, one change at a time, and
+    /// laid by the first frame after it is made (frames go on being asked for meanwhile); the path
+    /// as it went on meanwhile is made next.
     pub(crate) fn show_fill(&mut self) {
         let Some(filling) = self.filling.as_mut().filter(|f| f.shown == FillShown::Growing) else { return };
         if let Some((made_of, made)) = filling.making.take() {
@@ -748,14 +766,20 @@ impl State {
         }
         let of = self.region_of(&path, filling.selection.clone());
         let Some(filling) = self.filling.as_mut() else { return };
+        let (rects, laid) = (of.changes(filling.laid.as_ref()), filling.laid.take());
+        if rects.iter().map(|r| r.area()).sum::<u64>() <= MADE_IN_FRAME {
+            filling.shown_at = now;
+            self.lay_grown(of.grow_in(rects, laid));
+            return;
+        }
         // (taken back if no thread can be made)
-        let job = Arc::new(parking_lot::Mutex::new(Some((of, filling.laid.take()))));
+        let job = Arc::new(parking_lot::Mutex::new(Some((of, rects, laid))));
         let taken = Arc::clone(&job);
         let (sent, made) = mpsc::channel();
         let making = std::thread::Builder::new().name("procraft-fill-region".into()).spawn(move || {
-            if let Some((of, laid)) = taken.lock().take() {
+            if let Some((of, rects, laid)) = taken.lock().take() {
                 // (the stroke may have ended meanwhile: then nothing waits for it)
-                let _ = sent.send(of.grow(laid));
+                let _ = sent.send(of.grow_in(rects, laid));
             }
         });
         match making {
@@ -768,8 +792,8 @@ impl State {
                 log::warn!("a fill's region made on the frames' thread: {e}");
                 filling.shown_at = now;
                 let job = job.lock().take();
-                if let Some((of, laid)) = job {
-                    self.lay_grown(of.grow(laid));
+                if let Some((of, rects, laid)) = job {
+                    self.lay_grown(of.grow_in(rects, laid));
                 }
             }
         }
@@ -796,6 +820,25 @@ impl State {
     #[cfg(test)]
     pub(crate) fn fill_being_made(&self) -> bool {
         self.filling.as_ref().is_some_and(|f| f.making.is_some())
+    }
+
+    /// Where the pen was as the open fill stroke's region now laid was made, and where it is.
+    #[cfg(test)]
+    pub(crate) fn fill_shown_to(&self) -> Option<(Option<Vec2>, Option<Vec2>)> {
+        let filling = self.filling.as_ref()?;
+        Some((filling.shown_at.and_then(|(_, pen)| pen), filling.pen))
+    }
+
+    /// Waits until the open fill stroke's region being made is there for the next frame to lay.
+    #[cfg(test)]
+    pub(crate) fn wait_for_fill(&mut self) {
+        let Some(filling) = self.filling.as_mut() else { return };
+        let Some((of, making)) = filling.making.take() else { return };
+        let (sent, made) = mpsc::channel();
+        if let Ok(grown) = making.recv() {
+            let _ = sent.send(grown);
+        }
+        filling.making = Some((of, made));
     }
 
     /// Ends the fill stroke with its last `samples` (canvas pixels): its region laid as one step,

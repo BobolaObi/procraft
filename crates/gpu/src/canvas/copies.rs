@@ -14,10 +14,11 @@
 
 use std::collections::HashMap;
 
-use procraft_engine::geom::IRect;
+use procraft_engine::geom::{IRect, apart};
 
 use super::{
-    Canvas, DisplayUniform, LAYER_FORMAT, Pipelines, UniformData, render_pass, sampled_pipeline, scissor, texture,
+    Canvas, DisplayUniform, LAYER_FORMAT, PARTS_MOST, Pipelines, UniformData, draw_within, render_pass,
+    sampled_pipeline, texture,
 };
 use crate::Gpu;
 
@@ -28,6 +29,10 @@ pub(super) const COPIES_BLEND: f32 = 1.95;
 
 /// The most copies kept: the last 1024 times smaller each way.
 const COPIES_MOST: u8 = 10;
+
+/// The pixels of a copy a part more of it made again is worth (see [`apart`]): one draw in a pass
+/// already open.
+const COPY_SPARE: u64 = 256;
 
 /// The copies of a canvas's composite (see the module's note).
 pub(super) struct Copies {
@@ -41,7 +46,7 @@ pub(super) struct Copies {
     /// and whether the next is blended in.
     binds: HashMap<(u8, bool), wgpu::BindGroup>,
     /// The copies' pixels made so far.
-    made_pixels: u64,
+    pub(super) made_pixels: u64,
     /// What the display read the last time it showed the canvas (for tests to see).
     last: Option<(u8, bool)>,
 }
@@ -50,7 +55,9 @@ pub(super) struct Copies {
 struct Smaller {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
-    stale: IRect,
+    /// Kept apart, not as the rectangle about them all: a fill growing by a thin wedge changes the
+    /// composite in rectangles all along it (#644).
+    stale: Vec<IRect>,
 }
 
 impl Copies {
@@ -69,7 +76,14 @@ impl Copies {
     /// The composite changed in `rect`: each copy made is made again there when next read.
     pub(super) fn changed(&mut self, rect: IRect) {
         for copy in self.made.iter_mut().flatten() {
-            copy.stale = copy.stale.union(rect);
+            if copy.stale.iter().any(|r| r.intersect(rect) == rect) {
+                continue;
+            }
+            copy.stale.push(rect);
+            // (one not read for long)
+            if copy.stale.len() > 2 * PARTS_MOST {
+                copy.stale = apart(copy.stale.drain(..), 0, PARTS_MOST);
+            }
         }
     }
 
@@ -238,30 +252,26 @@ impl Canvas {
         let copy = slot.get_or_insert_with(|| {
             let texture = texture(gpu, "composite copy", w, h, LAYER_FORMAT);
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            Smaller { texture, view, stale: full }
+            Smaller { texture, view, stale: vec![full] }
         });
-        let stale = copy.stale.intersect(full);
-        copy.stale = IRect::EMPTY;
-        if stale.is_empty() {
-            return;
-        }
-        // the copy's pixels the change reaches: each covers n by n of the composite's
+        // the copy's pixels the changes reach: each covers n by n of the composite's
         let n = 1i32 << level;
         let up = |v: i32| v.saturating_add(n - 1).div_euclid(n);
-        let rect = IRect::new(stale.x0.div_euclid(n), stale.y0.div_euclid(n), up(stale.x1), up(stale.y1))
-            .intersect(IRect::from_size(w, h));
-        if rect.is_empty() {
+        let reached = copy.stale.drain(..).map(|r| r.intersect(full)).filter(|r| !r.is_empty()).map(|r| {
+            IRect::new(r.x0.div_euclid(n), r.y0.div_euclid(n), up(r.x1), up(r.y1)).intersect(IRect::from_size(w, h))
+        });
+        let rects = apart(reached, COPY_SPARE, PARTS_MOST);
+        if rects.is_empty() {
             return;
         }
         let pipeline = reduce_pipeline(&mut self.screen.reduce, gpu, &self.pipelines);
         let offset = uniforms.push(&reduce_uniform(level));
         let mut pass = render_pass(encoder, "composite copy", &copy.view, wgpu::LoadOp::Load);
-        scissor(&mut pass, rect);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.display_bind, &[]);
         pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-        pass.draw(0..3, 0..1);
-        self.copies.made_pixels += u64::from(rect.width()) * u64::from(rect.height());
+        draw_within(&mut pass, &rects);
+        self.copies.made_pixels += rects.iter().map(|r| r.area()).sum::<u64>();
     }
 }
 
