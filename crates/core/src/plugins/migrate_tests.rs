@@ -581,6 +581,163 @@ fn a_plugin_changing_the_artwork_while_a_stroke_is_drawn_waits_for_the_pen_to_li
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a plugin whose artworks are those of `plugins` reaches, for calling it with no module.
+fn reaching(plugins: &Arc<Plugins>) -> crate::plugin_host::HostState {
+    let shared = crate::plugin_host::HostShared::new(
+        "jane.reaches".into(),
+        "1.0.0".into(),
+        None,
+        Arc::downgrade(plugins),
+        Default::default(),
+    );
+    crate::plugin_host::tests::state_of(shared)
+}
+
+#[test]
+fn a_plugin_reading_a_layer_while_a_stroke_is_drawn_waits_for_the_pen_to_lift() {
+    let Some(s) = crate::tests::session(96, 96) else { return };
+    crate::tests::no_streamline(&s);
+    let plugins = Plugins::new();
+    s.use_plugins(Arc::clone(&plugins));
+    let layer = s.layers()[0].id;
+    use crate::tests::sample;
+    s.stroke_begin(crate::PointerKind::Stylus, vec![sample(6.0, 48.0, 0.0)]);
+    s.stroke_add(vec![sample(30.0, 48.0, 40.0)]);
+    let reading = std::thread::spawn({
+        let plugins = Arc::clone(&plugins);
+        move || reaching(&plugins).read_layer(layer, procraft_engine::geom::IRect::from_size(96, 96))
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(s.shared.lock().stroke.is_some(), "the read ended the stroke");
+    s.stroke_add(vec![sample(60.0, 48.0, 140.0)]);
+    s.stroke_end(vec![sample(88.0, 48.0, 180.0)]);
+    let read = reading.join().unwrap().expect("read once the pen lifted");
+    let along = [10, 30, 50, 70, 86].map(|x| read[(48 * 96 + x) * 4 + 3]);
+    assert!(along.iter().all(|&a| a > 0), "the stroke was cut short: {along:?}");
+}
+
+#[test]
+fn a_plugin_reading_a_layer_leaves_the_transform_and_the_adjustment_open() {
+    use crate::tests::{pixel, sample};
+    use crate::transform::TransformHandle;
+    let Some(s) = crate::tests::session(100, 100) else { return };
+    s.set_brush_size(0.4);
+    s.stroke_begin(crate::PointerKind::Finger, vec![sample(30.0, 30.0, 0.0)]);
+    s.stroke_end(vec![]);
+    let plugins = Plugins::new();
+    s.use_plugins(Arc::clone(&plugins));
+    let layer = s.layers().into_iter().find(|l| l.current).unwrap().id;
+    let read = || reaching(&plugins).read_layer(layer, procraft_engine::geom::IRect::from_size(100, 100)).unwrap();
+    assert!(s.transform_begin().is_some());
+    s.transform_grab(TransformHandle::Move, 30.0, 30.0);
+    s.transform_drag(50.0, 50.0);
+    s.transform_drag(70.0, 70.0);
+    // as it shows: the dot where the drag has it now
+    let shown = read();
+    assert!(shown[(70 * 100 + 70) * 4 + 3] > 0 && shown[(30 * 100 + 30) * 4 + 3] == 0);
+    assert!(s.transform_open(), "the read ended the transform");
+    // so it can still be put back
+    s.transform_end(false);
+    assert_eq!(pixel(&s, 30, 30), [0, 0, 0, 255]);
+    assert_eq!(pixel(&s, 70, 70), [255, 255, 255, 255]);
+    assert!(s.adjust_begin());
+    let _ = read();
+    assert!(s.shared.lock().adjusting, "the read ended the adjustment");
+    s.adjust_end(false);
+}
+
+#[test]
+fn what_a_plugin_writes_on_the_layer_being_transformed_stays_and_undo_gives_the_layer_back() {
+    use crate::tests::{pixel, sample};
+    use crate::transform::TransformHandle;
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255; 4];
+    let Some(s) = crate::tests::session(100, 100) else { return };
+    s.set_brush_size(0.4);
+    s.stroke_begin(crate::PointerKind::Finger, vec![sample(30.0, 30.0, 0.0)]);
+    s.stroke_end(vec![]);
+    let layer = s.layers().into_iter().find(|l| l.current).unwrap().id;
+    assert!(s.transform_begin().is_some());
+    let drag = |x: f32, y: f32| {
+        s.transform_grab(TransformHandle::Move, 30.0, 30.0);
+        s.transform_drag((30.0 + x) / 2.0, (30.0 + y) / 2.0);
+        s.transform_drag(x, y);
+        s.transform_release();
+    };
+    drag(70.0, 70.0);
+    // a plugin at work since before writes a corner of it
+    let step = s.plugin_step();
+    assert!(s.plugin_write(layer, procraft_engine::geom::IRect::new(0, 0, 10, 10), RED.repeat(100)));
+    drop(step);
+    assert_eq!([pixel(&s, 5, 5), pixel(&s, 70, 70), pixel(&s, 30, 30)], [RED, BLACK, WHITE]);
+    // the hand goes on dragging, and the tool is closed: what the plugin wrote is still there
+    drag(60.0, 60.0);
+    s.transform_end(true);
+    assert_eq!([pixel(&s, 5, 5), pixel(&s, 70, 70)], [RED, BLACK]);
+    // undone: the plugin's change, then the transform, and the layer is as it was drawn
+    s.undo();
+    assert_eq!([pixel(&s, 5, 5), pixel(&s, 70, 70), pixel(&s, 30, 30)], [WHITE, BLACK, WHITE]);
+    s.undo();
+    assert_eq!([pixel(&s, 5, 5), pixel(&s, 70, 70), pixel(&s, 30, 30)], [WHITE, WHITE, BLACK]);
+}
+
+#[test]
+fn a_plugin_writes_on_no_text_layer_whose_letters_are_drawn_again_over_it() {
+    let Some(s) = crate::tests::session(100, 100) else { return };
+    let paint = s.layers().into_iter().find(|l| l.current).unwrap().id;
+    let text = s.text_begin(None, crate::tests::text_info("Hi")).expect("a text layer");
+    s.text_end(true);
+    let corner = procraft_engine::geom::IRect::new(0, 0, 10, 10);
+    assert!(!s.plugin_write(text, corner, [255, 0, 0, 255].repeat(100)));
+    assert!(s.plugin_write(paint, corner, [255, 0, 0, 255].repeat(100)));
+}
+
+#[test]
+fn what_a_plugin_worked_out_for_one_artwork_is_never_written_on_the_next_one_opened() {
+    let (Some(first), Some(next)) = (crate::tests::session(32, 32), crate::tests::session(32, 32)) else { return };
+    let plugins = Plugins::new();
+    first.use_plugins(Arc::clone(&plugins));
+    let mut plugin = reaching(&plugins);
+    assert!(plugin.reading().is_some_and(|s| Arc::ptr_eq(&s, &first)));
+    // the painter opens another while the message is still at work
+    next.use_plugins(Arc::clone(&plugins));
+    assert!(plugin.reading().is_none() && plugin.changing().is_none(), "the message reached the next artwork");
+    // the message after it does
+    plugin.begin_message();
+    assert!(plugin.changing().is_some_and(|s| Arc::ptr_eq(&s, &next)));
+}
+
+#[test]
+fn a_plugin_writing_out_files_after_a_change_keeps_no_stroke_waiting_for_them() {
+    let Some(s) = crate::tests::session(32, 32) else { return };
+    let plugins = Plugins::new();
+    s.use_plugins(Arc::clone(&plugins));
+    let mut plugin = reaching(&plugins);
+    for method in ["files.copy", "files.zip", "files.unzip", "document.export", "gallery.import"] {
+        assert!(plugin.changing().is_some());
+        assert_eq!(s.shared.lock().plugin_stepping, 1);
+        // (refused here, with nothing to write: the step is over before it is tried)
+        let _ = crate::plugin_api::call(&mut plugin, method, json!({}));
+        assert_eq!(s.shared.lock().plugin_stepping, 0, "{method} holds the step");
+    }
+}
+
+#[test]
+fn a_plugin_turned_off_while_it_waits_for_the_pen_leaves_the_stroke_be() {
+    let Some(s) = crate::tests::session(96, 96) else { return };
+    let plugins = Plugins::new();
+    s.use_plugins(Arc::clone(&plugins));
+    use crate::tests::sample;
+    s.stroke_begin(crate::PointerKind::Stylus, vec![sample(6.0, 48.0, 0.0)]);
+    s.stroke_add(vec![sample(30.0, 48.0, 40.0)]);
+    let mut plugin = reaching(&plugins);
+    plugin.shared.stop();
+    assert!(plugin.changing().is_none());
+    assert!(s.shared.lock().stroke.is_some(), "the stroke was cut short");
+    s.stroke_end(vec![sample(88.0, 48.0, 180.0)]);
+}
+
 #[test]
 fn a_plugin_long_at_its_change_gives_way_to_the_pen_and_goes_on_after_it() {
     let Some(s) = crate::tests::session(96, 96) else { return };

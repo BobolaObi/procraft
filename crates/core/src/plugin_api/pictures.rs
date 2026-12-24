@@ -150,6 +150,11 @@ fn add(state: &mut HostState, args: &Value) -> Answer {
         return Err(ApiError::bad("`size` is the picture's width and height, pixels"));
     }
     let also = flag(args, "more")?.unwrap_or(false);
+    // (one read off the artwork is read inside the step it is laid in, which waits for the pen: the
+    // read would cut a stroke being drawn short)
+    if arg(args, "path").is_none() && arg(args, "data").is_none() {
+        state.changing().ok_or_else(ApiError::no_document)?;
+    }
     let started = Instant::now();
     let kept = read(state, args);
     state.not_counted(started.elapsed());

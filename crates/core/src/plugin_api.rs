@@ -557,8 +557,13 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             not_counted(state, |state| folder_call(state, method, &args))
         }
         "files.folders" | "files.note" | "files.set_note" => folder_call(state, method, &args),
-        "files.copy" => not_counted(state, |state| folder_call(state, method, &args)),
-        "gallery.list" | "document.export" | "gallery.import" => {
+        "files.copy" => {
+            state.before_long_call();
+            not_counted(state, |state| folder_call(state, method, &args))
+        }
+        "gallery.list" => not_counted(state, |state| documents_call(state, method, &args)),
+        "document.export" | "gallery.import" => {
+            state.before_long_call();
             not_counted(state, |state| documents_call(state, method, &args))
         }
         "files.read" => {
@@ -591,7 +596,10 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
         }
         "files.pick" => files::pick(state, &args),
         "files.save" => files::save(state, &args),
-        "files.zip" | "files.unzip" => not_counted(state, |state| files::packed(state, method, &args)),
+        "files.zip" | "files.unzip" => {
+            state.before_long_call();
+            not_counted(state, |state| files::packed(state, method, &args))
+        }
         "files.pick_folder" => {
             let platform = state.shared.plugins.upgrade().and_then(|p| p.platform());
             let platform = platform.map(crate::plugins::HostPlatform);

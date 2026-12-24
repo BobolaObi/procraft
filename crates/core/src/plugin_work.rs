@@ -202,9 +202,8 @@ impl Layers for SessionLayers<'_> {
     }
 
     fn read(&mut self, layer: u64) -> Option<Vec<u8>> {
-        let session = self.state.reading()?;
         let rect = self.whole()?;
-        session.shared.lock().layer_part(procraft_engine::document::LayerId(layer), rect)
+        self.state.read_layer(layer, rect)
     }
 
     fn write(&mut self, layer: u64, rgba: &[u8]) -> bool {

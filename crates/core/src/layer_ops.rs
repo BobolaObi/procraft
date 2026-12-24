@@ -38,6 +38,17 @@ impl State {
         canvas.read_layer_part(gpu, id, rect).ok()
     }
 
+    /// [`State::layer_part`] for a plugin, which only looks: a transform or an adjustment open stays
+    /// open, the layer read as it shows.
+    pub(crate) fn layer_part_shown(&mut self, id: LayerId, rect: IRect) -> Option<Vec<u8>> {
+        if self.transform.is_none() && !self.adjusting {
+            return self.layer_part(id, rect);
+        }
+        self.flush();
+        let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref()) else { return None };
+        canvas.read_layer_part(gpu, id, rect).ok()
+    }
+
     /// [`State::layer_part`] started: the copy queued (everything queued drawn first), its pixels
     /// waited for once the lock is let go.
     pub(crate) fn start_layer_part(&mut self, id: LayerId, rect: IRect) -> Option<procraft_gpu::Readback> {
