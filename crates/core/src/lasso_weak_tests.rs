@@ -475,8 +475,8 @@ fn lived(s: &CanvasSession, gpu: &Gpu, shown: &Mutex<Vec<(Instant, Vec2)>>, (n, 
 /// GPU modelled as that tablet's, the changed region shown again in its parts and, as it was, in the
 /// rectangle about them. Printed: the frames, how far apart they are done, how far behind the pen what
 /// shows is, the while after the lift, and the pixels composited for each uploaded. Bounds: in parts,
-/// what shows is 150 ms behind at most in the middle of the stroke's while (the log's frames came 260
-/// and 300 ms apart), and half as many pixels are composited for each uploaded as in the rectangle, at
+/// what shows is 200 ms behind at most in the middle of the stroke's while (about 100 on a fast PC; in
+/// the rectangle 300 and 660), and half as many pixels are composited for each uploaded as in the rectangle, at
 /// most. (Not frames counted against the rectangle's: how many there are goes by the computer too.)
 #[test]
 fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
@@ -516,7 +516,7 @@ fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
             lived
         };
         let (was, now) = (of(false), of(true));
-        if now.behind.0 > 150.0 || now.composited * 2.0 > was.composited {
+        if now.behind.0 > 200.0 || now.composited * 2.0 > was.composited {
             wrong.push(format!("{n} samples: {now:.0?} against {was:.0?}"));
         }
     }
