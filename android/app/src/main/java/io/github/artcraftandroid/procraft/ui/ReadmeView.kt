@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraft.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,11 +25,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -44,8 +57,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.toSize
 import io.github.artcraftandroid.procraft.canvas.StorePicture
 import io.github.artcraftandroid.procraft.canvas.StorePictureSize
 import io.github.artcraftandroid.procraft.canvas.StorePictures
@@ -133,35 +145,79 @@ fun readmeWords(words: List<ReadmeRun>, link: Color, codeFill: Color, onOpen: (S
 @Composable
 private fun ReadmePicture(block: ReadmeBlock.Picture, pictures: StorePictures, faint: Color, fill: Color) {
     LaunchedEffect(block.address) { pictures.want(block.address, StorePictureSize.PAGE) }
+    val waited = remember(block.address) { booleanArrayOf(false) }
     when (val picture = pictures.at(block.address, StorePictureSize.PAGE)) {
         StorePicture.Missing -> return
-        StorePicture.Coming -> Box(Modifier.padding(top = 4.dp).fillMaxWidth().aspectRatio(1.6f).background(fill))
-        is StorePicture.Here -> Image(
-            picture.image,
-            contentDescription = block.caption.ifBlank { null },
-            modifier = Modifier.padding(top = 4.dp).widthIn(max = picture.image.width.dp).fillMaxWidth()
-                .aspectRatio(picture.image.width.toFloat() / picture.image.height).clickable { pictures.open(block.address) },
-        )
+        StorePicture.Coming -> {
+            waited[0] = true
+            Box(Modifier.padding(top = 4.dp).fillMaxWidth().aspectRatio(1.6f).background(fill))
+        }
+        is StorePicture.Here -> {
+            // (not among what is laid out anew as it moves: read only as it is opened and closed)
+            val here = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            val place = { here[0]?.takeIf { it.isAttached }?.let { Rect(it.positionInWindow(), it.size.toSize()) } }
+            Image(
+                picture.image,
+                contentDescription = block.caption.ifBlank { null },
+                modifier = Modifier.padding(top = 4.dp).comesIn(waited[0]).widthIn(max = picture.image.width.dp).fillMaxWidth()
+                    .aspectRatio(picture.image.width.toFloat() / picture.image.height).onGloballyPositioned { here[0] = it }
+                    // (over the window, it isn't on its page)
+                    .graphicsLayer { alpha = if (pictures.lifted == block.address) 0f else 1f }
+                    .clickable(remember { MutableInteractionSource() }, indication = null) { pictures.open(block.address, place) },
+            )
+        }
     }
     if (block.caption.isNotBlank()) Text(block.caption, color = faint, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
     Spacer(Modifier.height(16.dp))
 }
 
-/** The picture opened on a plugin's page, as large as the window takes it; a tap or Back closes it. */
+/** The picture opened on a plugin's page, grown from its place there to as large as the window takes it, as an artwork is opened; a tap or Back returns it. */
 @Composable
 fun StorePictureOver(pictures: StorePictures) {
-    val address = pictures.opened ?: return
-    // (the page's own until it is read larger)
-    val picture = listOf(StorePictureSize.WINDOW, StorePictureSize.PAGE).firstNotNullOfOrNull { pictures.at(address, it) as? StorePicture.Here }
-    Popup(Alignment.Center, onDismissRequest = pictures::close, properties = PopupProperties(focusable = true)) {
-        Box(
-            Modifier.fillMaxSize().background(Color(0xE6000000)).testTag("store-picture-over")
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = pictures::close).padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            picture?.let { Image(it.image, contentDescription = null, modifier = Modifier.fillMaxSize()) }
-        }
+    val opened = pictures.opened
+    val out = remember { Animatable(0f) }
+    LaunchedEffect(opened != null) {
+        out.animateTo(if (opened != null) 1f else 0f, if (opened != null) Motion.galleryOpen() else Motion.galleryClose())
+        if (opened == null) pictures.landed()
     }
+    // (the page's own until it is read larger; kept as it goes back)
+    val shown = remember { arrayOfNulls<ImageBitmap>(1) }
+    if (opened != null) shown[0] = listOf(StorePictureSize.WINDOW, StorePictureSize.PAGE).firstNotNullOfOrNull { (pictures.at(opened, it) as? StorePicture.Here)?.image }
+    val up by remember { derivedStateOf { out.value > 0f } }
+    if (opened == null && (pictures.lifted == null || !up)) return
+    val picture = shown[0]
+    val here = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    Box(
+        Modifier.fillMaxSize().testTag("store-picture-over").onGloballyPositioned { here[0] = it }
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = pictures::close).drawBehind {
+                val p = out.value
+                drawRect(Color.Black, alpha = 0.9f * p)
+                if (picture == null) return@drawBehind
+                val full = pictureFull(picture.width, picture.height, size, 24.dp.toPx())
+                // (none on its page now, the page turned meanwhile: it fades where it is)
+                val from = pictures.place()?.let { at -> here[0]?.takeIf { it.isAttached }?.let { at.translate(-it.positionInWindow()) } }
+                val at = if (from == null) full else lerp(from, full, p)
+                withTransform({
+                    translate(at.left, at.top)
+                    scale(at.width / picture.width, at.height / picture.height, Offset.Zero)
+                }) { drawImage(picture, alpha = if (from == null) p else 1f) }
+            },
+    )
+}
+
+/** Where a picture of [width] by [height] stands in [room], as large as it goes [edge] clear of its sides. */
+internal fun pictureFull(width: Int, height: Int, room: Size, edge: Float): Rect {
+    val (w, h) = (room.width - 2 * edge).coerceAtLeast(1f) to (room.height - 2 * edge).coerceAtLeast(1f)
+    val k = minOf(w / width.coerceAtLeast(1), h / height.coerceAtLeast(1))
+    return Rect(Offset((room.width - width * k) / 2f, (room.height - height * k) / 2f), Size(width * k, height * k))
+}
+
+/** Fades in as it comes, where what stood here before made way for it ([after]). */
+@Composable
+internal fun Modifier.comesIn(after: Boolean): Modifier {
+    val fade = remember { Animatable(if (after) 0f else 1f) }
+    LaunchedEffect(Unit) { fade.animateTo(1f, Motion.contentIn()) }
+    return graphicsLayer { alpha = fade.value }
 }
 
 /** A line of a plugin's page as it reads: its label in [ink], and what it says after it in [link], underlined, if it opens a page. */

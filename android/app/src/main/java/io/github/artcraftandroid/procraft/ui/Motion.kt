@@ -6,16 +6,17 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +26,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.animation.core.VectorConverter
 import kotlinx.coroutines.launch
@@ -161,14 +161,26 @@ object Motion {
         )
     }
 
+    /** A page beside or over a list pushed in and taken back, as far as it is (0..1): as long as [panelPage], and on its curve. */
+    fun pageTurn(): AnimationSpec<Float> = tween(PANEL_PAGE_MS, easing = Ease)
+
+    /** What a page or a list shows changing to something else (a list read, another order): it fades in as a tab's rows do. */
+    fun <T> contentIn(): androidx.compose.animation.core.FiniteAnimationSpec<T> = tween(200, easing = EaseInOut)
+    fun <T> contentOut(): androidx.compose.animation.core.FiniteAnimationSpec<T> = tween(100, easing = EaseInOut)
+
     /**
      * The brush studio and the full-screen pages (canvas information, gesture controls) sliding up
      * (a spring settling in 0.5 s, not bouncing) and down (0.3 s).
      */
     fun studioIn(): androidx.compose.animation.core.FiniteAnimationSpec<androidx.compose.ui.unit.IntOffset> =
-        tween(500, easing = Spring(0.5f, 1f, 0f))
+        tween(500, easing = SheetUp)
+    private val SheetUp: Easing = Spring(0.5f, 1f, 0f)
     fun studioOut(): androidx.compose.animation.core.FiniteAnimationSpec<androidx.compose.ui.unit.IntOffset> =
         tween(300, easing = EaseInOut)
+
+    /** The same two for a page that says itself how far up it is ([PagePresence]). */
+    fun pageUp(): AnimationSpec<Float> = tween(500, easing = SheetUp)
+    fun pageDown(): AnimationSpec<Float> = tween(300, easing = EaseInOut)
 
     /** A bottom toolbar (transform, selection) rising from below the screen on a spring settling in 0.4 s, and dropping away in 0.075 s. */
     fun toolbarIn(): androidx.compose.animation.EnterTransition =
@@ -347,6 +359,19 @@ fun animateHighlight(on: Boolean): Float =
         label = "highlight",
     ).value
 
+/** Something that shows it is held: its [touch], and how [lit] it is (0..1), as the app's buttons light up and go back. */
+class HeldPress(val touch: MutableInteractionSource, val lit: Float)
+
+@Composable
+fun rememberPress(): HeldPress {
+    val touch = remember { MutableInteractionSource() }
+    return HeldPress(touch, animateHighlight(heldOf(touch)))
+}
+
+/** Tapped, with no ripple: what [press] is on shows it itself, by how lit it is. */
+fun Modifier.tappedBy(press: HeldPress, enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    clickable(press.touch, indication = null, enabled = enabled, onClick = onClick)
+
 /**
  * Shows [value] while there is one, fading in and out by [spec]: the last value stays while it
  * fades out. [content] gets the value and how opaque it is.
@@ -361,49 +386,33 @@ fun <T : Any> FadingValue(value: T?, spec: AnimationSpec<Float>, content: @Compo
     if (shown > 0f) content(kept, shown)
 }
 
+/**
+ * A page sliding up over the screen while it is [open], and back down, as the full-screen pages do ([Motion.pageUp],
+ * [Motion.pageDown]): [content] gets how far up it is, 0 (below the screen) to 1 (in its place), to read as it is drawn.
+ * Opened or closed on its way, it goes on from where it is; it stays up until it is down.
+ */
+@Composable
+fun PagePresence(open: Boolean, content: @Composable (up: () -> Float) -> Unit) {
+    val up = remember { Animatable(0f) }
+    LaunchedEffect(open) { up.animateTo(if (open) 1f else 0f, if (open) Motion.pageUp() else Motion.pageDown()) }
+    val seen by remember { derivedStateOf { up.value > 0f } }
+    if (open || seen) content { up.value }
+}
+
+/** Touches leave no ripple: the controls show presses in their own ways, or not at all. */
+internal object NoIndication : androidx.compose.foundation.IndicationNodeFactory {
+    override fun create(interactionSource: androidx.compose.foundation.interaction.InteractionSource): androidx.compose.ui.node.DelegatableNode =
+        object : androidx.compose.ui.Modifier.Node() {}
+
+    override fun hashCode(): Int = -1
+
+    override fun equals(other: Any?): Boolean = other === this
+}
+
 /** How a panel looks as it opens or closes, for its frosted backdrop to follow: [pivot] on the canvas (pixels). */
 class PanelLook(val alpha: Float, val scale: Float, val pivot: Offset)
 
 val LocalPanelLook = compositionLocalOf { PanelLook(1f, 1f, Offset.Zero) }
-
-/**
- * Shows [content] for [target] unless it is [hidden]. The panels hanging from the top bar come and
- * go at once (as measured, within a frame); [content] still gets how opaque and
- * how big the panel is and where this host's top left is on the canvas (pixels), for its frosted
- * backdrop.
- */
-@Composable
-fun <T> PanelPresence(
-    target: T,
-    hidden: T,
-    fading: Boolean = false,
-    onFaded: () -> Unit = {},
-    content: @Composable (shown: T, alpha: Float, scale: Float, origin: Offset) -> Unit,
-) {
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    // the last panel shown, which fades away when closed [fading] (then [onFaded])
-    val last = remember { arrayOfNulls<Any>(1) }
-    val fade = remember { Animatable(1f) }
-    if (target != hidden) last[0] = target
-    LaunchedEffect(target, fading) {
-        if (target == hidden && fading) {
-            fade.snapTo(1f)
-            fade.animateTo(0f, Motion.panelFade())
-            onFaded()
-        } else {
-            fade.snapTo(1f)
-        }
-    }
-    @Suppress("UNCHECKED_CAST")
-    val shown = if (target != hidden) target else if (fading) last[0] as T? ?: return else return
-    // on the canvas, where the frost behind panels is (by the screen; without a canvas, less what
-    // the interface keeps clear of)
-    val corner = LocalClearance.current.corner
-    val backdrops = LocalBackdrops.current
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = backdrops?.onCanvas(it.positionOnScreen()) ?: (it.positionOnScreen() - corner) }) {
-        content(shown, if (target == hidden) fade.value else 1f, 1f, origin)
-    }
-}
 
 /**
  * Takes every touch on it that what is inside doesn't (those go to what is inside first): none reaches the canvas under
@@ -474,15 +483,13 @@ private class MenuMove(val open: Boolean, val fromAlpha: Float, val fromScale: F
 }
 
 /**
- * A menu (a popup) that grows out of [origin] (a point of the menu, in fractions of its size) as it
- * opens, and fades as it shrinks back towards it as it closes, staying up while it goes. [content] puts the
- * popup up and gives its menu the [Modifier] it gets, which carries how it looks now. It is up in the
- * frame it is opened, already as far into opening as the time since it was asked for ([askedAt], uptime
- * milliseconds, see [menuStart]; else since that frame): no frame goes by with it there but unseen.
+ * How a menu looks as it opens and closes: [content] gets its alpha (0..1) and its scale, while it is [open] and until
+ * it has closed. It is up in the frame it is opened, already as far into opening as the time since it was asked for
+ * ([askedAt], uptime milliseconds, see [menuStart]; else since that frame): no frame goes by with it there but unseen.
  * Opened ahead of an [askedAt] still to come, it is unseen until then, and closed before then it goes at once.
  */
 @Composable
-fun MenuPresence(open: Boolean, origin: androidx.compose.ui.graphics.TransformOrigin, askedAt: Long = 0L, content: @Composable (Modifier) -> Unit) {
+fun MenuGrowth(open: Boolean, askedAt: Long = 0L, content: @Composable (alpha: Float, scale: Float) -> Unit) {
     // up at all: from being opened until it has closed
     var showing by remember { mutableStateOf(false) }
     // how it looked as last drawn (alpha, scale): where a change of mind starts from
@@ -513,27 +520,12 @@ fun MenuPresence(open: Boolean, origin: androidx.compose.ui.graphics.TransformOr
         if (!move.open) showing = false
     }
     if (!open && (!showing || move.fromAlpha <= 0f)) return
-    var pivot by remember { mutableStateOf(Offset.Zero) }
     // the frame's time; before the first frame comes round, now (as it is first drawn)
     val t = move.frame.takeIf { it >= 0L } ?: android.os.SystemClock.uptimeMillis()
     val (alpha, k) = menuLook(move.open, move.fromAlpha, move.fromScale, t - move.at, pace[0])
     drawn[0] = alpha
     drawn[1] = k
-    val a = alpha.coerceIn(0f, 1f)
-    val corner = LocalClearance.current.corner
-    val backdrops = LocalBackdrops.current
-    val look = Modifier
-        .onGloballyPositioned { c ->
-            val at = backdrops?.onCanvas(c.positionOnScreen()) ?: (c.positionOnScreen() - corner)
-            pivot = at + Offset(origin.pivotFractionX * c.size.width, origin.pivotFractionY * c.size.height)
-        }
-        .graphicsLayer {
-            this.alpha = a
-            scaleX = k
-            scaleY = k
-            transformOrigin = origin
-        }
-    ProvidePanelLook(PanelLook(a, k, pivot)) { content(look) }
+    content(alpha.coerceIn(0f, 1f), k)
 }
 
 /**

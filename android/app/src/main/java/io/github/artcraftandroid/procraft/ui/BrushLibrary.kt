@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -173,18 +171,10 @@ private val ResultFill = Color(0x14FFFFFF)
  * The search field under the library's header: a magnifier, the text and, once typed, a clear
  * button. Putting the keyboard away leaves the field.
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun LibrarySearch(query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    val keyboard = WindowInsets.isImeVisible
-    var hadKeyboard by remember { mutableStateOf(false) }
-    LaunchedEffect(keyboard) {
-        if (keyboard) hadKeyboard = true else if (hadKeyboard) {
-            hadKeyboard = false
-            focus.clearFocus()
-        }
-    }
+    LeaveWithKeyboard()
     Row(
         Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp).fillMaxWidth().height(40.dp)
             .clip(RoundedCornerShape(10.dp)).background(SearchFill),

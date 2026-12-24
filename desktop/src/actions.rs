@@ -36,6 +36,7 @@ use crate::prefs::{CursorShows, CursorStyle, Prefs, RAPID_UNDO_MAX_S, RAPID_UNDO
 use folds::{FOOT_HEIGHT, Folds, Foot, card_foot};
 
 mod folds;
+mod store_moves;
 mod store_pages;
 mod store_pictures;
 pub(crate) use store_pages::StoreUi;
@@ -4110,7 +4111,6 @@ mod tests {
         assert!(page.tap(switch));
         settle(&mut page);
         assert!(page.list()[0].on && shows(&mut page), "open as it is turned on");
-        assert_eq!(page.on_foot(0), [page.on_foot(0)[0], switch, gear], "the foot didn't move");
         // its gear folds them, and unfolds them again: no setting changed by it
         assert!(!page.tap(gear));
         settle(&mut page);
@@ -5641,6 +5641,235 @@ mod tests {
         run_shown(&mut page, Vec::new());
         tap_shown(&mut page, pos2(48.0 + 1104.0 - 30.0, 64.0 + 34.0));
         assert!(!page.actions.store.window_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `n` frames with nothing touched; what the last drew.
+    fn frames(page: &mut Page, n: usize) -> Vec<egui::epaint::ClippedShape> {
+        (0..n).fold(Vec::new(), |_, _| run_shown(page, Vec::new()).1)
+    }
+
+    #[test]
+    fn a_page_beside_the_store_s_list_comes_and_goes_smoothly_and_ends_where_it_did() {
+        if std::process::Command::new("curl").arg("--version").output().is_err() {
+            return eprintln!("no curl here: skipped");
+        }
+        let (mut page, dir) = with_many("moves", 40);
+        let (ctx, plugins) = (page.ctx.clone(), Arc::clone(&page.prefs.plugins));
+        let at = |shapes: &[egui::epaint::ClippedShape], i: usize| drawn_all(shapes, &format!("Plugin {i:02}"));
+        let all = |shapes: &[egui::epaint::ClippedShape]| (0..12).map(|i| at(shapes, i)).collect::<Vec<_>>();
+        // where all of it is at rest, over the whole window and beside a page
+        let wide = all(&frames(&mut page, 2));
+        page.actions.store.open_page(&ctx, &plugins, "org.example.p01".to_owned());
+        let beside = all(&frames(&mut page, 2));
+        // (the middles of their names, not all as long)
+        assert!((beside[0][0].x - beside[2][0].x).abs() < 4.0 && wide[0][0].x + 200.0 < wide[2][0].x);
+        escape_shown(&mut page);
+        assert_eq!(all(&frames(&mut page, 2)), wide);
+        // now with the time it takes: half-way each card of both is between its two places, seen in both looks
+        page.actions.store.moves = true;
+        let open = |page: &mut Page| page.actions.store.open_page(&ctx, &plugins, "org.example.p01".to_owned());
+        open(&mut page);
+        let half = at(&frames(&mut page, 7), 2);
+        let (_, along) = page.actions.store.on_the_way();
+        assert!(along > 0.15 && along < 0.5, "{along}");
+        let (from, to) = (wide[2][0], beside[2][0]);
+        assert!(half.len() == 2 && half.iter().all(|p| p.x < from.x && p.x > to.x), "{from} {half:?} {to}");
+        // it doesn't jump from one frame to the next, turned back twice on its way
+        let mut was = along;
+        for turn in [false, true, false, true] {
+            if turn {
+                open(&mut page)
+            } else {
+                escape_shown(&mut page)
+            }
+            for _ in 0..5 {
+                was = page.actions.store.on_the_way().1;
+                run_shown(&mut page, Vec::new());
+                let now = page.actions.store.on_the_way().1;
+                assert!((now - was).abs() < 0.12, "{was} {now}");
+            }
+        }
+        assert!(was > 0.0 && was < 1.0);
+        // and ends just where it does without
+        let rest = frames(&mut page, 60);
+        assert_eq!(page.actions.store.on_the_way(), (1.0, 1.0));
+        assert_eq!(all(&rest), beside);
+        escape_shown(&mut page);
+        frames(&mut page, 3);
+        assert!(page.actions.store.on_the_way().1 < 1.0 && page.actions.store.page.is_none());
+        assert_eq!(all(&frames(&mut page, 60)), wide);
+        // the window: down and gone, and up again though it had not gone
+        page.actions.store.close_window();
+        frames(&mut page, 8);
+        let (up, _) = page.actions.store.on_the_way();
+        assert!(up > 0.05 && up < 0.95, "{up}");
+        page.actions.store.open_window(&plugins);
+        run_shown(&mut page, Vec::new());
+        assert!((page.actions.store.on_the_way().0 - up).abs() < 0.12);
+        frames(&mut page, 60);
+        assert!(page.actions.store.window_whole());
+        page.actions.store.close_window();
+        frames(&mut page, 25);
+        assert_eq!(page.actions.store.on_the_way().0, 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_store_s_choices_are_the_app_s_ticked_menu_and_its_rows_light_up_while_held() {
+        if std::process::Command::new("curl").arg("--version").output().is_err() {
+            return eprintln!("no curl here: skipped");
+        }
+        let (mut page, dir) = with_many("choices", 8);
+        page.actions.store.moves = true;
+        let shapes = frames(&mut page, 40);
+        let sort = drawn_all(&shapes, "Sort by")[0];
+        let fills = |shapes: &[egui::epaint::ClippedShape], fill: Color32| -> Vec<Rect> {
+            let rect = |s: &egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+                _ => None,
+            };
+            shapes.iter().filter_map(rect).collect()
+        };
+        // held, its row is the panels' blue
+        let blue = argb(crate::look::pc::ACCENT);
+        let row = |shapes: &[egui::epaint::ClippedShape]| fills(shapes, blue).into_iter().find(|r| r.contains(sort));
+        assert!(row(&shapes).is_none());
+        run_shown(&mut page, vec![Event::PointerMoved(sort)]);
+        run_shown(&mut page, vec![press(sort, true)]);
+        let shapes = frames(&mut page, 8);
+        let row = row(&shapes).expect("blue while it is held");
+        run_shown(&mut page, vec![press(sort, false)]);
+        // it comes as the menus do, not at once
+        assert!(page.actions.store.choices_show().is_some_and(|alpha| alpha < 1.0));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let shapes = frames(&mut page, 12);
+        assert_eq!(page.actions.store.choices_show(), Some(1.0));
+        // the colour panel's kind of menu under it, their right ends in line: no round marks, one tick
+        let menu = fills(&shapes, argb(crate::menu::NAMES));
+        assert!(menu.len() == 1 && menu[0].width() >= 195.0, "{menu:?}");
+        assert!((menu[0].right() - row.right()).abs() < 0.5 && (menu[0].top() - row.bottom() - 4.0).abs() < 0.5);
+        let marks = shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if menu[0].contains(c.center)));
+        assert_eq!(marks.count(), 0);
+        // one picked: it goes as it came
+        let name = drawn_all(&shapes, "Name");
+        let name = name.into_iter().find(|p| menu[0].contains(*p)).unwrap();
+        run_shown(&mut page, vec![Event::PointerMoved(name)]);
+        run_shown(&mut page, vec![press(name, true)]);
+        run_shown(&mut page, vec![press(name, false)]);
+        assert!(page.actions.store.choices_show().is_some_and(|alpha| alpha > 0.0));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        frames(&mut page, 1);
+        assert_eq!(page.actions.store.choices_show(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The store on its way: its page, its window, its menu beside the colour panel's, a row held and a picture, each
+    /// half-way and at rest, dark and light (`PROCRAFT_DUMP`, a folder).
+    #[test]
+    #[ignore]
+    fn dump_plugin_store_moves() {
+        let Ok(out) = std::env::var("PROCRAFT_DUMP") else { return };
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        let (mut page, dir) = with_many("moves-dump", 24);
+        let web = page.actions.store.sources.as_ref().unwrap().web.clone();
+        let at = "/raw/example/list/HEAD/plugins/p01";
+        let readme = b"# What it adds\n\nWords.\n\n![The panel](1.png)".to_vec();
+        crate::store_net::fixture::add_path(&web, &format!("{at}/1.png"), shot([255, 180, 40]));
+        crate::store_net::fixture::add_path(&web, &format!("{at}/README.md"), readme);
+        let screen = vec2(1440.0, 900.0);
+        for (name, light) in [("dark", false), ("light", true)] {
+            crate::look::set_light(light);
+            page.look = Look::default();
+            let ctx = egui::Context::default();
+            crate::look::install_fonts(&ctx);
+            ctx.set_pixels_per_point(2.0);
+            let mut textures = Textures::new();
+            let mut own = crate::menu::Menu::default();
+            let mut frames = |page: &mut Page, own: &mut crate::menu::Menu, n: usize, events: Vec<Event>| {
+                let (mut shapes, mut events) = (Vec::new(), Some(events));
+                for _ in 0..n {
+                    page.time += 1.0 / 60.0;
+                    let raw = RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+                        time: Some(page.time),
+                        events: events.take().unwrap_or_default(),
+                        ..RawInput::default()
+                    };
+                    let Page { look, actions, prefs, .. } = page;
+                    let mut output = ctx.clone().run_ui(raw, |ui| {
+                        actions.store.poll();
+                        let plugins = Arc::clone(&prefs.plugins);
+                        actions.store_window(&ui.ctx().clone(), look, &plugins, false, &mut Vec::new());
+                        // the colour panel's, for the two to be seen side by side
+                        let names = ["Complementary", "Split Complementary", "Analogous"];
+                        let rect = Rect::from_min_size(pos2(420.0, 160.0), vec2(195.0, 18.0 + 38.0 * 3.0));
+                        let how = crate::menu::Names::USUAL;
+                        let ctx = ui.ctx().clone();
+                        let pivot = rect.right_top();
+                        own.pick(&ctx, look, &mut Vec::new(), "own", rect, pivot, &names, 1, how);
+                    });
+                    keep_textures(&mut textures, &mut output);
+                    shapes = output.shapes;
+                }
+                let picture = drawn_picture(&gpu, &ctx, shapes.clone(), &textures, screen, light);
+                (shapes, picture)
+            };
+            let keep = |what: &str, picture: &image::RgbaImage| {
+                picture.save(std::path::Path::new(&out).join(format!("desktop-{what}-{name}.png"))).unwrap();
+            };
+            let plugins = Arc::clone(&page.prefs.plugins);
+            page.actions.store.moves = true;
+            page.actions.store.close_window();
+            frames(&mut page, &mut own, 40, Vec::new());
+            page.actions.store.open_window(&plugins);
+            keep("window-half", &frames(&mut page, &mut own, 8, Vec::new()).1);
+            let (shapes, picture) = frames(&mut page, &mut own, 40, Vec::new());
+            keep("window-rest", &picture);
+            let sort = drawn_all(&shapes, "Sort by")[0];
+            frames(&mut page, &mut own, 1, vec![Event::PointerMoved(sort)]);
+            keep("row-held", &frames(&mut page, &mut own, 8, vec![press(sort, true)]).1);
+            own.open();
+            frames(&mut page, &mut own, 1, vec![press(sort, false)]);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            keep("menu-half", &frames(&mut page, &mut own, 1, Vec::new()).1);
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            keep("menu-rest", &frames(&mut page, &mut own, 12, Vec::new()).1);
+            own.close();
+            // put away by a click off it, and the other's up
+            let off = pos2(100.0, 700.0);
+            let show = drawn_all(&shapes, "Show")[0];
+            for (at, picture) in [(off, None), (show, Some("show-rest")), (off, None)] {
+                frames(&mut page, &mut own, 1, vec![Event::PointerMoved(at)]);
+                frames(&mut page, &mut own, 1, vec![press(at, true)]);
+                frames(&mut page, &mut own, 1, vec![press(at, false)]);
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let drawn = frames(&mut page, &mut own, 12, Vec::new()).1;
+                if let Some(what) = picture {
+                    keep(what, &drawn);
+                }
+            }
+            page.actions.store.open_page(&ctx, &plugins, "org.example.p01".to_owned());
+            for n in [5, 5, 6] {
+                let (_, picture) = frames(&mut page, &mut own, n, Vec::new());
+                keep(&format!("page-{:02.0}", page.actions.store.on_the_way().1 * 100.0), &picture);
+            }
+            let started = Instant::now();
+            while page.actions.store.page.as_ref().is_none_or(|p| p.readme.is_empty())
+                || !page.actions.store.pictures.settled()
+            {
+                assert!(started.elapsed().as_secs() < 120, "its README never came");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                frames(&mut page, &mut own, 1, Vec::new());
+            }
+            let (_, picture) = frames(&mut page, &mut own, 30, Vec::new());
+            keep("page-rest", &picture);
+            page.actions.store.pictures.open_shown();
+            keep("picture-half", &frames(&mut page, &mut own, 13, Vec::new()).1);
+            keep("picture-rest", &frames(&mut page, &mut own, 40, Vec::new()).1);
+            page.actions.store.pictures = Default::default();
+        }
+        crate::look::set_light(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

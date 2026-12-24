@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineDispatcher
@@ -46,6 +47,14 @@ class StorePictures(
     var opened by mutableStateOf<String?>(null)
         private set
 
+    /** The one that is off its page, over the window: [opened], and until it is back in its place once closed ([landed]). */
+    var lifted by mutableStateOf<String?>(null)
+        private set
+
+    /** Where on the screen the picture opened stands on its page; none if it isn't there (now). */
+    var place: () -> Rect? = { null }
+        private set
+
     fun at(address: String, size: StorePictureSize): StorePicture = pictures[Key(address, size)] ?: StorePicture.Coming
 
     /** The picture at [address] is to show at [size]: read if it isn't here, after those already asked for. */
@@ -69,9 +78,11 @@ class StorePictures(
         }
     }
 
-    /** The picture at [address] shown over the window. */
-    fun open(address: String) {
+    /** The picture at [address] shown over the window, from its [place] on the page. */
+    fun open(address: String, place: () -> Rect? = { null }) {
         opened = address
+        lifted = address
+        this.place = place
         want(address, StorePictureSize.WINDOW)
     }
 
@@ -80,10 +91,16 @@ class StorePictures(
         drop { it.size == StorePictureSize.WINDOW }
     }
 
+    /** The picture closed is back in its place on the page. */
+    fun landed() {
+        if (opened == null) lifted = null
+    }
+
     /** A plugin's page left: its pictures go. */
     fun leavePage() {
         pages++
         opened = null
+        lifted = null
         drop { true }
     }
 

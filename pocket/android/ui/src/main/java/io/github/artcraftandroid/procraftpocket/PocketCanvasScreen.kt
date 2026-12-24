@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.artcraftandroid.procraft.core.ToolKind
 import io.github.artcraftandroid.procraft.core.sideSliderCarriesOn
+import io.github.artcraftandroid.procraft.ui.PagePresence
 import io.github.artcraftandroid.procraft.ui.PcIcons
 import io.github.artcraftandroid.procraft.ui.selectionThresholdText
 
@@ -185,8 +186,8 @@ fun PocketCanvas(vm: PocketViewModel) {
         TextStyleSheet(vm)
         if (panel == Panel.Actions && vm.delaysOpen) DelaysSheet(vm)
         // the store, over Actions' Plugins tab and all else on the canvas; what is told meanwhile is told over it
-        if (panel == Panel.Actions && vm.pluginBrowse.windowOpen) {
-            PocketStoreWindow(vm) { MessageBar(vm.message, Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 12.dp)) }
+        PagePresence(panel == Panel.Actions && vm.pluginBrowse.windowOpen) { up ->
+            PocketStoreWindow(vm, up) { MessageBar(vm.message, Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 12.dp)) }
         }
         vm.plugins.panel?.let { if (it.ring) PluginRingPanel(vm, it) else PluginPanelSheet(vm, it) }
         vm.plugins.drawnPanel?.let { DrawnPanelSheet(vm, it) }

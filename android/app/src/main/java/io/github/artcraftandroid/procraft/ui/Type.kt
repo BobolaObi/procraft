@@ -36,16 +36,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.em
 import io.github.artcraftandroid.procraft.core.Plugins
 
-/** Touches leave no ripple: the controls show presses in their own ways, or not at all. */
-private object NoIndication : androidx.compose.foundation.IndicationNodeFactory {
-    override fun create(interactionSource: androidx.compose.foundation.interaction.InteractionSource): androidx.compose.ui.node.DelegatableNode =
-        object : androidx.compose.ui.Modifier.Node() {}
-
-    override fun hashCode(): Int = -1
-
-    override fun equals(other: Any?): Boolean = other === this
-}
-
 /** Letter spacing that brings the bundled face to the measured text widths (over 18–24 pt labels). */
 private const val TRACKING = -0.045f
 

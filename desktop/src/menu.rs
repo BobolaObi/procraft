@@ -201,7 +201,9 @@ impl Menu {
             * TSTransform::from_scaling(scale)
             * TSTransform::from_translation(-pivot.to_vec2());
         ctx.set_transform_layer(LayerId::new(Order::Tooltip, area), transform);
-        let mut menu = egui::Area::new(area).fixed_pos(rect.min).order(Order::Tooltip).interactable(self.open);
+        // (it fades by `presence` alone, not by egui's own fade on top)
+        let menu = egui::Area::new(area).fixed_pos(rect.min).order(Order::Tooltip).fade_in(false);
+        let mut menu = menu.interactable(self.open);
         // from a panel shown bigger or smaller, kept to the window and clipped to it as it shows
         if crate::panel::to_window(ctx) != TSTransform::IDENTITY {
             menu = menu.constrain_to(transform.inverse().mul_rect(ctx.content_rect()));
@@ -249,6 +251,67 @@ pub fn option(
     }
     let response = ui.interact(row, ui.scope_id().with(("option", label)), Sense::click());
     enabled && response.clicked()
+}
+
+/// The fill of a menu of names to pick one from ([`Menu::pick`]).
+pub const NAMES: Themed = Themed(0xFF5A5C5B, 0xFFF0F0F0);
+
+/// How a menu of names is drawn: how round it is, how far in its names start, and their size.
+#[derive(Clone, Copy)]
+pub struct Names {
+    pub corner: f32,
+    pub inset: f32,
+    pub size: f32,
+}
+
+impl Names {
+    /// As the harmony kinds', [`Names::WIDTH`] wide.
+    pub const USUAL: Names = Names { corner: 24.0, inset: 20.0, size: 17.0 };
+    pub const WIDTH: f32 = 195.0;
+
+    /// How large a menu of `names` is, at least `width` wide and as wide as the longest takes.
+    pub fn room(self, painter: &egui::Painter, names: &[&str], width: f32) -> Vec2 {
+        let longest = names.iter().map(|name| crate::look::text_width(painter, name, self.size, Weight::Regular));
+        let needs = longest.fold(0.0, f32::max) + self.inset * 2.0 + 18.0 + 6.0;
+        vec2(needs.ceil().max(width), 9.0 * 2.0 + OPTION_HEIGHT * names.len() as f32)
+    }
+}
+
+impl Menu {
+    /// A menu of `names` to pick one from, the one `at` ticked in the words' own ink: the colour models', the
+    /// harmony kinds' and the plugin store's. Which was picked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pick(
+        &mut self,
+        ctx: &egui::Context,
+        look: &mut Look,
+        backdrops: &mut Vec<f32>,
+        id: &str,
+        rect: Rect,
+        pivot: Pos2,
+        names: &[&str],
+        at: usize,
+        how: Names,
+    ) -> Option<usize> {
+        let glass = Glass { fill: NAMES, edge: None, frost: false, corner: how.corner, shadow: false };
+        let mut picked = None;
+        self.show(ctx, id, rect, pivot, glass, backdrops, |ui| {
+            let ink = argb(INK);
+            for (i, row) in option_rows(rect.left(), rect.top() + 9.0, rect.width(), names.len()).enumerate() {
+                let Some(name) = names.get(i) else { break };
+                let from = pos2(row.left() + how.inset, row.center().y);
+                crate::look::text(ui.painter(), from, Align2::LEFT_CENTER, name, how.size, Weight::Regular, ink);
+                if i == at {
+                    let tick = pos2(row.right() - (how.inset - 2.0) - 9.0, row.center().y);
+                    look.icon(ui, &icons::TICK, tick, 18.0, ink);
+                }
+                if ui.interact(row, ui.scope_id().with((id, i)), Sense::click()).clicked() {
+                    picked = Some(i);
+                }
+            }
+        });
+        picked
+    }
 }
 
 /// Options' rows down from `top`, `width` across from `left`, each [`OPTION_HEIGHT`].

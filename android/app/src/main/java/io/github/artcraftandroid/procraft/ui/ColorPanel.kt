@@ -1445,19 +1445,10 @@ private fun ColourModelButton(vm: CanvasViewModel) {
         MenuPresence(open, androidx.compose.ui.graphics.TransformOrigin(1f - ModelButtonSize.width / 2 / ModelMenuWidth, 0f)) { look ->
             val offset = with(LocalDensity.current) { IntOffset((ModelButtonSize.width - ModelMenuWidth).roundToPx(), (ModelButtonSize.height + 6.dp).roundToPx()) }
             PcPopup(textScale = MATCHED_POPUP_TEXT, offset = offset, properties = PopupProperties(focusable = true), onDismissRequest = { open = false }) {
-                Column(look.width(ModelMenuWidth).clip(RoundedCornerShape(18.dp)).background(Pc.MenuFill).padding(vertical = 9.dp)) {
-                    for (model in colourModels()) {
-                        Row(
-                            Modifier.fillMaxWidth().height(38.dp).clickable {
-                                vm.changeColourModel(model)
-                                open = false
-                            }.padding(start = 18.dp, end = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(colourModelLabel(model), color = Pc.MenuInk, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                            if (model == vm.colourModel) Icon(PcIcons.Tick, contentDescription = null, tint = Pc.MenuInk, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                val models = colourModels()
+                TickMenu(look.width(ModelMenuWidth), models.map { colourModelLabel(it) }, models.indexOf(vm.colourModel), corner = 18.dp, inset = 18.dp, words = 16.sp) {
+                    vm.changeColourModel(models[it])
+                    open = false
                 }
             }
         }
@@ -1473,19 +1464,9 @@ private fun HarmonyKindButton(vm: CanvasViewModel, start: Dp = 20.dp, top: Dp = 
         MenuPresence(open, androidx.compose.ui.graphics.TransformOrigin(1f, 0f)) { look ->
             // the menu opens to the left of the panel, its top level with the wheel
             PcPopup(textScale = MATCHED_POPUP_TEXT, offset = with(LocalDensity.current) { IntOffset(menuX.roundToPx(), 36.dp.roundToPx()) }, properties = PopupProperties(focusable = true), onDismissRequest = { open = false }) {
-                Column(look.width(195.dp).clip(RoundedCornerShape(24.dp)).background(Pc.MenuFill).padding(vertical = 9.dp)) {
-                    for (kind in HarmonyKind.entries) {
-                        Row(
-                            Modifier.fillMaxWidth().height(38.dp).clickable {
-                                vm.harmonyKind = kind
-                                open = false
-                            }.padding(start = 20.dp, end = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(kind.label, color = Pc.MenuInk, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                            if (kind == vm.harmonyKind) Icon(PcIcons.Tick, contentDescription = null, tint = Pc.MenuInk, modifier = Modifier.size(18.dp))
-                        }
-                    }
+                TickMenu(look.width(TickMenuWidth), HarmonyKind.entries.map { it.label }, vm.harmonyKind.ordinal) {
+                    vm.harmonyKind = HarmonyKind.entries[it]
+                    open = false
                 }
             }
         }

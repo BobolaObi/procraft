@@ -1,5 +1,6 @@
 package io.github.artcraftandroid.procraftpocket
 
+import androidx.compose.ui.platform.testTag
 import io.github.artcraftandroid.procraft.message
 import io.github.artcraftandroid.procraft.tr
 import androidx.compose.foundation.background
@@ -213,7 +214,7 @@ fun CheckMenu(choices: List<String>, chosen: Int, modifier: Modifier = Modifier,
             ) {
                 Text(label, Modifier.weight(1f), color = c.title, fontSize = 17.sp, maxLines = 1)
                 Box(
-                    Modifier.size(24.dp).clip(CircleShape).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent)
+                    Modifier.testTag("check").size(24.dp).clip(CircleShape).background(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent)
                         .then(if (on) Modifier else Modifier.border(1.5.dp, c.secondaryText, CircleShape)),
                     contentAlignment = Alignment.Center,
                 ) {

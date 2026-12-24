@@ -70,7 +70,7 @@ class PocketActionsPluginsTest {
     @Test
     fun theStoreOpensOverActionsFromTheTab() {
         val screen = source("PocketCanvasScreen.kt")
-        assertTrue(screen.contains("if (panel == Panel.Actions && vm.pluginBrowse.windowOpen) {"))
+        assertTrue(screen.contains("PagePresence(panel == Panel.Actions && vm.pluginBrowse.windowOpen) {"))
         assertFalse(screen.contains("PluginsSheet("))
         assertTrue(source("PocketPluginsUi.kt").contains("GroupRow(tr(\"Browse plugins\"), onClick = { vm.pluginBrowse.openWindow() })"))
     }

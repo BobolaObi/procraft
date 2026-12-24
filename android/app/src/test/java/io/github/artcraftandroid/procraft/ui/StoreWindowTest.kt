@@ -3,26 +3,38 @@ package io.github.artcraftandroid.procraft.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -30,7 +42,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.artcraftandroid.procraft.canvas.PluginBrowse
@@ -45,6 +56,11 @@ import io.github.artcraftandroid.procraft.core.RegistryShow
 import io.github.artcraftandroid.procraft.core.RegistrySort
 import io.github.artcraftandroid.procraft.core.StoreWindowPlace
 import io.github.artcraftandroid.procraft.forgetLanguage
+import io.github.artcraftandroid.procraftpocket.LocalPocketColors
+import io.github.artcraftandroid.procraftpocket.PocketDark
+import io.github.artcraftandroid.procraftpocket.PocketLight
+import io.github.artcraftandroid.procraftpocket.PocketMoves
+import io.github.artcraftandroid.procraftpocket.pocketStoreLook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -59,8 +75,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
 import java.lang.reflect.Proxy
+import java.time.Duration
 
 /**
  * Browse plugins' window: its cards across, a plugin's page beside the list or in its place, what is kept as the tablet
@@ -137,14 +155,31 @@ class StoreWindowTest {
     private var size by mutableStateOf(DpSize(1280.dp, 800.dp))
     private var under = 0
     private var removed: String? = null
+    /** The phone's look rather than the tablet's. */
+    private var phone by mutableStateOf(false)
+    /** How many times the list's end was composed and measured. */
+    private var composed = 0
+    private var measured = 0
 
-    private fun open() {
-        browse.openWindow()
+    private fun open(shown: Boolean = true) {
+        if (shown) browse.openWindow()
         compose.setContent {
             Box(Modifier.size(size)) {
                 // the canvas
                 Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.White).pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); under++ } })
-                if (browse.windowOpen) StoreWindow(browse, storeWindowLook(), StoreWindowMoves(turn = { Motion.panelPage(it) }), onRemove = { removed = it }, core = core)
+                PagePresence(browse.windowOpen) { up ->
+                    val foot: @Composable () -> Unit = {
+                        SideEffect { composed++ }
+                        Box(Modifier.fillMaxWidth().height(44.dp).testTag("foot").layout { it, room -> measured++; it.measure(room).run { layout(width, height) { place(0, 0) } } })
+                    }
+                    if (phone) {
+                        CompositionLocalProvider(LocalPocketColors provides if (Pc.light) PocketLight else PocketDark) {
+                            StoreWindow(browse, pocketStoreLook(LocalPocketColors.current), PocketMoves, onRemove = { removed = it }, up = up, core = core, foot = foot)
+                        }
+                    } else {
+                        StoreWindow(browse, storeWindowLook(), PanelMoves, onRemove = { removed = it }, up = up, core = core, foot = foot)
+                    }
+                }
             }
         }
         compose.waitForIdle()
@@ -295,6 +330,296 @@ class StoreWindowTest {
         compose.waitForIdle()
         compose.onNodeWithText("Not installed").assertDoesNotExist()
         assertTrue(browse.windowOpen && browse.page == null)
+    }
+
+    /** The clock is the test's from here on. */
+    private fun byFrames() {
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        together()
+    }
+
+    /** The frames' time and the system's the same, as on a device: the menus go by both. */
+    private fun together() {
+        val ahead = SystemClock.uptimeMillis() - compose.mainClock.currentTime
+        if (ahead > 0) compose.mainClock.advanceTimeBy(ahead)
+        val behind = compose.mainClock.currentTime - SystemClock.uptimeMillis()
+        if (behind > 0) ShadowSystemClock.advanceBy(Duration.ofMillis(behind))
+    }
+
+    /** [ms] go by. */
+    private fun pass(ms: Long) {
+        compose.mainClock.advanceTimeBy(ms)
+        together()
+        compose.waitForIdle()
+    }
+
+    /** Where [text] is in each list there is now, left and top. */
+    private fun places(text: String): List<Offset> =
+        compose.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("store-list"))).fetchSemanticsNodes().map { it.positionInRoot }
+
+    private fun lists() = compose.onAllNodesWithTag("store-list").fetchSemanticsNodes().size
+
+    private fun crosses(): List<Offset> = compose.onAllNodesWithContentDescription("Close").fetchSemanticsNodes().map { it.positionInRoot }
+
+    private fun pageLeft() = compose.onNodeWithTag("store-page").fetchSemanticsNode().positionInRoot.x
+
+    private fun go(then: () -> Unit) {
+        compose.runOnUiThread(then)
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private val shown = listOf("Plugin 0", "Plugin 1", "Plugin 2", "Plugin 3", "Plugin 4")
+
+    @Test
+    fun aPageComesInBesideTheListWhichGoesToItsPlaceDrawnElsewhereNotLaidOutAgain() {
+        open()
+        // (few enough for the list's end to be in sight both ways)
+        compose.runOnUiThread { browse.search("Plugin 3") }
+        compose.waitForIdle()
+        val wide = places("Plugin 31").single()
+        compose.runOnUiThread { browse.openPage("p30") }
+        compose.waitForIdle()
+        val beside = places("Plugin 31").single()
+        val at = pageLeft()
+        val corner = crosses().single()
+        assertTrue(beside.x < wide.x)
+        compose.runOnUiThread { browse.closePage() }
+        compose.waitForIdle()
+        assertEquals(wide, places("Plugin 31").single())
+        byFrames()
+        for (opens in listOf(true, false)) {
+            go { if (opens) browse.openPage("p30") else browse.closePage() }
+            pass(48)
+            val (c, m) = composed to measured
+            pass(128)
+            // half-way: the card in both lists between its two places, the page part of the way in
+            val half = places("Plugin 31")
+            assertEquals(2, half.size)
+            for (it in half) assertTrue("$beside $it $wide", it.x > beside.x && it.x < wide.x)
+            assertEquals(half[0].x, half[1].x, 1f)
+            // the cross stays where it is all the while
+            for (cross in crosses()) assertEquals(corner.x, cross.x, 1f)
+            assertTrue("${pageLeft()} $at", pageLeft() > at + 20f && pageLeft() < 1230f)
+            pass(96)
+            assertEquals("composed anew", c, composed)
+            assertEquals("laid out anew", m, measured)
+            pass(400)
+            assertEquals(1, lists())
+            assertEquals(if (opens) beside else wide, places("Plugin 31").single())
+            if (opens) assertEquals(at, pageLeft(), 0f) else compose.onNodeWithTag("store-page").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun turnedBackOnItsWayThePageGoesOnFromWhereItIsAndEndsRight() {
+        open()
+        val wide = shown.map { places(it).single() }
+        compose.runOnUiThread { browse.openPage("p1") }
+        compose.waitForIdle()
+        val beside = shown.map { places(it).single() }
+        compose.runOnUiThread { browse.closePage() }
+        compose.waitForIdle()
+        byFrames()
+        go { browse.openPage("p1") }
+        pass(160)
+        // Back on the way in: back to the list, not out of the window; and in again before it is there
+        var was = pageLeft()
+        for (opens in listOf(false, true, false, true)) {
+            go { if (opens) browse.openPage("p1") else compose.activity.onBackPressedDispatcher.onBackPressed() }
+            assertTrue(browse.windowOpen)
+            assertEquals(opens, browse.page != null)
+            assertTrue("$was ${pageLeft()}", kotlin.math.abs(pageLeft() - was) < 90f)
+            pass(64)
+            was = pageLeft()
+        }
+        pass(700)
+        assertEquals(beside, shown.map { places(it).single() })
+        go { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        pass(700)
+        assertEquals(wide, shown.map { places(it).single() })
+        assertEquals(1, lists())
+    }
+
+    @Test
+    fun theListIsTouchedWhileThePageStillGoes() {
+        open()
+        compose.runOnUiThread { browse.openPage("p1") }
+        compose.waitForIdle()
+        byFrames()
+        go { browse.closePage() }
+        pass(300)
+        compose.onNodeWithTag("store-page").assertExists()
+        // (the page's right half is still over the window's: a card left of it)
+        compose.onAllNodes(hasText("Plugin 0") and hasAnyAncestor(hasTestTag("store-list")))[0].performTouchInput { click() }
+        pass(32)
+        assertEquals("p0", browse.page?.card?.id)
+    }
+
+    @Test
+    fun wherePagesAreAloneTheListGoesAsOneComesAndTheTabletsGoesAtOnce() {
+        for (small in listOf(false, true)) {
+            compose.mainClock.autoAdvance = true
+            phone = small
+            if (!small) open()
+            turn(412, 900)
+            byFrames()
+            go { browse.openPage("p1") }
+            pass(160)
+            assertTrue(places("Plugin 0").single().x < 0f)
+            assertTrue(pageLeft() > 20f && pageLeft() < 400f)
+            pass(500)
+            assertEquals(0, lists())
+            assertEquals(0f, pageLeft(), 0f)
+            go { browse.closePage() }
+            pass(160)
+            assertTrue(places("Plugin 0").single().x < 0f)
+            assertEquals(if (small) 1 else 0, compose.onAllNodesWithTag("store-page").fetchSemanticsNodes().size)
+            pass(500)
+            assertEquals(28f, places("Plugin 0").single().x, 20f)
+            compose.onNodeWithTag("store-page").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun theWindowSlidesUpAndBackDownAndTurnsBackOnItsWay() {
+        open(shown = false)
+        byFrames()
+        val top = { compose.onNodeWithTag("store-window").fetchSemanticsNode().positionInRoot.y }
+        go { browse.openWindow() }
+        pass(64)
+        val rising = top()
+        assertTrue("$rising", rising > 60f && rising < 800f)
+        pass(600)
+        assertEquals(32f, top(), 0.5f)
+        // (its cards come after it: still from the first of them)
+        assertEquals(1, places("Plugin 0").size)
+        go { browse.closeWindow() }
+        pass(128)
+        val going = top()
+        assertTrue("$going", going > 60f && going < 800f)
+        go { browse.openWindow() }
+        assertTrue("$going ${top()}", kotlin.math.abs(top() - going) < 150f)
+        pass(600)
+        assertEquals(32f, top(), 0.5f)
+        go { browse.closeWindow() }
+        pass(400)
+        compose.onNodeWithTag("store-window").assertDoesNotExist()
+    }
+
+    /** The order's choices come up in the interface's own menu, which grows and goes as its menus do. */
+    @Test
+    fun theChoicesAreTheAppsOwnMenuGrowingFromTheirRowAndGoing() {
+        for (small in listOf(false, true)) {
+            compose.mainClock.autoAdvance = true
+            phone = small
+            if (!small) open() else turn(412, 900)
+            compose.waitForIdle()
+            val row = compose.onNodeWithText("Sort by").fetchSemanticsNode().boundsInRoot
+            byFrames()
+            compose.onNodeWithText("Sort by").performClick()
+            val wide = { compose.onAllNodesWithTag("store-menu").fetchSemanticsNodes().singleOrNull()?.boundsInRoot }
+            val seen = (0 until 40).mapNotNull { pass(16); wide()?.width }
+            val rest = wide()!!
+            assertTrue("$seen", seen.any { it > rest.width * 0.05f && it < rest.width * 0.9f })
+            assertEquals(seen.last(), rest.width, 0f)
+            assertEquals(row.right, rest.right, 0.6f)
+            assertTrue(rest.top > row.top)
+            // the tablet's has one tick, and is as wide as the harmony kinds'; the phone's a round mark in each row
+            val (ticks, checks) = listOf("tick", "check").map { compose.onAllNodesWithTag(it, useUnmergedTree = true).fetchSemanticsNodes().size }
+            assertEquals(if (small) 0 to 3 else 1 to 0, ticks to checks)
+            if (!small) assertEquals(195f, rest.width, 40f)
+            // a touch beside it takes it away, going as it came
+            compose.onNodeWithTag("store-dim").performTouchInput { down(Offset(60f, 700f)); up() }
+            val going = (0 until 40).map { pass(16); wide()?.width }
+            assertTrue("$going", going.filterNotNull().any { it < rest.width * 0.98f })
+            assertNull(going.last())
+            assertTrue(browse.windowOpen && browse.page == null)
+        }
+    }
+
+    @Test
+    fun aRowAndACardLightUpWhileTheyAreHeld() {
+        open()
+        byFrames()
+        val pixel = { at: Offset ->
+            var colour = 0
+            compose.runOnUiThread {
+                val drawn = Bitmap.createBitmap(1280, 800, Bitmap.Config.ARGB_8888)
+                compose.activity.window.decorView.draw(Canvas(drawn))
+                colour = drawn.getPixel(at.x.toInt(), at.y.toInt())
+            }
+            colour
+        }
+        for (node in listOf(compose.onNodeWithText("Sort by"), at("store-list", "Plugin 1"))) {
+            // (inside it, clear of its words)
+            val edge = node.fetchSemanticsNode().boundsInRoot.let { Offset(it.left + 8f, it.center.y) }
+            val rest = pixel(edge)
+            node.performTouchInput { down(center) }
+            // (in a list that scrolls, a touch is one to hold it only after a moment)
+            pass(400)
+            assertEquals(Pc.Accent.toArgb(), pixel(edge))
+            node.performTouchInput { cancel() }
+            pass(300)
+            assertEquals(rest, pixel(edge))
+        }
+    }
+
+    /** Half-way and at rest, tablet and phone, dark and light; its menu beside the harmony kinds'. */
+    @Test
+    fun drawnOnItsWay() {
+        val out = System.getenv("PROCRAFT_DUMP") ?: return
+        File(out).mkdirs()
+        open(shown = false)
+        val keep = { name: String ->
+            val drawn = Bitmap.createBitmap(size.width.value.toInt(), size.height.value.toInt(), Bitmap.Config.ARGB_8888)
+            compose.runOnUiThread { compose.activity.window.decorView.draw(Canvas(drawn)) }
+            File(out, "$name.png").outputStream().use { drawn.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for (small in listOf(false, true)) for (light in listOf(false, true)) {
+            val name = "${if (small) "phone" else "tablet"}-${if (light) "light" else "dark"}"
+            compose.mainClock.autoAdvance = true
+            phone = small
+            compose.runOnUiThread { Pc.light = light }
+            if (small) turn(412, 900) else turn(1280, 800)
+            byFrames()
+            go { browse.openWindow() }
+            pass(80)
+            keep("$name-window-half")
+            pass(600)
+            keep("$name-window-rest")
+            compose.onNodeWithText("Sort by").performTouchInput { down(center) }
+            pass(100)
+            keep("$name-row-held")
+            compose.onNodeWithText("Sort by").performTouchInput { up() }
+            pass(112)
+            keep("$name-menu-half")
+            pass(500)
+            keep("$name-menu-rest")
+            go { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            pass(500)
+            compose.onNodeWithText("Show").performClick()
+            pass(600)
+            keep("$name-show-rest")
+            go { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            pass(500)
+            go { browse.openPage("p4") }
+            for (at in 1..3) {
+                pass(80)
+                keep("$name-page-$at-half")
+            }
+            pass(600)
+            keep("$name-page-rest")
+            go { browse.closePage() }
+            pass(140)
+            keep("$name-back-half")
+            pass(600)
+            go { browse.closeWindow() }
+            pass(500)
+        }
+        compose.runOnUiThread { Pc.light = false }
     }
 
     @Test

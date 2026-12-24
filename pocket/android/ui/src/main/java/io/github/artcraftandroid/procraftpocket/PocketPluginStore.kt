@@ -1,9 +1,5 @@
 package io.github.artcraftandroid.procraftpocket
 
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.ui.StorePageInks
+import io.github.artcraftandroid.procraft.ui.StoreUrlButton
 import io.github.artcraftandroid.procraft.ui.StoreWindow
 import io.github.artcraftandroid.procraft.ui.StoreWindowLook
 import io.github.artcraftandroid.procraft.ui.StoreWindowMoves
@@ -106,7 +103,6 @@ internal fun pocketStoreLook(c: PocketColors): StoreWindowLook {
         line = c.track.copy(alpha = 0.35f),
         field = c.field,
         hint = c.secondaryText,
-        menu = c.popup,
         dim = Color(0x99000000),
         page = StorePageInks(c.secondaryText, c.rowText, c.secondaryText, c.accent, c.onAccent, c.pill, c.secondaryText, c.field, flair = c.title),
         corner = PocketSize.SheetCorner,
@@ -114,33 +110,28 @@ internal fun pocketStoreLook(c: PocketColors): StoreWindowLook {
     )
 }
 
-/** A page pushed in from the right, and back out that way. */
-private val PocketMoves = StoreWindowMoves(
-    turn = { forward ->
-        val way = if (forward) 1 else -1
-        slideInHorizontally(tween(STORE_TURN_MS)) { it * way } togetherWith slideOutHorizontally(tween(STORE_TURN_MS)) { -it * way }
-    },
-)
-private const val STORE_TURN_MS = 300
+/** Pocket's own scrolling, a page pushed in from the right and back out that way, and its menu of round marks. */
+internal val PocketMoves = StoreWindowMoves { look, names, at, onPick -> CheckMenu(names, at, look, onPick) }
 
 /**
  * Actions › Plugins › Browse plugins: the store over the whole phone, its list or a plugin's page ([StoreWindow], which
- * both interfaces share), the address to install from typed at the list's end; Remove asked as on the plugin's card.
+ * both interfaces share), [up] as far as it has slid, the address to install from typed at the list's end; Remove asked as on the plugin's card.
  */
 @Composable
-fun PocketStoreWindow(vm: PocketViewModel, over: @Composable BoxScope.() -> Unit) {
+fun PocketStoreWindow(vm: PocketViewModel, up: () -> Float, over: @Composable BoxScope.() -> Unit) {
     val c = LocalPocketColors.current
     val browse = vm.pluginBrowse
     StoreWindow(
         browse, pocketStoreLook(LocalPocketColors.current), PocketMoves,
         onRemove = vm::askRemoveStorePlugin,
+        up = up,
         bars = WindowInsets.statusBars.union(WindowInsets.displayCutout).union(WindowInsets.tappableElement).asPaddingValues(),
         // (a menu or a question over it goes first)
         backs = vm.menu == null && vm.alert == null,
         foot = {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.row)) {
                 FieldRow(browse.urlText, tr("owner/name or https://…"), { browse.urlText = it }, url = true)
-                GroupRow(if (browse.fetching) tr("Downloading…") else tr("Install from URL"), enabled = !browse.fetching && browse.urlText.isNotBlank(), onClick = { browse.installUrl() })
+                StoreUrlButton(browse, pocketStoreLook(c), !browse.fetching && browse.urlText.isNotBlank()) { browse.installUrl() }
             }
         },
         over = over,

@@ -1,8 +1,8 @@
 package io.github.artcraftandroid.procraft.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -92,10 +95,13 @@ private val RemoveRed = Color(0xFFFF453A)
 fun StorePage(page: RegistryPage, busy: Boolean, pictures: StorePictures, inks: StorePageInks, onInstall: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     val card = page.card
     val context = LocalContext.current
+    // what comes to it once it is up (installed, its README read) fades in
+    val up = remember(card.id) { booleanArrayOf(false) }
+    SideEffect { up[0] = true }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 14.dp)) {
             Text(card.name, color = inks.title, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
-            if (card.installed != null) InstalledFlair(inks.faint, inks.flair)
+            if (card.installed != null) Box(Modifier.comesIn(up[0])) { InstalledFlair(inks.faint, inks.flair) }
         }
         card.downloadsCount?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -108,8 +114,9 @@ fun StorePage(page: RegistryPage, busy: Boolean, pictures: StorePictures, inks: 
         val exact = remember(touch) { object : ViewConfiguration by touch { override val minimumTouchTargetSize = DpSize.Zero } }
         CompositionLocalProvider(LocalViewConfiguration provides exact) {
             for ((line, url) in storePageLines(page)) {
-                val tap = if (url != null) Modifier.clickable { openWebPage(context, url) } else Modifier
-                Text(pageLine(line, inks.ink, if (url != null) inks.accent else null), fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().then(tap))
+                val press = rememberPress()
+                val tap = if (url != null) Modifier.tappedBy(press) { openWebPage(context, url) } else Modifier
+                Text(pageLine(line, inks.ink, if (url != null) lerp(inks.accent, inks.title, press.lit) else null), fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().then(tap))
             }
         }
         Text(card.description, color = inks.title, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
@@ -117,40 +124,52 @@ fun StorePage(page: RegistryPage, busy: Boolean, pictures: StorePictures, inks: 
         page.note?.let { Text(it, color = inks.ink, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
         var copied by remember(card.id) { mutableStateOf(false) }
         FlowRow(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (button in storePageButtons(page)) {
+            for (button in storePageButtons(page)) key(card.id, button) {
+                val comes = Modifier.comesIn(up[0])
                 when (button) {
                     StorePageButton.INSTALL, StorePageButton.UPDATE -> {
                         val label = if (busy) tr("Downloading…") else if (button == StorePageButton.INSTALL) tr("Install") else tr("Update")
-                        PageButton(label, if (busy) inks.disabled else inks.onAccent, if (busy) inks.fill else inks.accent, enabled = !busy, onClick = onInstall)
+                        PageButton(label, inks, if (busy) inks.disabled else inks.onAccent, if (busy) inks.fill else inks.accent, comes, enabled = !busy, onClick = onInstall)
                     }
-                    StorePageButton.REMOVE -> PageButton(tr("Remove"), RemoveRed, inks.fill, onClick = onRemove)
+                    StorePageButton.REMOVE -> PageButton(tr("Remove"), inks, RemoveRed, inks.fill, comes, onClick = onRemove)
                     // the address Install from URL takes, to pass on
-                    StorePageButton.COPY_LINK -> PageButton(if (copied) tr("Link copied") else tr("Copy link"), inks.title, inks.fill) {
+                    StorePageButton.COPY_LINK -> PageButton(if (copied) tr("Link copied") else tr("Copy link"), inks, inks.title, inks.fill, comes) {
                         val board = context.getSystemService(android.content.ClipboardManager::class.java)
                         copied = runCatching { board?.setPrimaryClip(android.content.ClipData.newPlainText(card.name, page.repoUrl)) }.isSuccess
                     }
                 }
             }
         }
-        if (page.notes.isNotEmpty()) {
-            Text(tr("What's new"), color = inks.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 28.dp, bottom = 8.dp))
-            ReadmeView(page.notes, inks.title, inks.faint, inks.accent, inks.code)
+        if (page.notes.isNotEmpty()) key(card.id, "notes") {
+            Column(Modifier.comesIn(up[0])) {
+                Text(tr("What's new"), color = inks.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 28.dp, bottom = 8.dp))
+                ReadmeView(page.notes, inks.title, inks.faint, inks.accent, inks.code)
+            }
         }
-        if (page.readme.isNotEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 20.dp).height(1.dp).background(inks.faint.copy(alpha = 0.3f)))
-            ReadmeView(page.readme, inks.title, inks.faint, inks.accent, inks.code, pictures = pictures)
+        if (page.readme.isNotEmpty()) key(card.id, "readme") {
+            Column(Modifier.comesIn(up[0])) {
+                Box(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 20.dp).height(1.dp).background(inks.faint.copy(alpha = 0.3f)))
+                ReadmeView(page.readme, inks.title, inks.faint, inks.accent, inks.code, pictures = pictures)
+            }
         }
     }
 }
 
-/** A button of a plugin's page: [label] in [ink] on [fill]. */
+/**
+ * A button of a plugin's page: [label] in [ink] on [fill], changing to others as what it does changes. Held, a grey one
+ * is blue with white words and a blue one lighter.
+ */
 @Composable
-private fun PageButton(label: String, ink: Color, fill: Color, enabled: Boolean = true, onClick: () -> Unit) {
+private fun PageButton(label: String, inks: StorePageInks, ink: Color, fill: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val press = rememberPress()
+    val on by animateColorAsState(fill, Motion.contentIn(), label = "fill")
+    val said by animateColorAsState(ink, Motion.contentIn(), label = "ink")
+    val held = if (fill == inks.accent) lerp(inks.accent, inks.onAccent, 0.25f) else inks.accent
     Box(
-        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(fill).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp),
+        modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).background(lerp(on, held, press.lit)).tappedBy(press, enabled, onClick).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        ChangingWords(label, grows = true) { Text(it, color = lerp(said, inks.onAccent, press.lit), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
     }
 }
 

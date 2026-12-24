@@ -117,7 +117,9 @@ class PluginBrowse(
 
     /** The window has left the screen: closed (not only drawn anew, the screen turned), its page is done with. */
     fun windowGone() {
-        if (!windowOpen && page != null) closePage()
+        if (windowOpen) return
+        if (page != null) closePage()
+        pageGone()
     }
 
     /** Browse opened: the list kept at once, then read again (if it's over an hour old) with the updates. */
@@ -228,11 +230,19 @@ class PluginBrowse(
         }
     }
 
-    /** Back on the list from a plugin's page: what was installed or removed there now comes or goes by [show]. */
+    /**
+     * Back on the list from a plugin's page: what was installed or removed there now comes or goes by [show]. Its
+     * pictures stay until it has left the screen ([pageGone]).
+     */
     fun closePage() {
-        pictures.leavePage()
+        pictures.close()
         page = null
         if (list != null) runCatching { registry.comeBack() }.getOrNull()?.let(::shown)
+    }
+
+    /** The page closed has left the screen (unless one is open again): its pictures go. */
+    fun pageGone() {
+        if (page == null) pictures.leavePage()
     }
 
     /** Listed plugin [id]'s newest release downloaded and offered on the import screen. */

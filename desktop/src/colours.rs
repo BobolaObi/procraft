@@ -59,8 +59,6 @@ const HEX_KEY_FILL: u32 = 0xFF6C6C6C;
 const HEX_KEY_HELD: u32 = 0xFF8A8A8A;
 const HEX_KEY_INK: u32 = 0xFFEEEEEE;
 const HEX_BACK_INK: u32 = 0xFFBABABA;
-/// Harmony's kinds menu.
-const HARMONY_MENU_FILL: Themed = Themed(0xFF5A5C5B, 0xFFF0F0F0);
 /// Palettes: the Compact/Cards switch, then the list of palettes, each a card.
 const PALETTE_LIST: f32 = 577.0;
 /// Windows shorter than this get the short panel: the history or the palette (as its "•••" menu
@@ -567,34 +565,12 @@ impl Colours {
             pos2(self.model_button.right() - width, self.model_button.bottom() + 6.0),
             vec2(width, 9.0 * 2.0 + 38.0 * ColourModel::ALL.len() as f32),
         );
-        let glass =
-            crate::menu::Glass { fill: HARMONY_MENU_FILL, edge: None, frost: false, corner: 18.0, shadow: false };
-        let current = self.model();
-        let mut chosen = None;
-        self.model_menu.show(ctx, "colour models", rect, self.model_button.center_bottom(), glass, backdrops, |ui| {
-            for (i, model) in ColourModel::ALL.into_iter().enumerate() {
-                let row = Rect::from_min_size(
-                    pos2(rect.left(), rect.top() + 9.0 + 38.0 * i as f32),
-                    vec2(rect.width(), 38.0),
-                );
-                let ink = Color32::WHITE;
-                text(
-                    ui.painter(),
-                    pos2(row.left() + 18.0, row.center().y),
-                    Align2::LEFT_CENTER,
-                    model.label(),
-                    16.0,
-                    Weight::Regular,
-                    ink,
-                );
-                if model == current {
-                    look.icon(ui, &icons::TICK, pos2(row.right() - 16.0 - 9.0, row.center().y), 18.0, ink);
-                }
-                if ui.interact(row, ui.scope_id().with(("colour model", i)), Sense::click()).clicked() {
-                    chosen = Some(model);
-                }
-            }
-        });
+        let names = ColourModel::ALL.map(|model| model.label());
+        let current = ColourModel::ALL.iter().position(|model| *model == self.model()).unwrap_or(names.len());
+        let how = crate::menu::Names { corner: 18.0, inset: 18.0, size: 16.0 };
+        let from = self.model_button.center_bottom();
+        let picked = self.model_menu.pick(ctx, look, backdrops, "colour models", rect, from, &names, current, how);
+        let chosen = picked.and_then(|i| ColourModel::ALL.get(i).copied());
         if let Some(model) = chosen {
             self.set_model(model);
             self.model_chosen = Some(model);
@@ -1619,34 +1595,11 @@ impl Colours {
 
     /// Harmony's kinds as a menu at `rect`, the kind shown ticked.
     fn harmony_menu_in(&mut self, ctx: &egui::Context, look: &mut Look, rect: Rect, backdrops: &mut Vec<f32>) {
-        let glass =
-            crate::menu::Glass { fill: HARMONY_MENU_FILL, edge: None, frost: false, corner: 24.0, shadow: false };
-        let current = self.harmony;
-        let mut chosen = None;
-        self.harmony_menu.show(ctx, "harmony kinds", rect, rect.right_top(), glass, backdrops, |ui| {
-            for (i, kind) in HarmonyKind::ALL.into_iter().enumerate() {
-                let row = Rect::from_min_size(
-                    pos2(rect.left(), rect.top() + 9.0 + 38.0 * i as f32),
-                    vec2(rect.width(), 38.0),
-                );
-                let ink = Color32::WHITE;
-                text(
-                    ui.painter(),
-                    pos2(row.left() + 20.0, row.center().y),
-                    Align2::LEFT_CENTER,
-                    kind.label(),
-                    17.0,
-                    Weight::Regular,
-                    ink,
-                );
-                if kind == current {
-                    look.icon(ui, &icons::TICK, pos2(row.right() - 18.0 - 9.0, row.center().y), 18.0, ink);
-                }
-                if ui.interact(row, ui.scope_id().with(("harmony", i)), Sense::click()).clicked() {
-                    chosen = Some(kind);
-                }
-            }
-        });
+        let names = HarmonyKind::ALL.map(|kind| kind.label());
+        let current = HarmonyKind::ALL.iter().position(|kind| *kind == self.harmony).unwrap_or(names.len());
+        let (from, how) = (rect.right_top(), crate::menu::Names::USUAL);
+        let picked = self.harmony_menu.pick(ctx, look, backdrops, "harmony kinds", rect, from, &names, current, how);
+        let chosen = picked.and_then(|i| HarmonyKind::ALL.get(i).copied());
         if let Some(kind) = chosen {
             self.harmony = kind;
             self.harmony_menu.close();

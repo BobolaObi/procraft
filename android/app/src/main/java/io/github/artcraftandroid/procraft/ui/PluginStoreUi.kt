@@ -4,15 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,27 +92,35 @@ internal fun storeWindowLook() = StoreWindowLook(
     line = Pc.ActionsSeparator,
     field = SearchFill,
     hint = SearchHint,
-    menu = Pc.MenuFill,
     dim = Color(0x99000000),
     page = storePageInks(),
     corner = Pc.PopoverCorner,
     cardCorner = 22.dp,
 )
 
-/** The panels' own scrolling, and their pages pushed in and back. */
-private val PanelMoves = StoreWindowMoves(fling = { rememberScrollFling() }, scroll = { kineticVerticalScroll(it) }, turn = { Motion.panelPage(forward = it) })
+/** The panels' own scrolling, a page left as theirs are, and the panels' ticked menu for the order and which show. */
+internal val PanelMoves = StoreWindowMoves(
+    fling = { rememberScrollFling() },
+    edges = { rememberScrollEdges() },
+    scroll = { kineticVerticalScroll(it) },
+    backAtOnce = true,
+) { look, names, at, onPick ->
+    CompositionLocalProvider(LocalDensity provides popupDensity(MATCHED_POPUP_TEXT)) {
+        TickMenu(look.widthIn(TickMenuWidth, 320.dp).width(IntrinsicSize.Max), names, at, fits = true, onPick = onPick)
+    }
+}
 
 /**
- * Browse plugins' window over the canvas ([StoreWindow]): it grows from the Actions button's corner and fades as the
- * bar's menus do, and what is asked from it (an address to install from, whether a plugin is to go) is asked over it.
+ * Browse plugins' window over the canvas ([StoreWindow]): it slides up over it and back down as the
+ * full-screen pages do ([PagePresence]), and what is asked from it (an address to install from, whether a plugin is to go) is asked over it.
  */
 @Composable
 internal fun PluginStoreWindow(vm: CanvasViewModel) {
     val browse = vm.pluginBrowse
     var removing by remember { mutableStateOf<PluginInfo?>(null) }
-    MenuPresence(browse.windowOpen, TransformOrigin(0.06f, 0f)) { look ->
+    PagePresence(browse.windowOpen) { up ->
         StoreWindow(
-            browse, storeWindowLook(), PanelMoves, onRemove = { id -> removing = vm.pluginList.firstOrNull { it.id == id } }, look = look, shown = LocalPanelLook.current.alpha,
+            browse, storeWindowLook(), PanelMoves, onRemove = { id -> removing = vm.pluginList.firstOrNull { it.id == id } }, up = up,
             // what is told meanwhile, over the window rather than under the bar it covers
             over = { Box(Modifier.align(Alignment.TopCenter)) { NoticeBand(vm.notice, 0.dp, vm::noticeGone) {} } },
         )

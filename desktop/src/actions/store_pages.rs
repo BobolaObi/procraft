@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use egui::emath::TSTransform;
-use egui::{Align2, Color32, Id, LayerId, Order, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Id, LayerId, Order, Pos2, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
     PluginInfo, PluginOffer, PluginRegistry, PluginTurnedOff, Plugins, ReadmeBlock, ReadmeRun, RegistryCard,
     RegistryLine, RegistryList, RegistryOffer, RegistryPage, RegistryShow, RegistrySort, RegistrySources,
@@ -16,16 +16,18 @@ use procraft_core::{
     store_window,
 };
 
+use super::store_moves::{self as moves, Along, Clock};
 use super::store_pictures::{self, At, Pictures, Size};
 use super::{
     ACTIONS_DISABLED, ACTIONS_GROUP, ACTIONS_ROW, ACTIONS_SEPARATOR, Actions, PLUGIN_INSET, ROW_HEIGHT, SLIDE_VALUE,
-    TAB_IDLE, choice_menu,
+    TAB_IDLE,
 };
 use crate::icons;
 use crate::look::{
-    Look, Span, TextLayout, Themed, Weight, argb, pc, text, text_in, text_width, wrapped, wrapped_rows, wrapped_spans,
+    Look, Span, TextLayout, Themed, Weight, argb, highlight, mix, pc, text, text_in, text_width, wrapped, wrapped_rows,
+    wrapped_spans,
 };
-use crate::menu::Menu;
+use crate::menu::{Menu, Names};
 use crate::panel::{PANEL_TITLE, POPOVER_CORNER};
 use crate::scroll::ScrollArea;
 use procraft_core::tr;
@@ -97,8 +99,6 @@ struct ListPlace {
     columns: usize,
     offset: f32,
     rows: Vec<f32>,
-    /// How tall what is over the cards is, where it scrolls with them.
-    head: f32,
     before: Option<(usize, f32)>,
     put: f32,
     /// To start from its top again: other words searched for, another order, others shown.
@@ -121,8 +121,27 @@ pub(crate) struct StoreUi {
     pub fetching: bool,
     pub url: String,
     pub updates: u32,
-    /// Browse plugins' window: open, growing or going as a menu does.
-    window: Menu,
+    /// Browse plugins' window is open; how far up it has slid.
+    open: bool,
+    sheet: Along,
+    /// A plugin's page is up; how far in it has come, what the list was scrolled to in its other place
+    /// (beside a page, over the whole window), and the page going, still seen.
+    beside: bool,
+    turn: Along,
+    other_offset: f32,
+    leaving: Option<RegistryPage>,
+    /// This frame's time.
+    clock: Clock,
+    /// What the list shows (its order, which, whether it is read) and since when, for others to fade in; and the
+    /// parts of the page, each since when, and the page itself.
+    lists: Option<(ListState, f64)>,
+    parts: std::collections::HashMap<&'static str, f64>,
+    page_since: Option<f64>,
+    /// Words that change where they stand: these, since when, and those before them.
+    words: std::collections::HashMap<&'static str, (String, f64, String)>,
+    /// Tests: it all moves by the frames' time, rather than being where it ends at once.
+    #[cfg(test)]
+    pub moves: bool,
     /// The choices of the order or of which show, open under the control's row; which of the two.
     choices: Menu,
     choosing: Option<(Control, Rect)>,
@@ -456,9 +475,7 @@ impl StoreUi {
         if self.list.is_some() {
             self.show(plugins, RegistryShow::All);
         }
-        self.window.open();
-        #[cfg(test)]
-        self.window.open_whole();
+        self.open = true;
     }
 
     /// A control's choices, and which one is on.
@@ -505,7 +522,31 @@ impl StoreUi {
     /// Tests: the window is there in full, its coming in over.
     #[cfg(test)]
     pub fn window_whole(&self) -> bool {
-        self.window.presence().is_some_and(|(alpha, scale)| alpha > 0.999 && (scale - 1.0).abs() < 0.001)
+        self.sheet.at() == 1.0 && !self.turn.moving()
+    }
+
+    /// Tests: how much of the choices of a control shows, if they do.
+    #[cfg(test)]
+    pub fn choices_show(&self) -> Option<f32> {
+        self.choices.presence().map(|(alpha, _)| alpha)
+    }
+
+    /// Tests: how far up the window is, and how far in a page.
+    #[cfg(test)]
+    pub fn on_the_way(&self) -> (f32, f32) {
+        (self.sheet.at(), self.turn.at())
+    }
+
+    /// Whether everything is where it ends at once: only in the tests that look at that.
+    fn still(&self) -> bool {
+        #[cfg(test)]
+        {
+            !self.moves
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
     }
 
     /// Tests: how far down the list is.
@@ -516,28 +557,85 @@ impl StoreUi {
 
     /// Browse plugins' window is over the app.
     pub fn window_open(&self) -> bool {
-        self.window.is_open()
+        self.open
     }
 
     pub fn close_window(&mut self) {
-        self.window.close();
+        self.open = false;
         self.choices.close();
-        // (its going goes by the clock)
-        #[cfg(test)]
-        {
-            self.window = Menu::default();
+    }
+
+    /// Back on the list from a plugin's page, which is seen till it has gone ([`StoreUi::page_gone`]).
+    fn close_page(&mut self) {
+        if let Some(page) = self.page.take() {
+            self.leaving = Some(page);
+        }
+        self.pictures.close();
+    }
+
+    /// The page closed has left the window: its pictures go.
+    fn page_gone(&mut self) {
+        if self.leaving.take().is_some() && self.page.is_none() {
+            self.pictures.leave_page();
         }
     }
 
-    /// Back on the list from a plugin's page.
-    fn close_page(&mut self) {
-        self.page = None;
-        self.pictures.leave_page();
+    /// How much of the page's `part` shows, if it is `there`: one that comes to a page already up fades in.
+    fn part_shows(&mut self, part: &'static str, there: bool) -> f32 {
+        if !there {
+            self.parts.remove(part);
+            return 1.0;
+        }
+        let now = self.clock.now;
+        let up = *self.page_since.get_or_insert(now) < now;
+        let since = *self.parts.entry(part).or_insert(if up { now } else { f64::NEG_INFINITY });
+        moves::crossfade(since, self.clock).0
+    }
+
+    /// `words` as they stand in `place` now, and those before them while they still show, each with how much.
+    fn changing(&mut self, place: &'static str, words: &str) -> [(String, f32); 2] {
+        let now = self.clock.now;
+        let kept = self.words.entry(place).or_insert_with(|| (words.to_owned(), f64::NEG_INFINITY, String::new()));
+        if kept.0 != words {
+            let was = std::mem::replace(&mut kept.0, words.to_owned());
+            (kept.1, kept.2) = (now, was);
+        }
+        let (comes, goes) = moves::crossfade(kept.1, self.clock);
+        [(kept.0.clone(), comes), (kept.2.clone(), goes)]
+    }
+
+    /// How opaque the cards are: once others are asked for, or the list comes in or empties, they fade in.
+    fn freshness(&mut self) -> f32 {
+        let state =
+            self.list.as_ref().map(|l| (l.sort, l.show, l.cards.is_empty(), l.cards.is_empty() && self.reading));
+        let Some(state) = state else { return 1.0 };
+        let since = match self.lists {
+            Some((was, since)) if was == state => since,
+            was => {
+                let since = if was.is_some() { self.clock.now } else { f64::NEG_INFINITY };
+                self.lists = Some((state, since));
+                since
+            }
+        };
+        moves::crossfade(since, self.clock).0
+    }
+
+    /// Something of it is on its way.
+    fn moving(&self) -> bool {
+        let fades = self.words.values().map(|(_, since, _)| since).chain(self.parts.values());
+        let fades = fades.chain(self.lists.as_ref().map(|(_, since)| since));
+        self.sheet.moving() || self.turn.moving() || fades.into_iter().any(|since| self.clock.now - since < FADES)
     }
 
     /// Plugin `id`'s page: what is kept at once, then its release and README read again.
     pub fn open_page(&mut self, ctx: &egui::Context, plugins: &Arc<Plugins>, id: String) {
         self.pictures.leave_page();
+        self.leaving = None;
+        for place in ["get", "copy"] {
+            self.words.remove(place);
+        }
+        self.parts.clear();
+        self.page_since = None;
         self.page = self.registry(plugins).page(id.clone());
         self.spawn(ctx, plugins, Job::Quiet, move |r| {
             let page = r.load_page(id.clone()).map(Box::new);
@@ -617,6 +715,12 @@ fn page_lines(page: &RegistryPage) -> Vec<(&RegistryLine, Option<&str>)> {
     lines.into_iter().filter_map(|(line, url)| line.map(|line| (line, url))).collect()
 }
 
+/// What the list shows: its order, which, and whether it is empty, or being read.
+type ListState = (RegistrySort, RegistryShow, bool, bool);
+
+/// How long anything that fades takes at most, seconds.
+const FADES: f64 = 0.25;
+
 /// Browse's two controls: the order, and which show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Control {
@@ -636,7 +740,28 @@ const WINDOW_DIM: f32 = 153.0;
 const HEAD: f32 = 64.0;
 const SIDE: f32 = 12.0;
 
-/// A card of rows of blue words, each with whether it can be clicked, a line between; which was.
+/// How lit what `response` is of is, while it is held and as it goes back.
+fn held(ui: &Ui, response: &Response) -> f32 {
+    highlight(ui.ctx(), response.id.with("held"), response.is_pointer_button_down_on())
+}
+
+/// Draws what `content` does `alpha` as opaque.
+fn faded<R>(ui: &mut Ui, alpha: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let was = ui.opacity();
+    ui.set_opacity(was * alpha.clamp(0.0, 1.0));
+    let shown = content(ui);
+    ui.set_opacity(was);
+    shown
+}
+
+/// A glyph of the window's head that is a button at `at`: blue while it is held. Whether it was clicked.
+fn head_glyph(ui: &Ui, look: &mut Look, glyph: &icons::Icon, at: Rect, id: &str) -> bool {
+    let response = ui.interact(at, ui.scope_id().with(id), Sense::click());
+    look.icon(ui, glyph, at.center(), 22.0, mix(argb(PANEL_TITLE), argb(pc::ACCENT), held(ui, &response)));
+    response.clicked()
+}
+
+/// A card of rows of blue words, each with whether it can be clicked, a line between, the one held white on blue; which was.
 fn button_rows(ui: &mut Ui, rows: &[(&str, bool)], id: &str) -> Option<usize> {
     let width = ui.available_width();
     let height = rows.len() as f32 * (ROW_HEIGHT + 1.0) - 1.0;
@@ -654,19 +779,21 @@ fn button_rows(ui: &mut Ui, rows: &[(&str, bool)], id: &str) -> Option<usize> {
             );
         }
         let row = Rect::from_min_size(pos2(area.left(), top), vec2(width, ROW_HEIGHT));
-        let ink = if *enabled { argb(pc::ACCENT) } else { argb(ACTIONS_DISABLED) };
-        text(
-            &painter,
-            pos2(row.left() + PLUGIN_INSET, row.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            17.0,
-            Weight::Regular,
-            ink,
-        );
-        if *enabled && ui.interact(row, ui.scope_id().with((id, i)), Sense::click()).clicked() {
-            clicked = Some(i);
+        let mut ink = argb(ACTIONS_DISABLED);
+        if *enabled {
+            let response = ui.interact(row, ui.scope_id().with((id, i)), Sense::click());
+            let lit = held(ui, &response);
+            let end = |last: bool| if last { 22 } else { 0 };
+            let (first, last) = (end(i == 0), end(i + 1 == rows.len()));
+            let corners = CornerRadius { nw: first, ne: first, sw: last, se: last };
+            painter.rect_filled(row, corners, argb(pc::ACCENT).gamma_multiply(lit));
+            ink = mix(argb(pc::ACCENT), Color32::WHITE, lit);
+            if response.clicked() {
+                clicked = Some(i);
+            }
         }
+        let at = pos2(row.left() + PLUGIN_INSET, row.center().y);
+        text(&painter, at, Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink);
     }
     clicked
 }
@@ -798,14 +925,20 @@ pub(super) fn search_box(ui: &mut Ui, query: &mut String, hint: &str, id: &str) 
     let inside = Rect::from_min_max(field.min + vec2(16.0, 0.0), field.max - vec2(16.0 + room, 0.0));
     let mut changed = line_field(ui, inside, query, (hint, argb(SEARCH_HINT)), 17.0, id, 200);
     // once there are words, a mark at the right clears them
-    if !query.is_empty() {
+    let clear = ui.scope_id().with((id, "clear"));
+    let shows = highlight(ui.ctx(), clear.with("shows"), !query.is_empty());
+    if shows > 0.0 {
         let at = pos2(field.right() - 20.0, field.center().y);
-        let tap = Rect::from_center_size(at, vec2(40.0, 40.0));
-        clear_mark(ui.painter(), at);
-        if ui.interact(tap, ui.scope_id().with((id, "clear")), Sense::click()).clicked() {
-            query.clear();
-            changed = true;
+        let mut ink = argb(SEARCH_HINT);
+        if !query.is_empty() {
+            let response = ui.interact(Rect::from_center_size(at, vec2(40.0, 40.0)), clear, Sense::click());
+            ink = mix(ink, argb(pc::ACCENT), held(ui, &response));
+            if response.clicked() {
+                query.clear();
+                changed = true;
+            }
         }
+        faded(ui, shows, |ui| clear_mark(ui.painter(), at, ink));
     }
     changed
 }
@@ -837,9 +970,9 @@ fn flair_width(painter: &egui::Painter) -> f32 {
     text_width(painter, tr("Installed"), 11.0, Weight::SemiBold) + 12.0
 }
 
-/// Clears Browse's search: a round mark with a cross cut out of it, our own, centred on `at`.
-fn clear_mark(painter: &egui::Painter, at: Pos2) {
-    painter.circle_filled(at, 8.5, argb(SEARCH_HINT));
+/// Clears Browse's search: a round mark in `ink` with a cross cut out of it, our own, centred on `at`.
+fn clear_mark(painter: &egui::Painter, at: Pos2, ink: Color32) {
+    painter.circle_filled(at, 8.5, ink);
     let d = 3.4;
     let cut = egui::Stroke::new(1.6, argb(WINDOW_FILL));
     painter.line_segment([at + vec2(-d, -d), at + vec2(d, d)], cut);
@@ -847,9 +980,10 @@ fn clear_mark(painter: &egui::Painter, at: Pos2) {
 }
 
 /// A card's fill in the window. (The panel's rows' own is all but the
-/// panel's in the light interface: apart from each other in columns, they must show.)
+/// panel's in the light interface: apart from each other in columns, they must show.) Solid, so that of two crossing on
+/// their way only the upper one's words show.
 fn card_fill() -> Color32 {
-    if crate::look::light() { code_fill() } else { argb(ACTIONS_GROUP) }
+    argb(WINDOW_FILL).blend(if crate::look::light() { code_fill() } else { argb(ACTIONS_GROUP) })
 }
 
 /// How tall a plugin's card is, `width` across: as [`store_card`] draws it, its description at most three
@@ -865,19 +999,19 @@ fn card_words(ui: &Ui, card: &RegistryCard, width: f32, ink: Color32) -> TextLay
 }
 
 /// A plugin's card in `area`: its name (and Installed), by whom, its downloads, when it was updated
-/// and what it does; an update's badge at its corner; the `chosen` one in the accent colour. Whether it
-/// was clicked.
-fn store_card(ui: &Ui, card: &RegistryCard, area: Rect, chosen: bool) -> bool {
-    let response = ui.interact(area, ui.scope_id().with(("store-card", &card.id)), Sense::click());
+/// and what it does; an update's badge at its corner; in the accent colour as far as it is `lit` (the
+/// chosen one, and one held).
+fn store_card(ui: &Ui, card: &RegistryCard, area: Rect, lit: f32) {
     if !ui.is_rect_visible(area) {
-        return false;
+        return;
     }
     let white = Color32::WHITE;
-    let (fill, bright, words, faint) = if chosen {
-        (argb(pc::ACCENT), white, white, white.gamma_multiply(0.8))
-    } else {
-        (card_fill(), argb(PANEL_TITLE), argb(ACTIONS_ROW), argb(TAB_IDLE))
-    };
+    let (fill, bright, words, faint) = (
+        mix(card_fill(), argb(pc::ACCENT), lit),
+        mix(argb(PANEL_TITLE), white, lit),
+        mix(argb(ACTIONS_ROW), white, lit),
+        mix(argb(TAB_IDLE), white.gamma_multiply(0.8), lit),
+    );
     let painter = ui.painter().clone();
     painter.rect_filled(area, 22, fill);
     let left = area.left() + PLUGIN_INSET;
@@ -886,9 +1020,9 @@ fn store_card(ui: &Ui, card: &RegistryCard, area: Rect, chosen: bool) -> bool {
     if card.update {
         let words = tr("Update");
         let w = text_width(&painter, words, 12.0, Weight::SemiBold) + 16.0;
+        let (fill, ink) = (mix(argb(pc::ACCENT), white, lit), mix(white, argb(pc::ACCENT), lit));
         let badge = Rect::from_min_size(pos2(area.right() - 12.0 - w, area.top() + 12.0), vec2(w, 20.0));
-        painter.rect_filled(badge, 9, if chosen { white } else { argb(pc::ACCENT) });
-        let ink = if chosen { argb(pc::ACCENT) } else { white };
+        painter.rect_filled(badge, 9, fill);
         text(&painter, badge.center(), Align2::CENTER_CENTER, words, 12.0, Weight::SemiBold, ink);
         right = badge.left() - 6.0;
     }
@@ -897,8 +1031,7 @@ fn store_card(ui: &Ui, card: &RegistryCard, area: Rect, chosen: bool) -> bool {
     let room = right - left - flair;
     let name = text_in(&painter, at, Align2::LEFT_TOP, &card.name, 17.0, Weight::SemiBold, bright, room);
     if card.installed.is_some() {
-        let ink = if chosen { white } else { argb(FLAIR) };
-        installed_flair(&painter, pos2(name.right() + 6.0, name.center().y), faint, ink);
+        installed_flair(&painter, pos2(name.right() + 6.0, name.center().y), faint, mix(argb(FLAIR), white, lit));
     }
     y += 24.0;
     let room = area.right() - PLUGIN_INSET - left;
@@ -914,7 +1047,6 @@ fn store_card(ui: &Ui, card: &RegistryCard, area: Rect, chosen: bool) -> bool {
         y += 18.0;
     }
     crate::look::draw_layout(&painter, pos2(left, y + 6.0), card_words(ui, card, area.width(), words), words);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// Words wrapped `width` wide at `left`, from `y`; how far down they go.
@@ -953,10 +1085,13 @@ fn readme_picture(ui: &mut Ui, caption: &str, address: &str, pictures: &mut Pict
     let place = Rect::from_min_size(area.min, size);
     match &picture {
         Some(picture) => {
-            store_pictures::draw(ui, picture, place);
+            // (over the window, it isn't on its page)
+            if !pictures.lifted(address, place) {
+                store_pictures::draw(ui, picture, place);
+            }
             let shown = ui.interact(place, ui.auto_id_with("picture"), Sense::click());
             if shown.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                pictures.open(address);
+                pictures.open(address, place);
             }
         }
         None => {
@@ -1085,7 +1220,7 @@ fn readme(ui: &mut Ui, blocks: &[ReadmeBlock], pictures: &mut Pictures) {
 }
 
 /// A button of a plugin's page.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum PageButton {
     /// Install, or Update: its newest release downloaded for the import screen.
     Get,
@@ -1093,14 +1228,27 @@ enum PageButton {
     CopyLink,
 }
 
-/// A plugin's page's buttons, each its words and their ink on a fill, side by side and on more lines
-/// where they don't fit; which was clicked (one whose last is false does nothing).
-fn page_buttons(ui: &mut Ui, buttons: &[(PageButton, &str, Color32, Color32, bool)]) -> Option<PageButton> {
+/// One of a plugin's page's buttons: its words, and those before them as they change, their ink on a fill, whether it
+/// does anything, and how much of it shows.
+struct ButtonLook {
+    button: PageButton,
+    words: [(String, f32); 2],
+    ink: Color32,
+    fill: Color32,
+    enabled: bool,
+    shows: f32,
+}
+
+/// A plugin's page's buttons side by side and on more lines where they don't fit; which was clicked. Held, a
+/// grey one is blue with white words and the blue one lighter.
+fn page_buttons(ui: &mut Ui, buttons: &[ButtonLook]) -> Option<PageButton> {
     let (width, tall, between) = (ui.available_width(), 34.0, 8.0);
     let mut places = Vec::new();
     let mut at = vec2(0.0, 0.0);
-    for (_, words, ..) in buttons {
-        let w = (text_width(ui.painter(), words, 15.0, Weight::Medium) + 28.0).min(width);
+    for look in buttons {
+        let wide = |words: &str| (text_width(ui.painter(), words, 15.0, Weight::Medium) + 28.0).min(width);
+        let [(now, comes), (was, _)] = &look.words;
+        let w = if was.is_empty() { wide(now) } else { wide(was) + (wide(now) - wide(was)) * comes };
         if at.x > 0.0 && at.x + w > width {
             at = vec2(0.0, at.y + tall + between);
         }
@@ -1109,15 +1257,87 @@ fn page_buttons(ui: &mut Ui, buttons: &[(PageButton, &str, Color32, Color32, boo
     }
     let (area, _) = ui.allocate_exact_size(vec2(width, at.y + tall), Sense::hover());
     let mut clicked = None;
-    for ((i, (button, words, ink, fill, enabled)), place) in buttons.iter().enumerate().zip(places) {
+    let blue = argb(pc::ACCENT);
+    for (look, place) in buttons.iter().zip(places) {
         let place = place.translate(area.min.to_vec2());
-        ui.painter().rect_filled(place, 8, *fill);
-        text(ui.painter(), place.center(), Align2::CENTER_CENTER, words, 15.0, Weight::Medium, *ink);
-        if *enabled && ui.interact(place, ui.scope_id().with(("page-button", i)), Sense::click()).clicked() {
-            clicked = Some(*button);
+        let mut lit = 0.0;
+        if look.enabled {
+            let response = ui.interact(place, ui.scope_id().with(("page-button", look.button)), Sense::click());
+            lit = held(ui, &response);
+            if response.clicked() {
+                clicked = Some(look.button);
+            }
         }
+        let on = if look.fill == blue { mix(blue, Color32::WHITE, 0.25) } else { blue };
+        faded(ui, look.shows, |ui| {
+            ui.painter().rect_filled(place, 8, mix(look.fill, on, lit));
+            let ink = mix(look.ink, Color32::WHITE, lit);
+            for (words, shows) in look.words.iter().filter(|(words, shows)| *shows > 0.0 && !words.is_empty()) {
+                let ink = ink.gamma_multiply(*shows);
+                text(ui.painter(), place.center(), Align2::CENTER_CENTER, words, 15.0, Weight::Medium, ink);
+            }
+        });
     }
     clicked
+}
+
+/// Where Browse's controls stand: the search, the order and which show, how `stacked` those two are (1: the one under
+/// the other in one card), where the words under them start, and how tall it all is.
+#[derive(Clone, Copy)]
+struct Controls {
+    field: Rect,
+    sort: Rect,
+    show: Rect,
+    stacked: f32,
+    words: Pos2,
+    height: f32,
+}
+
+impl Controls {
+    /// Them `t` of the way from `there` to here.
+    fn from(self, there: Controls, t: f32) -> Controls {
+        let rect = |a: Rect, b: Rect| moves::rect_between(a, b, t);
+        Controls {
+            field: rect(there.field, self.field),
+            sort: rect(there.sort, self.sort),
+            show: rect(there.show, self.show),
+            stacked: there.stacked + (self.stacked - there.stacked) * t,
+            words: moves::between(there.words, self.words, t),
+            height: self.height,
+        }
+    }
+}
+
+/// Where a list's parts stand on the screen, over the whole window or beside a page: the cards show in `body`, `cards`
+/// each in its place, Install from URL at `foot`, all of it down to `end`.
+struct ListLook {
+    body: Rect,
+    controls: Controls,
+    columns: usize,
+    cards: Vec<Rect>,
+    foot: Pos2,
+    end: f32,
+}
+
+impl ListLook {
+    /// Where card `i` is, if any of it is in sight.
+    fn sees(&self, i: usize) -> Option<Rect> {
+        self.cards.get(i).copied().filter(|card| card.intersects(self.body))
+    }
+}
+
+/// A list where the page is not `beside` it or is, and the page `along` its way in: what is drawn of it on the way.
+struct Going<'a> {
+    other: &'a ListLook,
+    beside: bool,
+    along: f32,
+}
+
+impl Going<'_> {
+    /// How far this list is from being in its place: 1 to 0.
+    fn left(&self) -> f32 {
+        if self.beside { 1.0 - self.along } else { self.along }
+    }
 }
 
 impl Actions {
@@ -1132,16 +1352,17 @@ impl Actions {
         asked: bool,
         backdrops: &mut Vec<f32>,
     ) {
-        let Some((alpha, scale)) = self.store.window.presence() else {
-            if self.store.page.is_some() {
-                self.store.close_page();
-            }
-            return;
-        };
-        if alpha < 1.0 || scale != 1.0 {
-            ctx.request_repaint();
-        }
+        self.store.clock = Clock { now: ctx.input(|i| i.time), still: self.store.still() };
+        let clock = self.store.clock;
         let open = self.store.window_open();
+        let up = self.store.sheet.toward(open, clock, (moves::SHEET_UP, moves::SHEET_DOWN));
+        if up <= 0.0 && !open {
+            self.store.close_page();
+            self.store.page_gone();
+            self.store.turn = Along::default();
+            self.store.beside = false;
+            return;
+        }
         if self.store.list.is_none() {
             self.store.open(ctx, plugins);
         }
@@ -1157,9 +1378,19 @@ impl Actions {
         if open && !taken && crate::ui::escape(ctx) {
             if self.store.page.is_some() { self.store.close_page() } else { self.store.close_window() }
         }
-        let place = store_window(screen.width(), screen.height(), self.store.page.is_some());
-        let one_pane = store_window(screen.width(), screen.height(), true).list_width <= 0.0;
-        let window = Rect::from_center_size(screen.center(), vec2(place.width, place.height));
+        let beside = self.store.page.is_some();
+        if beside != self.store.beside {
+            self.store.beside = beside;
+            self.store.other_offset = self.store.place.offset;
+        }
+        let along = self.store.turn.toward(beside, clock, (moves::PAGE, moves::PAGE));
+        if along <= 0.0 && !beside {
+            self.store.page_gone();
+        }
+        let whole = store_window(screen.width(), screen.height(), false);
+        let split = store_window(screen.width(), screen.height(), true);
+        let one_pane = split.list_width <= 0.0;
+        let window = Rect::from_center_size(screen.center(), vec2(whole.width, whole.height));
         // the app behind it
         let dim = Id::unique("store dim"); // i18n: literal (an id)
         let area = Id::unique("store window"); // i18n: literal (an id)
@@ -1167,50 +1398,69 @@ impl Actions {
             ctx,
             |ui| {
                 let beside = ui.allocate_rect(screen, Sense::click_and_drag());
-                let black = Color32::from_black_alpha((WINDOW_DIM * alpha) as u8);
+                let black = Color32::from_black_alpha((WINDOW_DIM * up.clamp(0.0, 1.0)) as u8);
                 ui.painter().rect_filled(screen, 0, black);
                 if beside.clicked() {
                     self.store.close_window();
                 }
             },
         );
-        // it grows from the Actions button's corner, and shrinks back a little as it fades
-        let pivot = window.left_top() + vec2(window.width() * 0.06, 0.0);
+        // it slides up from below the screen, and back down
+        let below = (screen.bottom() - window.top()) * (1.0 - up);
         let layer = LayerId::new(Order::Foreground, area);
-        let grown = TSTransform::from_translation(pivot.to_vec2())
-            * TSTransform::from_scaling(scale)
-            * TSTransform::from_translation(-pivot.to_vec2());
-        ctx.set_transform_layer(layer, grown);
+        ctx.set_transform_layer(layer, TSTransform::from_translation(vec2(0.0, below)));
         ctx.set_sublayer(LayerId::new(Order::Foreground, dim), layer);
         egui::Area::new(area).fixed_pos(window.min).order(Order::Foreground).fade_in(false).interactable(open).show(
             ctx,
             |ui| {
-                ui.multiply_opacity(alpha);
                 ui.allocate_rect(window, Sense::click_and_drag());
-                let corner = if place.full_screen { 0.0 } else { POPOVER_CORNER };
+                let corner = if whole.full_screen { 0.0 } else { POPOVER_CORNER };
                 ui.painter().rect_filled(window, corner, argb(WINDOW_FILL));
                 ui.set_clip_rect(window);
-                let split = window.left() + place.list_width;
-                if place.list_width > 0.0 {
-                    let list = Rect::from_min_max(window.min, pos2(split, window.bottom()));
+                let page = self.store.page.clone().or_else(|| self.store.leaving.clone().filter(|_| !one_pane));
+                let page = page.filter(|_| along > 0.0 || beside);
+                let place = Rect::from_min_max(pos2(window.left() + split.list_width, window.top()), window.max);
+                let place = place.translate(vec2(place.width() * (1.0 - along), 0.0));
+                // the list: over the whole window, or beside the page; on the way, from the one to the other, as far as
+                // the page has come over it. Where a page takes its place it goes out as the page comes in, and comes
+                // back in once the page is gone
+                if !one_pane || along < 1.0 {
+                    let pane = |place: &StoreWindowPlace| {
+                        Rect::from_min_size(window.min, vec2(place.list_width, window.height()))
+                    };
+                    let (whole, split) = ((pane(&whole), &whole), (pane(&split), &split));
+                    let away = if one_pane { -window.width() * along } else { 0.0 };
+                    let here = if beside && !one_pane { &split } else { &whole };
+                    let there = if beside { &whole } else { &split };
+                    let other = (!one_pane && self.store.turn.moving()).then_some(there);
+                    let list = here.0.translate(vec2(away, 0.0));
+                    let mut seen = window;
+                    if page.is_some() {
+                        seen.max.x = place.left().min(window.right());
+                    }
                     ui.scope_builder(UiBuilder::new().id_salt("store list pane").max_rect(list), |ui| {
-                        self.list_pane(ui, look, list, &place, plugins);
+                        ui.set_clip_rect(seen);
+                        self.list_pane(ui, look, seen, (list, here.1), other.copied(), plugins);
                     });
                 }
-                if place.page_width > 0.0 {
-                    let page = Rect::from_min_max(pos2(split, window.top()), window.max);
+                if let Some(page) = page {
                     if !one_pane {
-                        let line = Rect::from_min_size(page.min, vec2(1.0, page.height()));
+                        let line = Rect::from_min_size(place.min, vec2(1.0, place.height()));
                         ui.painter().rect_filled(line, 0, readme_rule());
                     }
-                    ui.scope_builder(UiBuilder::new().id_salt("store page pane").max_rect(page), |ui| {
-                        self.page_pane(ui, look, page, place.reading_width, one_pane, plugins);
+                    ui.scope_builder(UiBuilder::new().id_salt("store page pane").max_rect(place), |ui| {
+                        // (the cross stays in the window's corner, but where the pages take each other's place)
+                        let corner = if one_pane { place } else { window };
+                        self.page_pane(ui, look, (place, corner), &page, split.reading_width, one_pane, plugins);
                     });
                 }
             },
         );
-        self.store.pictures.over(ctx);
+        self.store.pictures.over(ctx, clock);
         self.store_choices(ctx, look, plugins, backdrops);
+        if self.store.moving() || self.store.pictures.moving() {
+            ctx.request_repaint();
+        }
     }
 
     /// Something of the store's own is up over its window: the choices of a control, a picture, the
@@ -1230,14 +1480,19 @@ impl Actions {
         let Some((control, row)) = self.store.choosing else { return };
         let (names, at) = self.store.control(control);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        // (under the row, its right end over the row's)
-        let under = row.translate(vec2(-200.0, row.height() + 12.0));
-        let id = "store choices"; // i18n: literal (an id)
-        let picked = choice_menu(&mut self.store.choices, ctx, look, backdrops, id, under, &names, at);
+        // (under the row, its right end under the row's, kept on the screen)
+        let id = Id::unique("store choices"); // i18n: literal (an id)
+        let size = Names::USUAL.room(&ctx.layer_painter(LayerId::new(Order::Tooltip, id)), &names, Names::WIDTH);
+        let screen = ctx.content_rect();
+        let top = (row.bottom() + 4.0).min(screen.bottom() - 8.0 - size.y).max(screen.top() + 8.0);
+        let under = Rect::from_min_size(pos2(row.right() - size.x, top), size);
+        let (id, from) = ("store choices", under.right_top()); // i18n: literal (an id)
+        let choices = &mut self.store.choices;
+        let picked = choices.pick(ctx, look, backdrops, id, under, from, &names, at, Names::USUAL);
         let Some(i) = picked else { return };
         self.store.choices.close();
         #[cfg(test)]
-        {
+        if self.store.still() {
             self.store.choices = Menu::default();
         }
         match control {
@@ -1257,58 +1512,100 @@ impl Actions {
     /// A pane's cross at its right end, which closes the window; where it is.
     fn store_close(&mut self, ui: &Ui, look: &mut Look, pane: Rect) -> Rect {
         let cross = Rect::from_min_size(pos2(pane.right() - 8.0 - 44.0, pane.top() + 12.0), vec2(44.0, 44.0));
-        look.icon(ui, &icons::CROSS, cross.center(), 22.0, argb(PANEL_TITLE));
-        if ui.interact(cross, ui.scope_id().with("store-close"), Sense::click()).clicked() {
+        if head_glyph(ui, look, &icons::CROSS, cross, "store-close") {
             self.store.close_window();
         }
         cross
     }
 
+    /// Where the list's parts stand in `pane` laid out as `place` says, the cards starting `offset` over the top of where
+    /// they show.
+    fn list_look(&self, ui: &Ui, pane: Rect, place: &StoreWindowPlace, offset: f32) -> ListLook {
+        // (over the window's rounding, which a card would stick out of)
+        let foot = if place.full_screen { 0.0 } else { 10.0 };
+        let mut body = Rect::from_min_max(pane.min + vec2(SIDE, HEAD), pane.max - vec2(SIDE, foot));
+        let over = if place.head_stays { 0.0 } else { offset };
+        let controls = self.controls_look(ui, body.min - vec2(0.0, over), body.width(), place.one_row);
+        let mut y = body.top() - over + controls.height;
+        if place.head_stays {
+            body.min.y = y;
+            y -= offset;
+        }
+        let none = Vec::new();
+        let cards = self.store.list.as_ref().map_or(&none, |l| &l.cards);
+        let columns = (place.columns as usize).max(1);
+        // each row as tall as its tallest card
+        let across = (body.width() - SIDE * (columns - 1) as f32) / columns as f32;
+        let mut places = Vec::with_capacity(cards.len());
+        for row in cards.chunks(columns) {
+            let tall = row.iter().map(|c| card_height(ui, c, across)).fold(0.0, f32::max);
+            for i in 0..row.len() {
+                let left = body.left() + i as f32 * (across + SIDE);
+                places.push(Rect::from_min_size(pos2(left, y), vec2(across, tall)));
+            }
+            y += tall + SIDE;
+        }
+        let foot = pos2(body.left(), y);
+        ListLook { body, controls, columns, cards: places, foot, end: y + 2.0 * ROW_HEIGHT + 8.0 + 13.0 }
+    }
+
     /// The list's pane: its head with Refresh, the controls, how many show, then the cards in columns
-    /// and Install from URL.
+    /// and Install from URL, as far as they show in `window`. While a page comes in beside it or goes, `there` is where it
+    /// was (and is not any more): all that both show goes from its place there to its place here.
     fn list_pane(
         &mut self,
         ui: &mut Ui,
         look: &mut Look,
-        pane: Rect,
-        place: &StoreWindowPlace,
+        window: Rect,
+        (pane, place): (Rect, &StoreWindowPlace),
+        there: Option<(Rect, &StoreWindowPlace)>,
         plugins: &Arc<Plugins>,
     ) {
         let ctx = ui.ctx().clone();
-        // its head: the title, Refresh, and the cross where no page is beside it
-        let end = if place.page_width > 0.0 { pane.right() - 8.0 } else { self.store_close(ui, look, pane).left() };
+        // (a list a page takes the place of isn't beside it)
+        let (beside, along) = (place.page_width > 0.0, self.store.turn.at());
+        let other = there.map(|(pane, place)| self.list_look(ui, pane, place, self.store.other_offset));
+        let going = other.as_ref().map(|other| Going { other, beside, along });
+        let left = going.as_ref().map_or(0.0, Going::left);
+        // its head: the title, Refresh, and the cross where no page is there (it has one)
+        let ends = |pane: Rect, beside: bool| pane.right() - if beside { 8.0 } else { 8.0 + 44.0 };
+        let mut end = ends(pane, beside);
+        if let Some((there, _)) = there {
+            end += (ends(there, !beside) - end) * left;
+        }
+        if !beside && going.is_none() {
+            self.store_close(ui, look, pane);
+        }
         let action = if self.store.reading { tr("Reading…") } else { tr("Refresh") };
         let wide = text_width(ui.painter(), action, 17.0, Weight::Regular) + 24.0;
         let button = Rect::from_min_size(pos2(end - wide, pane.top() + 12.0), vec2(wide, 44.0));
-        let ink = argb(pc::ACCENT);
-        text(ui.painter(), button.center(), Align2::CENTER_CENTER, action, 17.0, Weight::Regular, ink);
-        if ui.interact(button, ui.scope_id().with("store-refresh"), Sense::click()).clicked() {
+        let refresh = ui.interact(button, ui.scope_id().with("store-refresh"), Sense::click());
+        let ink = mix(argb(pc::ACCENT), argb(PANEL_TITLE), held(ui, &refresh));
+        for (words, shows) in self.store.changing("refresh", action).into_iter().filter(|(_, shows)| *shows > 0.0) {
+            let at = button.right_center() - vec2(12.0, 0.0);
+            let ink = ink.gamma_multiply(shows);
+            text(ui.painter(), at, Align2::RIGHT_CENTER, &words, 17.0, Weight::Regular, ink);
+        }
+        if refresh.clicked() {
             self.store.refresh(&ctx, plugins, true);
         }
         let at = pos2(pane.left() + 20.0, button.center().y);
         let (title, ink) = (tr("Browse plugins"), argb(PANEL_TITLE));
         text_in(ui.painter(), at, Align2::LEFT_CENTER, title, 22.0, Weight::Bold, ink, button.left() - at.x);
-        // (over the window's rounding, which a card would stick out of)
-        let foot = if place.full_screen { 0.0 } else { 10.0 };
-        let mut body = Rect::from_min_max(pane.min + vec2(SIDE, HEAD), pane.max - vec2(SIDE, foot));
+        let fresh = self.store.freshness();
+        // where it all is but for how far it is scrolled, which the move from the one place to the other says
+        let flat = self.list_look(ui, pane, place, 0.0);
+        let body = flat.body;
         if place.head_stays {
             ui.scope_builder(UiBuilder::new().id_salt("store head").max_rect(body), |ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                self.store_controls(ui, place.one_row, plugins);
-                body.min.y = ui.min_rect().bottom();
+                self.store_controls(ui, flat.controls, going.as_ref(), fresh, plugins);
             });
         }
         let cards = self.store.list.as_ref().map(|l| l.cards.clone()).unwrap_or_default();
         let chosen = self.store.page.as_ref().map(|p| p.card.id.clone());
-        let columns = (place.columns as usize).max(1);
-        // each row as tall as its tallest card; from the list's top, how far down each starts
-        let across = (body.width() - SIDE * (columns - 1) as f32) / columns as f32;
-        let tall = |row: &[RegistryCard]| row.iter().map(|c| card_height(ui, c, across)).fold(0.0, f32::max);
-        let tall: Vec<f32> = cards.chunks(columns).map(tall).collect();
-        let head = if place.head_stays { 0.0 } else { self.store.place.head };
-        let tops = tall.iter().scan(head, |y, tall| Some(std::mem::replace(y, *y + tall + SIDE))).collect();
-        let at = cards.iter().position(|c| Some(&c.id) == chosen.as_ref());
-        let jump = self.store.list_moves(columns, at, tops);
+        let tops = flat.cards.iter().step_by(flat.columns).map(|card| card.top() - body.top()).collect();
+        let at = cards.iter().position(|c| beside && Some(&c.id) == chosen.as_ref());
+        let jump = self.store.list_moves(flat.columns, at, tops);
         let mut open = None;
         ui.scope_builder(UiBuilder::new().id_salt("store cards").max_rect(body), |ui| {
             let mut area = ScrollArea::vertical()
@@ -1320,29 +1617,59 @@ impl Actions {
             }
             let shown = area.show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                let start = ui.next_widget_position().y;
+                let start = ui.next_widget_position();
+                ui.allocate_rect(
+                    Rect::from_min_max(start, pos2(body.right(), start.y + flat.end - body.top())),
+                    Sense::hover(),
+                );
+                let here = self.list_look(ui, pane, place, body.top() - start.y);
+                if going.is_some() {
+                    // (a card on its way to its place is anywhere across the window)
+                    ui.set_clip_rect(Rect::from_x_y_ranges(window.x_range(), body.y_range()));
+                }
                 if !place.head_stays {
-                    self.store_controls(ui, place.one_row, plugins);
-                    self.store.place.head = ui.next_widget_position().y - start;
+                    self.store_controls(ui, here.controls, going.as_ref(), fresh, plugins);
                 }
-                let width = ui.available_width();
-                for (row, tall) in cards.chunks(columns).zip(tall) {
-                    let (line, _) = ui.allocate_exact_size(vec2(width, tall), Sense::hover());
-                    for (i, card) in row.iter().enumerate() {
-                        let left = line.left() + i as f32 * (across + SIDE);
-                        let at = Rect::from_min_size(pos2(left, line.top()), vec2(across, tall));
-                        if store_card(ui, card, at, Some(&card.id) == chosen.as_ref()) {
-                            open = Some(card.id.clone());
-                        }
+                let mut lights = Vec::with_capacity(cards.len());
+                for (i, (card, at)) in cards.iter().zip(&here.cards).enumerate() {
+                    let from = going.as_ref().and_then(|g| g.other.sees(i)).filter(|_| here.sees(i).is_some());
+                    let at = at.translate(moves::card_shift(*at, from, left));
+                    let shows = going.as_ref().map_or(1.0, |_| moves::card_shows(along, beside, from.is_some()));
+                    let response = ui.interact(at, ui.scope_id().with(("store-card", &card.id)), Sense::click());
+                    let on = Some(&card.id) == chosen.as_ref();
+                    let lit = highlight(&ctx, response.id.with("lit"), on || response.is_pointer_button_down_on());
+                    lights.push(lit);
+                    faded(ui, shows * fresh, |ui| store_card(ui, card, at, lit));
+                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        open = Some(card.id.clone());
                     }
-                    ui.add_space(SIDE);
                 }
-                self.install_from_url(ui, plugins);
-                ui.add_space(13.0);
+                let shift = going.as_ref().map_or(vec2(0.0, 0.0), |g| (g.other.foot - here.foot) * left);
+                let foot = Rect::from_min_max(here.foot + shift, pos2(body.right(), here.end) + shift);
+                ui.scope_builder(UiBuilder::new().id_salt("store foot").max_rect(foot), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    self.install_from_url(ui, plugins);
+                });
+                (here, lights)
             });
+            let (here, lights) = shown.inner;
             self.store.place.offset = shown.state.clamped_offset().y;
             if jump.is_some() {
                 self.store.place.put = shown.state.clamped_offset().y;
+            }
+            // those of where it was, giving way
+            if let Some(going) = &going {
+                ui.set_clip_rect(Rect::from_x_y_ranges(window.x_range(), going.other.body.y_range()));
+                for (i, card) in cards.iter().enumerate() {
+                    let Some(at) = going.other.sees(i) else { continue };
+                    let to = here.sees(i);
+                    let at = at.translate(moves::card_shift(at, to, 1.0 - left));
+                    let shows = moves::card_shows(along, !beside, to.is_some());
+                    let lit = lights.get(i).copied().unwrap_or_default();
+                    if shows > 0.0 {
+                        faded(ui, shows * fresh, |ui| store_card(ui, card, at, lit));
+                    }
+                }
             }
         });
         if let Some(id) = open {
@@ -1350,69 +1677,117 @@ impl Actions {
         }
     }
 
-    /// What is over the cards: the search with the order and which show beside it (`one_row`) or under
-    /// it, then how many show, or why none do.
-    fn store_controls(&mut self, ui: &mut Ui, one_row: bool, plugins: &Arc<Plugins>) {
-        let width = ui.available_width();
-        let mut rows = Vec::new();
-        if one_row {
-            let (line, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
+    /// Where the controls stand from `at`, `width` across: the search with the order and which show beside it
+    /// (`one_row`) or under it, and what is said under them.
+    fn controls_look(&self, ui: &Ui, at: Pos2, width: f32, one_row: bool) -> Controls {
+        let line = Rect::from_min_size(at, vec2(width, ROW_HEIGHT));
+        let (field, sort, show, under) = if one_row {
             let show = Rect::from_min_max(pos2(line.right() - 212.0, line.top()), line.max);
             let sort = Rect::from_min_size(pos2(show.left() - SIDE - 264.0, line.top()), vec2(264.0, ROW_HEIGHT));
             let field = Rect::from_min_max(line.min + vec2(0.0, 2.0), pos2(sort.left() - SIDE, line.bottom() - 2.0));
-            ui.scope_builder(UiBuilder::new().id_salt("store search").max_rect(field), |ui| {
-                self.store_search(ui, plugins);
-            });
-            for card in [sort, show] {
-                ui.painter().rect_filled(card, 22, card_fill());
-            }
-            rows.extend([(Control::Sort, sort), (Control::Show, show)]);
+            (field, sort, show, line.bottom())
         } else {
-            self.store_search(ui, plugins);
-            ui.add_space(SIDE);
-            let (card, _) = ui.allocate_exact_size(vec2(width, 2.0 * ROW_HEIGHT + 1.0), Sense::hover());
-            ui.painter().rect_filled(card, 22, card_fill());
-            let sort = Rect::from_min_size(card.min, vec2(width, ROW_HEIGHT));
-            let line = Rect::from_min_size(sort.left_bottom(), vec2(width, 1.0));
-            ui.painter().rect_filled(line, 0, argb(ACTIONS_SEPARATOR));
-            rows.extend([(Control::Sort, sort), (Control::Show, sort.translate(vec2(0.0, ROW_HEIGHT + 1.0)))]);
+            let field = Rect::from_min_size(at, vec2(width, 40.0));
+            let sort = line.translate(vec2(0.0, 40.0 + SIDE));
+            let show = sort.translate(vec2(0.0, ROW_HEIGHT + 1.0));
+            (field, sort, show, show.bottom())
+        };
+        let words = pos2(at.x + 4.0, under + SIDE);
+        let mut y = words.y;
+        if let Some(list) = &self.store.list {
+            let tall = |words: &str, size, width| {
+                wrapped(ui.painter(), words, size, Weight::Regular, Color32::WHITE, width).size().y
+            };
+            if let Some(note) = &list.note {
+                y += tall(note, 14.0, width - 8.0) + 8.0;
+            }
+            y += if list.cards.is_empty() {
+                tall(self.empty_words(list), 15.0, width - 32.0) + 24.0
+            } else {
+                tall(&list.summary, 13.0, width - 8.0) + SIDE
+            };
         }
-        for (control, row) in rows {
+        Controls { field, sort, show, stacked: if one_row { 0.0 } else { 1.0 }, words, height: y - at.y }
+    }
+
+    /// What the list says while no card shows.
+    fn empty_words<'a>(&self, list: &'a RegistryList) -> &'a str {
+        if self.store.reading { tr("Reading the plugin list…") } else { &list.empty }
+    }
+
+    /// What is over the cards, where `here` says (on the way there from where it was, `going`): the search, the order and
+    /// which show, then how many show, or why none do, as `fresh` as the cards.
+    fn store_controls(
+        &mut self,
+        ui: &mut Ui,
+        here: Controls,
+        going: Option<&Going>,
+        fresh: f32,
+        plugins: &Arc<Plugins>,
+    ) {
+        let width = ui.available_width();
+        let at = going.map_or(here, |g| here.from(g.other.controls, 1.0 - g.left()));
+        ui.scope_builder(UiBuilder::new().id_salt("store search").max_rect(at.field), |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            self.store_search(ui, plugins);
+        });
+        // two cards, or one of two rows with a line between
+        let near = (22.0 * (1.0 - at.stacked)).round() as u8;
+        let cards = [
+            (Control::Sort, at.sort, CornerRadius { nw: 22, ne: 22, sw: near, se: near }),
+            (Control::Show, at.show, CornerRadius { nw: near, ne: near, sw: 22, se: 22 }),
+        ];
+        if at.stacked >= 1.0 {
+            let line = Rect::from_min_max(at.sort.left_bottom(), at.show.right_top());
+            ui.painter().rect_filled(line, 0, card_fill());
+            ui.painter().rect_filled(line, 0, argb(ACTIONS_SEPARATOR));
+        }
+        for (control, row, corners) in cards {
             let (names, at) = self.store.control(control);
-            let label = if control == Control::Sort { tr("Sort by") } else { tr("Show") };
+            let sort = control == Control::Sort;
+            let label = if sort { tr("Sort by") } else { tr("Show") };
             let value = names.get(at).map_or("", String::as_str);
+            let response = ui.interact(row, ui.scope_id().with(("store-control", sort)), Sense::click());
+            let lit = held(ui, &response);
+            ui.painter().rect_filled(row, corners, mix(card_fill(), argb(pc::ACCENT), lit));
             let y = row.center().y;
             let (left, right) = (row.left() + PLUGIN_INSET, row.right() - PLUGIN_INSET);
-            let ink = argb(TAB_IDLE);
-            let named = text(ui.painter(), pos2(right, y), Align2::RIGHT_CENTER, value, 15.0, Weight::Regular, ink);
-            let (ink, room) = (argb(ACTIONS_ROW), named.left() - 8.0 - left);
+            let ink = mix(argb(TAB_IDLE), Color32::WHITE, lit);
+            let mut room = right - left;
+            for (words, shows) in self.store.changing(if sort { "sort" } else { "show" }, value) {
+                if shows > 0.0 && !words.is_empty() {
+                    let ink = ink.gamma_multiply(shows);
+                    let named =
+                        text(ui.painter(), pos2(right, y), Align2::RIGHT_CENTER, &words, 15.0, Weight::Regular, ink);
+                    room = room.min(named.left() - 8.0 - left);
+                }
+            }
+            let ink = mix(argb(ACTIONS_ROW), Color32::WHITE, lit);
             text_in(ui.painter(), pos2(left, y), Align2::LEFT_CENTER, label, 17.0, Weight::Regular, ink, room);
-            let id = ui.scope_id().with(("store-control", control == Control::Sort));
-            if ui.interact(row, id, Sense::click()).clicked() {
+            if response.clicked() {
                 self.store.choosing = Some((control, row));
                 self.store.choices.open();
                 #[cfg(test)]
-                self.store.choices.open_whole();
+                if self.store.still() {
+                    self.store.choices.open_whole();
+                }
             }
         }
-        ui.add_space(SIDE);
-        let left = ui.max_rect().left() + 4.0;
         let Some(listed) = self.store.list.clone() else { return };
-        if let Some(note) = &listed.note {
-            let y = ui.next_widget_position().y;
-            let h = words_at(ui, note, 14.0, Weight::Regular, argb(SLIDE_VALUE), left, y, width - 8.0);
-            ui.add_space(h + 8.0);
-        }
-        let y = ui.next_widget_position().y;
-        if listed.cards.is_empty() {
-            let words = if self.store.reading { tr("Reading the plugin list…") } else { listed.empty.as_str() };
-            let ink = argb(ACTIONS_ROW);
-            let h = words_at(ui, words, 15.0, Weight::Regular, ink, left + 12.0, y + 8.0, width - 32.0);
-            ui.add_space(h + 24.0);
-        } else {
-            let h = words_at(ui, &listed.summary, 13.0, Weight::Regular, argb(TAB_IDLE), left, y, width - 8.0);
-            ui.add_space(h + SIDE);
-        }
+        faded(ui, fresh, |ui| {
+            let mut y = at.words.y;
+            if let Some(note) = &listed.note {
+                let ink = argb(SLIDE_VALUE);
+                y += words_at(ui, note, 14.0, Weight::Regular, ink, at.words.x, y, width - 8.0) + 8.0;
+            }
+            if listed.cards.is_empty() {
+                let (words, ink) = (self.empty_words(&listed), argb(ACTIONS_ROW));
+                words_at(ui, words, 15.0, Weight::Regular, ink, at.words.x + 12.0, y + 8.0, width - 32.0);
+            } else {
+                let ink = argb(TAB_IDLE);
+                words_at(ui, &listed.summary, 13.0, Weight::Regular, ink, at.words.x, y, width - 8.0);
+            }
+        });
     }
 
     fn store_search(&mut self, ui: &mut Ui, plugins: &Arc<Plugins>) {
@@ -1442,28 +1817,35 @@ impl Actions {
     }
 
     /// A plugin's page in `pane`, scrolling on its own, its words at most `reading` wide: back to the
-    /// list, the cross, then all the page has. `alone`: with the list not beside it, so named.
+    /// list, the cross in `corner`'s, then all the page has. `alone`: with the list not beside it, so named.
+    #[allow(clippy::too_many_arguments)]
     fn page_pane(
         &mut self,
         ui: &mut Ui,
         look: &mut Look,
-        pane: Rect,
+        (pane, corner): (Rect, Rect),
+        page: &RegistryPage,
         reading: f32,
         alone: bool,
         plugins: &Arc<Plugins>,
     ) {
         let ctx = ui.ctx().clone();
-        let Some(page) = self.store.page.clone() else { return };
+        // (on its way out it takes no click)
+        let live = self.store.page.is_some();
         let card = page.card.clone();
-        let cross = self.store_close(ui, look, pane);
+        // what comes to it once it is up (installed, its README read) fades in
+        let (installed, gets) = (card.installed.is_some(), card.installed.is_none() || card.update);
+        let mut shows = |part, there| self.store.part_shows(part, there);
+        let (flair, get, removes) = (shows("flair", installed), shows("get", gets), shows("remove", installed));
+        let (notes, read) = (shows("notes", !page.notes.is_empty()), shows("readme", !page.readme.is_empty()));
+        let cross = self.store_close(ui, look, corner);
         let back = Rect::from_min_size(pane.min + vec2(8.0, 12.0), vec2(44.0, 44.0));
-        look.icon(ui, &icons::CHEVRON_LEFT, back.center(), 22.0, argb(PANEL_TITLE));
         if alone {
             let (at, title) = (pos2(back.right(), back.center().y), tr("Browse plugins"));
             let (ink, room) = (argb(PANEL_TITLE), cross.left() - back.right());
             text_in(ui.painter(), at, Align2::LEFT_CENTER, title, 22.0, Weight::Bold, ink, room);
         }
-        if ui.interact(back, ui.scope_id().with("store-back"), Sense::click()).clicked() {
+        if head_glyph(ui, look, &icons::CHEVRON_LEFT, back, "store-back") && live {
             self.store.close_page();
             return;
         }
@@ -1489,12 +1871,8 @@ impl Actions {
                     let (area, _) = ui.allocate_exact_size(vec2(width, size.y + 14.0), Sense::hover());
                     crate::look::draw_layout(ui.painter(), area.min, name, bright);
                     if card.installed.is_some() {
-                        installed_flair(
-                            ui.painter(),
-                            area.min + vec2(size.x + 8.0, size.y / 2.0),
-                            argb(TAB_IDLE),
-                            argb(FLAIR),
-                        );
+                        let at = area.min + vec2(size.x + 8.0, size.y / 2.0);
+                        faded(ui, flair, |ui| installed_flair(ui.painter(), at, argb(TAB_IDLE), argb(FLAIR)));
                     }
                     // its downloads and its lines, one that opens a page clicked anywhere
                     if let Some(count) = &card.downloads_count {
@@ -1503,7 +1881,7 @@ impl Actions {
                         let at = pos2(area.left() + 17.0, area.center().y);
                         text(ui.painter(), at, Align2::LEFT_CENTER, count, 15.0, Weight::Regular, grey);
                     }
-                    for (line, url) in page_lines(&page) {
+                    for (line, url) in page_lines(page) {
                         let plain = |words| Span::new(words, Weight::Regular, grey);
                         let value = match url {
                             Some(_) => Span { ink: blue, underline: true, ..plain(&line.value) },
@@ -1542,24 +1920,31 @@ impl Actions {
                     let fill = code_fill();
                     let busy = self.store.fetching;
                     let mut buttons = Vec::new();
-                    if card.installed.is_none() || card.update {
+                    if gets {
                         let words = if card.update { tr("Update") } else { tr("Install") };
-                        buttons.push(if busy {
-                            (PageButton::Get, tr("Downloading…"), argb(ACTIONS_DISABLED), fill, false)
+                        let (words, ink, fill) = if busy {
+                            (tr("Downloading…"), argb(ACTIONS_DISABLED), fill)
                         } else {
-                            (PageButton::Get, words, Color32::WHITE, blue, true)
-                        });
+                            (words, Color32::WHITE, blue)
+                        };
+                        let words = self.store.changing("get", words);
+                        let button = PageButton::Get;
+                        buttons.push(ButtonLook { button, words, ink, fill, enabled: !busy, shows: get });
                     }
                     if card.installed.is_some() {
                         let red = Color32::from_rgb(0xFF, 0x45, 0x3A);
-                        buttons.push((PageButton::Remove, tr("Remove"), red, fill, true));
+                        let words = [(tr("Remove").to_owned(), 1.0), (String::new(), 0.0)];
+                        let (button, shows) = (PageButton::Remove, removes);
+                        buttons.push(ButtonLook { button, words, ink: red, fill, enabled: true, shows });
                     }
                     if page.repo_url.is_some() {
                         let copied = self.store.copied.as_deref() == Some(card.id.as_str());
                         let words = if copied { tr("Link copied") } else { tr("Copy link") };
-                        buttons.push((PageButton::CopyLink, words, bright, fill, true));
+                        let words = self.store.changing("copy", words);
+                        let button = PageButton::CopyLink;
+                        buttons.push(ButtonLook { button, words, ink: bright, fill, enabled: true, shows: 1.0 });
                     }
-                    match page_buttons(ui, &buttons) {
+                    match page_buttons(ui, &buttons).filter(|_| live) {
                         Some(PageButton::Get) => self.store.install(&ctx, plugins, card.id.clone()),
                         Some(PageButton::Remove) => {
                             remove = plugins.plugins().into_iter().find(|p| p.id == card.id);
@@ -1575,16 +1960,20 @@ impl Actions {
                         ui.add_space(28.0);
                         let (area, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
                         let words = tr("What's new");
-                        text(ui.painter(), area.min, Align2::LEFT_TOP, words, 18.0, Weight::SemiBold, bright);
-                        readme(ui, &page.notes, &mut self.store.pictures);
+                        faded(ui, notes, |ui| {
+                            text(ui.painter(), area.min, Align2::LEFT_TOP, words, 18.0, Weight::SemiBold, bright);
+                            readme(ui, &page.notes, &mut self.store.pictures);
+                        });
                     }
                     // a line across, over the README it has
                     if !page.readme.is_empty() {
                         ui.add_space(28.0);
                         let (rule, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-                        ui.painter().rect_filled(rule, 0, readme_rule());
-                        ui.add_space(20.0);
-                        readme(ui, &page.readme, &mut self.store.pictures);
+                        faded(ui, read, |ui| {
+                            ui.painter().rect_filled(rule, 0, readme_rule());
+                            ui.add_space(20.0);
+                            readme(ui, &page.readme, &mut self.store.pictures);
+                        });
                     }
                     ui.add_space(13.0);
                 });
