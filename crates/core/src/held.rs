@@ -43,6 +43,7 @@ pub(crate) struct Holder {
 struct Taken {
     at: &'static Location<'static>,
     thread: Arc<str>,
+    #[cfg(test)]
     id: std::thread::ThreadId,
     since: Instant,
 }
@@ -63,7 +64,13 @@ impl Holder {
         TAKEN_HERE.with(|n| n.set(n.get() + 1));
         let thread = THREAD.with(Arc::clone);
         let (id, since) = (std::thread::current().id(), Instant::now());
-        *self.last.lock() = Some(Taken { at, thread, id, since });
+        *self.last.lock() = Some(Taken {
+            at,
+            thread,
+            #[cfg(test)]
+            id,
+            since,
+        });
         if let Some((_, last)) = self.turns.lock().had.as_mut().filter(|(had, _)| *had == id) {
             *last = since;
         }
