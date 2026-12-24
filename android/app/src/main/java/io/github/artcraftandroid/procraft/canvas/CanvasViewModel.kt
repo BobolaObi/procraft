@@ -86,6 +86,7 @@ import io.github.artcraftandroid.procraft.gallery.Palette
 import io.github.artcraftandroid.procraft.core.blendModes
 import io.github.artcraftandroid.procraft.core.brushBlendModes
 import io.github.artcraftandroid.procraft.core.grainBlendModes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -169,17 +170,11 @@ internal fun sliderPanelKeeps(at: androidx.compose.ui.geometry.Offset, bar: andr
 internal suspend fun <T> afterWrites(writes: Mutex, read: () -> T): T = writes.withLock { read() }
 
 /**
- * A video's [count] frames taken in turn by [take] (whether there was room for it; null: no frame there) while the artwork
- * they go into is [open]: left meanwhile, the rest stay out of it (it was saved without them, and another may be open).
- * Whether there was no room for them all.
+ * [work] off the main thread, done to its end even if this scope is over, or ends before it starts: what is saved as the app
+ * closes. (A view model's scope is cancelled before its onCleared: a save launched there, or by onStop just before, was dropped.)
  */
-internal fun takeFrames(count: Int, open: () -> Boolean, take: (Int) -> Boolean?): Boolean {
-    for (i in 0 until count) {
-        if (!open()) return false
-        if (take(i) == false) return true
-    }
-    return false
-}
+internal fun CoroutineScope.launchToEnd(work: suspend () -> Unit): Job =
+    CoroutineScope(coroutineContext.minusKey(Job) + Dispatchers.IO).launch { work() }
 
 /** Whether [b] is the brush in use ([current]): the one the library shows highlighted, and opens in the studio when tapped. */
 internal fun isBrushInUse(b: BrushInfo, current: BrushInfo?): Boolean = current != null && current.set == b.set && current.index == b.index
@@ -3913,7 +3908,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val outcome = withContext(Dispatchers.IO) {
             val pages = File(app.cacheDir, "pdf-${System.nanoTime()}").apply { mkdirs() }
             val dir = importFolder()
-            try {
+            anyFailure({ e ->
+                AppLog.e("ProCraft", "importing a PDF", e)
+                failure = e
+                io.github.artcraftandroid.procraft.core.PagesOutcome.Unreadable
+            }) {
                 app.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
                     android.graphics.pdf.PdfRenderer(fd).use { pdf ->
                         if (pdf.pageCount == 0) return@use io.github.artcraftandroid.procraft.core.PagesOutcome.Unreadable
@@ -3946,13 +3945,10 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 } ?: io.github.artcraftandroid.procraft.core.PagesOutcome.Unreadable
-            } catch (e: Exception) {
-                AppLog.e("ProCraft", "importing a PDF", e)
-                failure = e
-                io.github.artcraftandroid.procraft.core.PagesOutcome.Unreadable
-            } finally {
+            }.also {
                 pages.deleteRecursively()
-            }.also { if (it != io.github.artcraftandroid.procraft.core.PagesOutcome.Imported) store.discard(dir) }
+                if (it != io.github.artcraftandroid.procraft.core.PagesOutcome.Imported) store.discard(dir)
+            }
         }
         when (outcome) {
             io.github.artcraftandroid.procraft.core.PagesOutcome.Imported -> refreshGallery()
@@ -4938,7 +4934,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val dir = artworkDir ?: return
         noteTime()
         keepChoices(s)
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launchToEnd {
             told(runCatching { s.save(dir.path) }.map { true })
             // its new picture on the home screen's widget
             io.github.artcraftandroid.procraft.gallery.RecentArtworkWidget.refresh(getApplication<Application>())
@@ -5952,7 +5948,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 retriever.setDataSource(getApplication<Application>(), uri)
                 val ms = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 val count = (ms * fps / 1000L).toInt().coerceIn(1, MAX_VIDEO_FRAMES)
-                full = takeFrames(count, { session === s }) { i ->
+                full = takeFrames(count, { session === s }, { AppLog.w("ProCraft", "no memory for a video's frame", it) }) { i ->
                     val us = i * 1_000_000L / fps
                     retriever.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST)?.let { frame ->
                         val image = frameImage(frame)
@@ -8084,12 +8080,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Keeps the tools' brushes, the sets' choices and each brush's sliders for the next session. */
     private fun keepChoices(s: CanvasSession) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // (begun, it ends even if the canvas goes meanwhile)
-            val kept = withContext(NonCancellable) {
-                brushLibraryWrites.withLock { runCatching { s.keepBrushChoices(brushesDir.path) }.getOrDefault(false) }
-            }
-            libraryKept(kept)
+        viewModelScope.launchToEnd {
+            libraryKept(brushLibraryWrites.withLock { runCatching { s.keepBrushChoices(brushesDir.path) }.getOrDefault(false) })
         }
     }
 
@@ -8637,14 +8629,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun keepBrushLibrary(s: CanvasSession) {
         if (libraryKeepWaiting.getAndSet(s) === s) return
-        viewModelScope.launch(Dispatchers.IO) {
-            // begun, it ends even if the canvas goes meanwhile (the app closed with it open): a
-            // write waiting its turn isn't dropped, and brushes just brought in are kept
-            val kept = withContext(NonCancellable) {
-                brushLibraryWrites.withLock {
-                    libraryKeepWaiting.compareAndSet(s, null)
-                    runCatching { s.keepBrushes(brushesDir.path) }.getOrDefault(false)
-                }
+        viewModelScope.launchToEnd {
+            // it ends even if the canvas goes meanwhile (the app closed with it open): a write waiting
+            // its turn isn't dropped, and brushes just brought in are kept
+            val kept = brushLibraryWrites.withLock {
+                libraryKeepWaiting.compareAndSet(s, null)
+                runCatching { s.keepBrushes(brushesDir.path) }.getOrDefault(false)
             }
             libraryKept(kept)
         }

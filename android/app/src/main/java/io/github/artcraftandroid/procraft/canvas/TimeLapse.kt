@@ -122,13 +122,11 @@ class TimeLapse(artwork: File) {
         if (closed || packing.get() || !core.packDue() || !packing.compareAndSet(false, true)) return
         val started = Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            try {
+            // (out of memory too: nothing else would catch it on a thread of its own, and the app would end)
+            anyFailure({ e -> AppLog.w("ProCraft", "the time-lapse's frames couldn't be made into a video in the background", e) }) {
                 synchronized(packLock) { intoVideos("the background", {}) { !closed && waiting.get() == 0 } }
-            } catch (e: Exception) {
-                AppLog.w("ProCraft", "the time-lapse's frames couldn't be made into a video in the background", e)
-            } finally {
-                packing.set(false)
             }
+            packing.set(false)
         }, "time-lapse videos")
         try {
             started.start()

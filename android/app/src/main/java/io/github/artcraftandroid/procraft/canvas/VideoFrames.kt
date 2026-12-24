@@ -257,3 +257,32 @@ class VideoFrames private constructor(
         }
     }
 }
+
+/**
+ * A video's [count] frames taken in turn by [take] (whether there was room for it; null: no frame there) while the artwork
+ * they go into is [open]: left meanwhile, the rest stay out of it (it was saved without them, and another may be open).
+ * Whether there was no room for them all (in memory too, each there is none for told to [noMemory]).
+ */
+internal fun takeFrames(count: Int, open: () -> Boolean, noMemory: (OutOfMemoryError) -> Unit, take: (Int) -> Boolean?): Boolean {
+    for (i in 0 until count) {
+        if (!open()) return false
+        val room = try {
+            take(i)
+        } catch (e: OutOfMemoryError) {
+            noMemory(e)
+            false
+        }
+        if (room == false) return true
+    }
+    return false
+}
+
+/**
+ * [work] done, or what [failed] makes of it where it fails in any way: running out of memory too (a page or a frame as big as
+ * the canvas), which is no Exception and would end the app.
+ */
+internal inline fun <T> anyFailure(failed: (Throwable) -> T, work: () -> T): T = try {
+    work()
+} catch (e: Throwable) {
+    failed(e)
+}

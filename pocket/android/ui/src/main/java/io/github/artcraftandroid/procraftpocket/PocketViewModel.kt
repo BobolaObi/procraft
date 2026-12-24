@@ -21,6 +21,7 @@ import io.github.artcraftandroid.procraft.canvas.dropUnreadPendingBrushFiles
 import io.github.artcraftandroid.procraft.canvas.keepPendingBrushFile
 import io.github.artcraftandroid.procraft.canvas.keptOfSecond
 import io.github.artcraftandroid.procraft.canvas.putBackPendingBrushFile
+import io.github.artcraftandroid.procraft.canvas.takeFrames
 import io.github.artcraftandroid.procraft.canvas.takePendingBrushFile
 import io.github.artcraftandroid.procraft.canvas.secondRgbOf
 import io.github.artcraftandroid.procraft.core.Interpolation
@@ -1668,19 +1669,16 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 retriever.setDataSource(context, uri)
                 val ms = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                for (us in videoFrameTimes(ms, fps)) {
-                    if (session !== s) break
-                    val frame = retriever.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
-                    val image = try {
-                        frameImage(frame)
-                    } finally {
-                        frame.recycle()
+                val times = videoFrameTimes(ms, fps)
+                full = takeFrames(times.size, { session === s }, { Log.w("Pocket", "no memory for a video's frame", it) }) { i ->
+                    retriever.getFrameAtTime(times[i], android.media.MediaMetadataRetriever.OPTION_CLOSEST)?.let { frame ->
+                        val image = try {
+                            frameImage(frame)
+                        } finally {
+                            frame.recycle()
+                        }
+                        (s.insertFrame(image, false) != null).also { if (it) added++ }
                     }
-                    if (s.insertFrame(image, false) == null) {
-                        full = true
-                        break
-                    }
-                    added++
                 }
             } catch (e: Exception) {
                 Log.w("Pocket", "a video's frames", e)
