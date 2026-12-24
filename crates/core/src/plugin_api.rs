@@ -1142,7 +1142,12 @@ pub(crate) fn setting_control(id: &str, row: &Value, kept: &Map<String, Value>) 
                 at_least,
                 names: Vec::new(),
                 live: false,
+                // dragged in a small window over everything, rather than in its row
+                lifts: flag(row, "lifts")?.unwrap_or(false),
+                resets_to: None,
             };
+            // what a double-tap on its knob sets it to; without one a double-tap does nothing
+            slider.resets_to = opt_number(row, "default")?.map(|v| slider.stepped(v as f32));
             slider.starts = slider.stepped(opt_number(row, "value")?.unwrap_or(least) as f32);
             let value = was.and_then(Value::as_f64).map_or(slider.starts, |v| slider.stepped(v as f32));
             slider.value = value;
@@ -1405,6 +1410,23 @@ pub(crate) fn fetched(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_s_slider_lifts_and_goes_back_only_as_its_row_says() {
+        let row = |more: Value| {
+            let mut row = json!({ "type": "slider", "key": "size", "label": "Size", "least": 0, "most": 1, "step": 0.1, "value": 0.2 });
+            row.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            match setting_control("a.b", &row, &Map::new()) {
+                Ok(PluginControl::Slider { control }) => Ok((control.lifts, control.resets_to)),
+                Ok(other) => panic!("{other:?}"),
+                Err(e) => Err(e),
+            }
+        };
+        assert_eq!(row(json!({})).unwrap(), (false, None));
+        assert_eq!(row(json!({ "lifts": true, "default": 0.5 })).unwrap(), (true, Some(0.5)));
+        assert_eq!(row(json!({ "default": 7 })).unwrap(), (false, Some(1.0)), "kept to its range");
+        assert!(row(json!({ "default": "half" })).is_err() && row(json!({ "lifts": 1 })).is_err());
+    }
 
     #[test]
     fn a_plugin_is_told_which_interface_shows_full_until_the_app_says_pocket() {

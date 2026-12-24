@@ -503,7 +503,7 @@ private fun androidx.compose.foundation.layout.BoxScope.SheetTitle(title: String
 private fun AssistSwitchRow(name: String, on: Boolean, k: CardColors, onChange: (Boolean) -> Unit) {
     Box(Modifier.fillMaxWidth().height(AssistSize.SwitchRow)) {
         Text(name, Modifier.align(Alignment.CenterStart).padding(start = GuideSize.LabelX), color = k.ink, fontSize = 17.sp, maxLines = 1)
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = AssistSize.SwitchEnd)) { PocketSwitch(on, onChange) }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = AssistSize.SwitchEnd)) { PocketSwitch(on, onChange = onChange) }
     }
 }
 

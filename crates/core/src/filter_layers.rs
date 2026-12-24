@@ -659,6 +659,8 @@ mod tests {
                 at_least: None,
                 names: Vec::new(),
                 live: true,
+                lifts: false,
+                resets_to: None,
             },
         }
     }

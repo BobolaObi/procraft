@@ -48,6 +48,7 @@ mod held_artwork;
 mod held_layers;
 mod icons;
 mod input;
+mod interface_glide;
 mod interface_pass;
 mod last_save;
 mod layer_choice;
@@ -95,6 +96,7 @@ mod trash;
 mod ui;
 mod video;
 mod web_view;
+mod window_fade;
 mod window_watch;
 mod zoom;
 
@@ -1218,7 +1220,8 @@ impl App {
             && files::exporting_since().is_some_and(|since| since.elapsed() >= SLOW_OPENING);
         // a canvas opening while the pipelines are still being made waits for them: it says so
         let opening = opening_words(self.opening.is_some() && screen.canvases_waited().is_some());
-        screen.size_interface(self.ui.plugins(), Some(session.as_ref()), self.ui.held_interface_size());
+        let shown = self.ui.interface_size(screen.window_points(), Instant::now());
+        screen.size_interface(self.ui.plugins(), Some(session.as_ref()), shown);
         // the strokes heard while a plugin makes their sound
         self.stroke_sound.follow(Some(&session), self.ui.plugins().makes_stroke_sound());
         let raw = screen.take_input();

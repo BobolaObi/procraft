@@ -995,6 +995,9 @@ struct RawControl {
     starts: Option<Value>,
     #[serde(default)]
     live: Option<bool>,
+    /// A slider that floats over everything while it is dragged.
+    #[serde(default)]
+    lifts: Option<bool>,
     #[serde(default)]
     unit: Option<String>,
     #[serde(default)]
@@ -1208,8 +1211,8 @@ fn checked_control(id: &str, raw: RawControl) -> Result<PluginControl, Refusal> 
                 return Err(Refusal::Described);
             }
             let starts = match raw.starts {
-                None => least,
-                Some(value) => value.as_f64().filter(|v| v.is_finite()).ok_or(Refusal::Described)?,
+                None => None,
+                Some(value) => Some(value.as_f64().filter(|v| v.is_finite()).ok_or(Refusal::Described)?),
             };
             let mut control = PluginSlider {
                 key,
@@ -1224,10 +1227,13 @@ fn checked_control(id: &str, raw: RawControl) -> Result<PluginControl, Refusal> 
                 at_least,
                 names,
                 live: raw.live.unwrap_or(false),
+                lifts: raw.lifts.unwrap_or(false),
+                resets_to: None,
             };
             // kept to the range and on a step, however it was written
-            control.starts = control.stepped(starts as f32);
+            control.starts = control.stepped(starts.unwrap_or(least) as f32);
             control.value = control.starts;
+            control.resets_to = starts.map(|_| control.starts);
             Ok(PluginControl::Slider { control })
         }
         // a kind of control this app doesn't have
@@ -2807,6 +2813,18 @@ pub(crate) mod tests {
             wrong["controls"][0]["names"] = names.clone();
             assert_eq!(refusal(&a_filter_file(&wrong)), Refusal::Described, "{names}");
         }
+    }
+
+    #[test]
+    fn a_slider_says_whether_it_lifts_and_what_it_goes_back_to() {
+        let slider =
+            slider_of(&read_package(&a_filter_file(&with(a_filter(), "/controls/0/starts", json!(0.5)))).unwrap());
+        assert_eq!((slider.lifts, slider.resets_to), (false, Some(slider.starts)), "in its row unless it asks");
+        let mut asks = a_filter();
+        asks["controls"][0]["lifts"] = json!(true);
+        asks["controls"][0].as_object_mut().unwrap().remove("starts");
+        let slider = slider_of(&read_package(&a_filter_file(&asks)).unwrap());
+        assert_eq!((slider.lifts, slider.resets_to), (true, None), "with no start, none to go back to");
     }
 
     #[test]

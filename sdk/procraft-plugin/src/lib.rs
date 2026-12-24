@@ -1285,16 +1285,21 @@ pub mod ui {
                 "step": step, "value": value, "unit": unit }))
         }
 
-        /// A colour picked on the app's colour wheel, standing for three sliders of the same rows, which
-        /// keep its values: `hue` (0 to 360), `saturation` and `brightness` (within 0 to 1).
-        pub fn colour(key: &str, label: &str, hue: &str, saturation: &str, brightness: &str) -> Setting {
-            Setting(json!({ "type": "colour", "key": key, "label": label, "hue": hue,
-                "saturation": saturation, "brightness": brightness }))
-        }
-
         /// A slider shown as its value times `times` (a share as a percentage: 100).
         pub fn shown_times(mut self, times: f32) -> Setting {
             self.0["shown_times"] = json!(times);
+            self
+        }
+
+        /// A slider whose knob a double-tap sets back to `value`.
+        pub fn default(mut self, value: f32) -> Setting {
+            self.0["default"] = json!(value);
+            self
+        }
+
+        /// A slider in a small floating window while it is dragged, for one that moves the card it is on.
+        pub fn lifts(mut self) -> Setting {
+            self.0["lifts"] = json!(true);
             self
         }
 

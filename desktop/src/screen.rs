@@ -325,14 +325,20 @@ impl Screen {
         }
     }
 
+    /// The window's size in the system's points, whatever size the interface shows at.
+    pub fn window_points(&self) -> (f32, f32) {
+        let (size, scale) = (self.window.inner_size(), self.window.scale_factor() as f32);
+        (size.width as f32 / scale, size.height as f32 / scale)
+    }
+
     /// The interface as `plugins` say for this window; `session` is told, so what it hit-tests goes
     /// with what is drawn. Everything in points follows, the canvas stays in pixels.
-    /// A press under way holds it as it is, but one on a slider that sizes it: it shows as big as that
-    /// has it (`held`), the slider staying put itself.
+    /// A press under way holds it as it is, but for a slider that sizes it, or a switch it is on its way
+    /// after: it shows as big as they have it (`held`).
     pub fn size_interface(&self, plugins: &Plugins, session: Option<&CanvasSession>, held: Option<f32>) {
         let ctx = self.egui.egui_ctx();
-        let (size, scale) = (self.window.inner_size(), self.window.scale_factor() as f32);
-        let said = || plugins.interface_scale(size.width as f32 / scale, size.height as f32 / scale);
+        let (width, height) = self.window_points();
+        let said = || plugins.interface_scale(width, height);
         let shown = held.unwrap_or_else(said);
         if ctx.zoom_factor() != shown {
             ctx.request_repaint();

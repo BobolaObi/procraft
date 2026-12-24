@@ -57,6 +57,10 @@ val sharedFromApp = listOf(
     "io/github/artcraftandroid/procraft/canvas/PluginFileHands.kt",
     // the row of small buttons of a plugin's panel
     "io/github/artcraftandroid/procraft/ui/PanelButtons.kt",
+    // taps on a slider's knob: a double-tap takes it back to its start
+    "io/github/artcraftandroid/procraft/ui/KnobTaps.kt",
+    // which plugins' settings are unfolded on their cards
+    "io/github/artcraftandroid/procraft/ui/PluginFolds.kt",
     "io/github/artcraftandroid/procraft/ui/PluginBadges.kt",
     // the picture of a panel a plugin draws itself, and where a ring panel's colours and brushes sit
     "io/github/artcraftandroid/procraft/ui/DrawnPanel.kt",

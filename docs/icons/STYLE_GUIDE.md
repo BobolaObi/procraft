@@ -241,6 +241,7 @@ contributor. `LucideIcons` keeps the Lucide set beside them.
 | Brush swipe: Share / Duplicate | the tray and rising arrow / the Duplicate sheets |
 | Recent set | an hourglass, its sand run down |
 | Recent swipe: Find / Pin / Unpin / Clear | a target / a thumbtack standing on its point / the tack struck through / a broom sweeping two specks |
+| A plugin's settings | a cog of eight teeth round a wide hole |
 | A pinned brush's mark | the standing thumbtack |
 | An alert's question | a disc with a question mark cut out |
 

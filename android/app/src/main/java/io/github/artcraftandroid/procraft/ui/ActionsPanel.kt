@@ -80,9 +80,9 @@ import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.PluginFile
 import io.github.artcraftandroid.procraft.core.PluginInfo
 import io.github.artcraftandroid.procraft.core.PluginSlider
-import io.github.artcraftandroid.procraft.core.PluginSource
 import io.github.artcraftandroid.procraft.core.pluginSliderAlong
 import io.github.artcraftandroid.procraft.core.pluginSliderAt
+import io.github.artcraftandroid.procraft.core.pluginSliderOnKnob
 import io.github.artcraftandroid.procraft.core.pluginSliderChoice
 import io.github.artcraftandroid.procraft.core.pluginSliderChoices
 import io.github.artcraftandroid.procraft.core.pluginSliderChosen
@@ -761,6 +761,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
     var search by remember { mutableStateOf("") }
     val shown = vm.pluginList.filter { io.github.artcraftandroid.procraft.core.pluginMatches(it.name, it.description, search) }
     val searching = search.isNotBlank()
+    val folds = remember { PluginFolds() }
     // a card held and dragged: whose, where the finger is and where on the card it took hold
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragAt by remember { mutableStateOf(Offset.Zero) }
@@ -797,6 +798,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
                 PluginCard(
                     plugin,
                     vm,
+                    folds,
                     Modifier.onGloballyPositioned { cardBounds[id] = it.boundsInWindow() }.alpha(if (dragged == id) 0.3f else 1f),
                     head = Modifier.onSizeChanged { headHeights[id] = it.height }.pointerInput(id) {
                         // held still, the card lifts; the rest of the press is its drag's, taken before
@@ -906,55 +908,51 @@ private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted
     }
 }
 
-/**
- * A plugin: its head ([head] where it is held to drag it), its controls whatever they are, what it
- * does when tapped, and the rows that turn it on or off and remove it ([onRemove], which asks).
- */
+/** A plugin's card ([PluginCardFrame]): its head ([head] where it is held to drag it), its foot, and its controls and what it does when tapped while they are unfolded ([folds]). */
 @Composable
-private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
-        PluginHead(plugin, modifier = head, reach = vm.pluginReachWords(plugin), note = vm.pluginBrowse.notes[plugin.id])
-        if (plugin.on && plugin.problem == null && plugin.features.isNotEmpty()) {
+private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, folds: PluginFolds, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
+    PluginCardFrame(
+        plugin, folds, modifier,
+        onSwitch = { vm.setPluginOn(plugin, it) },
+        onRemove = onRemove,
+        head = { PluginHead(plugin, modifier = head, reach = vm.pluginReachWords(plugin), note = vm.pluginBrowse.notes[plugin.id]) },
+        more = {
+            // an update is known (not while Restricted mode is on)
+            if (vm.pluginBrowse.updateList.any { it.id == plugin.id } && !vm.pluginsRestricted) {
+                PluginCardLine()
+                ActionRowView(Act(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update")) { vm.pluginBrowse.update(plugin.id) })
+                PluginCardLine()
+            }
+        },
+    ) { shown ->
+        if (shown.features.isEmpty()) {
+            PluginCardRows(shown.controls, shown.actions, vm)
+        } else {
             // its own, under none of its features (a folder of the whole plugin's)
-            for (control in plugin.top) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                PluginControlRow(control, vm)
-            }
+            PluginCardRows(shown.top, emptyList(), vm)
             // made of features: each a heading with its switch, what comes under it while it is on
-            for (feature in plugin.features) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
+            for (feature in shown.features) key(feature.control.key) {
+                PluginCardLine()
                 PluginFeatureHead(feature, vm)
-                if (!feature.control.on) continue
-                for (control in feature.controls) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                    PluginControlRow(control, vm)
-                }
-                for (action in feature.actions) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                    PluginActionRow(action.label) { vm.runPluginAction(action.key) }
-                }
-            }
-        } else if (plugin.on && plugin.problem == null) {
-            for (control in plugin.controls) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                PluginControlRow(control, vm)
-            }
-            for (action in plugin.actions) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                PluginActionRow(action.label) { vm.runPluginAction(action.key) }
+                Folding(feature.control.on, feature) { PluginCardRows(it.controls, it.actions, vm) }
             }
         }
-        // an update is known (not while Restricted mode is on)
-        if (vm.pluginBrowse.updateList.any { it.id == plugin.id } && !vm.pluginsRestricted) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-            ActionRowView(Act(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update")) { vm.pluginBrowse.update(plugin.id) })
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-        ActionRowView(Act(if (plugin.on) tr("Turn off") else tr("Turn on")) { vm.setPluginOn(plugin, !plugin.on) })
-        if (plugin.source == PluginSource.FILE) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-            ActionRowView(Act(tr("Remove"), onClick = onRemove))
-        }
+    }
+}
+
+@Composable
+private fun PluginCardLine() = Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
+
+/** [controls], then [actions], each under a line. */
+@Composable
+private fun PluginCardRows(controls: List<PluginControl>, actions: List<io.github.artcraftandroid.procraft.core.PluginAction>, vm: CanvasViewModel) {
+    for (control in controls) {
+        PluginCardLine()
+        PluginControlRow(control, vm)
+    }
+    for (action in actions) {
+        PluginCardLine()
+        PluginActionRow(action.label) { vm.runPluginAction(action.key) }
     }
 }
 
@@ -1026,8 +1024,7 @@ private fun PluginCanvasRows(vm: CanvasViewModel) {
  * anything else at once.
  */
 @Composable
-fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
-    val panel = vm.pluginPanel ?: return
+fun PluginPanelView(vm: CanvasViewModel, panel: io.github.artcraftandroid.procraft.core.PluginPanel, modifier: Modifier = Modifier) {
     Popover(340.dp, 0.dp, modifier, side = ArrowSide.NONE) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(panel.title, color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
@@ -1063,8 +1060,7 @@ fun PluginPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
  * laid out at told to the plugin.
  */
 @Composable
-fun DrawnPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
-    val panel = vm.drawnPanel ?: return
+fun DrawnPanelView(vm: CanvasViewModel, panel: io.github.artcraftandroid.procraft.core.DrawnPanel, modifier: Modifier = Modifier) {
     Popover(panel.width.dp + 20.dp, 0.dp, modifier, side = ArrowSide.NONE) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 24.dp, end = 24.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(panel.title, color = Pc.PanelTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
@@ -1082,8 +1078,7 @@ fun DrawnPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
  * messages through the view model.
  */
 @Composable
-fun WebPanelView(vm: CanvasViewModel, modifier: Modifier = Modifier) {
-    val panel = vm.webPanel ?: return
+fun WebPanelView(vm: CanvasViewModel, panel: io.github.artcraftandroid.procraft.core.WebPanel, modifier: Modifier = Modifier) {
     val host = remember(vm) { webPanelHostOf(vm) }
     Popover(panel.width.dp + 20.dp, 0.dp, modifier, side = ArrowSide.NONE) {
         Box {
@@ -1306,33 +1301,16 @@ private fun PluginChoiceRow(slider: PluginSlider, choices: List<String>, onSet: 
     }
 }
 
-/** A slider on a card. A live one shows what it sets as it is dragged in a window of its own ([LiveSlideRow]); any other's row follows the finger and the value goes in as it lets go, as what it sets may move the row. */
+/** A slider on a card ([LiveSlideRow]). A live one shows what it sets as it is dragged; any other's value goes in as it lets go, as what it sets may move the row. */
 @Composable
-private fun PluginSliderRow(slider: PluginSlider, vm: CanvasViewModel) {
-    if (slider.live) {
-        key(slider.key) {
-            LiveSlideRow(
-                slider.label, slider.value,
-                shown = { pluginSliderShown(slider, it) }, along = { pluginSliderAlong(slider, it) }, at = { pluginSliderAt(slider, it) },
-                onStep = { vm.showPluginSlider(slider, it) }, onSet = { vm.setPluginSlider(slider, it) },
-                sizing = { vm.sizeDrag(slider) }, onSize = { vm.setPluginSize(slider, it) },
-            )
-        }
-        return
-    }
-    var moved by remember(slider.key) { mutableStateOf<Float?>(null) }
-    val value = moved ?: slider.value
-    SlideRow(
-        Slide(
-            slider.label,
-            pluginSliderShown(slider, value),
-            pluginSliderAlong(slider, value),
-            onDone = {
-                moved?.let { vm.setPluginSlider(slider, it) }
-                moved = null
-            },
-            onChange = { moved = pluginSliderAt(slider, it) },
-        ),
+private fun PluginSliderRow(slider: PluginSlider, vm: CanvasViewModel) = key(slider.key) {
+    LiveSlideRow(
+        slider.label, slider.value,
+        shown = { pluginSliderShown(slider, it) }, along = { pluginSliderAlong(slider, it) }, at = { pluginSliderAt(slider, it) },
+        onStep = { if (slider.live) vm.showPluginSlider(slider, it) }, onSet = { vm.setPluginSlider(slider, it) },
+        onKnob = { x, y, width, along -> pluginSliderOnKnob(x, y, width, along, KnobReach.value) },
+        lifts = slider.lifts, resetsTo = slider.resetsTo,
+        sizing = { if (slider.live) vm.sizeDrag(slider) else null }, onSize = { vm.setPluginSize(slider, it) },
     )
 }
 

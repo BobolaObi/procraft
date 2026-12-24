@@ -1,5 +1,11 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.core.PluginControl
+import io.github.artcraftandroid.procraft.core.PluginInfo
+import io.github.artcraftandroid.procraft.core.PluginSource
+import io.github.artcraftandroid.procraft.core.PluginSwitch
+import io.github.artcraftandroid.procraft.ui.PluginFolds
+import io.github.artcraftandroid.procraft.ui.pluginHasSettings
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +38,7 @@ class PocketActionsPluginsTest {
         val list = source("PocketPluginsUi.kt").substringAfter("fun PluginsList(vm: PocketViewModel) {").substringBefore("\n}\n")
         assertEquals(listOf("Installed plugins"), Regex("""SectionHeader\(tr\("([^"]*)"\)\)""").findAll(list).map { it.groupValues[1] }.toList())
         assertTrue(list.indexOf("tr(\"Browse plugins\")") < list.indexOf("SectionHeader(tr("))
-        assertTrue(list, list.contains("for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info)"))
+        assertTrue(list, list.contains("for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info, folds)"))
         assertFalse(list, list.contains("Restore"))
     }
 
@@ -55,7 +61,7 @@ class PocketActionsPluginsTest {
         // the list: Import, the store, Restricted mode and the cards, no sheet of its own
         val list = source("PocketPluginsUi.kt").substringAfter("fun PluginsList(vm: PocketViewModel) {").substringBefore("\n}\n")
         assertFalse(list, list.contains("PocketSheet("))
-        for (row in listOf("tr(\"Import\")", "tr(\"Browse plugins\")", "tr(\"Restricted mode\")", "PluginCard(vm, info)")) assertTrue(row, list.contains(row))
+        for (row in listOf("tr(\"Import\")", "tr(\"Browse plugins\")", "tr(\"Restricted mode\")", "PluginCard(vm, info, folds)")) assertTrue(row, list.contains(row))
     }
 
     @Test
@@ -80,5 +86,56 @@ class PocketActionsPluginsTest {
         }
         // where they fit, as measured
         assertEquals(PocketSize.ActionsTabWidth, actionsTabs(509.dp).width)
+    }
+
+    private fun plugin(on: Boolean, problem: String? = null, settings: Boolean = true) = PluginInfo(
+        id = "one", name = "One", description = "", source = PluginSource.FILE, holds = emptyList(), version = "1.0.0",
+        publisher = "", experimental = false, on = on, onKey = "one.on", problem = problem,
+        controls = if (settings) listOf(PluginControl.Switch(PluginSwitch("one.setting", "Its setting", on = false, starts = false))) else emptyList(),
+        brushControls = emptyList(), actions = emptyList(), kinds = emptyList(), layerKinds = emptyList(),
+        permissions = emptyList(), features = emptyList(), top = emptyList(), api = 0u,
+    )
+
+    /** Folded as the list opens and after its switch is flipped, unfolded by its gear alone, and only while it is on and well. */
+    @Test
+    fun aPluginsSettingsAreFoldedUntilItsGearIsTapped() {
+        val folds = PluginFolds()
+        val on = plugin(on = true)
+        assertFalse(folds.shows(on))
+        folds.flip(on)
+        assertTrue(folds.shows(on))
+        assertFalse(folds.shows(plugin(on = false)))
+        assertFalse(folds.shows(plugin(on = true, problem = "stopped")))
+        folds.flip(on)
+        assertFalse(folds.shows(on))
+        folds.flip(on)
+        folds.fold("one")
+        assertFalse(folds.shows(on))
+        // nothing to unfold: off, or with no settings
+        folds.flip(plugin(on = false))
+        assertFalse(folds.shows(on))
+        assertFalse(pluginHasSettings(plugin(on = true, settings = false)))
+        assertTrue(pluginHasSettings(plugin(on = false)))
+    }
+
+    /** The card's foot has a trash button that asks, a switch and a gear, no word buttons. */
+    @Test
+    fun aCardsFootHasATrashASwitchAndAGear() {
+        val ui = source("PocketPluginsUi.kt")
+        val card = ui.substringAfter("private fun PluginCard(").substringBefore("\n}\n")
+        assertTrue(card, card.contains("onRemove = { askRemovePlugin(vm, info) }") && card.contains("onSwitch = { vm.plugins.setOn(info, it) }"))
+        assertTrue(card, card.contains("Folding(folds.shows(info), info)"))
+        assertFalse(card, card.contains("tr(\"Remove\")"))
+        val foot = ui.substringAfter("internal fun PluginCardFoot(").substringBefore("\n}\n")
+        val order = listOf("FootButton(PcIcons.Trash, tr(\"Remove\")", "PocketSwitch(info.on, enabled = !info.heldBack", "FootButton(PcIcons.Gear, tr(\"Settings\")").map(foot::indexOf)
+        assertTrue("$order", order.all { it >= 0 } && order == order.sorted())
+    }
+
+    /** Every slider row of a plugin's goes back to its start as its knob is tapped twice, one with none ignores it. */
+    @Test
+    fun aPluginsSliderGoesBackToItsStart() {
+        assertTrue(source("PocketPluginsUi.kt").contains("onReset = { s.resetsTo?.let(set) }"))
+        val row = source("PocketSheet.kt").substringAfter("fun SliderRow(").substringBefore("\n}\n")
+        assertTrue(row, row.contains("detectKnobTaps(") && row.contains("onReset"))
     }
 }

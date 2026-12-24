@@ -152,7 +152,7 @@ impl Floating {
 /// floating windows' size: what was done to it this frame (a press on it, to move it with the
 /// pointer from there; a tap, to unfold it).
 pub fn tab(ctx: &egui::Context, look: &mut Look, shown: PieceShown, title: &str, backdrops: &mut Vec<f32>) -> TabTouch {
-    let id = egui::Id::unique("floating tab").with(title);
+    let id = tab_id(title);
     let (window, space) = Floating::space(ctx, shown);
     crate::panel::drawing_panel(ctx, Some(space));
     let mut touch = TabTouch::default();
@@ -180,6 +180,11 @@ pub fn tab(ctx: &egui::Context, look: &mut Look, shown: PieceShown, title: &str,
     });
     crate::panel::drawing_panel(ctx, None);
     touch
+}
+
+/// The layer of the tab named `title`.
+pub fn tab_id(title: &str) -> egui::Id {
+    egui::Id::unique("floating tab").with(title)
 }
 
 /// What was done to a folded panel's tab this frame.

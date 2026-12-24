@@ -464,11 +464,14 @@ struct SideBarPlace {
 /// How big each part of the interface shows next to the rest of it this frame, as the plugins say
 /// (in [`procraft_core::InterfacePart`]'s order), for what draws a part to read.
 pub fn set_part_scales(ctx: &egui::Context, plugins: &procraft_core::Plugins) {
+    put_part_scales(ctx, part_scales(plugins));
+}
+
+/// How big each part of the interface is to show next to the rest of it, as the plugins say, in
+/// [`InterfacePart`]'s order.
+pub fn part_scales(plugins: &procraft_core::Plugins) -> [f32; 5] {
     use procraft_core::InterfacePart as P;
-    put_part_scales(
-        ctx,
-        [P::Floating, P::Menus, P::SideBar, P::TopBar, P::Panels].map(|p| plugins.interface_part_scale(p)),
-    );
+    [P::Floating, P::Menus, P::SideBar, P::TopBar, P::Panels].map(|p| plugins.interface_part_scale(p))
 }
 
 /// How big each part of the interface shows next to the rest of it this frame, in

@@ -156,6 +156,13 @@ pub struct PluginSlider {
     pub names: Vec<String>,
     /// Its value goes in as it moves; otherwise as it lets go, which what changes the page needs.
     pub live: bool,
+    /// While it is dragged it is in a small floating window over everything, where its row was;
+    /// otherwise it stays in its row.
+    #[uniffi(default = false)]
+    pub lifts: bool,
+    /// What a double-tap on its knob sets it to, if the plugin says so.
+    #[uniffi(default = None)]
+    pub resets_to: Option<f32>,
 }
 
 /// What a file control takes.
@@ -355,6 +362,9 @@ pub struct PluginInfo {
     /// settings and its actions its menu items, as it has them while it runs.
     #[uniffi(default = 0)]
     pub api: u32,
+    /// Restricted mode keeps it off: its switch does nothing until that is turned off.
+    #[uniffi(default = false)]
+    pub held_back: bool,
 }
 
 /// A plugin the app comes with, as its file says (its manifest alone read, version 2's or version
@@ -568,6 +578,21 @@ pub fn plugin_slider_along(slider: PluginSlider, value: f32) -> f32 {
     if range > 0.0 { ((value - slider.least) / range).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// How far in from its row's sides a slider's track runs, and how far down the row it is.
+const TRACK_INSET: f32 = 16.0;
+const TRACK_DOWN: f32 = 45.5;
+/// How far over or under the track a press is on it, rather than on the slider's name.
+const TRACK_REACH: f32 = 22.0;
+
+/// Whether a press at (`x`, `y`) on a slider's row, `width` wide, takes its knob, which is `along`
+/// (0..1) its way: within `reach` of the knob's middle. A tap there sets nothing, as the first of a
+/// double-tap may be; anywhere else on the row it sends the knob there.
+#[uniffi::export]
+pub fn plugin_slider_on_knob(x: f32, y: f32, width: f32, along: f32, reach: f32) -> bool {
+    let knob = TRACK_INSET + along.clamp(0.0, 1.0) * (width - 2.0 * TRACK_INSET);
+    (x - knob).abs() <= reach && (y - TRACK_DOWN).abs() <= TRACK_REACH
+}
+
 /// `slider`'s steps as choices, when every step has a name: shown as a menu of them, not as a
 /// slider, since nothing lies between them. Otherwise none.
 #[uniffi::export]
@@ -770,6 +795,7 @@ fn from_file(manifest: Manifest) -> (PluginInfo, Shape) {
         features: Vec::new(),
         top: Vec::new(),
         api: manifest.api,
+        held_back: false,
     };
     (info, manifest.shape)
 }
@@ -2532,6 +2558,7 @@ impl Plugins {
         self.overlay_v2(&mut shown);
         for plugin in &mut shown {
             if plugin.problem.as_deref() == Some(v2::RESTRICTED_NOTE) {
+                plugin.held_back = true;
                 plugin.problem = Some(
                     crate::tr("Restricted mode is on, so community plugins don't run. Turn it off at the top of this page to use this one.").to_owned(),
                 );
@@ -3926,10 +3953,24 @@ mod tests {
             at_least: None,
             names: Vec::new(),
             live: false,
+            lifts: false,
+            resets_to: None,
         }
     }
 
     /// A slider of whole pixels, from Off.
+    #[test]
+    fn a_press_takes_a_slider_s_knob_only_near_it() {
+        // a row 300 wide: its track from 16 to 284, 45.5 down, the knob halfway at 150
+        let on = |x: f32, y: f32| plugin_slider_on_knob(x, y, 300.0, 0.5, 16.0);
+        assert!(on(150.0, 45.5) && on(134.0, 40.0) && on(166.0, 60.0));
+        assert!(!on(133.0, 45.5) && !on(167.0, 45.5), "beside it");
+        assert!(!on(150.0, 15.0), "on its name");
+        assert!(plugin_slider_on_knob(16.0, 45.5, 300.0, 0.0, 10.0));
+        assert!(plugin_slider_on_knob(284.0, 45.5, 300.0, 7.0, 10.0), "kept on its track");
+        assert!(!plugin_slider_on_knob(f32::NAN, 45.5, 300.0, 0.5, 16.0));
+    }
+
     fn gap_slider() -> PluginSlider {
         PluginSlider {
             key: "gap".to_owned(),
@@ -3944,6 +3985,8 @@ mod tests {
             at_least: Some("Off".to_owned()),
             names: Vec::new(),
             live: false,
+            lifts: false,
+            resets_to: None,
         }
     }
 
@@ -3956,6 +3999,7 @@ mod tests {
     fn stranger() -> PluginInfo {
         PluginInfo {
             api: 0,
+            held_back: false,
             features: Vec::new(),
             top: Vec::new(),
             brush_controls: Vec::new(),
@@ -3997,6 +4041,8 @@ mod tests {
                         at_least: None,
                         names: Vec::new(),
                         live: true,
+                        lifts: false,
+                        resets_to: None,
                     },
                 },
             ],
@@ -4197,6 +4243,8 @@ mod tests {
             at_least: None,
             names: Vec::new(),
             live: false,
+            lifts: false,
+            resets_to: None,
         };
         for slider in [bad(5.0, 1.0, 1.0), bad(1.0, 1.0, 0.0), bad(0.0, 1.0, -1.0), bad(f32::NAN, f32::NAN, f32::NAN)] {
             let _ = slider.stepped(0.5);

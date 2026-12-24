@@ -26,6 +26,8 @@ pub struct Drawn {
     images: HashMap<String, Option<egui::TextureHandle>>,
     /// Where the touch on it last was, in its points, while one is down.
     touch: Option<Pos2>,
+    /// Since when no panel shows.
+    gone: Option<std::time::Instant>,
 }
 
 impl Drawn {
@@ -33,10 +35,14 @@ impl Drawn {
     /// Whether Done was tapped.
     pub fn show(&mut self, ctx: &egui::Context, look: &mut Look, plugins: &Plugins, backdrops: &mut Vec<f32>) -> bool {
         let Some(drawn) = plugins.drawn_panel() else {
-            self.images.clear();
+            // (its pictures stay while the panel fades out)
+            if self.gone.get_or_insert_with(std::time::Instant::now).elapsed() >= crate::window_fade::FADE {
+                self.images.clear();
+            }
             self.touch = None;
             return false;
         };
+        self.gone = None;
         let screen = ctx.content_rect();
         let k = panel::part_scale(ctx, procraft_core::InterfacePart::Floating);
         let top = screen.top() + panel::bar_shown(ctx) + MARGIN;

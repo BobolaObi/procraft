@@ -132,9 +132,11 @@ impl Shot {
             self.frame();
             std::thread::sleep(Duration::from_millis(5));
         }
-        // and what eases in settles
-        for _ in 0..8 {
+        // and what eases in settles, a window that fades with it
+        let settling = Instant::now();
+        while settling.elapsed() < crate::window_fade::FADE + Duration::from_millis(50) {
             self.frame();
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 

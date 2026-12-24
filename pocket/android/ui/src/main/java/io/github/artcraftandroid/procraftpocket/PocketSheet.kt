@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -47,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.artcraftandroid.procraft.ui.KnobReach
+import io.github.artcraftandroid.procraft.ui.detectKnobTaps
 import androidx.compose.ui.unit.sp
 
 /**
@@ -213,12 +220,13 @@ fun GroupRow(name: String, enabled: Boolean = true, onClick: (() -> Unit)? = nul
     }
 }
 
-/** A row's switch, blue when on. */
+/** A row's switch, blue when on ([label]: what a screen reader calls it where nothing beside it does). */
 @Composable
-fun PocketSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+fun PocketSwitch(on: Boolean, enabled: Boolean = true, label: String? = null, onChange: (Boolean) -> Unit) {
     val c = LocalPocketColors.current
     Box(
-        Modifier.size(PocketSize.SwitchWidth, PocketSize.SwitchHeight).clip(CircleShape).background(if (on) c.accent else c.switchOff).clickable { onChange(!on) },
+        Modifier.then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier).alpha(if (enabled) 1f else 0.4f).size(PocketSize.SwitchWidth, PocketSize.SwitchHeight).clip(CircleShape).background(if (on) c.accent else c.switchOff)
+            .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange),
         contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(Modifier.padding(2.dp).size(PocketSize.SwitchKnobWidth, PocketSize.SwitchKnobHeight).clip(CircleShape).background(Color.White))
@@ -254,10 +262,13 @@ fun ValuePill(text: String) {
  * A slider row: its name at the left, its value at the right, a thin track with a blue fill and
  * thumb under them. [width] [Dp.Unspecified]: as wide as the row it stands in (a group's rows reach
  * across a wider phone). [onLet]: the finger lifted, or its drag was taken back, after the last change.
+ * With [onReset], a tap on the thumb itself changes nothing and a double-tap there is told to it.
  */
 @Composable
-fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current), onLet: () -> Unit = {}, onChange: (Float) -> Unit) {
+fun SliderRow(name: String, value: Float, text: String = percentText(value), width: Dp = stretched(PocketSize.StudioRowWidth, LocalWidthExtra.current), onLet: () -> Unit = {}, onReset: (() -> Unit)? = null, onChange: (Float) -> Unit) {
     val c = LocalPocketColors.current
+    val reset by rememberUpdatedState(onReset)
+    val shows by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     val let by rememberUpdatedState(onLet)
     Column(Modifier.then(if (width == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(width)).height(PocketSize.StudioRowHeight)) {
@@ -268,10 +279,14 @@ fun SliderRow(name: String, value: Float, text: String = percentText(value), wid
         Spacer(Modifier.height(12.dp))
         BoxWithConstraints(
             Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
-                detectTapGestures { p ->
-                    change((p.x / size.width).coerceIn(0f, 1f))
-                    let()
-                }
+                detectKnobTaps(
+                    onKnob = { p -> reset != null && kotlin.math.abs(p.x - 8.dp.toPx() - (size.width - 16.dp.toPx()) * shows.coerceIn(0f, 1f)) <= KnobReach.toPx() },
+                    onTap = { p ->
+                        change((p.x / size.width).coerceIn(0f, 1f))
+                        let()
+                    },
+                    onDoubleTap = { reset?.invoke() },
+                )
             }.pointerInput(Unit) {
                 detectHorizontalDragGestures(onDragEnd = { let() }, onDragCancel = { let() }) { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
             },

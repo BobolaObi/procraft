@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +17,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -109,9 +109,13 @@ private fun showSize(drag: SizeDragInterface, size: Float?) {
 }
 
 /**
- * A slider that shows what it sets while it is dragged, whatever that moves, its own row too (the interface's size).
- * From the finger taking it until it lifts, it is in a small floating window over everything, where and as big as its
- * row was, and the value goes by where the finger is on that; then it goes back into its row.
+ * A slider on a plugin's card. Dragged, the value goes by where the finger is on its row as that was when it was taken,
+ * whatever the value moves, its own row too. One that [lifts] is meanwhile in a small floating window over everything,
+ * where and as big as its row was, and then goes back into its row; any other stays in its row.
+ *
+ * A tap sends the knob there, but one on the knob itself does nothing, and the second of two quick ones there sets what
+ * it starts at ([resetsTo], if it says so) at once, told to [onSet] as any value let go at. [onKnob]: whether a place on
+ * the row (dp) is on the knob, that far along.
  *
  * One that sizes the interface ([sizing] gives what the size goes by) has it follow the finger smoothly, drawn at any
  * size on the way ([Pc.heldSize], [Pc.heldPart]): no plugin is told and nothing kept until it is let go, once
@@ -123,15 +127,22 @@ private fun showSize(drag: SizeDragInterface, size: Float?) {
 internal fun LiveSlideRow(
     label: String, value: Float, shown: (Float) -> String, along: (Float) -> Float, at: (Float) -> Float,
     onStep: (Float) -> Unit, onSet: (Float) -> Unit,
+    onKnob: (x: Float, y: Float, width: Float, along: Float) -> Boolean,
+    lifts: Boolean = false, resetsTo: Float? = null,
     sizing: () -> SizeDragInterface? = { null }, onSize: (Float) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val laidOut = LocalInterfaceSize.current
+    val scope = rememberCoroutineScope()
     var held by remember { mutableStateOf<Held?>(null) }
     // the row where it is laid out: its touch, which goes on whatever moves it
     val row = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val now by rememberUpdatedState(value)
     val valueAt by rememberUpdatedState(at)
+    val alongOf by rememberUpdatedState(along)
+    val knobAt by rememberUpdatedState(onKnob)
+    val floats by rememberUpdatedState(lifts)
+    val reset by rememberUpdatedState(resetsTo)
     val step by rememberUpdatedState(onStep)
     val set by rememberUpdatedState(onSet)
     val sizes by rememberUpdatedState(sizing)
@@ -148,6 +159,7 @@ internal fun LiveSlideRow(
                     // drawn at the size it is then laid out at, in the same frame
                     if (keep) {
                         if (h.size.part() == null) Pc.sizeLetGo = Pc.heldSize
+                        Pc.sizesAtOnce = true
                         keepSize(h.value)
                     }
                     showSize(h.size, null)
@@ -197,16 +209,18 @@ internal fun LiveSlideRow(
             withFrameNanos { }
             h.home = row[0]?.takeIf { it.isAttached }?.let { rowBounds(it) }
             Pc.sizeLetGo = null
+            Pc.sizesAtOnce = false
             h.lift.animateTo(0f, Motion.sliderLift())
         } else {
             withFrameNanos { }
             withFrameNanos { }
             Pc.sizeLetGo = null
+            Pc.sizesAtOnce = false
         }
         if (held === h) held = null
     }
     // what shows through a frosted panel under the row, copied as a finger comes down on it: the window's ground
-    val backdrops = LocalBackdrops.current.takeIf { LocalPanelPaint.current.alpha < 1f }
+    val backdrops = LocalBackdrops.current.takeIf { lifts && LocalPanelPaint.current.alpha < 1f }
     val behind = remember { arrayOfNulls<Deferred<Behind?>>(1) }
     fun take(here: Density, window: Boolean): Held? {
         val at = row[0]?.takeIf { it.isAttached } ?: return null
@@ -220,7 +234,7 @@ internal fun LiveSlideRow(
     val h = held
     Box(Modifier.fillMaxWidth().height(SlideTall)) {
         // held, it keeps its density: one that changed would end the touch
-        CompositionLocalProvider(LocalDensity provides (h?.takeIf { it.window && it.letGo == null }?.density ?: density)) {
+        CompositionLocalProvider(LocalDensity provides (h?.takeIf { it.letGo == null }?.density ?: density)) {
             Box(
                 Modifier.matchParentSize().onGloballyPositioned { row[0] = it }
                     .pointerInput(backdrops) {
@@ -232,10 +246,10 @@ internal fun LiveSlideRow(
                         }
                     }
                     .pointerInput(Unit) {
-                        fun valueOf(h: Held, along: Float) = h.size?.valueAt(along) ?: valueAt(along)
-                        detectTapGestures { p ->
-                            val taken = take(this, window = false) ?: return@detectTapGestures
-                            val to = valueOf(taken, taken.along(row[0]?.localToWindow(p)?.x ?: return@detectTapGestures))
+                        fun sendTo(p: Offset) {
+                            val taken = take(this, window = false) ?: return
+                            val along = taken.along(row[0]?.localToWindow(p)?.x ?: return)
+                            val to = taken.size?.valueAt(along) ?: valueAt(along)
                             if (taken.size == null) {
                                 held = null
                                 set(to)
@@ -245,6 +259,29 @@ internal fun LiveSlideRow(
                                 held = taken
                             }
                         }
+                        detectKnobTaps(
+                            onKnob = { p ->
+                                val shows = held?.takeIf { it.letGo != LetGo.BACK }?.value ?: now
+                                knobAt(p.x / this.density, p.y / this.density, size.width / this.density, alongOf(shows))
+                            },
+                            onTap = ::sendTo,
+                            onDoubleTap = {
+                                reset?.let {
+                                    // one still on its way is there at once
+                                    held?.also(finish)
+                                    held = null
+                                    Pc.sizeLetGo = null
+                                    // at once, whatever it sizes
+                                    Pc.sizesAtOnce = true
+                                    set(it)
+                                    scope.launch {
+                                        withFrameNanos { }
+                                        withFrameNanos { }
+                                        Pc.sizesAtOnce = false
+                                    }
+                                }
+                            },
+                        )
                     }
                     .pointerInput(Unit) {
                         fun move(p: Offset) {
@@ -256,7 +293,7 @@ internal fun LiveSlideRow(
                         }
                         detectHorizontalDragGestures(
                             onDragStart = { p ->
-                                held = take(this, window = true)
+                                held = take(this, window = floats)
                                 move(p)
                             },
                             onDragEnd = { held?.let { if (it.letGo == null) it.letGo = LetGo.KEEP } },
@@ -268,8 +305,10 @@ internal fun LiveSlideRow(
                     },
             ) {
                 if (h == null || !h.window) {
-                    val v = h?.value ?: value
-                    SlideLook(label, shown(v), along(v), Modifier.matchParentSize())
+                    val v = if (h == null) value else if (h.letGo == LetGo.BACK) h.had else h.value
+                    CompositionLocalProvider(LocalDensity provides density) {
+                        SlideLook(label, shown(v), along(v), Modifier.matchParentSize())
+                    }
                 }
             }
         }

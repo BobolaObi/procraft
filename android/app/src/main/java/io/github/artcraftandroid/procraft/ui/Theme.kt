@@ -36,9 +36,10 @@ object Pc {
     var partScales by mutableStateOf(List(InterfacePart.entries.size) { 1f })
 
     /** How big [part] shows next to the rest of the interface. */
-    fun partScale(part: InterfacePart): Float = heldPart?.takeIf { it.first == part }?.second?.coerceAtMost(partMost(part)) ?: partLaidOut(part)
+    fun partScale(part: InterfacePart): Float =
+        (heldPart?.takeIf { it.first == part }?.second ?: glidingParts?.getOrNull(part.ordinal))?.coerceAtMost(partMost(part)) ?: partLaidOut(part)
 
-    /** How big [part] is laid out next to the rest: as it shows, but while a slider sizing it is dragged ([PartScaled]). */
+    /** How big [part] is laid out next to the rest: as it shows, but while a slider sizing it is dragged or it is on its way there ([PartScaled]). */
     fun partLaidOut(part: InterfacePart): Float = partScales.getOrElse(part.ordinal) { 1f }.coerceAtMost(partMost(part))
 
     /**
@@ -58,6 +59,18 @@ object Pc {
 
     /** What [heldSize] was as its slider was let go, until the interface is laid out at it (a frame or two). */
     var sizeLetGo: Float? = null
+
+    /** How big the interface is drawn on its way to a size a plugin's switch gave it ([InterfaceGlide]); null once there. */
+    var glidingSize by mutableStateOf<Float?>(null)
+
+    /** How big each part shows next to the rest of the interface on the same way; null once there. */
+    var glidingParts by mutableStateOf<List<Float>?>(null)
+
+    /** How big the interface is drawn while that isn't as it is laid out: by a slider, or on its way; null otherwise. */
+    val drawnSize: Float? get() = heldSize ?: glidingSize
+
+    /** The sizes set next are there at once: a slider already shows them, or was sent back to its start. */
+    var sizesAtOnce = false
 
     /** The part of the interface a slider is sizing as it is dragged, and how big it shows. */
     var heldPart by mutableStateOf<Pair<InterfacePart, Float>?>(null)

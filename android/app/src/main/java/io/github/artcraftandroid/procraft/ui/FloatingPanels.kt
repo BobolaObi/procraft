@@ -495,7 +495,9 @@ fun FloatingPanels(vm: CanvasViewModel, maxWidth: Dp, maxHeight: Dp) {
     SideEffect { vm.layoutRoom(room, maxWidth.value, maxHeight.value, bar, k) }
     // the Tool Belt, under the windows
     // (not while a panel hangs open from its button: it would lie over the panel)
-    if (vm.panel == io.github.artcraftandroid.procraft.canvas.Panel.NONE) vm.beltShown()?.let { ToolBelt(vm, it) }
+    // (these windows come and go in the app's window fade as a plugin is switched)
+    val belt = if (vm.panel == io.github.artcraftandroid.procraft.canvas.Panel.NONE) vm.beltShown() else null
+    SwitchedWindow(vm.layoutLook, belt, Modifier.size(maxWidth, maxHeight)) { ToolBelt(vm, it) }
     // over one another as they were last pressed, those pinned over the rest: each always in the same
     // place among them, stacked by its order (raised, none moves, so a drag on one goes on)
     // (in a box of their own, stacked among themselves: under the panels hanging from the bar)
@@ -509,16 +511,17 @@ fun FloatingPanels(vm: CanvasViewModel, maxWidth: Dp, maxHeight: Dp) {
                 LayoutPiece.BRUSHES -> FloatingPanel.BRUSHES
                 else -> null
             }
-            val window = vm.shownPiece(piece)?.takeIf { showing }
-            if (window != null) {
+            val at = vm.shownPiece(piece)?.takeIf { showing }
+            // (one on its way out is under those that stay)
+            val over = Modifier.zIndex(order.indexOf(piece).toFloat()).size(maxWidth, maxHeight)
+            SwitchedWindow(vm.layoutLook, at, over) { window ->
                 // collapsed into its side (Collapse to edge): sliding there, then gone, its tab there instead
                 val collapsed = vm.pieceCollapsed(piece) != null
                 val slide = collapseSlide(collapsed)
                 if (!(collapsed && slide >= 1f)) {
                     val px = LocalDensity.current.density
                     Box(
-                        Modifier.zIndex(order.indexOf(piece).toFloat()).size(maxWidth, maxHeight)
-                            .collapseSlid(vm.pieceCollapsePlace(piece), slide, px),
+                        Modifier.size(maxWidth, maxHeight).collapseSlid(vm.pieceCollapsePlace(piece), slide, px),
                     ) {
                         when {
                             window.folded -> FloatingTab(vm, piece, window, pieceTitle(piece))

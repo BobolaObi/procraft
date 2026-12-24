@@ -187,7 +187,7 @@ private fun CropSwitchRow(k: CardColors, label: String, on: Boolean, height: Dp,
     Box(Modifier.fillMaxWidth().height(1.dp).background(k.card))
     Row(Modifier.fillMaxWidth().height(height - 1.dp).padding(start = 12.dp, end = CropSize.SwitchEnd), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = k.ink, fontSize = 17.sp)
-        PocketSwitch(on, onChange)
+        PocketSwitch(on, onChange = onChange)
     }
 }
 

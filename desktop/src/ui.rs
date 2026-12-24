@@ -199,6 +199,11 @@ pub struct Interface {
     /// Layer Select's list: where (points) and the layers drawn there, top first.
     layer_choice: Option<(egui::Pos2, Vec<u64>)>,
     actions_panel: Actions,
+    /// The interface on its way to a size a plugin's switch gave it.
+    glide: crate::interface_glide::InterfaceGlide,
+    /// The floating windows and a plugin's own panel, coming and going with the plugins.
+    fades: crate::window_fade::WindowFades,
+    panel_fades: crate::window_fade::WindowFades,
     /// The plugin screen asks about one of the plugin store's downloads (else a file's).
     store_offered: bool,
     /// A plugin's panel's slider being moved: its row, and where it is.
@@ -369,6 +374,9 @@ impl Interface {
             copy_paste: false,
             layer_choice: None,
             actions_panel: Actions::default(),
+            glide: crate::interface_glide::InterfaceGlide::default(),
+            fades: crate::window_fade::WindowFades::default(),
+            panel_fades: crate::window_fade::WindowFades::default(),
             store_offered: false,
             plugin_panel_held: None,
             drawn: crate::drawn::Drawn::default(),
@@ -567,9 +575,22 @@ impl Interface {
         self.library.let_go_of_previews();
     }
 
-    /// How big the interface shows while a slider that sizes all of it is held.
-    pub fn held_interface_size(&self) -> Option<f32> {
-        self.actions_panel.held_size().filter(|(part, _)| part.is_none()).map(|(_, size)| size)
+    /// How big the interface shows `now` in `window` (the system's points) where that isn't simply as
+    /// the plugins say: a slider that sizes it is held, or it is on its way there after a switch.
+    pub fn interface_size(&mut self, window: (f32, f32), now: Instant) -> Option<f32> {
+        let at_once = self.actions_panel.take_reset();
+        if let Some((part, size)) = self.actions_panel.held_size() {
+            self.glide.hold();
+            return part.is_none().then_some(size);
+        }
+        let plugins = &self.prefs.plugins;
+        let said = crate::interface_glide::Sizes {
+            all: plugins.interface_scale(window.0, window.1),
+            parts: crate::panel::part_scales(plugins),
+        };
+        let at_once = at_once || crate::colour_drop::reduce_motion();
+        let (shown, moving) = self.glide.step(said, window, at_once, now);
+        moving.then_some(shown.all)
     }
 
     /// The plugins, which say how big the interface shows.
@@ -658,6 +679,9 @@ impl Interface {
         crate::panel::set_part_scales(&ctx, &self.prefs.plugins);
         if let Some((Some(part), size)) = self.actions_panel.held_size() {
             crate::panel::hold_part_scale(&ctx, part, size);
+        } else if let Some(parts) = self.glide.parts() {
+            crate::panel::put_part_scales(&ctx, parts);
+            ctx.request_repaint();
         }
         crate::panel::fit_part_scales(&ctx);
         // and which notices show, and which panels float
@@ -1198,7 +1222,9 @@ impl Interface {
             self.selection.changed(session);
         }
         crate::panel::drawing_bottom(&ctx, None);
+        let from = backdrops.len();
         self.plugin_panel(&ctx, session, &mut backdrops);
+        self.fade_plugin_panel(&ctx, &mut backdrops, from);
         // a texture control's sheet, over everything: what it changed kept as the card's would be
         if let Some(key) = self.actions_panel.take_textures_asked() {
             self.textures = crate::textures::Textures::open(&ctx, &self.prefs.plugins, &key);
@@ -2468,6 +2494,25 @@ impl Interface {
 
     /// Opens the plugin's filter `id` on the current layer, as [`Self::start_adjustment`] does. The
     /// artwork is saved first, the first time in a session.
+    /// A plugin's own panel, just drawn with its frost `backdrops` from `from` on, fading in as it comes
+    /// and out as it goes.
+    fn fade_plugin_panel(&mut self, ctx: &egui::Context, backdrops: &mut Vec<f32>, from: usize) {
+        let (now, smoothly) = (Instant::now(), !crate::colour_drop::reduce_motion());
+        let plugins = &self.prefs.plugins;
+        // (a ring is under the pen at once)
+        let card = plugins.panel().map(|panel| (!panel.ring).then(|| egui::Id::unique("plugin panel"))); // i18n: literal
+        let id = match card {
+            Some(card) => card,
+            None if plugins.drawn_panel().is_some() => Some(egui::Id::unique("drawn panel")), // i18n: literal
+            None => plugins.web_panel().map(|_| egui::Id::unique("web panel card")),          // i18n: literal
+        };
+        if let Some(id) = id {
+            let layer = egui::LayerId::new(egui::Order::Foreground, id);
+            self.panel_fades.drew(ctx, layer, backdrops, from, smoothly, now);
+        }
+        self.panel_fades.end(ctx, backdrops, smoothly, now);
+    }
+
     /// The panel a plugin's action showed, while it is open: a touch on it told to the plugin on a
     /// thread of its own (it may take seconds), Done closing it.
     fn plugin_panel(&mut self, ctx: &egui::Context, session: &Arc<CanvasSession>, backdrops: &mut Vec<f32>) {
@@ -3537,6 +3582,8 @@ impl Interface {
         use crate::floating_panels::Floating;
         use procraft_core::{FloatingPanel, LayoutPiece};
         self.floating.follow_pointer(ctx);
+        let (now, still) = (Instant::now(), crate::colour_drop::reduce_motion());
+        let smoothly = self.fades.switched(self.prefs.plugins.generation()) && !still;
         let order = self.floating.layout.order();
         for &piece in &order {
             let panel = match piece {
@@ -3561,7 +3608,10 @@ impl Interface {
             crate::panel::window_collapse(ctx, edge, collapses.then(|| self.any_collapsed()));
             // folded, its tab
             if window.folded {
+                let from = backdrops.len();
                 let touch = crate::floating_panels::tab(ctx, &mut self.look, window, piece_title(piece), backdrops);
+                let layer = egui::LayerId::new(egui::Order::Middle, crate::floating_panels::tab_id(piece_title(piece)));
+                self.fades.drew(ctx, layer, backdrops, from, smoothly, now);
                 if touch.unfold {
                     self.floating.fold(piece, false);
                 } else if touch.pressed
@@ -3578,6 +3628,7 @@ impl Interface {
                 self.floating.layout.tabs_of(piece).into_iter().map(|p| (p, piece_title(p), p == piece)).collect();
             crate::panel::window_tabs(ctx, tabs);
             let hang = crate::panel::Hang::Floating(rect);
+            let from = backdrops.len();
             let chrome = match panel {
                 None => {
                     // its own panel drawn as the window (see crate::panel::floating_in)
@@ -3618,20 +3669,25 @@ impl Interface {
             crate::panel::window_tabs(ctx, Vec::new());
             crate::panel::window_collapse(ctx, None, None);
             self.window_chrome(ctx, piece, chrome);
+            if let Some(id) = window_id(piece) {
+                let layer = egui::LayerId::new(egui::Order::Middle, id);
+                self.fades.drew(ctx, layer, backdrops, from, smoothly, now);
+            }
         }
         // the Tool Belt, while a plugin says so
         self.tool_belt(ctx);
+        if self.floating.layout.belt_shown().is_some() {
+            let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("tool belt"));
+            let from = backdrops.len();
+            self.fades.drew(ctx, layer, backdrops, from, smoothly, now);
+        }
+        // those a plugin turned off took with it
+        self.fades.end(ctx, backdrops, smoothly, now);
         // the collapse buttons of the bars against a side, and the tabs of all that went in
         self.collapse_tabs(ctx);
         // the windows over one another as the layout orders them
         for &piece in &order {
-            let id = match piece {
-                LayoutPiece::Layers => egui::Id::unique("floating layers"),
-                LayoutPiece::Brushes => egui::Id::unique("floating brush library"),
-                LayoutPiece::Actions => egui::Id::unique("actions panel"),
-                LayoutPiece::Adjustments => egui::Id::unique("adjustments menu"),
-                _ => continue,
-            };
+            let Some(id) = window_id(piece) else { continue };
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
         }
         // the toolbars and an adjustment's controls: their strips, or their grabbers where they always are
@@ -4125,7 +4181,8 @@ impl Interface {
         if gone {
             return;
         }
-        egui::Area::new(egui::Id::unique("tool belt")).fixed_pos(rect.min).order(egui::Order::Middle).show(ctx, |ui| {
+        let id = egui::Id::unique("tool belt"); // i18n: literal
+        egui::Area::new(id).fixed_pos(rect.min).order(egui::Order::Middle).show(ctx, |ui| {
             // round, but square on its sides against the window's edges
             let sides = self.bars.touching(procraft_core::LayoutBar::Belt).unwrap_or_default();
             let corners = crate::chrome::bar_corners(ctx, egui::Id::unique("tool belt corners"), sides, 18.0 * k);
@@ -4782,6 +4839,18 @@ fn bars_cover_canvas(ctx: &egui::Context, session: &CanvasSession) -> bool {
         .map(|r| vec![r.left(), r.top(), r.right(), r.bottom()])
         .unwrap_or_default();
     procraft_core::bars_cover_canvas(canvas, top, side)
+}
+
+/// The window `piece` floats in, for one that has a window of its own.
+fn window_id(piece: procraft_core::LayoutPiece) -> Option<egui::Id> {
+    use procraft_core::LayoutPiece;
+    Some(match piece {
+        LayoutPiece::Layers => egui::Id::unique("floating layers"),
+        LayoutPiece::Brushes => egui::Id::unique("floating brush library"),
+        LayoutPiece::Actions => egui::Id::unique("actions panel"),
+        LayoutPiece::Adjustments => egui::Id::unique("adjustments menu"),
+        _ => return None,
+    })
 }
 
 fn piece_title(piece: procraft_core::LayoutPiece) -> &'static str {

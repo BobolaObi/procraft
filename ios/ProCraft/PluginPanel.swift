@@ -161,9 +161,9 @@ struct PluginControlView: View {
         case let .slider(one):
             let choices = pluginSliderChoices(slider: one)
             if choices.isEmpty {
-                PluginSliderRow(slider: one) { plugins.setSlider($0, $1) }
+                PluginSliderRow(slider: one)
             } else {
-                PluginChoiceRow(slider: one, choices: choices) { plugins.setSlider($0, $1) }
+                PluginChoiceRow(slider: one, choices: choices) { plugins.setSlider($0, $1, smoothly: true) }
             }
         case let .file(one):
             PluginFileRow(file: one) { model.showNotice($0, warning: true) }

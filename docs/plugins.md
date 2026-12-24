@@ -12,8 +12,9 @@
 > [Doors](plugins/v2.md#doors-the-app-asking-a-plugin-on-its-own-paths).
 
 A plugin is a `.procraft-plugin` file. Someone imports it on the Plugins page, or installs it from
-the plugin store there ([`plugin-store.md`](plugin-store.md)), and it has a card there with Turn on,
-Turn off and Remove. With none on, the app is as it always was. The plugins the app comes with are in
+the plugin store there ([`plugin-store.md`](plugin-store.md)), and it has a card there, at
+whose foot are a trash button (it asks, then removes it), its switch, and a gear that unfolds its
+settings while it is on. With none on, the app is as it always was. The plugins the app comes with are in
 the same list and can be removed too; the store has them to install again, offline as well.
 
 Making one doesn't change the app or its code here, and needs no access to this repository: you
@@ -236,7 +237,7 @@ by the core's `write_the_fill_brushes` test (`cargo test -p procraft-core write_
 the plugin has actions. Only code may ask, and a permission this app doesn't give is refused.
 
 A plugin that only holds a filter starts on, as that changes nothing already in the app. Any other
-starts off, until someone taps Turn on. One the app adds by itself starts off, whatever it holds.
+starts off, until someone flips its switch. One the app adds by itself starts off, whatever it holds.
 
 ## Controls
 
@@ -247,13 +248,14 @@ of [features](#features) has more.
 | Field | Means |
 |---|---|
 | `key`, `label` | Its name in the file, and the words beside it |
-| `starts` | Its value at first |
+| `starts` | Its value at first; a double-tap on a slider's knob takes it back there (without one it does nothing) |
 | `least`, `most`, `step` | A slider's range and steps |
 | `unit` | Written after the value, such as `" px"` |
 | `shown_times` | The value is shown multiplied by this: 100 shows .5 as 50 |
 | `at_least` | Shown in place of the number at the slider's lowest, such as `"Off"` |
 | `names` | A name for each of a slider's steps from its lowest, shown in place of the number |
-| `live` | The value goes in as the slider moves, rather than as it lets go. Until then the slider is in a small floating window where its row was, whatever the value moves, and the value is kept once, as it lets go. One that sizes the interface (what `interface_scale` or `interface_part_scale` says changes with it) is followed smoothly by the app itself: the plugin is asked what each place on the slider gives as the drag begins, and told the value once, as it lets go, to a tenth of a step |
+| `live` | The value goes in as the slider moves, rather than as it lets go. It is kept once, as it lets go. One that sizes the interface (what `interface_scale` or `interface_part_scale` says changes with it) is followed smoothly by the app itself: the plugin is asked what each place on the slider gives as the drag begins, and told the value once, as it lets go, to a tenth of a step |
+| `lifts` | `true` has the slider in a small floating window over everything while it is dragged, where its row was: for one that moves or sizes the card it is on. Without it the slider stays in its row |
 | `accepts` | What a `file` control takes: `"sound"`, a recording (the app reads it, keeps a minute of it at most with the plugin, and drops it with the plugin); or `"picture"` (interface 11), a PNG or a JPEG of 32 MiB at most, kept as it came |
 | `under` | The `key` of a switch it comes under: on the card it shows after that switch, while the switch is on (its value stays as it was while it's hidden). That switch is at the top of the list, or comes under one there (interface 6): two deep at most (three under a [feature](#features)) |
 | `place` | Where else a switch or a slider shows besides the card: `"canvas"`, see [below](#in-the-canvas-tab-on-a-key-and-with-each-artwork) |
@@ -2462,7 +2464,7 @@ much as that layer does. Hidden, it does nothing.
 ## When a plugin stops
 
 It's switched off at once, all of it, and its card says why. It stays off through a restart until
-someone taps Turn on. An action that stops partway leaves what it did so far as one step to undo.
+someone flips its switch. An action that stops partway leaves what it did so far as one step to undo.
 
 Code stops if it runs out of steps, asks for too much memory, traps, or gives an answer that makes no
 sense. Whatever it was handed goes on as it came. A brush engine's import is the one exception (see
@@ -2482,7 +2484,7 @@ python tools/pack_plugin.py nudge --out somewhere
 ```
 
 That writes `nudge.procraft-plugin`. Only code needs the `rustup` line. To try it, import it through
-the Plugins page, and tap Turn on if it starts off. A file packed again from the same folder comes out
+the Plugins page, and flip its switch if it starts off. A file packed again from the same folder comes out
 the same, byte for byte.
 
 ## The plugins that come with the app
@@ -2490,7 +2492,7 @@ the same, byte for byte.
 Every plugin under `plugins/` comes inside the app, packed, in `crates/core/bundled-plugins/`, and
 `crates/core/src/bundled.rs` lists them. The first time the app comes with one, it adds it as if
 someone had imported the file, but off, whatever it holds. From then on it's a plugin like any
-other, with the same card, Turn on and Remove.
+other, with the same card.
 
 - The app writes down in its plugin folder (`added`) each one it added, so one that's removed stays
   removed, through restarts and updates. Importing its file brings it back, as any import.

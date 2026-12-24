@@ -551,7 +551,7 @@ private fun BoxScope.GuideSlider(name: String, value: Float, text: String, k: Ca
 @Composable
 private fun BoxScope.GuideSwitch(name: String, on: Boolean, k: CardColors, onChange: (Boolean) -> Unit) {
     Text(name, Modifier.align(Alignment.CenterStart).padding(start = GuideSize.LabelX), color = k.ink, fontSize = 17.sp, maxLines = 1)
-    Box(Modifier.align(Alignment.CenterEnd).padding(end = GuideSize.SwitchEnd)) { PocketSwitch(on, onChange) }
+    Box(Modifier.align(Alignment.CenterEnd).padding(end = GuideSize.SwitchEnd)) { PocketSwitch(on, onChange = onChange) }
 }
 
 /** Symmetry's type, opening Type of Symmetry: its name over a grey capsule, a chevron under its end. */

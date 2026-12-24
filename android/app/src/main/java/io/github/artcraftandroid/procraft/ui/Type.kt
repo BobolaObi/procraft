@@ -140,11 +140,11 @@ fun ProCraftTheme(interfaceSize: Float = 1f, clear: Clearance = Clearance(), con
 /** How big the interface is laid out: as big as it shows, but while a slider sizing it is dragged (see [drawnAtHeldSize]). */
 val LocalInterfaceSize = staticCompositionLocalOf { 1f }
 
-/** How many times as big as it is laid out the interface is drawn ([laidOut]: [LocalInterfaceSize]): 1 but while its size is dragged. */
-internal fun heldScale(laidOut: Float): Float = Pc.heldSize?.let { it / laidOut } ?: 1f
+/** How many times as big as it is laid out the interface is drawn ([laidOut]: [LocalInterfaceSize]): 1 but while its size is dragged, or on its way. */
+internal fun heldScale(laidOut: Float): Float = Pc.drawnSize?.let { it / laidOut } ?: 1f
 
 /**
- * The interface while a slider that sizes it is dragged ([Pc.heldSize]): it stays composed at the size it had
+ * The interface while a slider that sizes it is dragged, or it is on its way to another size ([Pc.drawnSize]): it stays composed at the size it had
  * ([LocalInterfaceSize]), is laid out in as much more or less room as it will have, and is drawn that much smaller or
  * bigger. So each part is where and as big as at the size shown, and a frame lays out only what depends on the room: a
  * change of density composes and measures every part again, which no tablet does in a frame.
@@ -213,8 +213,8 @@ private val LocalSizeSettled = staticCompositionLocalOf { 0 }
  * in dp through the density of its last measuring, and as the window stays as it is nothing
  * composes it again after that: it would go on with the old size until the next turn of the
  * screen. Changing a static local a frame on, measured by then, has all of it read the new one.
- * After a drag of its size ([Pc.heldSize]) none of that is needed: the room it was laid out in
- * changes in the same frame.
+ * After a drag of its size ([Pc.heldSize]), or on its way to one ([InterfaceGlide]), none of that is
+ * needed: the room it was laid out in changes in the same frame.
  */
 @Composable
 private fun sizeSettled(interfaceSize: Float): Int {
@@ -245,8 +245,8 @@ data class Clearance(val left: Int = 0, val top: Int = 0, val right: Int = 0, va
     val none: Boolean get() = left == 0 && top == 0 && right == 0 && bottom == 0
 }
 
-/** What the interface keeps clear of, inside the theme: see [Clearance]. */
-val LocalClearance = staticCompositionLocalOf { Clearance() }
+/** What the interface keeps clear of, inside the theme: see [Clearance]. (On its way there, over the canvas, what it does now: [InterfaceGlide].) */
+val LocalClearance = androidx.compose.runtime.compositionLocalOf { Clearance() }
 
 /**
  * The colour of the band the interface keeps clear of (see [Clearance]): the top bar's own while

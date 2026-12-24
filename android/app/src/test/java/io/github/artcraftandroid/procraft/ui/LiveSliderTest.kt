@@ -99,6 +99,8 @@ class LiveSliderTest {
     private var size by mutableFloatStateOf(1f)
     private var part: InterfacePart? = null
     private var sizing = true
+    private var lifts = true
+    private var starts: Float? = 1f
     private var scrolled = false
     private val list = ScrollState(500)
     private val sizes = mutableListOf<Float>()
@@ -106,6 +108,9 @@ class LiveSliderTest {
     private val kept = mutableListOf<Float>()
     private val composed = IntArray(1)
     private var wide = 0f
+
+    /** Where the slider's window is while it has one. */
+    private val windows = MenuLayer()
 
     @After
     fun letGo() {
@@ -117,10 +122,9 @@ class LiveSliderTest {
 
     /** The slider 300 wide, 100 in and 150 down, in an interface [size] as big. */
     private fun show() {
-        val held = MenuLayer()
         compose.setContent {
             ProCraftTheme(if (part == null) size else 1f) {
-                CompositionLocalProvider(LocalHeldLayer provides held) {
+                CompositionLocalProvider(LocalHeldLayer provides windows) {
                     Box(Modifier.fillMaxSize()) {
                         BoxWithConstraints(Modifier.fillMaxSize().drawnAtHeldSize()) {
                             wide = maxWidth.value
@@ -131,7 +135,7 @@ class LiveSliderTest {
                                 PartScaled(p, drawn = true) { Content(Modifier.offset { IntOffset(100, 100) }.drawnAtHeldPart(p)) }
                             }
                         }
-                        MenuLayerHost(held)
+                        MenuLayerHost(windows)
                     }
                 }
             }
@@ -150,6 +154,9 @@ class LiveSliderTest {
             "Size", size,
             shown = { "${(it * 100).roundToInt()}%" }, along = { (it - 0.75f) / 0.5f }, at = { ((0.75f + it * 0.5f) * 100).roundToInt() / 100f },
             onStep = { steps += it; size = it }, onSet = { kept += it; size = it },
+            // (the core's: see its own tests)
+            onKnob = { x, y, width, along -> abs(x - 16f - along * (width - 32f)) <= KnobReach.value && y > 23f },
+            lifts = lifts, resetsTo = starts,
             sizing = { if (sizing) Drag(part) else null },
             onSize = {
                 kept += it
@@ -193,6 +200,7 @@ class LiveSliderTest {
         val before = composed[0]
         take()
         near("the slider as it is taken", slider, slider(), 0.6f)
+        assertEquals("in its window", 1, windows.entries.size)
         for (percent in listOf(90, 82, 75, 75, 88, 100, 112, 125, 100, 80)) {
             touch { moveTo(finger(percent)) }
             val k = sizes.last()
@@ -213,6 +221,7 @@ class LiveSliderTest {
         assertTrue(steps.isEmpty())
         assertEquals(0.8f, size, 0.003f)
         assertNull(Pc.heldSize)
+        assertTrue(windows.entries.isEmpty())
         // laid out at it for real, all is where it was drawn, and the slider with the rest
         near("the rest as let go", last, rest(), 1f)
         assertEquals("all told the new room", 1280f / size, wide, 1f)
@@ -342,6 +351,99 @@ class LiveSliderTest {
     }
 
     @Test
+    fun aSliderThatDoesNotLiftStaysInItsRowAndStillShowsWhatItSets() {
+        lifts = false
+        show()
+        val (rest, slider) = rest() to slider()
+        take()
+        for (percent in listOf(90, 80, 110)) {
+            touch { moveTo(finger(percent)) }
+            val k = percent / 100f
+            assertEquals(k, sizes.last(), 0.003f)
+            // its row goes with the rest, it is in no window of its own
+            near("the rest at $percent", Rect(rest.left * k, rest.top * k, rest.right * k, rest.bottom * k), rest(), 1f)
+            near("the slider at $percent", Rect(slider.left * k, slider.top * k, slider.right * k, slider.bottom * k), slider(), 1f)
+            compose.onNodeWithText("$percent%").assertExists()
+            assertTrue(windows.entries.isEmpty())
+        }
+        assertTrue(kept.isEmpty())
+        touch { up() }
+        assertEquals(listOf(size), kept)
+        assertEquals(1.1f, size, 0.003f)
+        assertNull(Pc.heldSize)
+    }
+
+    @Test
+    fun aDoubleTapOnTheKnobTakesItBackToItsStartAtOnce() {
+        size = 1.25f
+        show()
+        val twice = { percent: Int, apart: Long ->
+            compose.mainClock.advanceTimeBy(1000)
+            touch {
+                repeat(2) {
+                    down(finger(percent) * size)
+                    up()
+                    advanceEventTime(apart)
+                }
+            }
+        }
+        // on the knob a tap does nothing, no window either, nor do two slow ones
+        touch { down(finger(125) * size) }
+        assertTrue(windows.entries.isEmpty())
+        touch { up() }
+        twice(125, 1000)
+        assertTrue("$kept", kept.isEmpty() && steps.isEmpty() && sizes.isEmpty())
+        twice(125, 80)
+        assertEquals("once, at 100 %", listOf(1f), kept)
+        assertTrue("at once, by no size between and no window", sizes.isEmpty() && steps.isEmpty())
+        assertNull(Pc.heldSize)
+        compose.onNodeWithText("100%").assertExists()
+        assertEquals(1280f, wide, 1f)
+        assertTrue(windows.entries.isEmpty())
+        // beside the knob a tap sends it there, as ever, and the next, on the knob now, does nothing
+        kept.clear()
+        twice(90, 80)
+        assertEquals(listOf(0.9f), kept.map { (it * 100).roundToInt() / 100f })
+    }
+
+    @Test
+    fun aSliderWithNoStartIgnoresADoubleTap() {
+        starts = null
+        sizing = false
+        size = 0.9f
+        show()
+        touch {
+            repeat(2) {
+                down(fingerNow(90))
+                up()
+                advanceEventTime(80)
+            }
+        }
+        assertTrue(kept.isEmpty() && steps.isEmpty())
+    }
+
+    @Test
+    fun aDragBegunWithTheSecondTapIsADrag() {
+        lifts = false
+        size = 0.9f
+        sizing = false
+        show()
+        touch {
+            down(fingerNow(90))
+            up()
+            advanceEventTime(80)
+            down(fingerNow(90))
+            moveBy(Offset(-40f, 0f))
+            moveTo(finger(80) * 0.9f)
+        }
+        assertEquals(0.8f, steps.last(), 0.011f)
+        assertTrue("not back at its start", kept.isEmpty() && steps.none { it > 0.9f })
+        touch { up() }
+        assertEquals(1, kept.size)
+        assertEquals(0.8f, size, 0.011f)
+    }
+
+    @Test
     fun theSlidersWindowIsRoundItsRowAndWholeOnTheScreen() {
         val density = Density(2f, 1f)
         val screen = Size(2000f, 1200f)
@@ -437,7 +539,7 @@ class LiveSliderTest {
         val step = model.substringAfter("fun showPluginSlider(").substringBefore("\n    }\n")
         assertTrue(step.contains("plugins.setSlider(slider.key, value)") && !step.contains("interfacePrefs"))
         val panel = File("src/main/java/io/github/artcraftandroid/procraft/ui/ActionsPanel.kt").readText()
-        assertTrue(panel.contains("sizing = { vm.sizeDrag(slider) }, onSize = { vm.setPluginSize(slider, it) }"))
+        assertTrue(panel.contains("sizing = { if (slider.live) vm.sizeDrag(slider) else null }, onSize = { vm.setPluginSize(slider, it) }"))
         // the canvas isn't drawn at another size with the interface
         val root = File("src/main/java/io/github/artcraftandroid/procraft/ui/AppRoot.kt").readText()
         assertTrue(root.indexOf("CanvasSurfaceView(it, vm)") < root.indexOf("private fun OverTheCanvas("))

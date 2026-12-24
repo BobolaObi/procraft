@@ -84,11 +84,14 @@ private struct RestrictedModeCard: View {
     }
 }
 
-/// A plugin: its name and tag, what it does, what is the matter with it, its controls whatever
-/// they are, and the rows that turn it on or off and remove it.
+/// A plugin: its name and tag, what it does, what is the matter with it, its foot (its trash, its
+/// switch and its gear), and, unfolded by the gear, its controls whatever they are.
 private struct PluginCard: View {
     let model: CanvasModel
     let plugin: PluginInfo
+    /// Its settings show: not as the list opens, nor once its switch is flipped.
+    @State private var unfolded = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var line: some View {
         Rectangle().fill(Pc.actionsSeparator).frame(height: 1)
@@ -154,13 +157,11 @@ private struct PluginCard: View {
         .onTapGesture { PluginsModel.shared.setSwitch(one.key, !one.on) }
     }
 
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .circular)
-        let plugins = PluginsModel.shared
+    /// Its settings and what it does when tapped, as its gear unfolds them.
+    private var settings: some View {
         VStack(spacing: 0) {
-            about
             // a filter's own controls are on its panel; what the card shows comes with the list
-            if plugin.on, plugin.problem == nil, !plugin.features.isEmpty {
+            if !plugin.features.isEmpty {
                 // its own, under none of its features (a folder of the whole plugin's)
                 ForEach(plugin.top.indices, id: \.self) { i in
                     line
@@ -172,17 +173,20 @@ private struct PluginCard: View {
                     line
                     featureHead(feature)
                     if feature.control.on {
-                        ForEach(feature.controls.indices, id: \.self) { i in
-                            line
-                            control(feature.controls[i])
+                        VStack(spacing: 0) {
+                            ForEach(feature.controls.indices, id: \.self) { i in
+                                line
+                                control(feature.controls[i])
+                            }
+                            ForEach(feature.actions.indices, id: \.self) { i in
+                                line
+                                action(feature.actions[i])
+                            }
                         }
-                        ForEach(feature.actions.indices, id: \.self) { i in
-                            line
-                            action(feature.actions[i])
-                        }
+                        .transition(.opacity)
                     }
                 }
-            } else if plugin.on, plugin.problem == nil {
+            } else {
                 ForEach(plugin.controls.indices, id: \.self) { i in
                     line
                     control(plugin.controls[i])
@@ -192,16 +196,86 @@ private struct PluginCard: View {
                     action(plugin.actions[i])
                 }
             }
-            line
-            RowView(row: .act(plugin.on ? tr("Turn off") : tr("Turn on"), action: { plugins.setOn(plugin, !plugin.on) }))
+        }
+        .animation(folding, value: plugin.features.map(\.control.on))
+    }
+
+    /// Its foot: a trash button that removes it (which asks), its switch, and a gear that unfolds its
+    /// settings under them.
+    private var foot: some View {
+        let plugins = PluginsModel.shared
+        let has = !plugin.controls.isEmpty || !plugin.top.isEmpty || !plugin.features.isEmpty || !plugin.actions.isEmpty
+        return HStack(spacing: 0) {
+            // one of the app's own parts can't go
             if plugin.source == .file {
-                line
                 // asked first, as on the other apps: the plugin and its settings go
-                RowView(row: .act(tr("Remove"), action: { plugins.removing = plugin }))
+                footButton(PcIcons.trash, label: tr("Remove")) { plugins.removing = plugin }
+            }
+            Spacer(minLength: 0)
+            // (kept off by Restricted mode, which its card says, it can't be flipped)
+            PcSwitch(on: plugin.on)
+                .opacity(plugin.heldBack ? 0.4 : 1)
+                .frame(width: 75, height: 44)
+                .contentShape(Rectangle())
+                .onTapGesture { flip() }
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: plugin.name))
+                .accessibilityAddTraits(.isToggle)
+                .accessibilityValue(Text(verbatim: plugin.on ? "1" : "0"))
+                .accessibilityAction { flip() }
+                .disabled(plugin.heldBack)
+            // (its place kept where a plugin has none, so the cards' switches stand in line)
+            if has {
+                footButton(PcIcons.gear, label: tr("Settings"), enabled: canOpen, chosen: unfolded && canOpen) { unfolded.toggle() }
+            } else {
+                Color.clear.frame(width: 44, height: 44)
             }
         }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 6)
+    }
+
+    /// Whether its settings can be unfolded now: while it is on, and nothing is the matter with it.
+    private var canOpen: Bool { plugin.on && plugin.problem == nil }
+
+    /// How its rows fold and unfold; at once where the system asks for less motion.
+    private var folding: Animation? { still ? nil : .easeInOut(0.3) }
+
+    private func flip() {
+        guard !plugin.heldBack else { return }
+        unfolded = false
+        PluginsModel.shared.setOn(plugin, !plugin.on)
+    }
+
+    /// A button at the foot, 44 across: `icon` in the accent while what it opens is `chosen`, faint
+    /// while it does nothing.
+    private func footButton(_ icon: PcIcon, label: String, enabled: Bool = true, chosen: Bool = false, act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            PcIconView(icon, size: 24, color: chosen ? Pc.accent : Pc.actionsRow)
+                .opacity(enabled ? 1 : 0.4)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .circular)
+        VStack(spacing: 0) {
+            about
+            foot
+            if unfolded, canOpen {
+                settings
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
         .background(shape.fill(Pc.actionsGroup))
         .clipShape(shape)
+        .animation(folding, value: unfolded)
     }
 }
 
@@ -305,41 +379,6 @@ struct PluginFolderRow: View {
             guard let url = urls.first else { return }
             PluginsModel.shared.pickFolder(folder.key, from: url, told: told)
         }
-    }
-}
-
-/// A slider on a card: the row follows the finger, and the value goes in as it lets go, as what it
-/// sets may move the row itself; a live one's as it moves, its row staying put.
-struct PluginSliderRow: View {
-    let slider: PluginSlider
-    let onSet: (PluginSlider, Float) -> Void
-
-    @State private var moved: Float?
-
-    var body: some View {
-        if slider.live {
-            LivePluginSliderRow(slider: slider)
-        } else {
-            row
-        }
-    }
-
-    private var row: some View {
-        let value = moved ?? slider.value
-        return ActionSlideRow(
-            label: slider.label,
-            value: pluginSliderShown(slider: slider, value: value),
-            share: pluginSliderAlong(slider: slider, value: value),
-            change: { along in
-                moved = pluginSliderAt(slider: slider, along: along)
-            },
-            onDone: {
-                if let moved {
-                    onSet(slider, moved)
-                }
-                moved = nil
-            }
-        )
     }
 }
 

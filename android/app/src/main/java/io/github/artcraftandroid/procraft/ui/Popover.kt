@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.SnapshotMutationPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,11 @@ import kotlinx.coroutines.Deferred
 
 /** Where frosted panels are told about: on the canvas screen only, which has a canvas behind them. */
 val LocalBackdrops = staticCompositionLocalOf<Backdrops?> { null }
+
+/** A frost placed where it was is no change: told again as it is laid out again, it would be composed again, and that laid out, without end. */
+private object SamePlace : SnapshotMutationPolicy<FloatArray?> {
+    override fun equivalent(a: FloatArray?, b: FloatArray?) = a.contentEquals(b)
+}
 
 /** What the canvas shows somewhere: its [picture], [at] so far in from where it was asked for (pixels). */
 class Behind(val picture: ImageBitmap, val at: Offset)
@@ -124,7 +130,7 @@ fun rememberFrost(corner: Dp, glass: BarGlass): Modifier {
     val look = LocalPanelLook.current
     val laidOut = LocalInterfaceSize.current
     val part = LocalDrawnPart.current
-    var box by remember { mutableStateOf<FloatArray?>(null) }
+    var box by remember { mutableStateOf(null, SamePlace) }
     DisposableEffect(backdrops) { onDispose { backdrops.remove(key) } }
     // read here, not in the effect: a bar that never changes must still be told where it landed
     val placed = box
@@ -269,7 +275,7 @@ private fun PopoverBody(
     val look = LocalPanelLook.current
     val laidOut = LocalInterfaceSize.current
     val part = LocalDrawnPart.current
-    var body by remember { mutableStateOf<FloatArray?>(null) }
+    var body by remember { mutableStateOf(null, SamePlace) }
     if (backdrops != null) {
         DisposableEffect(backdrops) { onDispose { backdrops.remove(key) } }
         // read here, so its being placed (or moved) comes back through here

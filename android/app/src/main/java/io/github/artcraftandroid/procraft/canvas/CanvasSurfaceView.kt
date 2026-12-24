@@ -93,7 +93,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         val s = vm.session ?: return
         val rotation = display?.rotation ?: Surface.ROTATION_0
         if (attached && session === s) {
-            if (rotation != windowRotation) followTurn(s, windowRotation, rotation)
+            if (rotation != windowRotation) followTurn(s, windowRotation, rotation) else followCorner(s)
             s.resizeWindow(width.toUInt(), height.toUInt())
             vm.refreshView()
             remember(width, height, rotation)
@@ -128,6 +128,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
             val fastest = d.supportedModes.filter { it.physicalWidth == size.physicalWidth && it.physicalHeight == size.physicalHeight }.maxOfOrNull { it.refreshRate }
             vm.session?.setRefreshRate(fastest ?: d.refreshRate)
         }
+        corner = cornerInWindow()
         vm.screenCentre = Offset(width / 2f, height / 2f)
         windowWidth = width
         windowHeight = height
@@ -157,6 +158,17 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         val (x, y) = wx - at[0] to wy - at[1]
         s.setGridOrigin(x, y)
         vm.gridOrigin = Offset(x, y)
+    }
+
+    /** Where the canvas's top left was in the window as it was last sized. */
+    private var corner = Offset.Zero
+
+    private fun cornerInWindow(): Offset = IntArray(2).also(::getLocationInWindow).let { Offset(it[0].toFloat(), it[1].toFloat()) }
+
+    /** The canvas begins elsewhere in the window (a plugin keeps the interface clear of the status bar, or no more): the artwork stays where it was on the glass. */
+    private fun followCorner(s: CanvasSession) {
+        val by = corner - cornerInWindow()
+        if (by != Offset.Zero) s.followScreenTurn(by.x, by.y, 0f)
     }
 
     /**

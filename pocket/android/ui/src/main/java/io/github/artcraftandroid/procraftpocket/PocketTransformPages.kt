@@ -181,7 +181,7 @@ private fun SwitchPageRow(name: String, on: Boolean, onChange: (Boolean) -> Unit
     val k = TransformPageSize
     Row(Modifier.fillMaxWidth().height(k.Row).padding(start = k.TextX, end = k.SwitchEnd), verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), color = c.rowText, fontSize = 17.sp, maxLines = 1)
-        PocketSwitch(on, onChange)
+        PocketSwitch(on, onChange = onChange)
     }
 }
 

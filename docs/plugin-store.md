@@ -52,10 +52,10 @@ over them and list the rest.
 
 From the top: Restricted mode, the store's card (**Browse plugins**, with the updates known, and
 **Check for updates**), then **Installed plugins**: one list of every plugin here, each on its card
-with its switch, options, what it can do and Remove, in the order they are kept in (a new one at the end; a card
-held and dragged moves).
+in the order they are kept in (a new one at the end; a card held and dragged moves). At a card's foot
+are a trash button, its switch, and a gear that unfolds its settings while it is on: each starts folded.
 
-The plugins the app comes with are in that list like any other, off as they come, and Remove takes
+The plugins the app comes with are in that list like any other, off as they come, and the trash takes
 one with its folder and settings. It stays removed when the app starts again and when the app
 updates (the app writes down each plugin it ever added, in the plugin folder's `added` note, and
 never adds one again). [Browse](#5-browse) lists it then, to install again.
@@ -360,7 +360,7 @@ What a plugin can do is said on the import screen, before anything is installed.
 4. **The import screen shows**, as for a file: the name, version, publisher (not checked), what it
    can do, Restricted mode's note while it's on, and where it came from ("From
    github.com/jane/grid-tools"). Cancel keeps nothing.
-5. Install keeps it as an import does. **It starts off.** Turn on, on its card on the Plugins page,
+5. Install keeps it as an import does. **It starts off.** The switch on its card on the Plugins page
    starts it; while Restricted mode is on it can't be turned on, and its page says so.
 6. The app notes where it came from (`state.json`: its repository and folder, the file's address and
    SHA-256, its version), for updates.
@@ -424,7 +424,7 @@ address doesn't.
 
 ## 10. Remove
 
-Remove is the card's and the page's, as for any import: its folder and settings go. The store
+It is the card's trash button and the page's **Remove**, as for any import: its folder and settings go. The store
 forgets where it came from.
 
 ## 11. Safety

@@ -242,6 +242,13 @@ def wrench():
     return soft(shape.difference(jaw).difference(hole), 0.35)
 
 
+def gear():
+    """A plugin's settings: a cog, eight teeth round a wide hole."""
+    teeth = [rotate(box(-1.9, -10.0, 1.9, 0.0).buffer(-0.5).buffer(0.5, quad_segs=8), 45 * k, origin=(0, 0)) for k in range(8)]
+    wheel = unary_union([Point(0, 0).buffer(7.4, quad_segs=24), *teeth]).buffer(0.5, quad_segs=8).buffer(-0.5, quad_segs=8)
+    return translate(wheel.difference(Point(0, 0).buffer(3.4, quad_segs=24)), 12, 12)
+
+
 def wand():
     """Automatic: a wand with a banded tip and three sparkles."""
     shaft = capsule((4.5, 19.5), (15.0, 9.0), 1.5).difference(gap_across((12.6, 11.4), (SQ2, -SQ2), 6))
@@ -1829,6 +1836,7 @@ DRAWINGS = {
     'swipe-share': share_tab, 'swipe-duplicate': duplicate, 'textlayer': text_layer,
     'recentset': hourglass, 'swipe-find': target, 'swipe-pin': upright_tack, 'swipe-unpin': struck_tack,
     'swipe-clear': broom, 'menuclear': broom, 'pinmark': upright_tack, 'alertquestion': question_disc,
+    'gear': gear,
 }
 DRAWINGS.update({name: ADJUSTED[name][0] if name in ADJUSTED else (lambda who=who, name=name: contributed(who, name))
                  for name, who in CONTRIBUTED_ICONS.items()})

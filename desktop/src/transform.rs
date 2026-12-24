@@ -887,7 +887,7 @@ fn knob_ease(t: f32) -> f32 {
     crate::look::cubic_bezier(0.3, 0.0, 0.2, 1.0, t)
 }
 
-fn ease_in_out(t: f32) -> f32 {
+pub(crate) fn ease_in_out(t: f32) -> f32 {
     crate::look::cubic_bezier(0.42, 0.0, 0.58, 1.0, t)
 }
 

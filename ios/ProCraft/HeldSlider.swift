@@ -51,19 +51,24 @@ final class HeldPluginSlider: NSObject {
     private(set) var letGo: Bool?
     /// That done: only on its way back into its row.
     private(set) var over = false
+    /// Whether it is out of its row: one that lifts, once the finger moved (a tap alone lifts nothing).
+    private(set) var floats = false
     /// Where the row is laid out by now, on the window.
     var home: CGRect
+    /// Where the row was as the slider left it.
+    @ObservationIgnored private(set) var from: CGRect
     @ObservationIgnored private let size: SizeDrag?
     @ObservationIgnored private var told: Float
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var last: CFTimeInterval = 0
 
     @MainActor init(slider: PluginSlider, frame: CGRect, scale: CGFloat) {
-        ground = RowGround(frame, scale: scale)
+        ground = slider.lifts ? RowGround(frame, scale: scale) : nil
         self.slider = slider
         self.frame = frame
         self.scale = scale
         home = frame
+        from = frame
         value = slider.value
         told = slider.value
         size = PluginsModel.shared.sizeDrag(slider)
@@ -73,9 +78,13 @@ final class HeldPluginSlider: NSObject {
     /// Where the slider goes: back to what it had if it was taken away.
     var goal: Float { letGo == false ? slider.value : value }
 
-    /// The finger at `x` on the window, wherever the row has gone since.
-    func move(_ x: CGFloat) {
+    /// The finger at `x` on the window, wherever the row has gone since; `dragged`: it moved to get there.
+    func move(_ x: CGFloat, dragged: Bool) {
         guard letGo == nil else { return }
+        if dragged, slider.lifts, !floats {
+            from = home
+            floats = true
+        }
         let inset = 16 * scale
         let along = Float(min(max((x - frame.minX - inset) / max(frame.width - 2 * inset, 1), 0), 1))
         value = size?.valueAt(along: along) ?? pluginSliderAt(slider: slider, along: along)
@@ -113,11 +122,11 @@ final class HeldPluginSlider: NSObject {
         let there = over || follow(Float(seconds))
         if there, letGo != nil, !over { settle() }
         let by = min(max(seconds, 0), 1.0 / 30) / heldLift
-        lift = min(max(lift + (over ? -by : by), 0), 1)
+        lift = floats ? min(max(lift + (over ? -by : by), 0), 1) : 0
         if over, lift == 0 {
             stop()
             if PluginsModel.shared.holding === self { PluginsModel.shared.holding = nil }
-        } else if !over, there, lift == 1 {
+        } else if !over, there, lift == 1 || !floats {
             // resting, until the finger moves or lifts
             stop()
         }
@@ -130,7 +139,8 @@ final class HeldPluginSlider: NSObject {
             show(size.shown(seconds: seconds))
             return size.there()
         }
-        if goal != told, letGo == nil {
+        // (any but a live one only as it is let go)
+        if slider.live, goal != told, letGo == nil {
             told = goal
             PluginsModel.shared.showSlider(slider, goal)
         }
@@ -146,7 +156,7 @@ final class HeldPluginSlider: NSObject {
             if letGo == true { plugins.setSize(slider, value) } else { Interface.shared.ask() }
         } else if letGo == true {
             plugins.setSlider(slider, value)
-        } else {
+        } else if told != slider.value {
             plugins.showSlider(slider, slider.value)
         }
     }
@@ -173,13 +183,26 @@ final class HeldPluginSlider: NSObject {
     }
 }
 
-/// A live slider on a card: what it sets shows as it is dragged, whatever that moves, its own row too
-/// (the interface's size), so until it is let go it is in a small floating window where and as big as
-/// its row was (`HeldSliderOverlay`) and the value goes by where the finger is on that. It is kept
-/// once, as it is let go; a touch taken away has it go back.
-struct LivePluginSliderRow: View {
+/// How near its middle a finger takes a slider's knob, how far it moves before that is a drag, and how
+/// soon after a tap there another makes the two a double-tap (s).
+private let knobReach: Float = 16
+private let knobSlack: CGFloat = 8
+private let knobAgain = 0.3
+
+/// A slider on a card: the value goes by where the finger is on its row as that was when it was taken,
+/// whatever it moves, its own row too, and is kept once, as it is let go; a live one's shows as it is
+/// dragged. A touch taken away has it go back. One that lifts is meanwhile in a small floating window
+/// where and as big as its row was (`HeldSliderOverlay`).
+///
+/// A press sends the knob there, but one on the knob itself does nothing until it moves, and a
+/// double-tap there takes the slider back to what it starts at, if it says so.
+struct PluginSliderRow: View {
     let slider: PluginSlider
 
+    /// The press under way: whether it began on the knob and has not moved since.
+    @State private var resting: Bool?
+    /// When the knob was last tapped.
+    @State private var tapped: Date?
     @State private var frame = CGRect.zero
     @State private var width: CGFloat = 0
     @GestureState private var touched = false
@@ -188,13 +211,16 @@ struct LivePluginSliderRow: View {
         PluginsModel.shared.holding.flatMap { $0.slider.key == slider.key ? $0 : nil }
     }
 
+    /// Where the slider shows: under the finger, or on its way.
+    private var value: Float { held.map { $0.over ? slider.value : $0.goal } ?? slider.value }
+
     var body: some View {
         ActionSlideLook(
             label: slider.label,
-            value: pluginSliderShown(slider: slider, value: slider.value),
-            share: pluginSliderAlong(slider: slider, value: slider.value)
+            value: pluginSliderShown(slider: slider, value: value),
+            share: pluginSliderAlong(slider: slider, value: value)
         )
-        .opacity(held == nil ? 1 : 0)
+        .opacity(held?.floats == true ? 0 : 1)
         .background {
             GeometryReader { g in
                 Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, place in
@@ -208,17 +234,57 @@ struct LivePluginSliderRow: View {
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .updating($touched) { _, now, _ in now = true }
-                .onChanged { drag in take().move(drag.location.x) }
-                .onEnded { _ in held?.end(keep: true) }
+                .onChanged(touch)
+                .onEnded { _ in lifted() }
         )
         // the touch taken away (the list scrolling, say): back to where it was
-        .onChange(of: touched) { _, now in if !now { held?.end(keep: false) } }
+        .onChange(of: touched) { _, now in
+            if !now {
+                resting = nil
+                held?.end(keep: false)
+            }
+        }
         .onDisappear {
             if let held {
                 held.end(keep: false)
                 held.finish()
                 PluginsModel.shared.holding = nil
             }
+        }
+    }
+
+    private func touch(_ drag: DragGesture.Value) {
+        let moved = max(abs(drag.translation.width), abs(drag.translation.height)) > knobSlack
+        if resting == nil {
+            let k = width > 0 ? frame.width / width : 1
+            let at = CGPoint(x: (drag.startLocation.x - frame.minX) / k, y: (drag.startLocation.y - frame.minY) / k)
+            resting = pluginSliderOnKnob(
+                x: Float(at.x), y: Float(at.y), width: Float(width),
+                along: pluginSliderAlong(slider: slider, value: value), reach: knobReach
+            )
+        }
+        if resting == true {
+            guard moved else { return }
+            resting = false
+        }
+        tapped = nil
+        take().move(drag.location.x, dragged: moved)
+    }
+
+    /// The finger lifted: a slider held is let go; on the knob it was a tap, or the second of two.
+    private func lifted() {
+        defer { resting = nil }
+        guard resting == true else {
+            held?.end(keep: true)
+            return
+        }
+        let again = tapped.map { Date().timeIntervalSince($0) <= knobAgain } ?? false
+        tapped = again ? nil : Date()
+        if again, let start = slider.resetsTo {
+            // at once: one still on its way is there, and in no window
+            PluginsModel.shared.holding?.finish()
+            PluginsModel.shared.holding = nil
+            PluginsModel.shared.setSlider(slider, start)
         }
     }
 
@@ -237,14 +303,14 @@ struct LivePluginSliderRow: View {
 /// The live slider held, in its window over everything: lifted out of its row, and back into it.
 struct HeldSliderOverlay: View {
     var body: some View {
-        if let held = PluginsModel.shared.holding {
+        if let held = PluginsModel.shared.holding, held.floats {
             let whole = Interface.shared
             let screen = CGSize(width: whole.window.width, height: whole.window.height)
             let window = HeldPluginSlider.window(held.frame, held.scale, screen)
             let out = 1 - (1 - held.lift) * (1 - held.lift)
             // the slider in it, between its row, where that is by now, and there (on the window)
             let there = CGPoint(x: window.minX + heldRoom * held.scale, y: window.minY + heldRoom * held.scale)
-            let home = held.over ? held.home : held.frame
+            let home = held.over ? held.home : held.from
             let k = held.scale * (1 + (home.width / max(held.frame.width, 1) - 1) * (1 - out))
             let at = CGPoint(x: home.minX + (there.x - home.minX) * out, y: home.minY + (there.y - home.minY) * out)
             let size = CGSize(width: held.frame.width / held.scale, height: held.frame.height / held.scale)

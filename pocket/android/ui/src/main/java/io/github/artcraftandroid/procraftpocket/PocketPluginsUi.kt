@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,10 +43,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -72,6 +78,11 @@ import io.github.artcraftandroid.procraft.core.pluginKindBadge
 import io.github.artcraftandroid.procraft.core.trianglePicture
 import io.github.artcraftandroid.procraft.core.trianglePoint
 import io.github.artcraftandroid.procraft.core.triangleSv
+import io.github.artcraftandroid.procraft.ui.Folding
+import io.github.artcraftandroid.procraft.ui.PcIcons
+import io.github.artcraftandroid.procraft.ui.PluginFolds
+import io.github.artcraftandroid.procraft.ui.pluginHasSettings
+import io.github.artcraftandroid.procraft.ui.pluginSettingsOpen
 import io.github.artcraftandroid.procraft.ui.RingBrush
 import io.github.artcraftandroid.procraft.ui.RingColour
 import io.github.artcraftandroid.procraft.ui.ringItem
@@ -303,8 +314,8 @@ fun askRemovePlugin(vm: PocketViewModel, info: PluginInfo) {
 
 /**
  * Actions › Plugins, the tab's list in the Actions sheet: Import (the system's picker), Restricted
- * mode, then each plugin's card: its name and switch, its words, how much of it this interface has,
- * why it does nothing, while it is on its settings and its actions, then what it can do and Remove.
+ * mode, then each plugin's card: its name, its words, how much of it this interface has, why it
+ * does nothing, then its foot ([PluginCardFoot]) and, unfolded, its settings and its actions.
  */
 @Composable
 fun PluginsList(vm: PocketViewModel) {
@@ -313,6 +324,7 @@ fun PluginsList(vm: PocketViewModel) {
     // the search over the installed plugins: each word in a name or a description
     var search by remember { mutableStateOf("") }
     val searching = search.isNotBlank()
+    val folds = remember { PluginFolds() }
     val matching = { info: PluginInfo -> io.github.artcraftandroid.procraft.core.pluginMatches(info.name, info.description, search) }
     Column(Modifier.fillMaxWidth()) {
         val accent = LocalPocketColors.current.accent
@@ -338,15 +350,15 @@ fun PluginsList(vm: PocketViewModel) {
         }
         SectionHeader(tr("Installed plugins"))
         if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search plugins"), { search = it }) }
-        for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info)
+        for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info, folds)
     }
 }
 
 @Composable
-private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
+private fun PluginCard(vm: PocketViewModel, info: PluginInfo, folds: PluginFolds) {
     val c = LocalPocketColors.current
     RowGroup {
-        GroupRow(info.name) { PocketSwitch(info.on) { on -> vm.plugins.setOn(info, on) } }
+        GroupRow(info.name)
         val words = pluginCardLines(
             info.description,
             io.github.artcraftandroid.procraft.core.pluginByline(info.version, info.publisher),
@@ -355,17 +367,55 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
             vm.pluginBrowse.notes[info.id],
         )
         for (w in words) Text(w, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp)
-        if (info.on) {
-            for (control in cardControls(info)) ControlRow(vm, control)
-            for (a in cardActions(info)) {
-                GroupRow(a.label, onClick = { vm.runPluginAction(a.key) }) {}
-            }
-        }
         // an update is known (not while Restricted mode is on)
         if (updateRowShows(vm.pluginBrowse.updateList.map { it.id }, info.id, vm.plugins.restricted)) {
             GroupRow(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update"), enabled = !vm.pluginBrowse.fetching && !vm.pluginBrowse.updatingAll, onClick = { vm.pluginBrowse.update(info.id) }) {}
         }
-        GroupRow(tr("Remove"), onClick = { askRemovePlugin(vm, info) }) {}
+        PluginCardFoot(info, folds, onSwitch = { vm.plugins.setOn(info, it) }, onRemove = { askRemovePlugin(vm, info) })
+        Folding(folds.shows(info), info) { shown ->
+            for (control in cardControls(shown)) ControlRow(vm, control)
+            for (a in cardActions(shown)) {
+                GroupRow(a.label, onClick = { vm.runPluginAction(a.key) }) {}
+            }
+        }
+    }
+}
+
+/**
+ * A plugin card's foot: a trash button that removes it ([onRemove], which asks), its switch ([onSwitch]) and a gear that
+ * unfolds its settings under them ([folds]). They are folded until asked for, and again whenever the switch is flipped.
+ */
+@Composable
+internal fun PluginCardFoot(info: PluginInfo, folds: PluginFolds, onSwitch: (Boolean) -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        FootButton(PcIcons.Trash, tr("Remove"), onClick = onRemove)
+        Spacer(Modifier.weight(1f))
+        // (kept off by Restricted mode, which its card says, it can't be flipped)
+        Box(Modifier.padding(horizontal = 6.dp)) {
+            PocketSwitch(info.on, enabled = !info.heldBack, label = info.name) { on ->
+                folds.fold(info.id)
+                onSwitch(on)
+            }
+        }
+        // (its place kept where a plugin has none, so the cards' switches stand in line)
+        if (pluginHasSettings(info)) FootButton(PcIcons.Gear, tr("Settings"), enabled = pluginSettingsOpen(info), chosen = folds.shows(info)) { folds.flip(info) }
+        else Spacer(Modifier.size(44.dp))
+    }
+}
+
+/** A button at a card's foot, 44 across: [icon] in the accent while what it opens is [chosen] (null: it opens nothing), faint while it does nothing. */
+@Composable
+private fun FootButton(icon: ImageVector, label: String, enabled: Boolean = true, chosen: Boolean? = null, onClick: () -> Unit) {
+    val c = LocalPocketColors.current
+    Box(
+        Modifier.size(44.dp).semantics {
+            // said as open or closed by a screen reader
+            if (enabled && chosen == true) collapse { onClick(); true }
+            if (enabled && chosen == false) expand { onClick(); true }
+        }.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = if (chosen == true) c.accent else c.rowText.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(24.dp))
     }
 }
 
@@ -575,7 +625,7 @@ private fun PickedRow(label: String, chosen: String?, folder: Boolean, onPick: (
 @Composable
 private fun PluginSliderRow(s: PluginSlider, set: (Float) -> Unit) {
     Box(Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
-        SliderRow(s.label, sliderFraction(s.least, s.most, s.value), text = sliderText(s.value, s.step), width = Dp.Unspecified) { f ->
+        SliderRow(s.label, sliderFraction(s.least, s.most, s.value), text = sliderText(s.value, s.step), width = Dp.Unspecified, onReset = { s.resetsTo?.let(set) }) { f ->
             set(sliderValueAt(s.least, s.most, s.step, f))
         }
     }
