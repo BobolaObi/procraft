@@ -377,6 +377,25 @@ impl App {
         s.save(dir.to_string_lossy().into_owned()).unwrap();
     }
 
+    /// What paints the artwork in `dir` all `colour`, saves it and shuts it, each time it is done.
+    fn painter(&self, dir: &Path, colour: [u8; 4]) -> impl Fn() + Send + Sync + use<> {
+        let (dir, package) = (dir.to_string_lossy().into_owned(), self.root.join("painted.procraft"));
+        std::fs::write(&package, package_bytes("Dragon", colour)).unwrap();
+        move || {
+            let s = CanvasSession::open_package(package.to_string_lossy().into_owned()).unwrap();
+            s.save(dir.clone()).unwrap();
+        }
+    }
+
+    /// Beside the artwork in `dir` the gallery has one other, all `colour`, brought in once: nothing
+    /// comes in as the gallery is looked at again.
+    fn kept_beside(&self, dir: &Path, colour: [u8; 4]) {
+        let others: Vec<PathBuf> = self.gallery().into_iter().map(|(_, d)| d).filter(|d| d != dir).collect();
+        assert_eq!(others.len(), 1, "{others:?}");
+        assert_eq!(artwork_colour(&others[0]), colour);
+        assert_eq!(self.plugins.gallery_opened(Arc::clone(&self.store)), FolderBroughtIn::default());
+    }
+
     /// The artwork in `dir` was saved: the plugin told, as the session tells it, and its work done.
     fn saved(&self, dir: &Path) {
         self.folders().note_saved(dir);
@@ -776,6 +795,26 @@ fn an_artwork_opened_while_its_newer_package_is_read_is_not_brought_in_over() {
         assert_eq!((brought.updated, brought.copies), (0, 1));
         assert!(dragon.exists(), "the open artwork's folder was taken away");
         assert_eq!(artwork_colour(&dragon), [2, 2, 2, 255]);
+        app.kept_beside(&dragon, [40, 50, 60, 255]);
+    });
+}
+
+/// One painted on, saved and shut again while its newer package is read out of the folder is no
+/// longer as the two were: what was painted stays, and what came is kept beside it.
+#[test]
+fn an_artwork_painted_on_while_its_newer_package_is_read_keeps_what_was_painted() {
+    on_both(|_edition| {
+        let app = App::new("painted-meanwhile", &["keep_artworks", "bring_in"]);
+        let dragon = app.artwork("Dragon", [2, 2, 2, 255]);
+        app.saved(&dragon);
+        app.written_elsewhere("Dragon.procraft", &package_bytes("Dragon", [40, 50, 60, 255]));
+        let paints = app.painter(&dragon, [11, 12, 13, 255]);
+        *app.access.while_reading.lock().unwrap() = Some(Box::new(paints));
+        let brought = app.plugins.gallery_opened(Arc::clone(&app.store));
+        *app.access.while_reading.lock().unwrap() = None;
+        assert_eq!((brought.updated, brought.copies), (0, 1));
+        assert_eq!(artwork_colour(&dragon), [11, 12, 13, 255]);
+        app.kept_beside(&dragon, [40, 50, 60, 255]);
     });
 }
 
@@ -814,6 +853,11 @@ fn a_plugins_import_never_takes_the_folder_of_an_artwork_just_opened() {
     *held.lock().unwrap() = None;
     assert!(matches!(import(), Err(DocumentError::Busy(_))));
     drop(opening);
+
+    // painted on, saved and shut again while the package was read
+    crate::documents::brought_hook::on_brought(Box::new(app.painter(&dragon, [11, 12, 13, 255])));
+    assert!(matches!(import(), Err(DocumentError::Busy(_))));
+    assert_eq!((artworks(), artwork_colour(&dragon)), (before, [11, 12, 13, 255]));
 
     // another one open, this one only read or not openable: replaced
     let _other = open(&other).unwrap();

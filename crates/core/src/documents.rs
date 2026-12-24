@@ -115,25 +115,29 @@ impl DocumentAccess for AppDocuments<'_> {
         let local = |id: &str| {
             folders::find_artwork(&root, id).ok_or_else(|| DocumentError::NotFound(format!("no artwork `{id}`")))
         };
+        // the artwork replaced, with what it holds as the package starts being read
         let (into, old) = match placing {
             Placing::New => (root.clone(), None),
             Placing::Beside(id) => (local(id)?.parent().map_or_else(|| root.clone(), Path::to_path_buf), None),
             Placing::Replace(id) => {
                 let old = local(id)?;
                 // an open one is never brought in over
-                folders::unless_in_use(&old, || ()).ok_or_else(in_use)?;
-                (old.parent().map_or_else(|| root.clone(), Path::to_path_buf), Some(old))
+                let held = folders::unless_in_use(&old, || revision_of(&old)).ok_or_else(in_use)?;
+                (old.parent().map_or_else(|| root.clone(), Path::to_path_buf), Some((old, held)))
             }
         };
         let new = folders::bring_package_named(&store, from, &into, naming).map_err(DocumentError::Failed)?;
         #[cfg(test)]
         brought_hook::brought();
         match (&old, placing) {
-            (Some(old), _) => {
-                // (nor one opened while the package was read, which takes seconds with a big one)
-                if folders::put_over(&store, old, &new).is_none() {
+            (Some((old, held)), _) => {
+                // (nor one opened while the package was read, which takes seconds with a big one, or
+                // painted on and shut again meanwhile)
+                let changed = revision_of(old) != *held;
+                if changed || folders::put_over(&store, old, &new).is_none() {
                     let _ = std::fs::remove_dir_all(&new);
-                    return Err(in_use());
+                    let why = DocumentError::Busy("it changed as the file was read".into());
+                    return Err(if changed { why } else { in_use() });
                 }
                 self.folders.note_brought(|b| b.updated += 1);
             }

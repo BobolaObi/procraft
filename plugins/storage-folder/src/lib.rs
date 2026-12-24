@@ -362,14 +362,19 @@ impl StorageFolder {
             // its being saved since), and isn't open
             let unchanged = local.is_some_and(|d| record.revision.as_deref() == Some(d.revision.as_str()) && !d.open);
             let from = Place::Folder(FOLDER.to_owned(), entry.name.clone());
+            // changed on both sides: both kept, what came as a copy beside the gallery's
+            let beside = |old: &Document| {
+                gallery::import(&from, Placing::Beside(&old.document), Some(COPY_NAMED))
+                    .map(|_| Record { stamp: Some(Stamp::of(entry)), ..record.clone() })
+            };
             let made = match (local, unchanged) {
-                // newer there, the same here: it comes in over the gallery's copy, in its place
-                (Some(old), true) => {
-                    gallery::import(&from, Placing::Replace(&old.document), None).map(|new| brought_record(entry, &new))
-                }
-                // changed on both sides: both kept, what came as a copy beside the gallery's
-                (Some(old), false) => gallery::import(&from, Placing::Beside(&old.document), Some(COPY_NAMED))
-                    .map(|_| Record { stamp: Some(Stamp::of(entry)), ..record.clone() }),
+                // newer there, the same here: it comes in over the gallery's copy, in its place;
+                // opened or changed as the file was read (a big one takes a while), both are kept
+                (Some(old), true) => match gallery::import(&from, Placing::Replace(&old.document), None) {
+                    Err(e) if e.code == "busy" => beside(old),
+                    made => made.map(|new| brought_record(entry, &new)),
+                },
+                (Some(old), false) => beside(old),
                 // one the gallery doesn't have
                 (None, _) => gallery::import(&from, Placing::New, None).map(|new| brought_record(entry, &new)),
             };

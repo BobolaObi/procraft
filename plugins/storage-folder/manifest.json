@@ -1,7 +1,7 @@
 {
   "id": "io.github.artcraftandroid.storage-folder",
   "name": "Storage folder",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "minAppVersion": "0.0.8",
   "api": 1,
   "apps": {
