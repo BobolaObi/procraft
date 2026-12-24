@@ -47,6 +47,16 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/x-zip" />
+                <!-- what a download is called when its server doesn't know its kind (a browser and the
+                     file manager keep that type, with nothing of the file's name) -->
+                <data android:mimeType="binary/octet-stream" />
+                <data android:mimeType="octet/stream" />
+                <data android:mimeType="application/force-download" />
+                <data android:mimeType="application/download" />
+                <data android:mimeType="application/x-download" />
+                <data android:mimeType="application/unknown" />
+                <data android:mimeType="application/procreate" />
+                <data android:mimeType="application/x-procreate" />
             </intent-filter>
             <!-- our own kinds of file by their names, whatever type the file manager gives them
                  (often none known for these), or none at all -->
