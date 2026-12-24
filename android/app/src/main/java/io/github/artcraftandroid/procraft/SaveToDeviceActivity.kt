@@ -85,12 +85,14 @@ class SaveToDeviceActivity : ComponentActivity() {
 
     /**
      * [file] written whole into the document [uri]; false if it couldn't be, and then the document
-     * goes again (a file cut short, the storage full say, was left there looking like the export).
+     * goes again (a file cut short, the storage full say, was left there looking like the export),
+     * unless it is one that was there before and nothing was written over it.
      */
     private fun copyWhole(resolver: ContentResolver, file: File, uri: Uri): Boolean =
         copyWholeOrRemove(
             open = { resolver.openOutputStream(uri, "wt") },
             from = { file.inputStream() },
+            empty = { resolver.openFileDescriptor(uri, "r")?.use { it.statSize == 0L } ?: false },
             remove = { DocumentsContract.deleteDocument(resolver, uri) },
             failed = { AppLog.e("ProCraft", "writing ${file.name} (${file.length()} bytes) to the device", it) },
         )
@@ -100,22 +102,29 @@ class SaveToDeviceActivity : ComponentActivity() {
         private const val EXTRA_MIME = "mime"
 
         /**
-         * What [open] gives written whole from [from], or nothing: a copy that fails part way (or
-         * never begins) has what it began taken away again by [remove]. [failed] hears why. Whether
-         * it was written.
+         * What [open] gives written whole from [from], or nothing: a copy that fails part way has
+         * what it began taken away again by [remove]; so has one that never begins, if what is there
+         * is [empty] (else it is a file of theirs, picked to be written over). [failed] hears why.
+         * Whether it was written.
          */
         internal fun copyWholeOrRemove(
             open: () -> java.io.OutputStream?,
             from: () -> java.io.InputStream,
+            empty: () -> Boolean,
             remove: () -> Unit,
             failed: (Throwable) -> Unit = {},
         ): Boolean {
+            var began = false
             val written = runCatching {
-                val out = open() ?: return@runCatching false
-                out.use { o -> from().use { it.copyTo(o) } }
+                // (what is to be written first: opening the other empties it)
+                from().use { i ->
+                    val out = open() ?: return@runCatching false
+                    began = true
+                    out.use { i.copyTo(it) }
+                }
                 true
             }.onFailure(failed).getOrDefault(false)
-            if (!written) runCatching(remove).onFailure(failed)
+            if (!written && (began || runCatching(empty).getOrDefault(false))) runCatching(remove).onFailure(failed)
             return written
         }
 
