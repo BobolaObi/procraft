@@ -12,7 +12,7 @@ use procraft_engine::geom::{IRect, Vec2};
 
 use super::{
     Canvas, Kept, LAYER_FORMAT, SLOT, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UniformData, copy_at, extent,
-    smudge_params, texture,
+    smudge_params, texture_among,
 };
 use crate::Gpu;
 
@@ -369,32 +369,37 @@ impl WetTextures {
         bytes <= limit
     }
 
-    fn new(gpu: &Gpu, size: IRect, side: u32, has_amount: bool) -> Option<Self> {
+    /// Its textures cleared in one submission (`together`) or each in one of its own.
+    fn new(gpu: &Gpu, size: IRect, side: u32, has_amount: bool, together: bool) -> Option<Self> {
         let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let invalid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let clears = gpu.cleared_together(together);
         let make = |label, width, height| {
-            gpu.texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent(width, height),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: LAYER_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor::default())
+            clears
+                .texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: extent(width, height),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: LAYER_FORMAT,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
         };
         let (w, h) = (size.width(), size.height());
         let before = make("wet paint before", w, h);
         let grained = make("wet paint color", w, h);
         let amount = if has_amount { make("wet paint amount", w, h) } else { make("unused wet amount", 1, 1) };
         let shown = make("wet paint coverage", w, h);
-        let zero = texture(gpu, "wet paint zero tile", side, side, LAYER_FORMAT);
+        let zero = texture_among(&clears, "wet paint zero tile", side, side, LAYER_FORMAT);
+        // (cleared now, within the scopes)
+        drop(clears);
         let invalid = pollster::block_on(invalid.pop());
         let memory = pollster::block_on(memory.pop());
         if let Some(error) = invalid.or(memory) {
@@ -1149,6 +1154,7 @@ impl Canvas {
     fn reserve_wet_region(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, reach: IRect) -> bool {
         let full = self.full();
         let low_memory = self.low_memory();
+        let together = self.clears_together;
         let Some(smudge) = self.smudge.as_mut().filter(|s| s.may_reside_wet && !s.stalled) else { return false };
         let side = smudge.tile;
         let step = side as i32;
@@ -1165,7 +1171,7 @@ impl Canvas {
         let next = [full, spare, need]
             .into_iter()
             .find(|&r| WetTextures::fits(r, amount, low_memory))
-            .and_then(|r| WetTextures::new(gpu, r, side, amount));
+            .and_then(|r| WetTextures::new(gpu, r, side, amount, together));
         let previous = smudge.wet_textures.take();
         let Some(next) = next else {
             smudge.may_reside_wet = false;
@@ -1327,18 +1333,20 @@ impl Canvas {
         missing.dedup();
         if small || !missing.is_empty() {
             let allocates = small || missing.iter().any(|at| !smudge.redraw_tiles.contains_key(at));
+            self.windows_with_new = self.windows_with_new.wrapping_add(u64::from(allocates));
             let scopes = allocates.then(|| {
                 let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
                 let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
                 (invalid, memory)
             });
+            let clears = gpu.cleared_together(self.clears_together);
             let window = small.then(|| {
                 // grown in steps, so a stroke that reaches further doesn't make them every frame
                 let most = room / keeps.halves();
                 let bytes = bytes.next_multiple_of(1 << 20).min(most).max(bytes);
                 let side = |n: u32, of: u32| n.next_multiple_of(256).min(of).max(n);
-                let before =
-                    texture(gpu, "smudge window", side(width, self.width), side(height, self.height), LAYER_FORMAT);
+                let (w, h) = (side(width, self.width), side(height, self.height));
+                let before = texture_among(&clears, "smudge window", w, h, LAYER_FORMAT);
                 Window {
                     work: window_buffer(device, "smudge layer", bytes),
                     grained: keeps.grained.then(|| window_buffer(device, "smudge grained", bytes)),
@@ -1350,7 +1358,7 @@ impl Canvas {
                     placed: crate::placed::Through::default(),
                 }
             });
-            let tile = |label| texture(gpu, label, side, side, LAYER_FORMAT);
+            let tile = |label| texture_among(&clears, label, side, side, LAYER_FORMAT);
             let made: Vec<_> = missing
                 .into_iter()
                 .map(|at| {
@@ -1368,6 +1376,8 @@ impl Canvas {
                     (at, tile, false)
                 })
                 .collect();
+            // (cleared now, ahead of the copies into them recorded below)
+            drop(clears);
             let failed = scopes.and_then(|(invalid, memory)| {
                 let invalid = pollster::block_on(invalid.pop());
                 let memory = pollster::block_on(memory.pop());
@@ -1711,10 +1721,11 @@ impl Canvas {
         }
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let tile = |label| texture(gpu, label, side, side, LAYER_FORMAT);
+        let clears = gpu.cleared_together(self.clears_together);
+        let tile = |label| texture_among(&clears, label, side, side, LAYER_FORMAT);
         // (the amounts' bits as words in fragment passes, as their bytes elsewhere)
         let amounts = if in_fragments { super::fragments::AMOUNT_FORMAT } else { LAYER_FORMAT };
-        let amount_tile = |label| texture(gpu, label, side, side, amounts);
+        let amount_tile = |label| texture_among(&clears, label, side, side, amounts);
         let made: Vec<((u32, u32), Tile)> = missing
             .iter()
             .map(|&at| {
@@ -1729,6 +1740,7 @@ impl Canvas {
                 (at, tile)
             })
             .collect();
+        drop(clears);
         if let Some(e) = pollster::block_on(invalid.pop()).or(pollster::block_on(memory.pop())) {
             log::error!("smudging: {e}");
             self.smudge_untold = true;

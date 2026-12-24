@@ -23,9 +23,10 @@ use super::{
     Aside, Canvas, Carry, Kept, LAYER_FORMAT, LIQUIFY_LEAST_RADIUS, LiquifyStamp, LiquifyUniform, Listed, Listing,
     RULE_LISTS_KEPT, SMUDGE_GRID, SMUDGE_REACH, SMUDGE_UNIFORM_SIZE, SmudgeUniform, StampInstance, UNIFORM_SIZE,
     UniformData, WET_PASS_SIZE, WET_PLOT_MOST, WET_PLOTS_TEXELS, by_rule, carry_hand_overs, copy_at, extent,
-    quad_reach, rule_lists, smudge, texture,
+    quad_reach, rule_lists, smudge, texture, texture_among,
 };
 use crate::Gpu;
+use crate::stale::ClearedTogether;
 
 /// What a stroke builds up in on such a GPU, beside it: its half floats, red and green then blue and
 /// alpha, each pair packed into a word.
@@ -846,7 +847,10 @@ pub(super) struct Tex {
 
 impl Tex {
     pub(super) fn new(gpu: &Gpu, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> Tex {
-        let texture = texture(gpu, label, width, height, format);
+        Tex::of(texture(gpu, label, width, height, format))
+    }
+
+    fn of(texture: wgpu::Texture) -> Tex {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Tex { texture, view }
     }
@@ -946,14 +950,15 @@ pub(super) struct FragWindow {
 }
 
 impl FragWindow {
-    fn new(gpu: &Gpu, (width, height): (u32, u32), keeps: smudge::Keeps) -> FragWindow {
-        let pair = |label, format| [0, 1].map(|_| Tex::new(gpu, label, width, height, format));
+    fn new(clears: &ClearedTogether<'_>, (width, height): (u32, u32), keeps: smudge::Keeps) -> FragWindow {
+        let one = |label, format| Tex::of(texture_among(clears, label, width, height, format));
+        let pair = |label, format| [0, 1].map(|_| one(label, format));
         FragWindow {
             work: pair("smudge layer", LAYER_FORMAT),
             grained: keeps.grained.then(|| pair("smudge grained", LAYER_FORMAT)),
             amount: keeps.amount.then(|| pair("smudge amount", AMOUNT_FORMAT)),
             shown: keeps.shown.then(|| pair("smudge shown", AMOUNT_FORMAT)),
-            before: Tex::new(gpu, "smudge window", width, height, LAYER_FORMAT),
+            before: one("smudge window", LAYER_FORMAT),
         }
     }
 
@@ -1303,8 +1308,11 @@ impl Canvas {
             let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
             // grown in steps, so a stroke that reaches further doesn't make them every frame
             let side = |n: u32, of: u32| n.next_multiple_of(256).min(of).max(n);
-            let window = small.then(|| FragWindow::new(gpu, (side(width, canvas_w), side(height, canvas_h)), keeps));
-            let tile = |label, format| texture(gpu, label, tile_side, tile_side, format);
+            self.windows_with_new = self.windows_with_new.wrapping_add(1);
+            let clears = gpu.cleared_together(self.clears_together);
+            let window =
+                small.then(|| FragWindow::new(&clears, (side(width, canvas_w), side(height, canvas_h)), keeps));
+            let tile = |label, format| texture_among(&clears, label, tile_side, tile_side, format);
             let made: Vec<((u32, u32), smudge::Tile)> = missing
                 .iter()
                 .map(|&at| {
@@ -1319,6 +1327,8 @@ impl Canvas {
                     (at, tile)
                 })
                 .collect();
+            // (cleared now, ahead of the copies into them recorded below)
+            drop(clears);
             let failed = pollster::block_on(invalid.pop()).or(pollster::block_on(memory.pop()));
             if let Some(e) = failed {
                 log::error!("smudging: {e}");

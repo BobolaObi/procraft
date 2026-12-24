@@ -8,6 +8,7 @@
 //! follows: that leaves what laying it all again from its start would.
 
 use crate::Gpu;
+use crate::stale::ClearedTogether;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use procraft_engine::geom::IRect;
@@ -15,7 +16,7 @@ use procraft_engine::geom::IRect;
 use super::smudge::{Tile, tile_rect, tiles_of};
 use super::{
     Canvas, Carry, Kept, LAYER_FORMAT, Op, PacedStamp, StampInstance as Instance, copy_at, extent, in_place_writes,
-    texture, wet_pass,
+    texture_among, wet_pass,
 };
 
 /// Marks are at least this far apart in the stroke's input time (ms): two display frames.
@@ -223,8 +224,9 @@ impl Rewind {
     }
 
     /// A tile picture to keep a mark's in: one let go of, else a new one if the most allows,
-    /// letting go of the oldest marks (not the newest) for room.
-    fn take(&mut self, gpu: &Gpu) -> Option<wgpu::Texture> {
+    /// letting go of the oldest marks (not the newest) for room. A new one is cleared with the
+    /// others made in `clears`.
+    fn take(&mut self, clears: &ClearedTogether<'_>) -> Option<wgpu::Texture> {
         loop {
             if let Some(t) = self.free.pop() {
                 return Some(t);
@@ -233,7 +235,7 @@ impl Rewind {
             let tile_bytes = u64::from(self.side) * u64::from(self.side) * 4;
             if self.bytes + tile_bytes <= self.most {
                 self.bytes += tile_bytes;
-                return Some(texture(gpu, "stroke mark", self.side, self.side, LAYER_FORMAT));
+                return Some(texture_among(clears, "stroke mark", self.side, self.side, LAYER_FORMAT));
             }
             if self.marks.len() < 2 {
                 return None;
@@ -346,11 +348,13 @@ impl Canvas {
         touched.dedup();
         touched.retain(|t| !mark.made.contains(t) && !mark.saved.contains_key(t));
         mark.made.extend(touched.iter().filter(|t| !smudge.tiles.contains_key(t)));
+        // (sent as this returns, ahead of the copies into them recorded here)
+        let clears = gpu.cleared_together(self.clears_together);
         for at in touched {
             let Some(tile) = smudge.tiles.get(&at) else { continue };
             // past the most it keeps: this mark can't be gone back to
             let rect = tile_rect(at, side).intersect(full);
-            let Some(saved) = keep_tile(gpu, encoder, rewind, (&layer.texture, tile), rect, rect) else {
+            let Some(saved) = keep_tile(&clears, encoder, rewind, (&layer.texture, tile), rect, rect) else {
                 rewind.drop_newest();
                 return;
             };
@@ -421,14 +425,16 @@ impl Canvas {
             laid: rewind.laid,
             smudge_laid: smudge.laid,
         };
+        // (sent as this returns, ahead of the copies into them recorded here)
+        let clears = gpu.cleared_together(self.clears_together);
         for at in tiles_of(writes, side) {
             let Some(tile) = smudge.tiles.get(&at) else {
                 tip.made.insert(at);
                 continue;
             };
             let bounds = tile_rect(at, side).intersect(full);
-            let Some(saved) = keep_tile(gpu, encoder, rewind, (&layer.texture, tile), bounds, bounds.intersect(writes))
-            else {
+            let kept = bounds.intersect(writes);
+            let Some(saved) = keep_tile(&clears, encoder, rewind, (&layer.texture, tile), bounds, kept) else {
                 tip.let_go(&mut rewind.free, &mut rewind.free_carries);
                 return false;
             };
@@ -446,6 +452,8 @@ impl Canvas {
         let side = smudge.tile;
         let Some(rewind) = smudge.rewind.as_mut() else { return };
         let Some(mut tip) = rewind.tip.take() else { return };
+        // (sent as this returns, ahead of the copies into them recorded here)
+        let clears = gpu.cleared_together(self.clears_together);
         for at in tiles_of(writes, side) {
             if tip.made.contains(&at) {
                 continue;
@@ -471,7 +479,7 @@ impl Canvas {
                     }
                     saved.rect = union;
                 }
-            } else if let Some(saved) = keep_tile(gpu, encoder, rewind, (&layer.texture, tile), bounds, rect) {
+            } else if let Some(saved) = keep_tile(&clears, encoder, rewind, (&layer.texture, tile), bounds, rect) {
                 tip.saved.insert(at, saved);
             } else {
                 log::error!("a stroke's tip laid in place couldn't keep a tile it writes");
@@ -666,9 +674,10 @@ impl Canvas {
     }
 }
 
-/// Keeps `rect` in the stroke's layer and its tile, using pictures from the rewind pool.
+/// Keeps `rect` in the stroke's layer and its tile, using pictures from the rewind pool (new ones
+/// cleared with the others made in `clears`).
 fn keep_tile(
-    gpu: &Gpu,
+    clears: &ClearedTogether<'_>,
     encoder: &mut wgpu::CommandEncoder,
     rewind: &mut Rewind,
     (layer, tile): (&wgpu::Texture, &Tile),
@@ -679,7 +688,7 @@ fn keep_tile(
     let wanted = 1 + kept.iter().filter(|k| k.is_some()).count();
     let mut taken = Vec::with_capacity(wanted);
     for _ in 0..wanted {
-        match rewind.take(gpu) {
+        match rewind.take(clears) {
             Some(t) => taken.push(t),
             None => break,
         }
@@ -690,7 +699,7 @@ fn keep_tile(
     }
     let mut taken = taken.into_iter();
     let saved = Saved { layer: taken.next()?, kept: kept.map(|kept| kept.as_ref().and_then(|_| taken.next())), rect };
-    saved.copy_from(gpu, encoder, (layer, tile), bounds, rect);
+    saved.copy_from(clears.gpu(), encoder, (layer, tile), bounds, rect);
     Some(saved)
 }
 

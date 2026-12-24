@@ -12,13 +12,14 @@
 //! Nothing it keeps changes how the stroke is drawn meanwhile.
 
 use crate::Gpu;
+use crate::stale::ClearedTogether;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::rewind::{GIVEN_MOST, MARK_EVERY_MS, MARKS_MOST, MARKS_REACH_MS, same};
 use super::smudge::{tile_rect, tiles_of};
 use procraft_engine::geom::IRect;
 
-use super::{Canvas, Op, Paced, PacedStamp, StampInstance, copy_at, extent, quad_reach, texture};
+use super::{Canvas, Op, Paced, PacedStamp, StampInstance, copy_at, extent, quad_reach, texture, texture_among};
 
 /// The side of the second's tiles its marks keep (pixels).
 const SIDE: u32 = 256;
@@ -91,8 +92,9 @@ impl SecondMarks {
     }
 
     /// A tile picture to keep a mark's in: one let go of, else a new one if the most allows,
-    /// letting go of the oldest marks (not the newest) for room.
-    fn take(&mut self, gpu: &Gpu, format: wgpu::TextureFormat) -> Option<wgpu::Texture> {
+    /// letting go of the oldest marks (not the newest) for room. A new one is cleared with the
+    /// others made in `clears`.
+    fn take(&mut self, clears: &ClearedTogether<'_>, format: wgpu::TextureFormat) -> Option<wgpu::Texture> {
         loop {
             if let Some(t) = self.free.pop() {
                 return Some(t);
@@ -100,7 +102,7 @@ impl SecondMarks {
             let tile_bytes = u64::from(SIDE * SIDE) * u64::from(format.block_copy_size(None).unwrap_or(8));
             if self.bytes + tile_bytes <= self.most {
                 self.bytes += tile_bytes;
-                return Some(texture(gpu, "second mark", SIDE, SIDE, format));
+                return Some(texture_among(clears, "second mark", SIDE, SIDE, format));
             }
             if self.marks.len() < 2 {
                 return None;
@@ -180,9 +182,11 @@ impl Canvas {
             true => Vec::new(),
             false => touched.iter().copied().filter(|t| marks.written.contains(t)).collect(),
         };
+        // (sent as this returns, ahead of the copies into them recorded here)
+        let clears = gpu.cleared_together(self.clears_together);
         for at in kept {
             // past the most it keeps: this mark can't be gone back to
-            let Some(picture) = marks.take(gpu, format) else {
+            let Some(picture) = marks.take(&clears, format) else {
                 marks.drop_newest();
                 break;
             };

@@ -16,6 +16,7 @@ use procraft_engine::geom::{Affine, IRect};
 use procraft_engine::stroke::{MOST_ROUNDNESS, PickUp, Stamp};
 use procraft_engine::textures::{self, GrayImage, TEXTURE_SIZE};
 
+use crate::stale::ClearedTogether;
 use crate::{Gpu, GpuError};
 
 mod board;
@@ -5323,6 +5324,12 @@ pub struct Canvas {
     /// and how many parts of them have been drawn back so far.
     windows_back: bool,
     windows_drawn_back: u64,
+    /// The new textures a smudge window needs (its new tiles', and its own as it grows) are cleared
+    /// in one submission, not one each (unless set otherwise, see [`crate::stale::ClearedTogether`]),
+    /// as are others made together (the layers' of a render, a mark's, wet paint's own), and how
+    /// many windows have needed new ones so far.
+    clears_together: bool,
+    windows_with_new: u64,
     /// Strokes painting in place keep marks to go back to as they are laid again (see `rewind.rs`),
     /// within this many bytes (none: as the device's memory gives them); and the marks made and
     /// gone back to so far.
@@ -5811,24 +5818,26 @@ impl Canvas {
             if pipelines.compute.is_some() { Canvas::smudge_room_for(device) } else { fragments::WINDOW_MOST };
         let smudge_room = if pipelines.compute.is_some() { Canvas::smudge_room_for(device) } else { u64::MAX };
         let fits = stroke.filter(|s| (s.texture.width(), s.texture.height()) == (width, height));
+        // its textures cleared in one submission, before any is written into
+        let clears = gpu.cleared_together(true);
         let (stroke_texture, stroke_view) = match fits {
             Some(s) => (s.texture.clone(), s.view.clone()),
             None => {
-                let t = texture(gpu, "stroke", width, height, stroke_format);
+                let t = texture_among(&clears, "stroke", width, height, stroke_format);
                 let v = t.create_view(&wgpu::TextureViewDescriptor::default());
                 (t, v)
             }
         };
         // (a test's canvas refused: its composite asked wider than the GPU allows)
         let composite_width = if gpu.refuses_canvases() { max.saturating_add(1) } else { width };
-        let composite = texture(gpu, "composite", composite_width, height, LAYER_FORMAT);
+        let composite = texture_among(&clears, "composite", composite_width, height, LAYER_FORMAT);
         let composite_view = composite.create_view(&wgpu::TextureViewDescriptor::default());
         let (shape_images, grain_images) =
             if images { (textures::shapes(), textures::grains()) } else { (Vec::new(), Vec::new()) };
         let (shapes, grains) = if images {
-            (brush_images(gpu, "shapes", &shape_images), brush_images(gpu, "grains", &grain_images))
+            (brush_images(&clears, "shapes", shape_images.len()), brush_images(&clears, "grains", grain_images.len()))
         } else {
-            (stand_in_images(gpu, "shapes"), stand_in_images(gpu, "grains"))
+            (stand_in_images(&clears, "shapes"), stand_in_images(&clears, "grains"))
         };
         let shapes_view = array_view(&shapes);
         let grains_view = array_view(&grains);
@@ -5845,18 +5854,30 @@ impl Canvas {
         };
         let shape_sampler = mipmapped("shape", wgpu::AddressMode::ClampToEdge);
         let grain_sampler = mipmapped("grain", wgpu::AddressMode::Repeat);
-        let table = texture(gpu, "adjustment table", 256, 1, LAYER_FORMAT);
+        let table = texture_among(&clears, "adjustment table", 256, 1, LAYER_FORMAT);
         let table_view = table.create_view(&wgpu::TextureViewDescriptor::default());
-        let everything = coverage_texture(gpu, (1, 1), &[255], IRect::new(0, 0, 1, 1))
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let everything =
+            clears.texture(&coverage_descriptor(1, 1)).create_view(&wgpu::TextureViewDescriptor::default());
         let brush_bind = brush_bind(
             device,
             &pipelines.brush_layout,
             [&shapes_view, &grains_view, &everything],
             [&shape_sampler, &grain_sampler],
         );
-        let paper_texture = paper_texture(gpu);
+        let paper_texture = paper_texture(&clears);
         let paper_view = paper_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // (cleared now, ahead of what is written into them from here on)
+        drop(clears);
+        if images {
+            write_brush_images(gpu, &shapes, &shape_images);
+            write_brush_images(gpu, &grains, &grain_images);
+        } else {
+            write_stand_in(gpu, &shapes);
+            write_stand_in(gpu, &grains);
+        }
+        write_image_levels(gpu, everything.texture(), 0, 1, &[255]);
+        // (at first all peak, taking all of the paint)
+        write_brush_image(gpu, &paper_texture, 0, &vec![255; TEXTURE_SIZE * TEXTURE_SIZE]);
         let stroke_bind =
             quad_bind(device, &pipelines.quad_layout, [&stroke_view; 7], &grains_view, &grain_sampler, &paper_view);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -6040,6 +6061,8 @@ impl Canvas {
             passes_given: 0,
             windows_back: gpu.draws_windows_back(),
             windows_drawn_back: 0,
+            clears_together: true,
+            windows_with_new: 0,
             rewinds: true,
             rewind_most: None,
             marks_made: 0,
@@ -6302,8 +6325,13 @@ impl Canvas {
         #[cfg(test)]
         BRUSH_IMAGES_MADE.with(|n| n.set(n.get() + 1));
         let (shape_images, grain_images) = (textures::shapes(), textures::grains());
-        self.shapes = brush_images(gpu, "shapes", &shape_images);
-        self.grains = brush_images(gpu, "grains", &grain_images);
+        let clears = gpu.cleared_together(self.clears_together);
+        self.shapes = brush_images(&clears, "shapes", shape_images.len());
+        self.grains = brush_images(&clears, "grains", grain_images.len());
+        // (cleared now, ahead of what is written into them)
+        drop(clears);
+        write_brush_images(gpu, &self.shapes, &shape_images);
+        write_brush_images(gpu, &self.grains, &grain_images);
         // (spare layers taken for pictures given before, whose writes are due, are kept: see
         // `use_sources`)
         if self.shape_sources.first as usize != shape_images.len() {
@@ -6438,8 +6466,13 @@ impl Canvas {
         if !self.brush_images || self.active.is_some() || self.smudge.is_some() || !self.ops.is_empty() {
             return;
         }
-        self.shapes = stand_in_images(gpu, "shapes");
-        self.grains = stand_in_images(gpu, "grains");
+        let clears = gpu.cleared_together(self.clears_together);
+        self.shapes = stand_in_images(&clears, "shapes");
+        self.grains = stand_in_images(&clears, "grains");
+        // (cleared now, ahead of what is written into them)
+        drop(clears);
+        write_stand_in(gpu, &self.shapes);
+        write_stand_in(gpu, &self.grains);
         self.shape_sources = SourceSlots::after(0);
         self.grain_sources = SourceSlots::after(0);
         self.sources_due.clear();
@@ -8962,6 +8995,21 @@ impl Canvas {
         self.windows_drawn_back
     }
 
+    /// Whether the new textures a smudge window needs (and others the canvas makes together once it
+    /// is made) are cleared in one submission, or each in one of its own as before: for tests, which
+    /// compare the two (see [`Gpu::clear_textures_apart`] for those it is made with).
+    #[doc(hidden)]
+    pub fn set_clears_together(&mut self, on: bool) {
+        self.clears_together = on;
+    }
+
+    /// How many smudge windows have needed new textures (tiles new to the stroke, or a bigger
+    /// window): for tests.
+    #[doc(hidden)]
+    pub fn windows_with_new(&self) -> u64 {
+        self.windows_with_new
+    }
+
     /// Whether smudge windows go back into their textures drawn (see [`smudge::WindowBack`]).
     fn draws_windows_back(&self) -> bool {
         self.windows_back && self.pipelines.compute.as_ref().is_some_and(|c| c.window_back.is_some())
@@ -10916,7 +10964,8 @@ impl Canvas {
         self.restore_all(gpu, written, true);
         self.blank.extend(blank);
         let mut added = false;
-        // spares cleared before this render's work
+        // the new ones cleared in one submission, and spares, before this render's work
+        let new = gpu.cleared_together(self.clears_together);
         let mut clears: Option<wgpu::CommandEncoder> = None;
         for id in ids {
             if self.layers.contains_key(&id) || self.parked.contains_key(&id) {
@@ -10925,7 +10974,7 @@ impl Canvas {
             // a kept texture, cleared, else a new one (new textures are zeroed: transparent)
             let spare = self.take_spare();
             let reused = spare.is_some();
-            let texture = spare.unwrap_or_else(|| texture(gpu, "layer", self.width, self.height, LAYER_FORMAT));
+            let texture = spare.unwrap_or_else(|| texture_among(&new, "layer", self.width, self.height, LAYER_FORMAT));
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             if reused {
                 let encoder = clears.get_or_insert_with(|| gpu.device.create_command_encoder(&Default::default()));
@@ -10937,6 +10986,7 @@ impl Canvas {
             }
             added = true;
         }
+        drop(new);
         if let Some(encoder) = clears {
             gpu.queue.submit([encoder.finish()]);
         }
@@ -20943,6 +20993,27 @@ pub(crate) fn buffer_init(
 }
 
 fn texture(gpu: &Gpu, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    gpu.texture(&texture_descriptor(gpu, label, width, height, format))
+}
+
+/// [`texture`], cleared with the others made in `clears`.
+fn texture_among(
+    clears: &ClearedTogether<'_>,
+    label: &str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    clears.texture(&texture_descriptor(clears.gpu(), label, width, height, format))
+}
+
+fn texture_descriptor<'a>(
+    gpu: &Gpu,
+    label: &'a str,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureDescriptor<'a> {
     // where the GPU's block compression loses parts of a picture redrawn a part at a time (Mali),
     // a texture that can be a storage one is kept uncompressed
     let uncompressed = crate::textures_uncompressed() && format == wgpu::TextureFormat::Rgba8Unorm;
@@ -20954,7 +21025,7 @@ fn texture(gpu: &Gpu, label: &str, width: u32, height: u32, format: wgpu::Textur
         && gpu.rule_out() == crate::RuleOut::InPlace;
     #[cfg(test)]
     let width = if tests::fails(label) { gpu.device.limits().max_texture_dimension_2d + 1 } else { width };
-    gpu.texture(&wgpu::TextureDescriptor {
+    wgpu::TextureDescriptor {
         label: Some(label),
         size: extent(width, height),
         mip_level_count: 1,
@@ -20971,7 +21042,7 @@ fn texture(gpu: &Gpu, label: &str, width: u32, height: u32, format: wgpu::Textur
                 wgpu::TextureUsages::empty()
             },
         view_formats: &[],
-    })
+    }
 }
 
 /// A pair of textures layers are composited onto, the result in one of them.
@@ -21646,10 +21717,10 @@ fn quad_bind(
 }
 
 /// The paper's tile ([`Canvas::set_paper`]): `TEXTURE_SIZE` square, a grey a pixel, every mip
-/// level; at first all peak, taking all of the paint.
-fn paper_texture(gpu: &Gpu) -> wgpu::Texture {
+/// level; yet to be written, once cleared with the others made in `clears`.
+fn paper_texture(clears: &ClearedTogether<'_>) -> wgpu::Texture {
     let n = TEXTURE_SIZE as u32;
-    let texture = gpu.texture(&wgpu::TextureDescriptor {
+    clears.texture(&wgpu::TextureDescriptor {
         label: Some("paper"),
         size: extent(n, n),
         mip_level_count: n.ilog2() + 1,
@@ -21658,9 +21729,7 @@ fn paper_texture(gpu: &Gpu) -> wgpu::Texture {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
-    write_image_levels(gpu, &texture, 0, n, &vec![255; TEXTURE_SIZE * TEXTURE_SIZE]);
-    texture
+    })
 }
 
 /// The layer `first` is clipped to, and that layer's mask: what compositing it reads.
@@ -21980,34 +22049,39 @@ fn brush_images_made_here() -> u32 {
     BRUSH_IMAGES_MADE.with(std::cell::Cell::get)
 }
 
-/// One white texel standing in for an array of brush images, until a canvas wants them.
-fn stand_in_images(gpu: &Gpu, label: &str) -> wgpu::Texture {
-    let layers = gpu.array_layers_least();
-    gpu.texture_with_data(
-        &wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: layers },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        },
-        &vec![255; layers as usize],
-    )
+/// One texel standing in for an array of brush images, until a canvas wants them; white once
+/// written ([`write_stand_in`]), after it is cleared with the others made in `clears`.
+fn stand_in_images(clears: &ClearedTogether<'_>, label: &str) -> wgpu::Texture {
+    clears.texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: clears.gpu().array_layers_least() },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
 }
 
-/// Greyscale brush images as one array texture with a full mip chain (each level a 2×2 average
-/// of the one above), with [`SOURCE_SLOTS`] spare layers after them.
-fn brush_images(gpu: &Gpu, label: &str, images: &[GrayImage]) -> wgpu::Texture {
+/// The white of [`stand_in_images`].
+fn write_stand_in(gpu: &Gpu, texture: &wgpu::Texture) {
+    for layer in 0..texture.depth_or_array_layers() {
+        write_image_levels(gpu, texture, layer, 1, &[255]);
+    }
+}
+
+/// An array texture for `count` greyscale brush images with a full mip chain (each level a 2×2
+/// average of the one above), with [`SOURCE_SLOTS`] spare layers after them; the images written
+/// ([`write_brush_images`]) once it is cleared with the others made in `clears`.
+fn brush_images(clears: &ClearedTogether<'_>, label: &str, count: usize) -> wgpu::Texture {
     let n = TEXTURE_SIZE as u32;
-    let texture = gpu.texture(&wgpu::TextureDescriptor {
+    clears.texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
             width: n,
             height: n,
-            depth_or_array_layers: gpu.array_layers((images.len() + SOURCE_SLOTS) as u32),
+            depth_or_array_layers: clears.gpu().array_layers((count + SOURCE_SLOTS) as u32),
         },
         mip_level_count: n.ilog2() + 1,
         sample_count: 1,
@@ -22015,11 +22089,14 @@ fn brush_images(gpu: &Gpu, label: &str, images: &[GrayImage]) -> wgpu::Texture {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
+    })
+}
+
+/// `images` into the texture made for them ([`brush_images`]).
+fn write_brush_images(gpu: &Gpu, texture: &wgpu::Texture, images: &[GrayImage]) {
     for (layer, image) in images.iter().enumerate() {
-        write_brush_image(gpu, &texture, layer as u32, &image.pixels);
+        write_brush_image(gpu, texture, layer as u32, &image.pixels);
     }
-    texture
 }
 
 /// One brush image (`TEXTURE_SIZE` square) into `layer` of `texture`, every mip level.
@@ -22179,16 +22256,7 @@ fn coverage_bounds(rows: &[u8], width: u32, first: usize) -> IRect {
 /// A texture of the coverage `data` (`width` × `height`, a byte a pixel), of which only the rows of
 /// `bounds` (where any is) are sent: a texture starts clear.
 fn coverage_texture(gpu: &Gpu, (width, height): (u32, u32), data: &[u8], bounds: IRect) -> wgpu::Texture {
-    let texture = gpu.texture(&wgpu::TextureDescriptor {
-        label: Some("selection"),
-        size: extent(width, height),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let texture = gpu.texture(&coverage_descriptor(width, height));
     let rows = bounds.intersect(IRect::from_size(width, height));
     let (y0, y1) = (rows.y0.max(0).cast_unsigned(), rows.y1.max(0).cast_unsigned());
     let sent = data.get(y0 as usize * width as usize..y1 as usize * width as usize).filter(|_| !rows.is_empty());
@@ -22201,6 +22269,20 @@ fn coverage_texture(gpu: &Gpu, (width, height): (u32, u32), data: &[u8], bounds:
         );
     }
     texture
+}
+
+/// What a texture of coverage (see [`coverage_texture`]) is made as.
+fn coverage_descriptor(width: u32, height: u32) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
+        label: Some("selection"),
+        size: extent(width, height),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    }
 }
 
 /// A 3D colour table `grid` on a side (RGBA8, blue varying fastest, then green, then red) and

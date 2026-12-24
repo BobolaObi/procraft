@@ -51,6 +51,7 @@
 //! instead (see [`draws_copies`], [`Gpu::copies_drawn`]): each texel read and written as it is,
 //! between textures of one format that can be (others are copied as before).
 
+use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
@@ -176,10 +177,13 @@ pub(crate) struct Stale {
     /// Whether each texture made is noted, and those noted, by label and bytes (for tests).
     noting: AtomicBool,
     noted: Mutex<Vec<(String, u64)>>,
-    /// How many command buffers clearing textures as they are made have been sent, and how many
-    /// levels and layers they cleared (see [`Gpu::clear_by_drawing`]; for tests).
+    /// How many submissions clearing new textures have been sent, and how many levels and layers
+    /// they cleared (see [`Gpu::send_clears`]; for tests).
     clear_submits: AtomicU64,
     parts_cleared: AtomicU64,
+    /// Textures made together are each cleared in a submission of their own all the same (see
+    /// [`Gpu::clear_textures_apart`]; for tests).
+    clears_apart: AtomicBool,
     drawers: Mutex<Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>>,
 }
 
@@ -200,9 +204,66 @@ impl Stale {
             noted: Mutex::new(Vec::new()),
             clear_submits: AtomicU64::new(0),
             parts_cleared: AtomicU64::new(0),
+            clears_apart: AtomicBool::new(false),
             drawers: Mutex::new(Vec::new()),
         }
     }
+}
+
+/// New textures made together, as a smudge window's new tiles are and a canvas's own, whose clears
+/// (see the module's note) go in one submission, not one each: a stroke in place entering new tiles
+/// sent 11 to 19 in a frame, a canvas made 43 (the brushes' pictures 37 of them), past the
+/// submissions the GPU may have waiting. They are sent as this is let go of, whichever way that
+/// comes: until then nothing may be written to the textures through the queue, nor any work sent
+/// that uses them (work recorded in an encoder sent after is fine, as the clears still reach the
+/// GPU first). Where one of them couldn't be made, each is cleared in a submission of its own.
+pub(crate) struct ClearedTogether<'a> {
+    gpu: &'a Gpu,
+    /// Whether they do go together, or each is cleared as it is made (for tests, which compare the
+    /// two).
+    together: bool,
+    made: RefCell<Vec<wgpu::Texture>>,
+}
+
+impl ClearedTogether<'_> {
+    pub(crate) fn gpu(&self) -> &Gpu {
+        self.gpu
+    }
+
+    /// [`Gpu::texture`], cleared with the others made here.
+    pub(crate) fn texture(&self, desc: &wgpu::TextureDescriptor<'_>) -> wgpu::Texture {
+        if !self.together {
+            return self.gpu.texture(desc);
+        }
+        let (texture, to_clear) = self.gpu.texture_uncleared(desc);
+        if to_clear {
+            self.made.borrow_mut().push(texture.clone());
+        }
+        texture
+    }
+}
+
+impl Drop for ClearedTogether<'_> {
+    fn drop(&mut self) {
+        let made = std::mem::take(self.made.get_mut());
+        let parts: Vec<Part<'_>> = made.iter().flat_map(parts_of).collect();
+        if self.gpu.send_clears_unless_refused(&parts) {
+            return;
+        }
+        // one refused costs only itself, as where each is cleared as it is made
+        for texture in &made {
+            self.gpu.clear_by_drawing(texture);
+        }
+    }
+}
+
+/// A part of a texture to clear: the texture, its mip level and its layer.
+type Part<'a> = (&'a wgpu::Texture, u32, u32);
+
+/// Every mip level and layer of `texture`.
+fn parts_of(texture: &wgpu::Texture) -> Vec<Part<'_>> {
+    let layers = texture.depth_or_array_layers();
+    (0..texture.mip_level_count()).flat_map(|mip| (0..layers).map(move |layer| (texture, mip, layer))).collect()
 }
 
 /// The bytes a texture as `desc` asks holds: every mip level and layer of it.
@@ -375,6 +436,13 @@ impl Gpu {
         self.stale.made.load(Ordering::Relaxed)
     }
 
+    /// How many submissions clearing new textures have been sent on this device and its clones (see
+    /// the module's note).
+    #[doc(hidden)]
+    pub fn texture_clears_sent(&self) -> u64 {
+        self.stale.clear_submits.load(Ordering::Relaxed)
+    }
+
     /// The bytes the textures made through [`Gpu::texture`] on this device and its clones hold, all
     /// told (every mip level and layer). On a phone, memory for big new textures comes from the
     /// system, which clears every page of it first: a canvas's worth made in a frame held it a
@@ -417,6 +485,31 @@ impl Gpu {
     /// made, before any copy or write reaches it. Where copies are drawn, one that can be read
     /// and drawn into when it is copied (see [`Gpu::copies_drawn`]).
     pub fn texture(&self, desc: &wgpu::TextureDescriptor<'_>) -> wgpu::Texture {
+        let (texture, to_clear) = self.texture_uncleared(desc);
+        if to_clear {
+            self.clear_by_drawing(&texture);
+        }
+        texture
+    }
+
+    /// New textures to be made together, their clears sent in one submission (`together`) or each
+    /// as it is made (see [`ClearedTogether`]).
+    pub(crate) fn cleared_together(&self, together: bool) -> ClearedTogether<'_> {
+        let together = together && !self.stale.clears_apart.load(Ordering::Relaxed);
+        ClearedTogether { gpu: self, together, made: RefCell::default() }
+    }
+
+    /// Textures made together from now on (`on`), on this device and its clones, are each cleared
+    /// in a submission of their own, as before they went in one (see [`ClearedTogether`]): for
+    /// tests, which compare the two (a canvas's own as it is made, before it can be told).
+    #[doc(hidden)]
+    pub fn clear_textures_apart(&self, on: bool) {
+        self.stale.clears_apart.store(on, Ordering::Relaxed);
+    }
+
+    /// [`Gpu::texture`] not cleared yet, and whether it is to be, by drawing, before anything else
+    /// reaches it.
+    fn texture_uncleared(&self, desc: &wgpu::TextureDescriptor<'_>) -> (wgpu::Texture, bool) {
         self.stale.made.fetch_add(1, Ordering::Relaxed);
         let bytes = texture_bytes(desc);
         self.stale.made_bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -427,13 +520,13 @@ impl Gpu {
         let desc = &wgpu::TextureDescriptor { usage: self.usage_for_copies(desc), ..desc.clone() };
         let how = self.stale_textures();
         if how == StaleTextures::Fresh {
-            return self.device.create_texture(desc);
+            return (self.device.create_texture(desc), false);
         }
         let drawn = self.clears_by_drawing(desc);
         let usage = if drawn { desc.usage | wgpu::TextureUsages::RENDER_ATTACHMENT } else { desc.usage };
         let texture = self.device.create_texture(&wgpu::TextureDescriptor { usage, ..desc.clone() });
         match how {
-            StaleTextures::Cleared if drawn => self.clear_by_drawing(&texture),
+            StaleTextures::Cleared => return (texture, drawn),
             StaleTextures::Left if self.stale.emulated.load(Ordering::Relaxed) => {
                 let drawn_into = desc.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
                 let mut unwritten = self.stale.unwritten.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -445,7 +538,7 @@ impl Gpu {
             }
             _ => {}
         }
-        texture
+        (texture, false)
     }
 
     /// [`Gpu::texture`] holding `data`: each layer's mip levels in turn, each level's rows packed
@@ -486,22 +579,60 @@ impl Gpu {
     }
 
     /// Clears every mip level and layer of `texture` by drawing (made able to be drawn into), at
-    /// most [`CLEARS_A_SUBMIT`] of them a command buffer.
+    /// most [`CLEARS_A_SUBMIT`] of them a submission.
     fn clear_by_drawing(&self, texture: &wgpu::Texture) {
-        let layers = texture.depth_or_array_layers();
-        let parts: Vec<(u32, u32)> =
-            (0..texture.mip_level_count()).flat_map(|mip| (0..layers).map(move |layer| (mip, layer))).collect();
-        for some in parts.chunks(CLEARS_A_SUBMIT) {
-            self.clear_parts_by_drawing(texture, some);
+        for some in parts_of(texture).chunks(CLEARS_A_SUBMIT) {
+            self.send_clears(some);
         }
     }
 
-    /// The mip levels and layers `parts` of `texture` cleared by drawing, in a command buffer of
-    /// their own.
-    fn clear_parts_by_drawing(&self, texture: &wgpu::Texture, parts: &[(u32, u32)]) {
+    /// Sends the clears of `parts` in one submission of their own, now, so that whatever is
+    /// written to them or sent after comes after: at most [`CLEARS_A_SUBMIT`] of them a command
+    /// buffer.
+    fn send_clears(&self, parts: &[Part<'_>]) {
+        if !parts.is_empty() {
+            self.submit_clears(self.record_clears(parts), parts.len());
+        }
+    }
+
+    /// [`Gpu::send_clears`] of textures made together, unless the device refuses any of it, one of
+    /// them never made for want of memory (what is recorded with it is refused): then nothing is
+    /// sent, and false. Asked before it is sent: a submission refused for one of its command
+    /// buffers leaves wgpu taking what those before it clear as cleared, though none reached the
+    /// GPU. (Once recorded, only a lost device refuses it.)
+    fn send_clears_unless_refused(&self, parts: &[Part<'_>]) -> bool {
+        if parts.is_empty() {
+            return true;
+        }
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let invalid = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let buffers = self.record_clears(parts);
+        let refused = pollster::block_on(invalid.pop()).or(pollster::block_on(memory.pop()));
+        if let Some(e) = refused {
+            log::warn!("textures made together are cleared one by one: {e}");
+            return false;
+        }
+        self.submit_clears(buffers, parts.len());
+        true
+    }
+
+    /// The clears of `parts`, at most [`CLEARS_A_SUBMIT`] of them a command buffer.
+    fn record_clears(&self, parts: &[Part<'_>]) -> Vec<wgpu::CommandBuffer> {
+        parts.chunks(CLEARS_A_SUBMIT).map(|some| self.clear_parts_by_drawing(some)).collect()
+    }
+
+    /// Sends `buffers`, the clears of `parts` levels and layers, in one submission.
+    fn submit_clears(&self, buffers: Vec<wgpu::CommandBuffer>, parts: usize) {
+        self.queue.submit(buffers);
+        self.stale.clear_submits.fetch_add(1, Ordering::Relaxed);
+        self.stale.parts_cleared.fetch_add(parts as u64, Ordering::Relaxed);
+    }
+
+    /// `parts` cleared by drawing, a pass each, in a command buffer of their own.
+    fn clear_parts_by_drawing(&self, parts: &[Part<'_>]) -> wgpu::CommandBuffer {
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("texture cleared") });
-        for &(mip, layer) in parts {
+        for &(texture, mip, layer) in parts {
             let view = texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("texture cleared"),
                 dimension: Some(wgpu::TextureViewDimension::D2),
@@ -528,9 +659,7 @@ impl Gpu {
                 multiview_mask: None,
             }));
         }
-        self.queue.submit([encoder.finish()]);
-        self.stale.clear_submits.fetch_add(1, Ordering::Relaxed);
-        self.stale.parts_cleared.fetch_add(parts.len() as u64, Ordering::Relaxed);
+        encoder.finish()
     }
 
     /// The layers of `into` a copy of `layers` layers to it reaches that are still unwritten and
@@ -1228,6 +1357,71 @@ mod tests {
         let parts = u64::from(layers * levels);
         assert_eq!(after.1 - before.1, parts, "every level and layer cleared");
         assert_eq!(after.0 - before.0, parts.div_ceil(CLEARS_A_SUBMIT as u64), "{CLEARS_A_SUBMIT} a command buffer");
+        assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    }
+
+    /// Textures made together, as a smudge window's new tiles are, are cleared in one submission,
+    /// more of them than a command buffer clears too, every one; not together, in one each.
+    #[test]
+    fn textures_made_together_are_cleared_in_one_submission() {
+        let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        gpu.emulate_stale_textures(StaleTextures::Cleared);
+        let counts = || (gpu.texture_clears_sent(), gpu.stale.parts_cleared.load(Ordering::Relaxed));
+        let n = CLEARS_A_SUBMIT as u64 + 8;
+        for (together, sent) in [(true, 1), (false, n)] {
+            let before = counts();
+            let clears = gpu.cleared_together(together);
+            let desc = descriptor(wgpu::TextureUsages::TEXTURE_BINDING);
+            let made: Vec<wgpu::Texture> = (0..n).map(|_| clears.texture(&desc)).collect();
+            drop(clears);
+            let after = counts();
+            assert_eq!((after.0 - before.0, after.1 - before.1), (sent, n), "together {together}");
+            for texture in [made.first().unwrap(), made.last().unwrap()] {
+                let got = crate::read_texture(&gpu, texture, SIDE, SIDE).unwrap();
+                assert!(got.iter().all(|&c| c == 0), "together {together}: not clear");
+            }
+        }
+        gpu.emulate_stale_textures(StaleTextures::Fresh);
+        assert_eq!(gpu.errors(), 0, "GPU validation errors");
+    }
+
+    /// Textures made together of which one couldn't be made (asked wider than the GPU allows, as
+    /// where memory is out) are cleared all the same, every other of them, in a submission each:
+    /// paint written to them before the clears go is gone from each (a new texture read back clear
+    /// says nothing: wgpu clears one never written itself). Their one submission, refused for the
+    /// texture missing, cleared none.
+    #[test]
+    fn textures_made_together_are_cleared_though_one_couldnt_be_made() {
+        let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        gpu.emulate_stale_textures(StaleTextures::Cleared);
+        let desc = descriptor(wgpu::TextureUsages::TEXTURE_BINDING);
+        let width = gpu.device.limits().max_texture_dimension_2d.saturating_add(1);
+        let too_wide = wgpu::TextureDescriptor { size: wgpu::Extent3d { width, ..desc.size }, ..desc.clone() };
+        let paint = vec![200u8; (SIDE * SIDE * 4) as usize];
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIDE * 4), rows_per_image: None };
+        let n = CLEARS_A_SUBMIT + 8;
+        // in the middle of the first command buffer, and in the second, the first's all made
+        for missing in [CLEARS_A_SUBMIT / 2, CLEARS_A_SUBMIT + 4] {
+            let before = gpu.texture_clears_sent();
+            let invalid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let clears = gpu.cleared_together(true);
+            let mut made: Vec<wgpu::Texture> =
+                (0..n).map(|i| clears.texture(if i == missing { &too_wide } else { &desc })).collect();
+            made.remove(missing);
+            for texture in &made {
+                gpu.queue.write_texture(texture.as_image_copy(), &paint, layout, desc.size);
+            }
+            drop(clears);
+            assert!(pollster::block_on(invalid.pop()).is_some(), "texture {missing} was made");
+            let sent = gpu.texture_clears_sent() - before;
+            let left = made
+                .iter()
+                .filter(|texture| crate::read_texture(&gpu, texture, SIDE, SIDE).unwrap().iter().any(|&c| c != 0))
+                .count();
+            assert_eq!(left, 0, "textures not cleared, texture {missing} of {n} missing");
+            assert_eq!(sent, n as u64, "submissions clearing them, a texture each (the missing one's refused)");
+        }
+        gpu.emulate_stale_textures(StaleTextures::Fresh);
         assert_eq!(gpu.errors(), 0, "GPU validation errors");
     }
 
