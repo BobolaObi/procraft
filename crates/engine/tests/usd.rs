@@ -114,6 +114,47 @@ fn a_written_package_reads_back() {
     assert_eq!(again.bounds(), mesh.bounds());
 }
 
+/// An animated prim keeps its place only as samples over time: it is where the first puts it.
+#[test]
+fn an_animated_model_reads_as_it_starts() {
+    let layer = |turn: &str| {
+        format!(
+            r#"#usda 1.0
+def Xform "Card"
+{{
+    {turn}
+    uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+
+    def Mesh "Face"
+    {{
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points.timeSamples = {{ 1: [(0, 0, 0), (2, 0, 0), (0, 1, 0)], 2: None, }}
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1)] (
+            interpolation = "vertex"
+        )
+    }}
+}}
+"#
+        )
+    };
+    let bounds = |turn: &str| {
+        let mesh = procraft_engine::usd::read_usda(&layer(turn)).unwrap();
+        mesh.bounds().unwrap()
+    };
+    let near = |(a, b): ([f32; 3], [f32; 3]), (c, d): ([f32; 3], [f32; 3])| {
+        a.iter().chain(&b).zip(c.iter().chain(&d)).all(|(a, b)| (a - b).abs() < 1e-5)
+    };
+    // a quarter turn about z as it starts, whatever comes after
+    let turned = ([-1.0, 0.0, 0.0], [0.0, 2.0, 0.0]);
+    assert!(near(bounds("float3 xformOp:rotateXYZ = (0, 0, 90)"), turned));
+    assert!(near(bounds("float3 xformOp:rotateXYZ.timeSamples = { 1: (0, 0, 90), 24: (0, 0, 0), }"), turned));
+    // one with no samples, or none to read, isn't turned
+    let flat = ([0.0; 3], [2.0, 1.0, 0.0]);
+    assert!(near(bounds("float3 xformOp:rotateXYZ.timeSamples = { }"), flat));
+    assert!(near(bounds("float3 xformOp:rotateXYZ.timeSamples = { 1: None, }"), flat));
+}
+
 #[test]
 fn text_layers_read() {
     let text = r#"#usda 1.0

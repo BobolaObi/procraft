@@ -305,6 +305,7 @@ mod kind {
     pub const VEC3H: u8 = 25;
     pub const PATH_LIST_OP: u8 = 34;
     pub const TOKEN_VECTOR: u8 = 41;
+    pub const TIME_SAMPLES: u8 = 46;
 }
 
 /// A value's place and kind.
@@ -802,6 +803,18 @@ impl Value {
 }
 
 impl Crate<'_> {
+    /// Where the first of the time samples `rep` is. Each place in them is kept as how far on from
+    /// itself it is: the times' value, then the samples' count with their values after it.
+    fn first_sample(&self, rep: Rep) -> Option<Rep> {
+        let on = |at: usize| {
+            let by = isize::try_from(u64_at(self.data, at)?.cast_signed()).ok()?;
+            at.checked_add_signed(by)
+        };
+        let samples = on(on(rep.offset()?)?.checked_add(8)?)?;
+        (u64_at(self.data, samples)? > 0).then_some(())?;
+        u64_at(self.data, samples.checked_add(8)?).map(Rep)
+    }
+
     /// A value as the stage takes it (the kinds read here).
     fn value(&self, rep: Rep) -> Option<Value> {
         match (rep.kind(), rep.is_array()) {
@@ -816,6 +829,10 @@ impl Crate<'_> {
             (kind::MATRIX4D, false) => self.matrix(rep).map(Value::Matrix),
             (kind::QUATF | kind::QUATD, false) => self.quaternion(rep).map(Value::Quaternion),
             (kind::PATH_LIST_OP, _) => self.first_path(rep).map(Value::Path),
+            // (a sample is a value of the attribute's own kind, never samples again)
+            (kind::TIME_SAMPLES, _) => {
+                self.first_sample(rep).filter(|r| r.kind() != kind::TIME_SAMPLES).and_then(|r| self.value(r))
+            }
             (_, false) => self.number(rep).map(Value::Number),
             _ => None,
         }
@@ -890,9 +907,11 @@ impl<'a> Stage<'a> {
         names.into_iter().map(|n| if path == "/" { format!("/{n}") } else { format!("{path}/{n}") }).collect()
     }
 
-    /// An attribute's value as written (its default, not its samples over time).
+    /// An attribute's value as written: its default, or with only samples over time (a prim that is
+    /// animated), the first of them.
     fn value(&self, prim: &str, attribute: &str) -> Option<Value> {
-        self.field(&format!("{prim}.{attribute}"), "default")
+        let path = format!("{prim}.{attribute}");
+        self.field(&path, "default").or_else(|| self.field(&path, "timeSamples"))
     }
 
     /// A prim's own transform, from its transform operations in order.
@@ -1234,7 +1253,7 @@ enum Raw {
     Text(String),
     Path(String),
     List(Vec<Raw>),
-    /// A dictionary or time samples, not read.
+    /// A dictionary, not read.
     Skipped,
 }
 
@@ -1286,6 +1305,18 @@ impl TextReader {
                 _ => {}
             }
         }
+    }
+
+    /// The first value of time samples (`{ time: value, ... }`), all of them read past.
+    fn first_sample(&mut self) -> Option<Raw> {
+        let start = self.at;
+        self.skip_group()?;
+        let end = self.at;
+        self.at = start + 1;
+        let timed = matches!(self.next(), Some(Tok::Num(_))) && self.next() == Some(Tok::Punct(':'));
+        let first = timed.then(|| self.raw(0)).flatten();
+        self.at = end;
+        Some(first.unwrap_or(Raw::Skipped))
     }
 
     fn raw(&mut self, depth: usize) -> Option<Raw> {
@@ -1458,10 +1489,11 @@ impl TextReader {
         let mut value = None;
         if self.is('=') {
             self.next();
-            value = Some(self.raw(0)?);
+            let samples = name.ends_with(".timeSamples") && self.is('{');
+            value = Some(if samples { self.first_sample()? } else { self.raw(0)? });
         }
         let meta = if self.is('(') { self.metadata()? } else { HashMap::new() };
-        // a connection is kept as what it connects to; samples over time are not read
+        // a connection is kept as what it connects to, samples over time as the first
         if let Some(base) = name.strip_suffix(".connect") {
             let target = match value {
                 Some(Raw::Path(p)) => Some(p),
@@ -1476,7 +1508,10 @@ impl TextReader {
             }
             return Some(());
         }
-        if name.ends_with(".timeSamples") {
+        if let Some(base) = name.strip_suffix(".timeSamples") {
+            if let Some(v) = value.and_then(|v| typed(&type_name, v)) {
+                self.put(&format!("{prim}.{base}"), "timeSamples", v);
+            }
             return Some(());
         }
         let path = format!("{prim}.{name}");
@@ -1709,6 +1744,32 @@ mod tests {
         let back = inverse(&m).unwrap();
         let r = apply(&back, apply(&m, [0.5, -1.0, 4.0]));
         assert!((r[0] - 0.5).abs() < 1e-5 && (r[1] + 1.0).abs() < 1e-5 && (r[2] - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_first_of_a_crates_time_samples_reads() {
+        // from byte 16: the times 24 on (past the one time they hold), then the values 8 on
+        let mut data = vec![0u8; 16];
+        let samples = Rep(u64::from(kind::TIME_SAMPLES) << 48 | 16);
+        let places = [24u64, 1, 1.0f64.to_bits(), 48 << 48 | 24, 8, 2];
+        data.extend(places.iter().flat_map(|v| v.to_le_bytes()));
+        // the first inlined, the second somewhere else
+        let first = 1 << 62 | u64::from(kind::VEC3F) << 48 | 0x00_5a_00;
+        data.extend([first, u64::from(kind::VEC3F) << 48 | 4096].iter().flat_map(|v: &u64| v.to_le_bytes()));
+        fn file(data: &[u8]) -> Crate<'_> {
+            let (tokens, fields, field_sets, paths, specs) = Default::default();
+            Crate { data, wide_counts: true, tokens, fields, field_sets, paths, specs }
+        }
+        assert_eq!(file(&data).value(samples).and_then(|v| v.vector3()), Some([0.0, 90.0, 0.0]));
+        // cut short, none, and ones that lead nowhere or to themselves
+        for len in 0..data.len() - 8 {
+            assert!(file(&data[..len]).value(samples).is_none(), "{len}");
+        }
+        for (at, v) in [(16, i64::MIN as u64), (16, u64::MAX), (48, i64::MAX as u64), (56, 0), (64, samples.0)] {
+            let mut bad = data.clone();
+            bad[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            assert!(file(&bad).value(samples).is_none(), "{at}: {v:x}");
+        }
     }
 
     #[test]
