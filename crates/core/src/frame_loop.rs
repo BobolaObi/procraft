@@ -49,9 +49,9 @@ pub(crate) trait Screen {
         false
     }
 
-    /// The frame about to be shown laid light work of strokes (see [`light`]), or not: told before
-    /// it is presented, for [`Screen::behind`] (see [`InFlight`]).
-    fn laid(&mut self, _light: bool) {}
+    /// What the frame about to be shown gave the GPU to do (see [`Load`]): told before it is
+    /// presented, for [`Screen::behind`] (see [`InFlight`]).
+    fn laid(&mut self, _load: Load) {}
 
     /// Whether a frame timed to a latch that then waited for its image (see [`IMAGE_WAIT_MISSES`])
     /// missed that latch: where the window has just the images frames timed so need (the iPad's
@@ -96,10 +96,36 @@ pub(crate) fn light(note: Option<procraft_gpu::RenderNote>) -> bool {
     note.is_none_or(|n| !n.left && n.in_place.saturating_add(n.dry) <= LIGHT_WORK)
 }
 
+/// What a frame gave the GPU to do, for whether the next is drawn while it is still at it (see
+/// [`InFlight`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Load {
+    /// Any more than below.
+    #[default]
+    Heavy,
+    /// Light work of strokes (see [`light`]).
+    Light,
+    /// Nothing but the canvas shown again as it was, its view moved (a pinch, a fit): no stroke's
+    /// work, nothing composited.
+    View,
+}
+
+impl Load {
+    /// Of a frame that laid `note` (none: it showed no canvas); `composited`: it made the picture
+    /// again anywhere, or showed something else than the flat canvas.
+    pub(crate) fn of(note: Option<procraft_gpu::RenderNote>, composited: bool) -> Load {
+        match note {
+            Some(n) if !composited && !n.left && n.in_place == 0 && n.dry == 0 => Load::View,
+            n if light(n) => Load::Light,
+            _ => Load::Heavy,
+        }
+    }
+}
+
 /// What a window's frames keep of the work they sent the GPU, so that a frame waits for the GPU
 /// with the canvas let go (see [`Screen::behind`]): the work sent up to the last frame shown and up
-/// to the one before, whether the last frame laid light work (see [`light`]), and whether a frame
-/// may be drawn while the GPU is still at the last one (`overlap`).
+/// to the one before, what the last frame gave the GPU to do (see [`Load`]), and whether a frame
+/// may be drawn while the GPU is still at one of light work (`overlap`).
 ///
 /// Each frame waiting for the GPU to get through the one before kept a slow GPU's backlog to one
 /// frame (it had held the canvas seconds), but a frame then cost the GPU's while and the
@@ -112,13 +138,18 @@ pub(crate) fn light(note: Option<procraft_gpu::RenderNote>) -> bool {
 /// canvas: a Watercolor stroke 400 px wide on a modelled Adreno 619 held it 172 ms, against 48).
 /// Light or not is the frame's own count of the work it laid, not the GPU's timing. On OpenGL ES and
 /// on weak GPUs (see [`overlaps`]).
+///
+/// After a frame that only showed the canvas through a moved view ([`Load::View`]), the next is
+/// drawn while the GPU is still at it on every GPU: a pinch's frames on a strong tablet (3200 by 2136
+/// at 144 a second, a frame each 6.9 ms) came as far apart as the processor's while and the GPU's
+/// together, and missed refreshes that either alone would have made.
 pub(crate) struct InFlight<S> {
     last: Option<S>,
     before: Option<S>,
     overlap: bool,
-    /// Whether the last frame shown laid light work, and the frame being shown.
-    light: bool,
-    laid_light: bool,
+    /// What the last frame shown gave the GPU to do, and the frame being shown.
+    load: Load,
+    laid: Load,
 }
 
 /// Whether a window's frames go on while the GPU is still at one of light work (see [`InFlight`]): on
@@ -133,19 +164,19 @@ pub(crate) const fn overlaps(gl: bool, weak: bool) -> bool {
 
 impl<S> InFlight<S> {
     pub(crate) const fn new(overlap: bool) -> Self {
-        InFlight { last: None, before: None, overlap, light: false, laid_light: false }
+        InFlight { last: None, before: None, overlap, load: Load::Heavy, laid: Load::Heavy }
     }
 
-    /// The frame about to be shown laid light work (see [`light`]), or not.
-    pub(crate) fn laid(&mut self, light: bool) {
-        self.laid_light = light;
+    /// What the frame about to be shown gave the GPU to do.
+    pub(crate) fn laid(&mut self, load: Load) {
+        self.laid = load;
     }
 
     /// A frame was shown, `sent` the work sent up to it (all before it too).
     pub(crate) fn shown(&mut self, sent: S) {
         self.before = self.last.take();
         self.last = Some(sent);
-        self.light = std::mem::take(&mut self.laid_light);
+        self.load = std::mem::take(&mut self.laid);
     }
 
     /// Nothing more to wait for (the device lost).
@@ -169,7 +200,11 @@ impl<S> InFlight<S> {
             self.last = None;
             return false;
         }
-        !(self.overlap && self.light)
+        match self.load {
+            Load::View => false,
+            Load::Light => !self.overlap,
+            Load::Heavy => true,
+        }
     }
 }
 
@@ -469,8 +504,8 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let gpu_waited;
         // whether the canvas was found to draw nothing here (see `unshown`)
         let left;
-        // whether the frame laid light work of strokes (see `light`)
-        let laid_light;
+        // what the frame gave the GPU to do (see `Load`)
+        let load;
         // how long the frame held the canvas
         let took;
         // the GPU it was sent to
@@ -532,6 +567,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             // canvas: that is waited for below, once it is let go)
             let waits_for_none = procraft_gpu::waits_for_none();
             sent_to = st.gpu.clone();
+            let composites = st.canvas.as_deref().map(procraft_gpu::Canvas::composites);
             st.draw_frame(&view, format, size, profile, started);
             drop(waits_for_none);
             #[cfg(test)]
@@ -545,8 +581,14 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
                 shared.nudge.nudge();
             }
             // (what it laid beside the canvas, on another, is never light)
-            laid_light = !std::mem::take(&mut st.laid_beside.sent)
-                && light(st.canvas.as_deref().map(procraft_gpu::Canvas::last_render));
+            load = if std::mem::take(&mut st.laid_beside.sent) {
+                Load::Heavy
+            } else {
+                let canvas = st.canvas.as_deref();
+                let flat = !st.scene_shown() && st.sphere.is_none();
+                let again = !flat || canvas.map(procraft_gpu::Canvas::composites) != composites;
+                Load::of(canvas.map(procraft_gpu::Canvas::last_render), again)
+            };
             #[cfg(test)]
             let draw_took = draw_began.elapsed();
             #[cfg(test)]
@@ -581,7 +623,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             parking_lot::MutexGuard::unlock_fair(guard);
         }
         let drawn = Instant::now();
-        screen.laid(laid_light);
+        screen.laid(load);
         screen.present(image);
         crate::log_notes::frame_shown(inked);
         // (and when it shows on the screen, as the refreshes tell it: see `stroke_lag.rs`)
@@ -736,7 +778,7 @@ pub(crate) mod holds {
 
 #[cfg(test)]
 mod tests {
-    use super::slow_frame_line;
+    use super::{Load, slow_frame_line};
     use std::time::Duration;
 
     /// Frames as the GPU gets through them, frame k `cpu` ms of the processor's and `gpu(k)` ms of
@@ -746,6 +788,18 @@ mod tests {
     /// frames' spacing at last (ms); the most frames' work the GPU had ahead of it at once; and the
     /// most a frame drawn while the GPU was still at a heavy frame had of it ahead (0: none was).
     fn frames_in_flight(cpu: u64, gpu: impl Fn(usize) -> u64, overlap: bool, frames: usize) -> (u64, usize, u64) {
+        let load = |k| if gpu(k) <= 20 { Load::Light } else { Load::Heavy };
+        frames_of(cpu, &gpu, load, overlap, frames)
+    }
+
+    /// [`frames_in_flight`], each frame giving the GPU what `load` says.
+    fn frames_of(
+        cpu: u64,
+        gpu: impl Fn(usize) -> u64,
+        load: impl Fn(usize) -> Load,
+        overlap: bool,
+        frames: usize,
+    ) -> (u64, usize, u64) {
         let mut in_flight = super::InFlight::new(overlap);
         // when each frame's GPU work is done, ms (by its index), and whether it was heavy
         let mut done: Vec<(u64, bool)> = Vec::new();
@@ -765,7 +819,7 @@ mod tests {
             let begins = done.last().map_or(0, |d| d.0).max(now);
             done.push((begins + gpu(k), gpu(k) > 20));
             ahead = ahead.max(done.iter().filter(|d| d.0 > now).count());
-            in_flight.laid(gpu(k) <= 20);
+            in_flight.laid(load(k));
             in_flight.shown(k);
             shown_at.push(now);
         }
@@ -808,6 +862,38 @@ mod tests {
         );
         assert_eq!(behind_heavy, 0, "a frame drawn while the GPU was at a heavy one");
         assert!(ahead_mixed <= 2 && mixed <= mixed_alone, "{ahead_mixed} {mixed} {mixed_alone}");
+    }
+
+    /// A pinch's frames (3 ms of the processor's, 6 of the GPU's) come as often as the busier of the
+    /// two allows on a strong Vulkan GPU too, where a stroke's light frames wait one at a time: 6 ms
+    /// apart, in time for each refresh at 144 Hz, not 9 (every other missed); never more than two
+    /// frames ahead, and none drawn while the GPU is at a heavy one.
+    #[test]
+    fn a_pinch_s_frames_overlap_the_gpu_on_every_gpu() {
+        let (strokes, ..) = frames_of(3, |_| 6, |_| Load::Light, false, 60);
+        let (pinch, ahead, _) = frames_of(3, |_| 6, |_| Load::View, false, 60);
+        println!("a stroke's light frames {strokes} ms apart, a pinch's {pinch}, {ahead} ahead at most");
+        assert!(strokes >= 9 && pinch <= 6 && ahead <= 2, "{strokes} {pinch} {ahead}");
+        // a layer laid whole again now and then on the way
+        let heavy = |k: usize| k % 7 == 6;
+        let gpu = |k| if heavy(k) { 60 } else { 6 };
+        let load = |k| if heavy(k) { Load::Heavy } else { Load::View };
+        let (_, ahead, behind_heavy) = frames_of(3, gpu, load, false, 60);
+        assert!(ahead <= 2 && behind_heavy == 0, "{ahead} ahead, {behind_heavy} ms of a heavy one");
+    }
+
+    /// A frame that laid no stroke's work, left none and composited nothing showed the view alone.
+    #[test]
+    fn a_frame_shows_the_view_alone_where_nothing_was_laid_or_composited() {
+        let note = |in_place: u64, dry: u64, left: bool| {
+            Some(procraft_gpu::RenderNote { in_place, dry, left, ..Default::default() })
+        };
+        assert_eq!(Load::of(note(0, 0, false), false), Load::View);
+        assert_eq!(Load::of(note(0, 0, false), true), Load::Light, "composited");
+        assert_eq!(Load::of(note(0, 300, false), false), Load::Light);
+        assert_eq!(Load::of(note(0, 0, true), false), Load::Heavy, "work left");
+        assert_eq!(Load::of(note(0, super::LIGHT_WORK + 1, false), true), Load::Heavy);
+        assert_eq!(Load::of(None, false), Load::Light, "no canvas shown");
     }
 
     /// A frame is light where it laid a quarter of a mega of strokes' work or less and left none:

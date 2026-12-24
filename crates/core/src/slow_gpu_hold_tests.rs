@@ -64,8 +64,8 @@ impl Screen for SlowScreen {
         self.in_flight.shown(self.gpu.sent());
     }
 
-    fn laid(&mut self, light: bool) {
-        self.in_flight.laid(light);
+    fn laid(&mut self, load: crate::frame_loop::Load) {
+        self.in_flight.laid(load);
     }
 
     fn gpu_idle(&mut self) -> bool {
@@ -1502,8 +1502,8 @@ impl Screen for TimedScreen {
         let _ = self.frames.send((framed, self.inner.gpu.sent()));
     }
 
-    fn laid(&mut self, light: bool) {
-        self.inner.laid(light);
+    fn laid(&mut self, load: crate::frame_loop::Load) {
+        self.inner.laid(load);
     }
 
     fn gpu_idle(&mut self) -> bool {

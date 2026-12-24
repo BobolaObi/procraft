@@ -1047,8 +1047,8 @@ impl Screen for Window {
         let _ = self.frames.send((framed, self.gpu.sent()));
     }
 
-    fn laid(&mut self, light: bool) {
-        self.in_flight.laid(light);
+    fn laid(&mut self, load: crate::frame_loop::Load) {
+        self.in_flight.laid(load);
     }
 
     fn gpu_idle(&mut self) -> bool {

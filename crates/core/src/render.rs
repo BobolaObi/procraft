@@ -293,8 +293,8 @@ impl crate::frame_loop::Screen for WindowScreen {
         self.in_flight.shown(self.gpu.sent());
     }
 
-    fn laid(&mut self, light: bool) {
-        self.in_flight.laid(light);
+    fn laid(&mut self, load: crate::frame_loop::Load) {
+        self.in_flight.laid(load);
     }
 
     #[cfg(target_os = "android")]
