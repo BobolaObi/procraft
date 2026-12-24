@@ -244,9 +244,6 @@ mod system {
         _started: Started,
     }
 
-    /// The system's reader takes a video as BT.601 up to this height, as BT.709 above it.
-    const SD_HEIGHT: u32 = 576;
-
     const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
     impl Reader {
@@ -263,7 +260,32 @@ mod system {
             let rate = (rate >> 32) as f64 / (rate & 0xFFFF_FFFF) as f64;
             // out as 32-bit BGRX, the reader converting
             let layout = Self::give(&reader, &MFVideoFormat_RGB32)?;
-            Ok(Reader { reader, layout, yuv: None, rate: super::rate_or_usual(rate), _started: started })
+            let mut read = Reader { reader, layout, yuv: None, rate: super::rate_or_usual(rate), _started: started };
+            // but not one whose colours aren't what that takes them for
+            if read.matrix(None) != super::Matrix::by_height(layout.h) {
+                read.skims();
+            }
+            Ok(read)
+        }
+
+        /// How the video's YUV becomes RGB: as the video says or, where it doesn't, as `now` (else
+        /// by its height, as the reader's own conversion has it).
+        fn matrix(&self, now: Option<&IMFMediaType>) -> super::Matrix {
+            let native = unsafe { self.reader.GetNativeMediaType(VIDEO, 0) }.ok();
+            let says = |key: &GUID| {
+                let of = |t: &IMFMediaType| unsafe { t.GetUINT32(key) }.ok().filter(|v| *v != 0);
+                now.and_then(of).or_else(|| native.as_ref().and_then(of)).map(|v| v as i32)
+            };
+            let by_height = super::Matrix::by_height(self.layout.h);
+            let standard = match says(&MF_MT_YUV_MATRIX) {
+                Some(m) if m == MFVideoTransferMatrix_BT709.0 => super::Standard::Bt709,
+                Some(m) if m == MFVideoTransferMatrix_BT601.0 => super::Standard::Bt601,
+                Some(m) if m == MFVideoTransferMatrix_BT2020_10.0 || m == MFVideoTransferMatrix_BT2020_12.0 => {
+                    super::Standard::Bt2020
+                }
+                _ => by_height.standard,
+            };
+            super::Matrix { standard, full: says(&MF_MT_VIDEO_NOMINAL_RANGE) == Some(MFNominalRange_0_255.0) }
         }
 
         /// The frames out as `subtype` from here on, and how they lie.
@@ -278,13 +300,13 @@ mod system {
         }
 
         /// Before the first frame: only the frames wanted are made RGB, here, as passing the others
-        /// is some six times as quick then. In the colours the reader's own conversion gives: it goes
-        /// by the height alone, whatever the video says of its colours.
+        /// is some six times as quick then. In the colours the video says it has; the reader's own
+        /// conversion goes by its height alone.
         pub fn skims(&mut self) {
             match Self::give(&self.reader, &MFVideoFormat_NV12) {
                 Ok(layout) => {
-                    self.yuv = Some(super::Matrix { bt709: layout.h > SD_HEIGHT });
                     self.layout = layout;
+                    self.yuv = Some(self.matrix(None));
                 }
                 Err(e) => log::info!("a video's frames come converted only: {e}"),
             }
@@ -315,7 +337,11 @@ mod system {
                 // the decoder settled on a frame of its own, padded perhaps (a width not a multiple of
                 // 16 comes out wider, with a longer stride): read from here on as it says
                 if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
-                    self.layout = Layout::of(&unsafe { self.reader.GetCurrentMediaType(VIDEO)? }, Some(&self.layout))?;
+                    let now = unsafe { self.reader.GetCurrentMediaType(VIDEO)? };
+                    self.layout = Layout::of(&now, Some(&self.layout))?;
+                    if self.yuv.is_some() {
+                        self.yuv = Some(self.matrix(Some(&now)));
+                    }
                 }
                 let Some(sample) = sample else { continue };
                 // its time in 100 ns units
@@ -740,23 +766,47 @@ pub type Picture = (Vec<u8>, u32, u32);
 /// When a frame shows (seconds), and its picture if it was wanted.
 type Read = (f64, Option<Picture>);
 
-/// How a video's YUV (a light for each pixel, a colour for each four, 16 to 235) becomes RGB: by
-/// BT.709 or BT.601.
+/// The standards a video's colours go by.
 #[cfg_attr(not(windows), allow(dead_code))]
-#[derive(Clone, Copy, Debug)]
-struct Matrix {
-    bt709: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standard {
+    Bt601,
+    Bt709,
+    Bt2020,
 }
+
+/// How a video's YUV (a light for each pixel, a colour for each four) becomes RGB: by its standard,
+/// its values the whole 0 to 255 (`full`) or 16 to 235.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Matrix {
+    standard: Standard,
+    full: bool,
+}
+
+/// A video that doesn't say is taken as BT.601 up to this height, as BT.709 above it, as the
+/// system's own reader takes every one.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SD_HEIGHT: u32 = 576;
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Matrix {
+    /// A video `height` pixels high that says nothing of its colours.
+    fn by_height(height: u32) -> Matrix {
+        Matrix { standard: if height > SD_HEIGHT { Standard::Bt709 } else { Standard::Bt601 }, full: false }
+    }
+
     /// The picture of `out`'s size, `w` wide, whose corner is at `from` in `nv12` (rows of `stride`
     /// bytes: `height` of light, then the colour's), as RGBA into `out`.
     fn rgba(self, nv12: &[u8], stride: usize, height: usize, from: (usize, usize), out: &mut [u8], w: usize) {
         let (light, colour) = nv12.split_at((stride * height).min(nv12.len()));
         // 16 bits of fraction
-        let (kr, kb) = if self.bt709 { (0.2126, 0.0722) } else { (0.299, 0.114) };
-        let (ys, cs) = (255.0 / 219.0, 255.0 / 224.0);
+        let (kr, kb) = match self.standard {
+            Standard::Bt601 => (0.299, 0.114),
+            Standard::Bt709 => (0.2126, 0.0722),
+            Standard::Bt2020 => (0.2627, 0.0593),
+        };
+        let (ys, cs, black) = if self.full { (1.0, 1.0, 0) } else { (255.0 / 219.0, 255.0 / 224.0, 16) };
         let fixed = |v: f64| (v * 65536.0).round() as i32;
         let (ky, rv, bu) = (fixed(ys), fixed(2.0 * (1.0 - kr) * cs), fixed(2.0 * (1.0 - kb) * cs));
         let kg = 1.0 - kr - kb;
@@ -770,7 +820,7 @@ impl Matrix {
                 let (u, v) = (i32::from(uv[0]) - 128, i32::from(uv[1]) - 128);
                 let (r, g, b) = (rv * v, -gu * u - gv * v, bu * u);
                 for (pixel, l) in two.as_chunks_mut::<4>().0.iter_mut().zip(light) {
-                    let l = (i32::from(*l) - 16) * ky + 32768;
+                    let l = (i32::from(*l) - black) * ky + 32768;
                     let to = |c: i32| ((l + c) >> 16).clamp(0, 255) as u8;
                     *pixel = [to(r), to(g), to(b), 255];
                 }
@@ -1255,6 +1305,55 @@ mod ffmpeg {
 
 #[cfg(test)]
 mod tests {
+    /// A video is read in the colours it says it has: its standard and its range, not those its
+    /// height is taken for, whether its frames are skimmed or not.
+    #[cfg(windows)]
+    #[test]
+    fn a_video_s_colours_are_read_as_it_says_they_are() {
+        let dir = std::env::temp_dir().join(format!("procraft-video-colours-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut wrong = Vec::new();
+        for (size, standard, range) in [
+            ("640x360", "bt709", "tv"),
+            ("640x360", "smpte170m", "tv"),
+            ("640x360", "bt709", "pc"),
+            ("640x360", "smpte170m", "pc"),
+            ("640x360", "bt2020nc", "tv"),
+            ("1280x720", "smpte170m", "tv"),
+            ("1280x720", "bt709", "tv"),
+        ] {
+            let out = dir.join(format!("{size}-{standard}-{range}.mp4"));
+            let matrix = if standard == "bt2020nc" { "bt2020" } else { standard };
+            let filter = format!("format=gbrp,scale=out_color_matrix={matrix}:out_range={range},format=yuv420p");
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=c=0xC83C1E:size={size}:rate=30")])
+                .args(["-vf", &filter, "-frames:v", "4", "-colorspace", standard, "-color_range", range])
+                .args(["-c:v", "libx264", "-qp", "4"])
+                .arg(&out)
+                .status();
+            if !made.is_ok_and(|s| s.success()) {
+                eprintln!("skipped: no ffmpeg that makes it");
+                break;
+            }
+            for skims in [false, true] {
+                let mut reader = super::SystemReader::open(&out).unwrap();
+                if skims {
+                    reader.skims();
+                }
+                let (_, picture) = reader.frame(|_| true).unwrap().unwrap();
+                let (rgba, w, h) = picture.unwrap();
+                let mid = ((h / 2 * w + w / 2) * 4) as usize;
+                let got = &rgba[mid..mid + 3];
+                println!("{size} {standard} {range}, skimmed {skims}: {got:?}");
+                if got.iter().zip([200i32, 60, 30]).any(|(g, want)| (i32::from(*g) - want).abs() > 4) {
+                    wrong.push(format!("{size} {standard} {range}, skimmed {skims}: {got:?}"));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(wrong.is_empty(), "not 200, 60, 30: {wrong:#?}");
+    }
+
     /// A video one of whose frames can't be drawn leaves nothing where it was going (the encoder had
     /// ended a short video there, which looked made).
     #[test]
