@@ -747,8 +747,8 @@ private fun SwipeRow(
             vm.duplicate(l)
             onOpen(false)
         }
-        // the only layer can't go: it is cleared instead
-        val alone = vm.layers.count { it.kind != LayerType.MASK } == 1
+        // the only layer can't go: it is cleared instead (text, or a filter, goes: there's no paint to clear)
+        val alone = vm.layers.count { it.kind != LayerType.MASK } == 1 && !l.text && l.filter == null
         SwipeAction(if (alone) tr("Clear") else tr("Delete"), SwipeDelete, Color.White) {
             if (alone) vm.clear(l) else vm.deleteAsking(l)
             onOpen(false)

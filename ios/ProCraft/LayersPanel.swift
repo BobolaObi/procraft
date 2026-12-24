@@ -731,8 +731,8 @@ private struct LayerSwipe<Content: View>: View {
 
     var body: some View {
         let l = layer
-        // the only layer can't go: it is cleared instead
-        let alone = model.layers.filter { $0.kind != .mask }.count == 1
+        // the only layer can't go: it is cleared instead (text, or a filter, goes: there's no paint to clear)
+        let alone = model.layers.filter { $0.kind != .mask }.count == 1 && !l.text && l.filter == nil
         ZStack(alignment: .trailing) {
             if offset < 0 {
                 HStack(spacing: swipeGap) {

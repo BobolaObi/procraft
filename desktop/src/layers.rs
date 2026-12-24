@@ -1194,6 +1194,8 @@ impl Layers {
         if l.kind != LayerType::Mask {
             buttons.push((message!("Duplicate"), SWIPE_FILL, SWIPE_INK));
         }
+        // (text, or a filter, goes though it is alone: there's no paint to clear)
+        let alone = alone && !l.text && l.filter.is_none();
         buttons.push((if alone { message!("Clear") } else { message!("Delete") }, SWIPE_DELETE, 0xFFFFFFFF));
         let mut right = row.right();
         for (label, fill, ink) in buttons.into_iter().rev() {

@@ -780,8 +780,9 @@ impl CanvasSession {
     }
 
     /// Removes layer `id` with its mask, or a group with everything in it (one undo step); never a
-    /// locked one. The canvas keeps a layer: a group holding every layer goes with an empty layer
-    /// taking its place, and the last layer stays.
+    /// locked one. The canvas keeps a layer: a group holding every layer, the last layer with a group
+    /// beside or around it, and an only layer that can't be cleared (text, a filter) go with an empty
+    /// layer taking their place; an only layer of paint stays (its row clears it).
     pub fn delete_layer(&self, id: u64) -> bool {
         self.change(crate::message!("delete layer"), |d| {
             let id = LayerId(id);
@@ -791,7 +792,8 @@ impl CanvasSession {
             if d.delete_layer(id) {
                 return Some(());
             }
-            if d.layer(id).is_none_or(|l| l.kind != LayerKind::Group) {
+            let rows = d.layers().iter().filter(|l| l.kind != LayerKind::Mask).count();
+            if rows == 1 && d.layer(id).is_none_or(|l| l.kind != LayerKind::Group && !l.drawn_from_data()) {
                 return None;
             }
             let mut trial = d.clone();
@@ -2273,7 +2275,14 @@ mod tests {
         // one step: undone, the group is back with both
         assert!(s.undo().is_some());
         assert_eq!(order(&s), [g, top, bottom]);
-        // the last layer itself still stays
+        // the last layer goes too while the group is there, an empty one in its place
+        assert!(s.delete_layer(top) && s.delete_layer(bottom));
+        let layers = s.layers();
+        let left = layers.iter().find(|l| l.kind == LayerType::Paint).unwrap();
+        assert!(layers.len() == 2 && left.parent == Some(g) && ![top, bottom].contains(&left.id), "{layers:?}");
+        assert!(s.undo().is_some());
+        assert_eq!(order(&s), [g, bottom]);
+        // an only layer of paint stays
         let s = CanvasSession::new(64, 64);
         let only = s.layers().first().map(|l| l.id).unwrap_or_default();
         assert!(!s.delete_layer(only));

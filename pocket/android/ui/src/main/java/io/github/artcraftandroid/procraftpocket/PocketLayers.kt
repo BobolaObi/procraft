@@ -253,8 +253,9 @@ fun <T> lockedAmong(layers: List<T>, chosen: (T) -> Boolean, id: (T) -> ULong, p
     return layers.filter { locked(it) && within(it) }.map(id)
 }
 
-/** Whether [session]'s canvas has one layer (or group) alone, its mask aside. */
-private fun onlyLayer(session: CanvasSession): Boolean = session.layers().count { it.kind != LayerType.MASK } == 1
+/** Whether [session]'s canvas has one layer (or group) alone, its mask aside, and it can be cleared (text, or a filter, holds no paint). */
+private fun onlyLayer(session: CanvasSession): Boolean =
+    session.layers().filter { it.kind != LayerType.MASK }.let { it.size == 1 && !it[0].text && it[0].filter == null }
 
 /** Delete on a locked layer: why not, and its Unlock ([unlock]). */
 fun lockedDeleteAlert(unlock: () -> Unit) = AlertShown(
