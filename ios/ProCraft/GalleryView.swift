@@ -110,6 +110,11 @@ struct GalleryShare {
 struct GalleryView: View {
     let onOpen: (OpenArtwork) -> Void
 
+    /// An artwork is being read, or its brushes are, and shows in a moment.
+    private var loadingArtwork: Bool {
+        model.loadingArtwork || OpenCanvas.shared.opening
+    }
+
     @Environment(\.displayScale) private var displayScale
     @State private var model = GalleryModel.shared
     @State private var failure: String?
@@ -726,7 +731,7 @@ struct GalleryView: View {
             }
             .overlay {
                 // only a slow artwork (a big one) says it is being opened; a quick one just opens
-                if model.loadingArtwork, slowOpening {
+                if loadingArtwork, slowOpening {
                     ZStack {
                         openingVeil
                         Text(verbatim: tr("Opening…"))
@@ -737,9 +742,9 @@ struct GalleryView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .task(id: model.loadingArtwork) {
+            .task(id: loadingArtwork) {
                 slowOpening = false
-                guard model.loadingArtwork else { return }
+                guard loadingArtwork else { return }
                 try? await Task.sleep(for: slowOpeningAfter)
                 if !Task.isCancelled {
                     slowOpening = true

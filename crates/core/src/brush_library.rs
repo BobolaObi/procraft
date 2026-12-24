@@ -2119,9 +2119,17 @@ impl CanvasSession {
         plugin_sets_kept();
         let dir = std::path::PathBuf::from(dir);
         crate::brush_pictures::spill_into(&dir);
-        let (library, choices, loaded) = self.open_library_in_use(&dir);
+        // not while the last artwork's brushes are being kept: they would be read half new, half old
+        // (the choices are places in the library they were kept with), or without what it brought in,
+        // which this one's next change would then keep that way
+        let (library, choices, loaded, text) = {
+            let _writing = library_writes();
+            let (library, choices, loaded) = self.open_library_in_use(&dir);
+            let text = std::fs::read_to_string(&choices).ok().filter(|_| loaded);
+            (library, choices, loaded, text)
+        };
         // the choices first, places in the library as it was kept: what joins it may move them
-        if loaded && let Ok(text) = std::fs::read_to_string(&choices) {
+        if let Some(text) = text {
             self.load_brush_choices(text);
         }
         let seen_file = dir.join(SEEN_FILE);
@@ -3255,6 +3263,34 @@ mod keeping {
         let aside = std::fs::read(dir.join(format!("{}.unreadable", super::LIBRARY_FILE))).ok();
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(aside.as_deref(), Some(cut), "what the file held is still there");
+    }
+
+    /// An artwork opened while the last one's brushes are being kept waits for them: read before they
+    /// were written it had none of what was brought in, and its next change kept the library so; read
+    /// between the library and its choices, the tools had the brushes beside theirs.
+    #[test]
+    fn brushes_opened_as_they_are_kept_are_those_just_kept() {
+        let dir = std::env::temp_dir().join(format!("procraft-brushes-waiting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.to_string_lossy().into_owned();
+        let last = CanvasSession::new(32, 32);
+        last.open_brushes(path.clone());
+        assert!(last.select_brush(1, 2) && last.keep_brushes(path.clone()));
+        let next = CanvasSession::new(32, 32);
+        std::thread::scope(|s| {
+            let writing = super::library_writes();
+            let opened = s.spawn(|| next.open_brushes(path.clone()));
+            // (as long as it takes to read a library this small, many times over)
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            assert!(!opened.is_finished(), "read while the brushes were being kept");
+            last.new_brush_set();
+            assert!(last.keep_library_in_use(&dir));
+            drop(writing);
+            assert!(opened.join().unwrap());
+        });
+        assert_eq!(next.brush_library().len(), last.brush_library().len(), "without the set just made");
+        assert_eq!(next.current_brush().name, last.current_brush().name);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The library's file is on the disk itself before it takes the last one's place: the machine

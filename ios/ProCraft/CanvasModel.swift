@@ -433,6 +433,18 @@ final class CanvasModel {
         }
     }
 
+    /// Opens `session`'s brushes as they were kept, off the main thread, then `then` on it. Once every
+    /// write of the library asked for has ended: an artwork opened while the last one's brushes still
+    /// waited to be kept (a big set brought in takes seconds) read the library without them, and its
+    /// next change kept it so.
+    static func openBrushes(of session: CanvasSession, then: @escaping () -> Void) {
+        libraryWrites.async(qos: .userInitiated, flags: .enforceQoS) {
+            _ = onBigStack { session.openBrushes(dir: brushesDir) }
+            DispatchQueue.main.async(execute: then)
+        }
+    }
+
+    /// The canvas of `session`, its brushes open already (`openBrushes`), kept in `dir`.
     init(session: CanvasSession, dir: String) {
         self.session = session
         self.dir = dir
@@ -440,7 +452,6 @@ final class CanvasModel {
         // the artwork open: where layers held out of another's layers panel land
         HeldLayers.shared.canvas = self
         CanvasLife.follow(self)
-        _ = session.openBrushes(dir: Self.brushesDir)
         // the plugins on first: their brush engines make brushes of the files waiting too
         applyPlugins()
         PluginsModel.shared.onChange = { [weak self] in self?.applyPlugins() }

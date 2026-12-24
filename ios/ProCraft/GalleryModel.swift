@@ -317,7 +317,7 @@ final class GalleryModel {
     /// time it is picked.
     func open(_ a: GalleryArtwork, animated: AnimatedFormat? = nil, anyway: Bool = false) {
         // one at a time: a second session on it would leave the screen on the first
-        guard !loadingArtwork else { return }
+        guard !loadingArtwork, !OpenCanvas.shared.opening else { return }
         loadingArtwork = true
         // off the main thread: a large artwork takes a while to read, and the gallery says so
         opener.async { [weak self] in

@@ -80,15 +80,28 @@ final class OpenCanvas {
     /// What the open artwork's session had done by itself when last logged, and when.
     @ObservationIgnored private var activityLogged: (at: Date, activity: Activity)?
 
-    /// An artwork opened from the gallery (or made, or brought in): the gallery zooms into it from
-    /// its cell, if it has one showing.
+    /// An artwork is about to show: its brushes are being read.
+    private(set) var opening = false
+
+    /// An artwork opened from the gallery (or made, or brought in), shown once its brushes are read: off
+    /// the main thread, as the last artwork's may still be being kept.
     func open(_ artwork: OpenArtwork) {
         // another is open by now (a photo or a big artwork was still being read): never put in its place,
         // the canvas would go on showing that one while the bars and the saves are this one's
-        guard model == nil else {
+        guard model == nil, !opening else {
             keepAside(artwork)
             return
         }
+        opening = true
+        CanvasModel.openBrushes(of: artwork.session) { [self] in
+            opening = false
+            brushesOpened(artwork)
+        }
+    }
+
+    /// `artwork`, its brushes read, on the canvas: the gallery zooms into it from its cell, if it has
+    /// one showing.
+    private func brushesOpened(_ artwork: OpenArtwork) {
         let model = CanvasModel(session: artwork.session, dir: artwork.dir)
         model.onClose = { OpenCanvas.shared.close() }
         GalleryZoomer.shared.open(artwork.session, dir: artwork.dir, window: Interface.shared.window, pixels: pixels)
@@ -961,7 +974,9 @@ enum ScreenCapture {
             let scale = scene.screen.scale
             let width = UInt32(max(bounds.width, bounds.height) * scale)
             let height = UInt32(min(bounds.width, bounds.height) * scale)
-            let model = CanvasModel(session: CanvasSession(width: width, height: height), dir: Gallery.store.newFolder(folder: nil))
+            let session = CanvasSession(width: width, height: height)
+            _ = session.openBrushes(dir: CanvasModel.brushesDir)
+            let model = CanvasModel(session: session, dir: Gallery.store.newFolder(folder: nil))
             open(model)
             switch name {
             case "brushes": model.toolPressed(.paint)
