@@ -3096,13 +3096,13 @@ pub(crate) mod tests {
         let count = brushes.len();
         {
             let mut st = s.shared.lock();
-            let origins = vec![None; count];
             let icon = crate::brush_library::IMPORTED_ICON;
             let set = crate::brush_library::LibrarySet {
+                id: crate::brush_library::next_number(),
                 name: "Fills".to_owned(),
                 stock_name: None,
                 brushes,
-                origins,
+                slots: crate::brush_library::Slot::fresh(count),
                 icon,
                 plugin: None,
             };

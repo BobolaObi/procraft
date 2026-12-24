@@ -1954,11 +1954,8 @@ mod tests {
         /// The library's brush named `name` chosen.
         fn brush(&self, name: &str) -> bool {
             let library = self.session.brush_library();
-            let found = library
-                .iter()
-                .enumerate()
-                .find_map(|(set, s)| s.brushes.iter().position(|b| b.name == name).map(|i| (set as u32, i as u32)));
-            found.is_some_and(|(set, i)| self.session.select_brush(set, i))
+            let found = library.iter().flat_map(|set| &set.brushes).find(|b| b.name == name);
+            found.is_some_and(|b| self.session.select_brush_by_id(b.id))
         }
     }
 
@@ -2304,7 +2301,7 @@ mod tests {
         session.show_in(1920, 1080);
         let name = std::path::Path::new(&file).file_name().map(|n| n.to_string_lossy().into_owned());
         let set = session.import_any_brushes(std::fs::read(&file).unwrap(), name, 0).unwrap();
-        assert!(session.select_brush(set, 0));
+        assert!(session.select_brush_by_id(session.brush_library()[set as usize].brushes[0].id));
         session.set_color(0.0, 0.0, 0.0);
         TABLET_PEN.with(|p| p.set(Some(crate::pen::MousePen { pressure: 0.6, eraser: false })));
         let mut input = Input { read_mouse_pen: tablet_pen, ..Input::default() };

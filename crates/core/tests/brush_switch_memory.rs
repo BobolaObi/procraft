@@ -27,6 +27,11 @@ const HEAP_MOST: u64 = 256;
 const GPU_MOST: u64 = 768;
 const LEFT_MOST: u64 = 24;
 
+/// The number of the brush at `set`, `index`.
+fn number(s: &CanvasSession, set: u32, index: u32) -> u64 {
+    s.brush_library()[set as usize].brushes[index as usize].id
+}
+
 /// The `k`th sample of a stroke across the canvas's middle, its pressure swelling and easing.
 fn point(k: usize) -> PenSample {
     let t = k as f32 / 120.0;
@@ -87,7 +92,7 @@ fn taking_up_every_stock_brush_and_drawing_with_it_keeps_memory_bounded() {
         let started = Instant::now();
         for (name, set, index) in brushes.iter().step_by(if round == 0 { 1 } else { 3 }) {
             let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                assert!(s.select_brush(*set, *index));
+                assert!(s.select_brush_by_id(number(&s, *set, *index)));
                 s.set_brush_size(0.4);
                 s.set_color(0.8, 0.2, 0.1);
                 frame(&s);

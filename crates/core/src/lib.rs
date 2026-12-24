@@ -46,6 +46,7 @@ mod brush_files;
 mod brush_hold;
 mod brush_libraries;
 mod brush_library;
+mod brush_numbers;
 #[cfg(test)]
 mod brush_panel_tests;
 mod brush_pictures;

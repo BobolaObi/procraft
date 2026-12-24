@@ -2027,7 +2027,7 @@ mod naming {
         // in the set of ours from before, whose brushes are no dual brushes
         let l = s.brush_library().len() as u32 - 1;
         // (its brushes the user's own: ones the app comes with don't combine)
-        s.shared.lock().library[l as usize].origins.fill(None);
+        s.shared.lock().library[l as usize].slots.iter_mut().for_each(|slot| slot.origin = None);
         assert!(s.select_brush(l, 0) && s.combine_brushes(l, 0, 1));
         s.studio_begin();
         s.studio_show_second(true);

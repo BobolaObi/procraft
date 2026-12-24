@@ -11678,16 +11678,16 @@ fn brushes_and_sets_are_made_copied_and_deleted() {
     other.studio_end(false);
     // a brush shared as a file comes in at the top of a set, edits and all
     let file = s.brush_file(start.set + 1, start.index + 1).unwrap();
-    assert_eq!(other.import_brush_file(0, file), Some(0));
+    assert_eq!(other.import_brush_file(0, &file), Some(0));
     assert!(other.select_brush(0, 0));
     other.studio_begin();
     assert_eq!(other.studio_settings(vec!["spacing".to_owned()]), vec![0.4]);
     other.studio_end(false);
-    assert_eq!(other.import_brush_file(0, "{}".to_owned()), None);
+    assert_eq!(other.import_brush_file(0, "{}"), None);
     // a set shared as a file comes in at the top of the library; a copy goes just above
     let file = s.brush_set_file(start.set + 1).unwrap();
     let count = other.brush_library().len();
-    assert_eq!(other.import_brush_file(3, file), Some(0));
+    assert_eq!(other.import_brush_file(3, &file), Some(0));
     assert_eq!(other.brush_library().len(), count + 1);
     assert_eq!(other.brush_library()[0].brushes.len(), s.brush_library()[start.set as usize + 1].brushes.len());
     assert_eq!(other.duplicate_brush_set(0), Some(0));
@@ -12440,7 +12440,7 @@ fn the_studio_edits_either_part_of_a_dual_brush_and_a_cancel_puts_back_both() {
     let Some(s) = session(64, 64) else { return };
     let at = s.current_brush();
     // (its set's brushes the user's own: ones the app comes with don't combine)
-    s.shared.lock().library[at.set as usize].origins.fill(None);
+    s.shared.lock().library[at.set as usize].slots.iter_mut().for_each(|slot| slot.origin = None);
     assert!(s.combine_brushes(at.set, at.index, if at.index == 0 { 1 } else { 0 }));
     s.studio_begin();
     assert!(s.studio_is_dual());
@@ -13242,7 +13242,7 @@ fn two_brushes_combine_into_a_dual_brush_and_come_apart_again() {
     // in the set of ours from before, whose brushes are no dual brushes
     let l = before.len() as u32 - 1;
     // (its brushes the user's own: ones the app comes with don't combine)
-    s.shared.lock().library[l as usize].origins.fill(None);
+    s.shared.lock().library[l as usize].slots.iter_mut().for_each(|slot| slot.origin = None);
     let names: Vec<String> = before[l as usize].brushes.iter().map(|b| b.name.clone()).collect();
     // the tool on the brush that joins: it then uses the dual brush, in the first's place
     assert!(s.select_brush(l, 3));
@@ -13619,7 +13619,8 @@ fn brushes_dropped_on_another_set_are_copied_there_and_along_their_own_moved() {
     // the current brush among them, and one pinned in the Recent set
     assert!(s.select_brush(stock, 3));
     assert!(s.pin_recent_brush(stock, 3, true));
-    let origins = |set: u32| s.shared.lock().library[set as usize].origins.clone();
+    let origins =
+        |set: u32| s.shared.lock().library[set as usize].slots.iter().map(|slot| slot.origin).collect::<Vec<_>>();
     let stock_origins = origins(stock);
     // onto the set's row: to its top, in their order; theirs untouched
     assert!(crate::brush_drop_copies(stock, own) && !crate::brush_drop_copies(stock, stock));

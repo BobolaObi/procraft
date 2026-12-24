@@ -104,11 +104,11 @@ fun BrushSwipeButtons(width: Dp, tall: Dp, onAct: (Int) -> Unit) {
     }
 }
 
-/** Brush [index] of [set] (called [name]) written to a brush file and handed to the app the user picks. */
-suspend fun shareBrush(context: Context, session: CanvasSession, set: UInt, index: UInt, name: String): Boolean {
+/** Brush [brush] (its number; called [name]) written to a brush file and handed to the app the user picks. */
+suspend fun shareBrush(context: Context, session: CanvasSession, brush: ULong, name: String): Boolean {
     val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
-            File(freshShareFolder(context, "brush"), brushShareName(name)).also { session.writeBrushFile(set, index, it.path) }
+            File(freshShareFolder(context, "brush"), brushShareName(name)).also { session.writeBrushFileById(brush, it.path) }
         }.getOrNull()?.takeIf { it.length() > 0 }
     } ?: return false
     shareFiles(context, listOf(file))

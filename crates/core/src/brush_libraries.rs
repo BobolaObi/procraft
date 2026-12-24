@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use procraft_engine::brush::Brush;
 
-use crate::brush_library::{LibrarySet, library_writes, stamp};
+use crate::brush_library::{LibrarySet, Slot, library_writes, next_number, stamp};
 use crate::layers::ThumbnailImage;
 use crate::storage::Unread;
 use crate::{BrushInfo, BrushSetInfo, CanvasSession};
@@ -42,6 +42,10 @@ pub struct BrushLibraryInfo {
     pub name: String,
     pub current: bool,
     pub sets: Vec<BrushSetInfo>,
+    /// Its number, which no other library has or gets while the app runs: opened, renamed, copied
+    /// and deleted by this, never by its place among the cards, which another may have by then.
+    #[uniffi(default = 0)]
+    pub id: u64,
 }
 
 /// A set as a library's card shows it.
@@ -98,6 +102,8 @@ impl CardSet {
             .as_ref()
             .map_or_else(|| bundled.is_some() || old_sources().next().is_some(), |names| names.set);
         BrushSetInfo {
+            // (not in use: nothing is asked of its sets or brushes, so they have no numbers)
+            id: 0,
             name: if stock_set { crate::i18n::stock_brush_name(&self.name, true) } else { self.name.clone() },
             icon: self.icon,
             chosen: self.chosen,
@@ -115,7 +121,7 @@ impl CardSet {
                         |names| names.brushes.contains(&i),
                     );
                     let name = if stock_brush { crate::i18n::stock_brush_name(name, false) } else { name.clone() };
-                    BrushInfo { set: s as u32, index: i as u32, name }
+                    BrushInfo { id: 0, set: s as u32, index: i as u32, name }
                 })
                 .collect(),
         }
@@ -234,6 +240,11 @@ impl Libraries {
         number(&self.held).map_or(0, |n| u64::from(n) << 32)
     }
 
+    /// The id of the library of number `number` (see [`BrushLibraryInfo`]); none if it is gone.
+    fn numbered(&self, number: u64) -> Option<String> {
+        self.list.iter().find(|e| app_number(&e.id) == number).map(|e| e.id.clone())
+    }
+
     /// The place of library `id`.
     fn place(&self, id: &str) -> Option<usize> {
         self.list.iter().position(|e| e.id == id)
@@ -254,11 +265,22 @@ fn unique_in(list: &[Entry], name: &str) -> String {
     (from + 1..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap_or_else(|| name.to_owned())
 }
 
-/// The number of library `id` ("lib-N"); none for the first library's.
+/// The number of library `id` ("lib-N", N from 1, as [`new_id`] writes it and no other way: "lib-01" would
+/// have the number of "lib-1", and "lib-0" the first library's); none for the first library's.
 fn number(id: &str) -> Option<u32> {
-    let n = id.strip_prefix("lib-")?;
-    (!n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
+    let n: u32 = id.strip_prefix("lib-")?.parse().ok()?;
+    (n > 0 && *id == format!("lib-{n}")).then_some(n)
 }
+
+/// The number the apps know library `id` by (see [`BrushLibraryInfo`]): the first library's 1, then
+/// each its own number's next.
+fn app_number(id: &str) -> u64 {
+    number(id).map_or(1, |n| u64::from(n) + 1)
+}
+
+/// The sets' files of the libraries deleted while the app has run: none made since takes the id, and
+/// so the number, one of them had (a delete asked again would take the new one).
+static DELETED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Whether `id` is one a library's files can have (it names files: nothing else is taken).
 fn is_id(id: &str) -> bool {
@@ -274,11 +296,16 @@ fn files(dir: &Path, id: &str) -> (PathBuf, PathBuf) {
     }
 }
 
-/// An id none of `list` has and no file in `dir` is kept by (one left behind isn't taken over).
+/// An id none of `list` has, no file in `dir` is kept by (one left behind isn't taken over) and no
+/// library deleted in this run had.
 fn new_id(list: &[Entry], dir: &Path) -> String {
+    let deleted = DELETED.lock().unwrap_or_else(PoisonError::into_inner);
     (1u32..)
         .map(|n| format!("lib-{n}"))
-        .find(|id| list.iter().all(|e| e.id != *id) && !files(dir, id).0.exists() && !files(dir, id).1.exists())
+        .find(|id| {
+            let (sets, choices) = files(dir, id);
+            list.iter().all(|e| e.id != *id) && !sets.exists() && !choices.exists() && !deleted.contains(&sets)
+        })
         .unwrap_or_default()
 }
 
@@ -381,6 +408,7 @@ impl CanvasSession {
         l.list
             .iter()
             .map(|e| BrushLibraryInfo {
+                id: app_number(&e.id),
                 name: e.display_name(),
                 current: e.id == l.held,
                 sets: match current.take_if(|_| e.id == l.held) {
@@ -415,23 +443,22 @@ impl CanvasSession {
         self.drawn_preview(brush, width, height)
     }
 
-    /// Brings the library at `index` into use, the one in use kept in its files first. False,
-    /// changing nothing, if there is none there, its files can't be read, the one in use can't be
+    /// Brings a library into use, the one in use kept in its files first. False, changing nothing, if
+    /// it is gone, its files can't be read, the one in use can't be
     /// kept, or the libraries have no folder ([`CanvasSession::open_brushes`] gives them theirs).
-    pub fn open_brush_library(&self, index: u32) -> bool {
+    pub fn open_brush_library_by_id(&self, library: u64) -> bool {
         let _writing = library_writes();
         let (dir, held, target) = {
             let st = self.shared.lock();
             let l = &st.libraries;
-            (l.dir.clone(), l.held.clone(), l.list.get(index as usize).map(|e| e.id.clone()))
+            (l.dir.clone(), l.held.clone(), l.numbered(library))
         };
         let (Some(dir), Some(target)) = (dir, target) else { return false };
         target == held || self.bring_into_use(&dir, &target)
     }
 
-    /// Renames the library at `index`; false if there is none there, the name is blank, or the
-    /// index couldn't be kept.
-    pub fn rename_brush_library(&self, index: u32, name: String) -> bool {
+    /// Renames a library; false if it is gone, the name is blank, or the index couldn't be kept.
+    pub fn rename_brush_library_by_id(&self, library: u64, name: String) -> bool {
         let name: String = name.trim().chars().take(256).collect();
         if name.is_empty() {
             return false;
@@ -439,7 +466,7 @@ impl CanvasSession {
         let _writing = library_writes();
         let (dir, id) = {
             let mut st = self.shared.lock();
-            let Some(e) = st.libraries.list.get_mut(index as usize) else { return false };
+            let Some(e) = st.libraries.list.iter_mut().find(|e| app_number(&e.id) == library) else { return false };
             if e.display_name() == name {
                 return true;
             }
@@ -479,15 +506,14 @@ impl CanvasSession {
         self.update_index(&dir, |list, _| list.push(entry)).then(|| self.place_of(&id)).flatten()
     }
 
-    /// A copy of the library at `index` just after it, numbered after its name (shipped brushes
-    /// don't join a copy); its place, or none if there is no library there or it couldn't be
-    /// copied.
-    pub fn duplicate_brush_library(&self, index: u32) -> Option<u32> {
+    /// A copy of a library just after it, numbered after its name (shipped brushes don't join a
+    /// copy); its place, or none if the library is gone or couldn't be copied.
+    pub fn duplicate_brush_library_by_id(&self, library: u64) -> Option<u32> {
         let _writing = library_writes();
         let (dir, held, source) = {
             let st = self.shared.lock();
             let l = &st.libraries;
-            (l.dir.clone()?, l.held.clone(), l.list.get(index as usize).cloned()?)
+            (l.dir.clone()?, l.held.clone(), l.list.iter().find(|e| app_number(&e.id) == library).cloned()?)
         };
         // the one in use copied as it is now
         let mut card = source.sets.clone();
@@ -521,17 +547,17 @@ impl CanvasSession {
         added.then(|| self.place_of(&id)).flatten()
     }
 
-    /// Deletes the library at `index` (the one in use: the next, else the one before it, comes
-    /// into use first); false if it is the only one, there is none there, or it couldn't be.
-    pub fn delete_brush_library(&self, index: u32) -> bool {
+    /// Deletes a library (the one in use: the next, else the one before it, comes into use first);
+    /// false if it is the only one, it is gone, or it couldn't be.
+    pub fn delete_brush_library_by_id(&self, library: u64) -> bool {
         let _writing = library_writes();
-        let index = index as usize;
         let (dir, held, list) = {
             let st = self.shared.lock();
             let l = &st.libraries;
             (l.dir.clone(), l.held.clone(), l.list.clone())
         };
         let Some(dir) = dir else { return false };
+        let Some(index) = list.iter().position(|e| app_number(&e.id) == library) else { return false };
         let Some(gone) = list.get(index).map(|e| e.id.clone()).filter(|_| list.len() >= 2) else { return false };
         if gone == held {
             let next = if index + 1 < list.len() { index + 1 } else { index.saturating_sub(1) };
@@ -556,6 +582,7 @@ impl CanvasSession {
         // its pictures and grains once nothing names them
         if gone != FIRST {
             let (sets, choices) = files(&dir, &gone);
+            DELETED.lock().unwrap_or_else(PoisonError::into_inner).push(sets.clone());
             let _ = std::fs::remove_file(sets);
             let _ = std::fs::remove_file(choices);
         }
@@ -876,7 +903,8 @@ impl CanvasSession {
         let mut sets: Vec<LibrarySet> = sets
             .into_iter()
             .map(|(name, icon, brushes)| LibrarySet {
-                origins: vec![None; brushes.len()],
+                id: next_number(),
+                slots: Slot::fresh(brushes.len()),
                 name,
                 stock_name: Some(false),
                 brushes,

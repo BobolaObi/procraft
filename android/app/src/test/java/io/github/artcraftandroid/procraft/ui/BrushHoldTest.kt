@@ -110,11 +110,11 @@ class BrushHoldTest {
 
     @Test
     fun aPickedBrushHeldTakesThePickedOnesWithItInTheirOrder() {
-        val set = (0 until 6).map { BrushInfo(1u, it.toUInt(), "Brush $it") }
+        val set = (0 until 6).map { BrushInfo(1u, it.toUInt(), "Brush $it", 10uL + it.toULong()) }
         // not picked: it alone; picked, or the current brush while others are: all of them in order
         assertEquals(listOf(set[2]), draggedTogether(set[2], emptyList(), false, set))
-        assertEquals(listOf(set[2]), draggedTogether(set[2], listOf("1-4"), false, set))
-        assertEquals(listOf(set[1], set[4], set[5]), draggedTogether(set[4], listOf("1-5", "1-1", "1-4"), false, set))
-        assertEquals(listOf(set[0], set[3]), draggedTogether(set[0], listOf("1-3"), true, set))
+        assertEquals(listOf(set[2]), draggedTogether(set[2], listOf(14uL), false, set))
+        assertEquals(listOf(set[1], set[4], set[5]), draggedTogether(set[4], listOf(15uL, 11uL, 14uL), false, set))
+        assertEquals(listOf(set[0], set[3]), draggedTogether(set[0], listOf(13uL), true, set))
     }
 }

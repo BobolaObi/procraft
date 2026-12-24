@@ -6,7 +6,8 @@ import io.github.artcraftandroid.procraft.core.ToolKind
 
 /** What a QuickMenu button's action goes back to: the brush chosen before this one, the onion skin frames before they were turned off. */
 class QuickKept {
-    var brushBefore: Pair<UInt, UInt>? = null
+    /** The brush by its number, which stays its own wherever it goes. */
+    var brushBefore: ULong? = null
     var onionFrames: UInt = 1u
 }
 
@@ -87,8 +88,8 @@ fun quickCommand(run: QuickRun, s: CanvasSessionInterface, kept: QuickKept, prev
         }
         // back to the brush before, and again comes back here
         QuickRun.PreviousBrush -> {
-            val (set, index) = kept.brushBefore ?: return QuickAfter.Nothing
-            if (chooseBrush(s, kept, set, index)) QuickAfter.Changed else QuickAfter.Nothing
+            val before = kept.brushBefore ?: return QuickAfter.Nothing
+            if (chooseBrush(s, kept, before)) QuickAfter.Changed else QuickAfter.Nothing
         }
         QuickRun.PreviousColour -> {
             val now = rgbOf(s.color()).toUInt()
@@ -106,10 +107,10 @@ fun quickCommand(run: QuickRun, s: CanvasSessionInterface, kept: QuickKept, prev
     }
 }
 
-/** Brush [index] of set [set] chosen for the tool, the one it had kept as the brush before (for Previous brush). */
-fun chooseBrush(s: CanvasSessionInterface, kept: QuickKept, set: UInt, index: UInt): Boolean {
+/** Brush [brush] (its number) chosen for the tool, the one it had kept as the brush before (for Previous brush). */
+fun chooseBrush(s: CanvasSessionInterface, kept: QuickKept, brush: ULong): Boolean {
     val now = s.currentBrush()
-    if (!s.selectBrush(set, index)) return false
-    if (now.set != set || now.index != index) kept.brushBefore = now.set to now.index
+    if (!s.selectBrushById(brush)) return false
+    if (now.id != brush) kept.brushBefore = now.id
     return true
 }

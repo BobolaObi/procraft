@@ -34,6 +34,11 @@ const EVERY: usize = 2;
 const BRUSHES: [&str; 7] =
     ["Dunlin", "Lestrade", "Gouache", "Merlin", "Studio Pen", "Soft Airbrush@1", "smudge:Oil Paint"];
 
+/// The number of the brush at `set`, `index`.
+fn number(s: &CanvasSession, set: u32, index: u32) -> u64 {
+    s.brush_library()[set as usize].brushes[index as usize].id
+}
+
 /// The most a stroke's lift may allocate (MB): a dual brush's laid whole again, any other's next to
 /// nothing.
 fn lift_most(entry: &str) -> u64 {
@@ -131,7 +136,7 @@ fn a_long_pen_stroke_s_last_events_allocate_no_more_than_its_first() {
             continue;
         };
         s.set_tool(if smudge { procraft_core::ToolKind::Smudge } else { procraft_core::ToolKind::Paint });
-        assert!(s.select_brush(set, index));
+        assert!(s.select_brush_by_id(number(&s, set, index)));
         s.set_brush_size(size);
         s.set_color(0.8, 0.2, 0.1);
         settle_big_pictures();

@@ -128,7 +128,8 @@ fn counted(write: impl FnOnce()) -> Took {
 
 /// Set `set` of `s` shared: written into the file at `path`.
 fn export_set(s: &CanvasSession, set: u32, path: &std::path::Path) {
-    s.write_brush_set_file(set, path.to_string_lossy().into_owned(), None).expect("the set's file");
+    s.write_brush_set_file_by_id(s.brush_library()[set as usize].id, path.to_string_lossy().into_owned(), None)
+        .expect("the set's file");
 }
 
 /// The quickest of `runs` runs of `f`.
@@ -271,7 +272,11 @@ fn a_stopped_export_leaves_nothing() {
         }
         stopper.cancel();
     });
-    let result = s.write_brush_set_file(set, path.to_string_lossy().into_owned(), Some(Arc::clone(&writing)));
+    let result = s.write_brush_set_file_by_id(
+        s.brush_library()[set as usize].id,
+        path.to_string_lossy().into_owned(),
+        Some(Arc::clone(&writing)),
+    );
     watching.join().unwrap();
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
     let _ = std::fs::remove_dir_all(&dir);

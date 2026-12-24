@@ -310,8 +310,8 @@ pub struct Interface {
     recolor_rgb: [f32; 3],
     /// The brush in use (its tool, set and place in it) and the one chosen before it with the
     /// same tool, for Previous brush.
-    brush_now: Option<(ToolKind, u32, u32)>,
-    brush_last: Option<(u32, u32)>,
+    brush_now: Option<(ToolKind, u64)>,
+    brush_last: Option<u64>,
     /// The artwork paints on a model; its Lighting Studio, while open.
     model: bool,
     lighting: crate::lighting::LightingStudio,
@@ -1500,14 +1500,13 @@ impl Interface {
     /// one Previous brush goes back to.
     fn follow_brush(&mut self, session: &CanvasSession, tool: ToolKind) {
         let b = session.current_brush();
-        let now = (tool, b.set, b.index);
-        if let Some((was_tool, set, index)) = self.brush_now
+        if let Some((was_tool, was)) = self.brush_now
             && was_tool == tool
-            && (set, index) != (b.set, b.index)
+            && was != b.id
         {
-            self.brush_last = Some((set, index));
+            self.brush_last = Some(was);
         }
-        self.brush_now = Some(now);
+        self.brush_now = Some((tool, b.id));
     }
 
     /// Advanced settings' page, while it is up: a change is kept and the artwork follows it.
@@ -2024,7 +2023,7 @@ impl Interface {
         match self.quick_menu.show(ctx, &mut self.look, session, &mut self.keep_brushes) {
             Some(crate::quick_menu::Ran::Action(action, at)) => self.run_quick_by_person(ctx, session, action, at),
             // a button set to a brush gives it to the current tool
-            Some(crate::quick_menu::Ran::Brush(b)) if session.select_brush(b.set, b.index) => {
+            Some(crate::quick_menu::Ran::Brush(b)) if session.select_brush_by_id(b.id) => {
                 self.keep_brushes = true;
                 self.library.library_changed();
             }
@@ -2141,8 +2140,8 @@ impl Interface {
             QuickAction::LayerOpacity => self.start_layer_opacity(session),
             QuickAction::PreviousBrush => {
                 // back to the brush chosen before this one (and Previous brush comes back here)
-                if let Some((set, index)) = self.brush_last
-                    && session.select_brush(set, index)
+                if let Some(brush) = self.brush_last
+                    && session.select_brush_by_id(brush)
                 {
                     self.keep_brushes = true;
                     self.library.library_changed();
@@ -3185,7 +3184,7 @@ impl Interface {
             return;
         }
         self.choose_tool(session, target);
-        if session.select_brush(brush.set, brush.index) {
+        if session.select_brush_by_id(brush.id) {
             self.keep_brushes = true;
         }
         if self.open == Some(Popover::Brushes) {
@@ -5752,12 +5751,8 @@ mod tests {
         let prefs = crate::prefs::Prefs { cursor_shows: crate::prefs::CursorShows::Both, ..Default::default() };
         let Some(mut w) = Window::open_with(vec2(1200.0, 800.0), prefs) else { return };
         let library = w.session.brush_library();
-        let coromandel = library
-            .iter()
-            .enumerate()
-            .find_map(|(set, s)| s.brushes.iter().position(|b| b.name == "Coromandel").map(|i| (set as u32, i as u32)));
-        let (set, index) = coromandel.expect("the brush reported");
-        assert!(w.session.select_brush(set, index));
+        let coromandel = library.iter().flat_map(|set| &set.brushes).find(|b| b.name == "Coromandel");
+        assert!(w.session.select_brush_by_id(coromandel.expect("the brush reported").id));
         let light = crate::brush_pointer::strokes(2, Color32::BLACK).0;
         let (mut frames, mut sizes, mut furthest) = (0, std::collections::BTreeSet::new(), 0.0f32);
         for size in [0.1, 0.2, 0.35] {

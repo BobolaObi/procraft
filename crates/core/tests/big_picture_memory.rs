@@ -28,6 +28,11 @@ const HELD_MOST: u64 = 32 << 20;
 /// How many brushes are chosen, one after another.
 const BRUSHES: usize = 6;
 
+/// The number of the brush at `set`, `index`.
+fn number(s: &CanvasSession, set: u32, index: u32) -> u64 {
+    s.brush_library()[set as usize].brushes[index as usize].id
+}
+
 /// What the program holds now, and the most it has held, bytes.
 fn held() -> (u64, u64) {
     let stats = dhat::HeapStats::get();
@@ -65,7 +70,7 @@ fn a_big_picture_is_drawn_within_a_bound_and_let_go_of_before_the_next() {
     for (set, index, name, sides) in &chosen {
         let (before, before_most) = held();
         let asked = Instant::now();
-        assert!(s.select_brush(*set, *index));
+        assert!(s.select_brush_by_id(number(&s, *set, *index)));
         settle();
         let took = asked.elapsed();
         let (after, after_most) = held();

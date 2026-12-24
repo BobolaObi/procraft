@@ -140,7 +140,8 @@ private final class LibraryUi {
     var dragged: BrushInfo?
     /// The brushes going with it (it among them, those picked in its set), in their order.
     var draggedWith: [BrushInfo] = []
-    var draggedSet: Int?
+    /// The set dragged, by its number.
+    var draggedSet: UInt64?
     /// Where the finger is, and where on the row it took hold.
     var dragAt = CGPoint.zero
     var grab = CGPoint.zero
@@ -186,7 +187,7 @@ private final class LibraryUi {
         if draggedWith.isEmpty {
             return dragged == b
         }
-        return draggedWith.contains { $0.set == b.set && $0.index == b.index }
+        return draggedWith.contains { $0.id == b.id }
     }
 
     /// What the dragged brushes are over where the finger is: a set's row, or a brush of the set
@@ -263,7 +264,7 @@ private final class LibraryUi {
         guard let from = draggedSet else { return }
         draggedSet = nil
         if let to = setFrames.first(where: { $0.value.contains(dragAt) })?.key {
-            model.moveBrushSet(from: from, to: to)
+            model.moveBrushSet(from, to: to)
         }
     }
 }
@@ -385,7 +386,7 @@ struct BrushLibrary: View {
     }
 
     private var library: some View {
-        let renaming = model.renamingLibrary == model.libraryPlace
+        let renaming = model.renamingLibrary == model.libraryInUse
         // floating in a window of its own: as wide as the window, no arrow, a strip over it and under it
         return Popover(width: floating?.width ?? libraryWidth, arrowX: arrowX, side: floating == nil ? .top : .none) {
             if let floating {
@@ -394,7 +395,7 @@ struct BrushLibrary: View {
             PanelHeader(
                 title: model.libraryName, start: 20, end: 12, height: 52,
                 onTitle: { withAnimation(Motion.menuOpen) { ui.titleMenu.toggle() } },
-                rename: renaming ? { model.renameLibrary(model.libraryPlace, name: $0) } : nil
+                rename: renaming ? { model.renameLibrary(model.libraryInUse, name: $0) } : nil
             ) {
                 if model.pickedBrushes.isEmpty {
                     PcIconView(PcIcons.plusMedium, size: 41, color: Pc.panelGlyph)
@@ -1080,8 +1081,8 @@ private struct SetRow: View {
             // a 40 frame centred 24 in
             PcIconView(model.setIcon(set), size: 40, color: ink)
                 .padding(.leading, 4)
-            if model.renamingSet == index {
-                InlineName(name: set.name, color: ink, fontSize: 14) { model.renameBrushSet(index, name: $0) }
+            if model.renamingSet == set.id {
+                InlineName(name: set.name, color: ink, fontSize: 14) { model.renameBrushSet(set.id, name: $0) }
                     .padding(.leading, 1)
                     .padding(.trailing, 8)
             } else {
@@ -1096,7 +1097,7 @@ private struct SetRow: View {
         }
         .frame(height: 50)
         .background(RoundedRectangle(cornerRadius: 12, style: .circular).fill(fill))
-        .opacity(ui.draggedSet == index ? 0.3 : 1)
+        .opacity(ui.draggedSet == set.id ? 0.3 : 1)
         .background(GeometryReader { g in
             Color.clear.preference(key: SetFrames.self, value: [index: g.frame(in: .named(librarySpace))])
         })
@@ -1114,7 +1115,7 @@ private struct SetRow: View {
                 ui.setMenu = nil
                 let frame = ui.setFrames[index] ?? .zero
                 ui.grab = CGPoint(x: at.x - frame.minX, y: at.y - frame.minY)
-                ui.draggedSet = index
+                ui.draggedSet = set.id
             },
             ended: { ui.dropSet(model) }
         ))
@@ -1366,7 +1367,7 @@ private struct BrushRow: View {
         let tint = (selected ? tints.chosen : tints.other) ?? (Look.shared.light && !selected ? .black : nil)
         let preview = model.previews[key]
         let shape = RoundedRectangle(cornerRadius: 12, style: .circular)
-        let picked = model.pickedBrushes.contains(key)
+        let picked = model.pickedBrushes.contains(brush.id)
         // the current brush counts as picked already
         let pick: (() -> Void)? = recent || selected ? nil : { model.togglePickedBrush(brush) }
         SwipeRow(
@@ -1378,7 +1379,7 @@ private struct BrushRow: View {
                 if let preview {
                     SampleStroke(image: preview, tint: tint)
                 }
-                if model.renamingBrush == key {
+                if model.renamingBrush == brush.id {
                     InlineName(name: brush.name, color: selected || picked ? Color.white : Pc.panelTitle, fontSize: 14) {
                         model.renameBrush(brush, name: $0)
                     }
@@ -1461,14 +1462,14 @@ private struct BrushRow: View {
     }
 }
 
-/// The brushes dragged with `held`: those picked (`picked`, by place "set-index") in its set and
+/// The brushes dragged with `held`: those picked (`picked`, by number) in its set and
 /// it, in their order in its set (`brushes`), when it is one of them (the current brush,
 /// `selected`, counts as picked); else it alone.
-private func draggedTogether(_ held: BrushInfo, picked: [String], selected: Bool, brushes: [BrushInfo]) -> [BrushInfo] {
-    if picked.isEmpty || (!picked.contains(CanvasModel.brushKey(held)) && !selected) {
+private func draggedTogether(_ held: BrushInfo, picked: [UInt64], selected: Bool, brushes: [BrushInfo]) -> [BrushInfo] {
+    if picked.isEmpty || (!picked.contains(held.id) && !selected) {
         return [held]
     }
-    let going = brushes.filter { $0.set == held.set && (picked.contains(CanvasModel.brushKey($0)) || $0.index == held.index) }
+    let going = brushes.filter { $0.set == held.set && (picked.contains($0.id) || $0.id == held.id) }
     return going.isEmpty ? [held] : going
 }
 
@@ -1523,7 +1524,7 @@ private struct DragGhost: View {
             }
             .offset(x: at.x, y: at.y)
             .allowsHitTesting(false)
-        } else if let i = ui.draggedSet, model.brushSets.indices.contains(i) {
+        } else if let i = model.brushSets.firstIndex(where: { $0.id == ui.draggedSet }) {
             let set = model.brushSets[i]
             HStack(spacing: 0) {
                 PcIconView(model.setIcon(set), size: 40, color: .white)
@@ -1641,7 +1642,7 @@ private struct LibraryMenus: View {
             } else {
                 MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                     closeAll()
-                    model.renamingBrush = CanvasModel.brushKey(b)
+                    model.renamingBrush = b.id
                 }
                 MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                     closeAll()
@@ -1710,11 +1711,11 @@ private struct LibraryMenus: View {
         GlassMenu {
             MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 closeAll()
-                model.renamingSet = i
+                model.renamingSet = set.id
             }
             MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 closeAll()
-                model.duplicateBrushSet(i)
+                model.duplicateBrushSet(set.id)
             }
             MenuRow(icon: model.setIcon(set), label: tr("Customize icon"), trailing: PcIcons.menuChevron) {
                 withAnimation(Motion.menuOpen) { ui.iconPicker.toggle() }
@@ -1728,20 +1729,20 @@ private struct LibraryMenus: View {
                 MenuLine()
                 MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
-                    model.question = Question(title: tr("Delete this set and its brushes?")) { model.deleteBrushSet(i) }
+                    model.question = Question(title: tr("Delete this set and its brushes?")) { model.deleteBrushSet(set.id) }
                 }
             }
         }
         .offset(x: at.x, y: at.y)
         .menuTransition(.trailing)
         if ui.iconPicker {
-            iconPicker(i, set: set, frame: frame, rowTop: at.y + 7 + 80)
+            iconPicker(set, frame: frame, rowTop: at.y + 7 + 80)
         }
     }
 
     /// The icons to choose from, right of the menu over the library: under the Customize icon row,
     /// or over it when there is no room below; scrolled to the set's own icon.
-    private func iconPicker(_ i: Int, set: BrushSetInfo, frame: CGRect, rowTop: CGFloat) -> some View {
+    private func iconPicker(_ set: BrushSetInfo, frame: CGRect, rowTop: CGFloat) -> some View {
         let tall: CGFloat = 325
         let below = rowTop + 40
         let room = screen.height - pickerMargin - origin.y
@@ -1759,7 +1760,7 @@ private struct LibraryMenus: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            model.changeBrushSetIcon(i, icon: k)
+                            model.changeBrushSetIcon(set.id, icon: k)
                             closeAll()
                         }
                         .id(k)

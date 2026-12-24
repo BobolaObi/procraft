@@ -802,7 +802,7 @@ pub struct Studio {
     renaming: Option<(String, bool)>,
     values: HashMap<String, f32>,
     /// A new brush: cancelled, it goes.
-    new_brush: Option<(u32, u32)>,
+    new_brush: Option<u64>,
     /// The drawing pad: its canvas, where it shows (points), its picture, whether its first
     /// frame was drawn, its colour, and a stroke on it.
     pub pad: Option<Arc<CanvasSession>>,
@@ -864,7 +864,7 @@ pub struct Studio {
 impl Studio {
     /// Opens the studio on the current tool's brush (`new`: one just made, which Cancel throws
     /// away).
-    pub fn begin(&mut self, ctx: &egui::Context, session: &CanvasSession, new: Option<(u32, u32)>) {
+    pub fn begin(&mut self, ctx: &egui::Context, session: &CanvasSession, new: Option<u64>) {
         self.name = session.studio_begin();
         self.renaming = None;
         self.dual = session.studio_is_dual();
@@ -1126,8 +1126,8 @@ impl Studio {
     /// (a new brush cancelled goes).
     pub fn close(&mut self, session: &CanvasSession, keep: bool) {
         session.studio_end(keep);
-        if !keep && let Some((set, index)) = self.new_brush {
-            session.delete_brush(set, index);
+        if !keep && let Some(brush) = self.new_brush {
+            session.delete_brush_by_id(brush);
         }
         self.new_brush = None;
         self.open = false;
@@ -1263,7 +1263,7 @@ impl Studio {
         if self.uncombine_alert.show(ctx, look) == Some(crate::alert::Answer::Action) {
             let brush = session.current_brush();
             self.close(session, true);
-            session.uncombine_brush(brush.set, brush.index);
+            session.uncombine_brush_by_id(brush.id);
             asked = Some(Asked::Closed);
         }
         self.blend_list_view(ctx, look, session);
@@ -3066,10 +3066,10 @@ mod tests {
     fn a_dual_brush_s_secondary_card_held_offers_uncombine_which_asks_first() {
         let session = CanvasSession::new(64, 64);
         // in the set of ours from before, whose brushes are no dual brushes
-        let ours = session.brush_library().len() as u32 - 1;
+        let ours = session.brush_library().last().unwrap().id;
         // two new brushes of the user's own at its top (ones the app comes with don't combine)
-        assert!(session.new_brush(ours).is_some() && session.new_brush(ours).is_some());
-        assert!(session.select_brush(ours, 0) && session.combine_brushes(ours, 0, 1));
+        let [second, first] = [(); 2].map(|()| session.new_brush_by_id(ours).unwrap());
+        assert!(session.select_brush_by_id(first) && session.combine_brushes_by_id(first, second));
         let mut open = Open {
             ctx: egui::Context::default(),
             look: Look::default(),

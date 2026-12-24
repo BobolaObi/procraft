@@ -484,6 +484,21 @@ const PICTURE_WORK: usize = 16 << 20;
 const PICTURES_AT_ONCE: u64 = 64 << 20;
 
 impl crate::State {
+    /// The number of the brush at `place`; 0, no brush's, if there is none there.
+    pub(crate) fn brush_id(&self, (set, index): (usize, usize)) -> u64 {
+        self.library.get(set).map_or(0, |entry| entry.brush_id(index))
+    }
+
+    /// The brush at `place` as the apps are told of it; none if there is none there.
+    pub(crate) fn brush_info(&self, place: (usize, usize)) -> Option<BrushInfo> {
+        Some(BrushInfo {
+            id: self.brush_id(place),
+            set: u32::try_from(place.0).ok()?,
+            index: u32::try_from(place.1).ok()?,
+            name: self.brush_display_name(place)?,
+        })
+    }
+
     pub(crate) fn brush_display_name(&self, (set, index): (usize, usize)) -> Option<String> {
         let entry = self.library.get(set)?;
         let brush = entry.brushes.get(index)?;
@@ -502,6 +517,11 @@ pub struct BrushInfo {
     pub set: u32,
     pub index: u32,
     pub name: String,
+    /// The brush's number, which stays its own while the app runs: what the app asks to be done to
+    /// it is asked by this (see `brush_numbers.rs`), never by its place, which another brush may
+    /// have by then. 0 for a brush of a library not in use, as its card names it.
+    #[uniffi(default = 0)]
+    pub id: u64,
 }
 
 /// A brush in the Recent set: where it is in the library, and whether it is pinned there.
@@ -511,6 +531,9 @@ pub struct RecentBrush {
     pub index: u32,
     pub name: String,
     pub pinned: bool,
+    /// The brush's number (see [`BrushInfo`]).
+    #[uniffi(default = 0)]
+    pub id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -521,6 +544,9 @@ pub struct BrushSetInfo {
     pub icon: u32,
     /// The brush last chosen in it, if one has been.
     pub chosen: Option<u32>,
+    /// The set's number, as a brush's (see [`BrushInfo`]).
+    #[uniffi(default = 0)]
+    pub id: u64,
 }
 
 /// How many of the library's sample strokes, each `width` x `height` at four bytes a pixel, the app
@@ -558,6 +584,7 @@ impl CanvasSession {
             .iter()
             .enumerate()
             .map(|(s, set)| BrushSetInfo {
+                id: set.id,
                 name: set.display_name(&st.shipped),
                 icon: set.icon,
                 chosen: st.set_choice(s).map(|i| i as u32),
@@ -566,6 +593,7 @@ impl CanvasSession {
                     .iter()
                     .enumerate()
                     .map(|(i, brush)| BrushInfo {
+                        id: set.brush_id(i),
                         set: s as u32,
                         index: i as u32,
                         name: set.brush_display_name(i, brush, &st.shipped),
@@ -582,7 +610,7 @@ impl CanvasSession {
         let name = st
             .brush_display_name((set, index))
             .unwrap_or_else(|| crate::i18n::stock_brush_name(&st.brush(st.tool).name, false));
-        BrushInfo { set: set as u32, index: index as u32, name }
+        BrushInfo { id: st.brush_id((set, index)), set: set as u32, index: index as u32, name }
     }
 
     /// The brush library closed with its lists as `scroll` says: they stand so again when it next
@@ -717,59 +745,6 @@ impl CanvasSession {
         };
     }
 
-    /// Chooses the brush the current tool uses.
-    pub fn select_brush(&self, set: u32, index: u32) -> bool {
-        let mut st = self.shared.lock();
-        let (set, index) = (set as usize, index as usize);
-        if st.library.get(set).and_then(|s| s.brushes.get(index)).is_none() {
-            return false;
-        }
-        // the set left keeps showing the brush it had, the new one this
-        let before = st.brush_ref(st.tool);
-        st.note_choice(before);
-        match st.tool {
-            crate::ToolKind::Paint => st.paint_brush = (set, index),
-            crate::ToolKind::Erase => st.erase_brush = (set, index),
-            crate::ToolKind::Smudge => st.smudge_brush = (set, index),
-        }
-        st.note_choice((set, index));
-        // another brush: the log says which (one line a choice, none as its sliders move)
-        if (set, index) != before {
-            log::info!("{}", crate::log_notes::chosen_line(&crate::log_notes::BrushNote::of(&st, None)));
-        }
-        adopt_preview_pictures(&mut st, (set, index));
-        warm_pictures([st.brush(st.tool)]);
-        st.load_brush_pictures();
-        // a brush a plugin's brush engine draws: its look made now, on a thread of its own, for its
-        // first stroke
-        if let Some(hooks) = st.hooks.clone() {
-            crate::plugin_brushes::look_of(&hooks, st.brush(st.tool), false);
-        }
-        // version 2 plugins subscribed are told, once the canvas is let go
-        let event = crate::plugin_host::PluginEvent::BrushChange;
-        let told = st.v2_listener((set, index) != before, event).map(|hooks| {
-            let name = st.library.get(set).and_then(|s| s.brushes.get(index)).map(|b| b.name.clone());
-            (hooks, name, st.tool)
-        });
-        drop(st);
-        if let Some((hooks, name, tool)) = told {
-            hooks.post_v2(event, &serde_json::json!({ "name": name, "tool": crate::plugin_api::tool_name(tool) }));
-        }
-        true
-    }
-
-    /// The brush last chosen in `set`, or its first brush if none has been or that one is gone;
-    /// none for a set with no brushes. A set opened in the library, tapped or rested on by a dragged
-    /// brush, makes it the current tool's brush at once, so the brush shown highlighted is always
-    /// the one in use (as the original keeps one brush per set, the first until one is chosen).
-    pub fn brush_set_choice(&self, set: u32) -> Option<BrushInfo> {
-        let st = self.shared.lock();
-        let entry = st.library.get(set as usize)?;
-        let index = st.set_choice(set as usize).filter(|&i| i < entry.brushes.len()).unwrap_or(0);
-        let brush = entry.brushes.get(index)?;
-        Some(BrushInfo { set, index: index as u32, name: entry.brush_display_name(index, brush, &st.shipped) })
-    }
-
     /// The colour (0xRRGGBB) the brush library shows its sample strokes in, if a plugin gives one by
     /// the current colour: for the brush in use (`chosen`, its row on the accent) or any other. None:
     /// as the app shows them (white, or black on the light interface's rows). The strokes stay
@@ -787,7 +762,7 @@ impl CanvasSession {
     /// A sample stroke drawn with the brush, white on transparent, fitted into `width` × `height`
     /// pixels.
     pub fn brush_preview(&self, set: u32, index: u32, width: u32, height: u32) -> Option<ThumbnailImage> {
-        let brush = self.library_brush_to_preview(set, index)?;
+        let brush = self.library_brush_to_preview(|_| Some((set as usize, index as usize)))?;
         self.sample_stroke(brush, width, height, true, Some((set, index)))
     }
 
@@ -808,17 +783,11 @@ impl CanvasSession {
         Some(hash.finish())
     }
 
-    /// Brush `index` of `set`'s sample stroke for a file being written: the one the library drew,
-    /// if it is kept, else drawn but not kept (a file of a whole library would push out every
+    /// The sample stroke of the brush of number `id` for a file being written: the one the library
+    /// drew, if it is kept, else drawn but not kept (a file of a whole library would push out every
     /// stroke the library keeps, as it has none of them yet, one by one).
-    pub(crate) fn brush_preview_for_file(
-        &self,
-        set: u32,
-        index: u32,
-        width: u32,
-        height: u32,
-    ) -> Option<ThumbnailImage> {
-        let brush = self.library_brush_to_preview(set, index)?;
+    pub(crate) fn brush_preview_for_file(&self, id: u64, width: u32, height: u32) -> Option<ThumbnailImage> {
+        let brush = self.library_brush_to_preview(|st| st.brush_place(id))?;
         self.sample_stroke(brush, width, height, false, None)
     }
 
@@ -892,10 +861,14 @@ impl CanvasSession {
     /// one open in the studio with its changes (the studio's Preview card follows them; the
     /// picture a brush came with is put back if the studio is cancelled, or closed with the brush
     /// looking as it did, see `keep_studio_thumbnail`).
-    fn library_brush_to_preview(&self, set: u32, index: u32) -> Option<procraft_engine::brush::Brush> {
+    fn library_brush_to_preview(
+        &self,
+        place: impl FnOnce(&crate::State) -> Option<(usize, usize)>,
+    ) -> Option<procraft_engine::brush::Brush> {
         let mut brush = {
             let mut st = self.shared.lock();
-            let mut brush = st.library.get(set as usize)?.brushes.get(index as usize)?.clone();
+            let (set, index) = place(&st)?;
+            let mut brush = st.library.get(set)?.brushes.get(index)?.clone();
             preview_twins(&mut st, &mut brush);
             brush
         };
@@ -981,6 +954,53 @@ impl CanvasSession {
     /// painted with), 0 past its end.
     pub(crate) fn plugin_recent_brush(&self, at: usize) -> i64 {
         self.recent_brushes().get(at).map_or(0, |b| plugin_brush_key(b.set, b.index))
+    }
+
+    /// Chooses the brush at `set`, `index` for the current tool (the core's own: the apps choose one
+    /// by its number, [`Self::select_brush_by_id`]).
+    pub(crate) fn select_brush(&self, set: u32, index: u32) -> bool {
+        self.choose_brush(|_| Some((set as usize, index as usize)))
+    }
+
+    /// Chooses the brush the current tool uses: the one where `place` says, if there is one.
+    pub(crate) fn choose_brush(&self, place: impl FnOnce(&crate::State) -> Option<(usize, usize)>) -> bool {
+        let mut st = self.shared.lock();
+        let Some((set, index)) = place(&st) else { return false };
+        if st.library.get(set).and_then(|s| s.brushes.get(index)).is_none() {
+            return false;
+        }
+        // the set left keeps showing the brush it had, the new one this
+        let before = st.brush_ref(st.tool);
+        st.note_choice(before);
+        match st.tool {
+            crate::ToolKind::Paint => st.paint_brush = (set, index),
+            crate::ToolKind::Erase => st.erase_brush = (set, index),
+            crate::ToolKind::Smudge => st.smudge_brush = (set, index),
+        }
+        st.note_choice((set, index));
+        // another brush: the log says which (one line a choice, none as its sliders move)
+        if (set, index) != before {
+            log::info!("{}", crate::log_notes::chosen_line(&crate::log_notes::BrushNote::of(&st, None)));
+        }
+        adopt_preview_pictures(&mut st, (set, index));
+        warm_pictures([st.brush(st.tool)]);
+        st.load_brush_pictures();
+        // a brush a plugin's brush engine draws: its look made now, on a thread of its own, for its
+        // first stroke
+        if let Some(hooks) = st.hooks.clone() {
+            crate::plugin_brushes::look_of(&hooks, st.brush(st.tool), false);
+        }
+        // version 2 plugins subscribed are told, once the canvas is let go
+        let event = crate::plugin_host::PluginEvent::BrushChange;
+        let told = st.v2_listener((set, index) != before, event).map(|hooks| {
+            let name = st.library.get(set).and_then(|s| s.brushes.get(index)).map(|b| b.name.clone());
+            (hooks, name, st.tool)
+        });
+        drop(st);
+        if let Some((hooks, name, tool)) = told {
+            hooks.post_v2(event, &serde_json::json!({ "name": name, "tool": crate::plugin_api::tool_name(tool) }));
+        }
+        true
     }
 
     /// The key of the brush the current tool uses.

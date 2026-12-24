@@ -27,23 +27,24 @@ fun libraryShownSet(asked: Int?, current: Int, sets: Int): Int = (asked ?: curre
  * does; a new set goes at the top of the library and is shown. A brush that can't be made says why.
  */
 class LibraryAdding {
-    /** The studio is open on a brush just made: Cancel throws it away. */
-    var studioNew = false
+    /** The brush just made that the studio is open on (its number), if it is on one: Cancel throws it away. */
+    var studioNew: ULong? = null
         private set
 
     /** A set just made, for the library page to show once it reads the library again. */
     private var shownNext: Int? = null
 
     /**
-     * A new brush at the top of set [set] of the [sets] in [session]'s library, chosen, then [open]
+     * A new brush at the top of set [set] (its number) of [session]'s library, chosen, then [open]
      * (the studio on it). False, with [tell] saying why, if there is no such set to put it in.
      */
-    fun newBrush(session: CanvasSessionInterface, set: Int, sets: Int, tell: (String) -> Unit, open: () -> Unit): Boolean {
-        if (set !in 0 until sets || session.newBrush(set.toUInt()) == null) {
+    fun newBrush(session: CanvasSessionInterface, set: ULong?, tell: (String) -> Unit, open: () -> Unit): Boolean {
+        val made = set?.let { session.newBrushById(it) }
+        if (made == null) {
             tell(tr("Make a set with +, then brushes in it."))
             return false
         }
-        studioNew = true
+        studioNew = made
         open()
         return true
     }
@@ -58,8 +59,8 @@ class LibraryAdding {
 
     /** The studio closed, [keep] (Done) or not (Cancel): a brush just made and cancelled goes again. */
     fun studioClosed(session: CanvasSessionInterface, keep: Boolean) {
-        if (studioNew && !keep) session.currentBrush().let { session.deleteBrush(it.set, it.index) }
-        studioNew = false
+        if (!keep) studioNew?.let { session.deleteBrushById(it) }
+        studioNew = null
     }
 }
 
@@ -85,8 +86,7 @@ fun endStudio(session: CanvasSessionInterface, adding: LibraryAdding, keep: Bool
     session.studioEnd(keep)
     val renamed = typed.trim()
     if (keep && renamed.isNotEmpty() && renamed != name.trim()) {
-        val b = session.currentBrush()
-        session.renameBrush(b.set, b.index, renamed)
+        session.renameBrushById(session.currentBrush().id, renamed)
     }
     // a brush just made and cancelled goes again
     adding.studioClosed(session, keep)

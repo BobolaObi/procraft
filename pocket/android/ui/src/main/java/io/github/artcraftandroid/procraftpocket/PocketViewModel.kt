@@ -728,7 +728,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return
         if (a == io.github.artcraftandroid.procraft.core.QuickAction.BRUSHES && key != 0uL) {
             val b = s.quickBrush(key)
-            if (b != null && chooseBrush(s, quickKept, b.set, b.index)) {
+            if (b != null && chooseBrush(s, quickKept, b.id)) {
                 keepBrushes.chosen(s)
                 changed()
                 return
@@ -748,28 +748,28 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         return quickButtonLabel(a)
     }
 
-    /** Set Action's pick of brush [index] of set [set]: the button keeps its key (the library follows it about). */
-    fun pickQuickBrush(set: Int, index: Int) {
-        val key = session?.quickBrushKey(set.toUInt(), index.toUInt()) ?: 0uL
+    /** Set Action's pick of brush [brush] (its number): the button keeps its key (the library follows it about). */
+    fun pickQuickBrush(brush: ULong) {
+        val key = session?.quickBrushKeyById(brush) ?: 0uL
         if (key == 0uL) quick.closeSetAction() else quick.pick(io.github.artcraftandroid.procraft.core.QuickAction.BRUSHES, key)
     }
 
     /** What QuickMenu's buttons go back to: the brush before, the onion skin frames before they were turned off. */
     val quickKept = QuickKept()
 
-    /** A brush chosen in the library: the one before kept for Previous brush. */
-    fun selectBrush(set: UInt, index: UInt): Boolean {
+    /** A brush chosen in the library (its number): the one before kept for Previous brush. */
+    fun selectBrush(brush: ULong): Boolean {
         val s = session ?: return false
-        return chooseBrush(s, quickKept, set, index).also { if (it) keepBrushes.chosen(s) }
+        return chooseBrush(s, quickKept, brush).also { if (it) keepBrushes.chosen(s) }
     }
 
     /** The library page's "+": a brush or set made, the studio open on a new brush. */
     val libraryAdding = LibraryAdding()
 
-    /** "+" › Create new brush: a new brush at the top of set [set] (of the library's [sets]), opened in the studio; told why not if it can't be. */
-    fun newBrush(set: Int, sets: Int) {
+    /** "+" › Create new brush: a new brush at the top of set [set] (its number, if one is shown), opened in the studio; told why not if it can't be. */
+    fun newBrush(set: ULong?) {
         val s = session ?: return
-        libraryAdding.newBrush(s, set, sets, ::tell) {
+        libraryAdding.newBrush(s, set, ::tell) {
             libraryChanged()
             openStudio()
             // (a brush a plugin draws opens its plugin's studio instead: nothing for Cancel to throw away here)
@@ -2164,7 +2164,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                             read.destroy()
                             break
                         }
-                        val joined = withContext(Dispatchers.IO) { runCatching { s.addBrushesRead(read, 0u) != null }.getOrDefault(false) }
+                        val joined = withContext(Dispatchers.IO) { runCatching { s.addBrushesRead(read, 0uL) != null }.getOrDefault(false) }
                         read.destroy()
                         if (joined) {
                             added = s

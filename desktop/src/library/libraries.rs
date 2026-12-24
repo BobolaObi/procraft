@@ -157,7 +157,7 @@ impl Library {
         self.card_rects = cards;
         self.draw_card_previews(ui.ctx(), session);
         if let Some(i) = menu_for {
-            self.card_menu_for = Some(i);
+            self.card_menu_for = libraries.get(i).map(|l| l.id);
             self.card_menu.open();
         } else if let Some(i) = opened {
             self.open_library(session, libraries, i);
@@ -167,10 +167,8 @@ impl Library {
     /// Brings library `i` into use and shows it.
     pub(super) fn open_library(&mut self, session: &CanvasSession, libraries: &[BrushLibraryInfo], i: usize) {
         self.showing_libraries = false;
-        if libraries.get(i).is_some_and(|l| l.current) {
-            return;
-        }
-        if session.open_brush_library(i as u32) {
+        let Some(library) = libraries.get(i).filter(|l| !l.current) else { return };
+        if session.open_brush_library_by_id(library.id) {
             self.shown_set = None;
             self.library_changed();
         } else {
@@ -197,7 +195,7 @@ impl Library {
             painter.rect_stroke(card, CARD_CORNER, Stroke::new(2.0, argb(pc::ACCENT)), egui::StrokeKind::Inside);
         }
         let name_at = Rect::from_min_size(card.min + vec2(10.0, 10.0), vec2(card.width() - 20.0, 18.0));
-        if !self.rename_field(ui, session, i, name_at, 14.0) {
+        if !self.rename_field(ui, session, library.id, name_at, 14.0) {
             let name = one_line(ui, &library.name, 14.0, Weight::SemiBold, argb(PANEL_TITLE), name_at.width());
             crate::look::draw_layout(&painter, name_at.min, name, argb(PANEL_TITLE));
         }
@@ -248,9 +246,9 @@ impl Library {
         }
     }
 
-    /// While library `i` is renamed, its name typed in place at `at`; true if it is being.
-    pub(super) fn rename_field(&mut self, ui: &mut Ui, session: &CanvasSession, i: usize, at: Rect, size: f32) -> bool {
-        let Some((_, typed, focused)) = self.renaming_library.as_mut().filter(|(r, _, _)| *r == i) else {
+    /// While the library of number `id` is renamed, its name typed in place at `at`; true if it is being.
+    pub(super) fn rename_field(&mut self, ui: &mut Ui, session: &CanvasSession, id: u64, at: Rect, size: f32) -> bool {
+        let Some((_, typed, focused)) = self.renaming_library.as_mut().filter(|(r, _, _)| *r == id) else {
             return false;
         };
         let mut output = egui::TextEdit::singleline(typed)
@@ -273,7 +271,7 @@ impl Library {
         } else if output.response.lost_focus() {
             let name = typed.clone();
             self.renaming_library = None;
-            session.rename_brush_library(i as u32, name);
+            session.rename_brush_library_by_id(id, name);
         }
         true
     }
@@ -310,9 +308,8 @@ impl Library {
         self.title_menu.close();
         match *label {
             "Rename" => {
-                let place = libraries.iter().position(|l| l.current).unwrap_or(0);
-                let name = libraries.get(place).map(|l| l.name.clone()).unwrap_or_default();
-                self.renaming_library = Some((place, name, false));
+                let in_use = libraries.iter().find(|l| l.current);
+                self.renaming_library = in_use.map(|l| (l.id, l.name.clone(), false));
             }
             "Share" => {
                 let name = libraries.iter().find(|l| l.current).map_or("Brushes", |l| l.name.as_str());
@@ -381,7 +378,11 @@ impl Library {
         libraries: &[BrushLibraryInfo],
         backdrops: &mut Vec<f32>,
     ) {
-        let Some(i) = self.card_menu_for else { return };
+        let Some(id) = self.card_menu_for else { return };
+        let Some(i) = libraries.iter().position(|l| l.id == id) else {
+            self.card_menu.close();
+            return;
+        };
         let Some(card) = self.card_rects.iter().find(|(c, _)| *c == i).map(|(_, r)| *r) else { return };
         let ink = menu::INK;
         let mut entries = vec![
@@ -403,16 +404,16 @@ impl Library {
         match *label {
             "Rename" => {
                 let name = libraries.get(i).map(|l| l.name.clone()).unwrap_or_default();
-                self.renaming_library = Some((i, name, false));
+                self.renaming_library = Some((id, name, false));
             }
             "Duplicate" => {
                 self.forget_cards();
-                if session.duplicate_brush_library(i as u32).is_none() {
+                if session.duplicate_brush_library_by_id(id).is_none() {
                     log::error!("brush library {i} couldn't be copied");
                 }
             }
             _ => {
-                self.delete_what = Some(Deleting::Library(i as u32));
+                self.delete_what = Some(Deleting::Library(id));
                 self.deleting.open(
                     tr("Delete this library?"),
                     tr("Its sets and brushes go with it."),

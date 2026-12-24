@@ -30,13 +30,21 @@ class PocketLibraryAddTest {
     private val dir = "src/main/java/io/github/artcraftandroid/procraftpocket"
 
     /**
-     * A library as the core keeps it: its sets' brushes by name and the brush in use. A new brush
-     * goes at the top of its set and is chosen; a new set goes at the top; a brush deleted leaves
-     * the one below in use.
+     * A library as the core keeps it: its sets' brushes by name and the brush in use, each set and
+     * brush with a number of its own. A new brush goes at the top of its set and is chosen; a new
+     * set goes at the top; a brush deleted leaves the one below in use.
      */
     private class Library(vararg sets: List<String>) {
-        val sets = sets.map { it.toMutableList() }.toMutableList()
+        private class Brush(val id: Int, val name: String)
+        private class Set(val id: Int, val brushes: MutableList<Brush>)
+
+        private var numbers = 0
+        private val held = sets.map { set -> Set(++numbers, set.map { Brush(++numbers, it) }.toMutableList()) }.toMutableList()
+        val sets get() = held.map { set -> set.brushes.map { it.name } }
         var current = 0 to 0
+
+        /** Set [i]'s number, none if there is no such set. */
+        fun set(i: Int): ULong? = held.getOrNull(i)?.id?.toULong()
         val calls = mutableListOf<String>()
         val session = Proxy.newProxyInstance(CanvasSessionInterface::class.java.classLoader, arrayOf(CanvasSessionInterface::class.java)) { _, m, args ->
             // Kotlin's unsigned arguments give the method a suffixed name, and come as Int
@@ -44,21 +52,20 @@ class PocketLibraryAddTest {
             val a = args.orEmpty().map { (it as Number).toInt() }
             calls += name + a.joinToString(", ", "(", ")")
             when (name) {
-                "newBrush" -> this.sets.getOrNull(a[0])?.let {
-                    it.add(0, "Untitled Brush")
-                    current = a[0] to 0
-                    0u
+                "newBrushById" -> held.withIndex().firstOrNull { it.value.id == a[0] }?.let { (i, set) ->
+                    set.brushes.add(0, Brush(++numbers, "Untitled Brush"))
+                    current = i to 0
+                    numbers.toULong()
                 }
                 "newBrushSet" -> {
-                    this.sets.add(0, mutableListOf())
+                    held.add(0, Set(++numbers, mutableListOf()))
                     current = current.first + 1 to current.second
                     0
                 }
-                "currentBrush" -> BrushInfo(current.first.toUInt(), current.second.toUInt(), this.sets.getOrNull(current.first)?.getOrNull(current.second) ?: "")
-                "deleteBrush" -> this.sets.getOrNull(a[0])?.takeIf { a[1] in it.indices }?.let {
-                    it.removeAt(a[1])
-                    true
-                } ?: false
+                "currentBrush" -> held.getOrNull(current.first)?.brushes?.getOrNull(current.second).let {
+                    BrushInfo(current.first.toUInt(), current.second.toUInt(), it?.name ?: "", it?.id?.toULong() ?: 0uL)
+                }
+                "deleteBrushById" -> held.any { set -> set.brushes.removeAll { it.id == a[0] } }
                 else -> null
             }
         } as CanvasSessionInterface
@@ -85,18 +92,18 @@ class PocketLibraryAddTest {
         var opened = 0
         val told = mutableListOf<String>()
         // the second set shown: the brush at its top, chosen, and the studio open on it
-        assertTrue(adding.newBrush(lib.session, 1, 2, { told += it }) { opened++ })
+        assertTrue(adding.newBrush(lib.session, lib.set(1), { told += it }) { opened++ })
         assertEquals(listOf("Untitled Brush", "Chalk", "Charcoal"), lib.sets[1])
         assertEquals(1 to 0, lib.current)
         assertEquals(1, opened)
-        assertTrue(adding.studioNew)
+        assertTrue(adding.studioNew != null)
         assertEquals(emptyList<String>(), told)
         // Cancel: it goes again
         adding.studioClosed(lib.session, keep = false)
         assertEquals(listOf("Chalk", "Charcoal"), lib.sets[1])
-        assertFalse(adding.studioNew)
+        assertNull(adding.studioNew)
         // Done keeps it
-        assertTrue(adding.newBrush(lib.session, 1, 2, { told += it }) { opened++ })
+        assertTrue(adding.newBrush(lib.session, lib.set(1), { told += it }) { opened++ })
         adding.studioClosed(lib.session, keep = true)
         assertEquals(listOf("Untitled Brush", "Chalk", "Charcoal"), lib.sets[1])
         // the studio opened on a brush that was there before: Cancel only undoes its edits
@@ -104,6 +111,11 @@ class PocketLibraryAddTest {
         assertEquals(listOf("Untitled Brush", "Chalk", "Charcoal"), lib.sets[1])
         assertEquals(listOf("Pencil", "Ink"), lib.sets[0])
         assertEquals(2, opened)
+        // another brush in use by the time the studio is cancelled: the one just made goes, not that
+        assertTrue(adding.newBrush(lib.session, lib.set(1), { told += it }) { opened++ })
+        lib.current = 0 to 1
+        adding.studioClosed(lib.session, keep = false)
+        assertEquals(listOf(listOf("Pencil", "Ink"), listOf("Untitled Brush", "Chalk", "Charcoal")), lib.sets)
     }
 
     @Test
@@ -121,7 +133,7 @@ class PocketLibraryAddTest {
         assertEquals(1, libraryShownSet(null, lib.current.first, lib.sets.size))
         // "+" › Create new brush in the empty set: made, opened in the studio
         var opened = false
-        assertTrue(adding.newBrush(lib.session, 0, lib.sets.size, { error("told $it") }) { opened = true })
+        assertTrue(adding.newBrush(lib.session, lib.set(0), { error("told $it") }) { opened = true })
         assertEquals(listOf(listOf("Untitled Brush"), listOf("Pencil")), lib.sets)
         assertTrue(opened)
         assertEquals(0 to 0, lib.current)
@@ -133,17 +145,17 @@ class PocketLibraryAddTest {
         val adding = LibraryAdding()
         val told = mutableListOf<String>()
         var opened = false
-        assertFalse(adding.newBrush(lib.session, 0, 0, { told += it }) { opened = true })
+        assertFalse(adding.newBrush(lib.session, null, { told += it }) { opened = true })
         assertEquals(listOf("Make a set with +, then brushes in it."), told)
         assertFalse(opened)
-        assertFalse(adding.studioNew)
+        assertNull(adding.studioNew)
         assertEquals("nothing asked of the core", emptyList<String>(), lib.calls)
         // the brush in use's set lies in another library: the page shows a set of this one
         assertEquals(0, libraryShownSet(null, 7, 0))
         assertEquals(2, libraryShownSet(null, 7, 3))
         // then a set, and a brush in it
         adding.newSet(lib.session)
-        assertTrue(adding.newBrush(lib.session, libraryShownSet(adding.takeShown(), 7, lib.sets.size), lib.sets.size, { told += it }) { opened = true })
+        assertTrue(adding.newBrush(lib.session, lib.set(libraryShownSet(adding.takeShown(), 7, lib.sets.size)), { told += it }) { opened = true })
         assertTrue(opened)
         assertEquals(listOf(listOf("Untitled Brush")), lib.sets)
     }
@@ -176,9 +188,9 @@ class PocketLibraryAddTest {
     fun thePagesPlusAndTheStudioGoThroughIt() {
         val page = File("$dir/PocketBrushes.kt").readText()
         // no brush made straight from "+", with nothing opened and nothing said
-        assertFalse(page.contains("session.newBrush("))
+        assertFalse(page.contains("session.newBrush"))
         assertTrue(page.contains("libraryAddMenu("))
-        assertTrue(page.contains("newBrush = { vm.newBrush(shown, sets.size) }"))
+        assertTrue(page.contains("newBrush = { vm.newBrush(sets.getOrNull(shown)?.id) }"))
         assertTrue(page.contains("newSet = { vm.newBrushSet() }"))
         // the studio's Cancel and Done, and its closing any other way
         assertTrue(page.contains("endStudio(session, vm.libraryAdding, keep, name, typedName.value)"))
@@ -187,7 +199,7 @@ class PocketLibraryAddTest {
         // an empty library says how to fill it, in the full interface's words
         assertTrue(page.contains("tr(\"This library has no brushes yet\")"))
         val vm = File("$dir/PocketViewModel.kt").readText()
-        assertTrue(vm.contains("libraryAdding.newBrush(s, set, sets, ::tell)"))
+        assertTrue(vm.contains("libraryAdding.newBrush(s, set, ::tell)"))
         assertTrue(vm.contains("openStudio()"))
     }
 }

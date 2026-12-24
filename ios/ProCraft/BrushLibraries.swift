@@ -62,7 +62,7 @@ struct LibraryTitleMenu: View {
         GlassMenu(system: true) {
             MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 close()
-                model.renamingLibrary = model.libraryPlace
+                model.renamingLibrary = model.libraryInUse
             }
             MenuRow(icon: PcIcons.menuShare, label: tr("Share")) {
                 close()
@@ -110,7 +110,7 @@ struct LibrariesPanel: View {
 
     var body: some View {
         let showing = model.showingLibraries
-        let renaming = !showing && model.renamingLibrary == model.libraryPlace
+        let renaming = !showing && model.renamingLibrary == model.libraryInUse
         Popover(width: floating?.width ?? brushLibraryWidth, arrowX: arrowX, side: floating == nil ? .top : .none) {
             if let floating {
                 FloatingTopStrip(frame: floating)
@@ -118,7 +118,7 @@ struct LibrariesPanel: View {
             PanelHeader(
                 title: showing ? tr("Brush Libraries") : model.libraryName, start: 20, end: 12, height: 52,
                 onTitle: { withAnimation(Motion.menuOpen) { ui.titleMenu = true } },
-                rename: renaming ? { model.renameLibrary(model.libraryPlace, name: $0) } : nil
+                rename: renaming ? { model.renameLibrary(model.libraryInUse, name: $0) } : nil
             ) {
                 PcIconView(PcIcons.plusMedium, size: 41, color: Pc.panelGlyph)
                     .frame(width: 41, height: 40)
@@ -240,8 +240,8 @@ private struct LibraryCard: View {
             .frame(maxHeight: .infinity, alignment: .top)
             // its name over them, its middle 14.5 down
             Group {
-                if model.renamingLibrary == index {
-                    InlineName(name: library.name, color: Pc.panelTitle, fontSize: 14) { model.renameLibrary(index, name: $0) }
+                if model.renamingLibrary == library.id {
+                    InlineName(name: library.name, color: Pc.panelTitle, fontSize: 14) { model.renameLibrary(library.id, name: $0) }
                 } else {
                     Text(verbatim: library.name)
                         .font(.system(size: 14, weight: .semibold))
@@ -272,11 +272,11 @@ private struct LibraryCard: View {
                 .onEnded { value in
                     withAnimation(Motion.swipeSettle) { zoom = 1 }
                     if value.magnification > pinchToLibrary {
-                        model.openLibrary(index)
+                        model.openLibrary(library.id)
                     }
                 }
         )
-        .onTapGesture { model.openLibrary(index) }
+        .onTapGesture { model.openLibrary(library.id) }
         .onLongPressGesture(minimumDuration: 0.5, maximumDistance: 10) {
             withAnimation(Motion.menuOpen) { ui.cardMenu = index }
         }
@@ -520,26 +520,25 @@ private struct LibrariesMenus: View {
     /// Over a card held, centred on it a quarter of the way down: rename, duplicate or delete it
     /// (not the only one).
     private func cardMenu(_ i: Int, frame: CGRect) -> some View {
+        let library = model.brushLibraries[i].id
         let canDelete = model.brushLibraries.count > 1
         let height: CGFloat = 14 + 80 + (canDelete ? 23 + 40 : 0)
         let at = kept(CGPoint(x: frame.midX - glassMenuWidth / 2, y: frame.minY + frame.height / 4), CGSize(width: glassMenuWidth, height: height))
         return GlassMenu {
             MenuRow(icon: PcIcons.menuRename, label: tr("Rename")) {
                 closeAll()
-                model.renamingLibrary = i
+                model.renamingLibrary = library
             }
             MenuRow(icon: PcIcons.menuDuplicate, label: tr("Duplicate")) {
                 closeAll()
-                model.duplicateLibrary(i)
+                model.duplicateLibrary(library)
             }
             if canDelete {
                 MenuLine(gap: 11)
                 MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
-                    // as the cards are now: they may move while the question is up
-                    let shown = model.brushLibraries
                     model.question = Question(title: tr("Delete this library?"), message: tr("Its sets and brushes go with it.")) {
-                        model.deleteLibrary(i, of: shown)
+                        model.deleteLibrary(library)
                     }
                 }
             }

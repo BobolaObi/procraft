@@ -161,24 +161,24 @@ class PocketQuickActionsTest {
     @Test
     fun previousBrushGoesBackToTheBrushBeforeAndAgainComesBack() {
         val kept = QuickKept()
-        val c = Canvas(mapOf("currentBrush" to BrushInfo(0u, 1u, "Echidna"), "selectBrush" to true))
+        val c = Canvas(mapOf("currentBrush" to BrushInfo(0u, 1u, "Echidna", 11uL), "selectBrushById" to true))
         // nothing chosen yet: nothing to go back to
         assertEquals(QuickAfter.Nothing, run(QuickAction.PREVIOUS_BRUSH, c, kept))
-        // a brush chosen in the library (set 2, brush 5) keeps the one it had
-        assertTrue(chooseBrush(c.session, kept, 2u, 5u))
-        assertEquals(0u to 1u, kept.brushBefore)
-        val back = Canvas(mapOf("currentBrush" to BrushInfo(2u, 5u, "Scopus"), "selectBrush" to true))
+        // a brush chosen in the library keeps the one it had
+        assertTrue(chooseBrush(c.session, kept, 25uL))
+        assertEquals(11uL, kept.brushBefore)
+        val back = Canvas(mapOf("currentBrush" to BrushInfo(2u, 5u, "Scopus", 25uL), "selectBrushById" to true))
         assertEquals(QuickAfter.Changed, run(QuickAction.PREVIOUS_BRUSH, back, kept))
-        assertEquals(listOf("selectBrush(0, 1)"), back.changes)
+        assertEquals(listOf("selectBrushById(11)"), back.changes)
         // and the one left is the one to come back to
-        assertEquals(2u to 5u, kept.brushBefore)
+        assertEquals(25uL, kept.brushBefore)
         // the same brush again keeps the one before
-        val same = Canvas(mapOf("currentBrush" to BrushInfo(0u, 1u, "Echidna"), "selectBrush" to true))
-        chooseBrush(same.session, kept, 0u, 1u)
-        assertEquals(2u to 5u, kept.brushBefore)
+        val same = Canvas(mapOf("currentBrush" to BrushInfo(0u, 1u, "Echidna", 11uL), "selectBrushById" to true))
+        chooseBrush(same.session, kept, 11uL)
+        assertEquals(25uL, kept.brushBefore)
         // the library's taps and a brush button go through it
-        assertTrue(File("$dir/PocketBrushes.kt").readText().contains("vm.selectBrush(b.set, b.index)"))
-        assertTrue(File("$dir/PocketViewModel.kt").readText().contains("chooseBrush(s, quickKept, b.set, b.index)"))
+        assertTrue(File("$dir/PocketBrushes.kt").readText().contains("vm.selectBrush(b.id)"))
+        assertTrue(File("$dir/PocketViewModel.kt").readText().contains("chooseBrush(s, quickKept, b.id)"))
     }
 
     @Test

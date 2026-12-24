@@ -220,6 +220,12 @@ fn drop_over(
     })
 }
 
+/// The number of the brush at `key` of `library`, as the core knows it by whatever joins or goes
+/// (0, no brush's, if there is none there).
+fn number_at(library: &[BrushSetInfo], (set, index): (u32, u32)) -> u64 {
+    library.get(set as usize).and_then(|s| s.brushes.get(index as usize)).map_or(0, |b| b.id)
+}
+
 /// What a press on a brush that has moved `d` (points) from where it went down is, once it can be
 /// told: plainly sideways it slides the brush; else, gone up or down, the list has it.
 fn way_moved(d: Vec2) -> Option<Way> {
@@ -240,6 +246,7 @@ fn way_moved(d: Vec2) -> Option<Way> {
 struct Press {
     list: f32,
     key: (u32, u32),
+    id: u64,
     origin: Pos2,
     since: Instant,
     way: Way,
@@ -254,6 +261,7 @@ struct Press {
 #[derive(Clone, Copy)]
 struct SetPress {
     set: usize,
+    id: u64,
     origin: Pos2,
     since: Instant,
     grab: Vec2,
@@ -275,12 +283,12 @@ struct Pinch {
 /// What Delete asks about.
 #[derive(Clone, Copy)]
 enum Deleting {
-    Set(u32),
-    Brush(u32, u32),
-    Picked,
-    Library(u32),
+    Set(u64),
+    Brush(u64),
+    Picked(Vec<u64>),
+    Library(u64),
     /// A changed brush that came with the app, back to how it came (asked as a reset, not a delete).
-    Reset(u32, u32),
+    Reset(u64),
 }
 
 #[derive(Default)]
@@ -308,19 +316,19 @@ pub struct Library {
     plus_menu: Menu,
     /// The shown set's menu, and which set it is for.
     set_menu: Menu,
-    set_menu_for: Option<usize>,
+    set_menu_for: Option<u64>,
     /// The set's icons to choose from (Customize icon), and whether it has been scrolled to the
     /// set's own.
     icon_picker: Menu,
     picker_scrolled: bool,
     /// A set renamed in place: which, the name as typed, and whether it has been focused.
-    renaming_set: Option<(usize, String, bool)>,
+    renaming_set: Option<(u64, String, bool)>,
     /// A brush's menu (a brush held), and for which brush (in the Recent set, whether it is
     /// pinned there); a brush renamed in place from it: which, the name as typed, and whether it
     /// has been focused.
     brush_menu: Menu,
-    brush_menu_for: Option<((u32, u32), Option<bool>)>,
-    renaming_brush: Option<((u32, u32), String, bool)>,
+    brush_menu_for: Option<(u64, Option<bool>)>,
+    renaming_brush: Option<(u64, String, bool)>,
     deleting: Alert,
     delete_what: Option<Deleting>,
     /// Every library's card shows rather than the one in use; the title's menu; the plus's menu
@@ -330,8 +338,8 @@ pub struct Library {
     title_menu: Menu,
     libraries_plus: Menu,
     card_menu: Menu,
-    card_menu_for: Option<usize>,
-    renaming_library: Option<(usize, String, bool)>,
+    card_menu_for: Option<u64>,
+    renaming_library: Option<(u64, String, bool)>,
     card_rects: Vec<(usize, Rect)>,
     /// The cards' brush strokes, drawn small, by library, set and place (none: it can't be).
     card_previews: HashMap<(u32, u32, u32), Option<TextureHandle>>,
@@ -355,6 +363,8 @@ pub struct Library {
     /// order, and the dragged cell's size (its row may go as another set opens); the set it is
     /// over, and since when (held there a moment, it opens).
     dragged_with: Vec<(u32, u32)>,
+    /// The numbers of the brushes being dragged, in their set's order.
+    dragging: Vec<u64>,
     dragged_size: Vec2,
     spring: Option<(usize, Instant)>,
     /// How far the brushes list is scrolled.
@@ -383,7 +393,7 @@ pub struct Library {
     pub changed: bool,
     stale: bool,
     /// The studio asked for: on the brush now chosen, or on one just made (Cancel throws it away).
-    pub studio: Option<Option<(u32, u32)>>,
+    pub studio: Option<Option<u64>>,
     /// Brush files read on threads of their own (another app's big ones take a while): each
     /// batch's brushes come back (a file that held none left out; none at all if Cancel stopped
     /// it) with what plugins' brush engines said of them, and whether to say that they came in.
@@ -585,7 +595,8 @@ impl Library {
     fn add_read(&mut self, session: &CanvasSession, read: Vec<ReadBrushes>) -> bool {
         let mut any = false;
         for brushes in read {
-            let shown = self.shown_set.filter(|_| !self.recent).unwrap_or(session.current_brush().set as usize) as u32;
+            let shown = self.shown_set.filter(|_| !self.recent).unwrap_or(session.current_brush().set as usize);
+            let shown = session.brush_library().get(shown).map_or(0, |set| set.id);
             if let Some(set) = session.add_read_brushes(brushes, shown) {
                 self.shown_set = Some(set as usize);
                 self.recent = false;
@@ -770,8 +781,8 @@ impl Library {
                         self.spring = None;
                         self.shown_set = Some(i);
                         self.recent = false;
-                        if let Some(b) = session.brush_set_choice(i as u32) {
-                            session.select_brush(b.set, b.index);
+                        if let Some(b) = library.get(i).and_then(|set| session.brush_set_choice_by_id(set.id)) {
+                            session.select_brush_by_id(b.id);
                             self.changed = true;
                         }
                     } else {
@@ -817,7 +828,8 @@ impl Library {
             let body = panel::body_in(ui.ctx(), rect);
             // the library in use's name (typed over while it is renamed), or every library's
             let name = libraries.get(place).map_or("Brush library", |l| l.name.as_str());
-            let renaming = !self.showing_libraries && self.renaming_library.as_ref().is_some_and(|r| r.0 == place);
+            let renaming = !self.showing_libraries
+                && self.renaming_library.as_ref().is_some_and(|r| libraries.get(place).is_some_and(|l| l.id == r.0));
             let heading = match (self.showing_libraries, renaming) {
                 (true, _) => tr("Brush libraries"),
                 (false, true) => "",
@@ -830,7 +842,7 @@ impl Library {
             }
             if renaming {
                 let field = Rect::from_min_size(pos2(body.left() + 20.0, body.top() + 17.0), vec2(300.0, 30.0));
-                self.rename_field(ui, session, place, field, 24.0);
+                self.rename_field(ui, session, libraries.get(place).map_or(0, |l| l.id), field, 24.0);
             }
             // the plus: new brushes and sets, and importing; over the cards, a new library
             plus = Rect::from_min_size(pos2(body.right() - 12.0 - 41.0, body.top() + 12.0), vec2(41.0, 40.0));
@@ -936,7 +948,7 @@ impl Library {
                                         if faint {
                                             ui.multiply_opacity(0.3);
                                         }
-                                        self.set_row(ui, look, session, i, set, i == shown && !recent, fill)
+                                        self.set_row(ui, look, session, set, i == shown && !recent, fill)
                                     })
                                     .inner;
                                 set_rects.push((i, at));
@@ -952,6 +964,7 @@ impl Library {
                                 {
                                     self.set_press = Some(SetPress {
                                         set: i,
+                                        id: set.id,
                                         origin: p,
                                         since: Instant::now(),
                                         grab: p - at.min,
@@ -1110,14 +1123,14 @@ impl Library {
 
         if let Some(i) = set_tapped {
             if i == shown && !recent {
-                self.set_menu_for = Some(i);
+                self.set_menu_for = library.get(i).map(|set| set.id);
                 self.set_menu.open();
             } else {
                 self.shown_set = Some(i);
                 self.recent = false;
                 // the brush last chosen in it becomes the one in use, as it shows highlighted
-                if let Some(b) = session.brush_set_choice(i as u32) {
-                    session.select_brush(b.set, b.index);
+                if let Some(b) = library.get(i).and_then(|set| session.brush_set_choice_by_id(set.id)) {
+                    session.select_brush_by_id(b.id);
                     self.changed = true;
                 }
             }
@@ -1137,7 +1150,7 @@ impl Library {
             } else if !self.picked.is_empty() {
                 self.picked.clear();
             } else {
-                session.select_brush(key.0, key.1);
+                session.select_brush_by_id(number_at(&library, key));
                 self.changed = true;
                 // the brush in use opens in the studio; another becomes the brush
                 if selected {
@@ -1155,39 +1168,40 @@ impl Library {
             self.recent = false;
             self.shown_set = Some(key.0 as usize);
             self.found = Some(key);
-            session.select_brush(key.0, key.1);
+            session.select_brush_by_id(number_at(&library, key));
             self.changed = true;
         }
         if let Some((key, name, chose)) = swipe_chose {
             self.swiped = None;
+            let id = number_at(&library, key);
             match chose {
                 Swiped::Share => {
-                    if let Some(bytes) = session.brush_as_file(key.0, key.1) {
+                    if let Some(bytes) = session.brush_as_file_by_id(id) {
                         crate::files::save_file(&bytes, &name, "brush", tr("Brush"));
                     }
                 }
                 Swiped::Duplicate => {
-                    if session.duplicate_brush(key.0, key.1).is_some() {
+                    if session.duplicate_brush_by_id(id) {
                         self.library_changed();
                     }
                 }
-                Swiped::Delete => self.ask_delete(Deleting::Brush(key.0, key.1)),
-                Swiped::Reset => self.ask_delete(Deleting::Reset(key.0, key.1)),
+                Swiped::Delete => self.ask_delete(Deleting::Brush(id)),
+                Swiped::Reset => self.ask_delete(Deleting::Reset(id)),
                 // shown in its own set, chosen there
                 Swiped::Find => {
                     self.recent = false;
                     self.shown_set = Some(key.0 as usize);
                     self.found = Some(key);
-                    session.select_brush(key.0, key.1);
+                    session.select_brush_by_id(number_at(&library, key));
                     self.changed = true;
                 }
                 Swiped::Pin | Swiped::Unpin => {
-                    self.changed |= session.pin_recent_brush(key.0, key.1, matches!(chose, Swiped::Pin));
+                    self.changed |= session.pin_recent_brush_by_id(id, matches!(chose, Swiped::Pin));
                 }
-                Swiped::Clear => self.changed |= session.clear_recent_brush(key.0, key.1),
+                Swiped::Clear => self.changed |= session.clear_recent_brush_by_id(id),
             }
         }
-        self.plus_menu(ctx, look, session, plus, shown, backdrops);
+        self.plus_menu(ctx, look, session, &library, plus, shown, backdrops);
         self.set_menu(ctx, look, session, &library, backdrops);
         self.title_menu(ctx, look, session, title_row, &libraries, backdrops);
         if let Some(row) = recent_row {
@@ -1199,28 +1213,26 @@ impl Library {
         self.follow_pinch(ctx, session, rect, &libraries);
         if self.deleting.show(ctx, look) == Some(Answer::Action) {
             match self.delete_what.take() {
-                Some(Deleting::Set(i)) => {
-                    if session.delete_brush_set(i) {
-                        let at = i as usize;
+                Some(Deleting::Set(id)) => {
+                    let at = library.iter().position(|set| set.id == id);
+                    if let Some(at) = at.filter(|_| session.delete_brush_set_by_id(id)) {
                         self.shown_set = Some(if shown >= at { shown.saturating_sub(1) } else { shown });
                         self.library_changed();
                     }
                 }
-                Some(Deleting::Brush(set, index)) if session.delete_brush(set, index) => self.library_changed(),
-                Some(Deleting::Picked) => {
-                    // from the last up, so the places of the rest hold
-                    self.picked.sort_unstable();
-                    for (set, index) in self.picked.iter().rev() {
-                        session.delete_brush(*set, *index);
+                Some(Deleting::Brush(id)) if session.delete_brush_by_id(id) => self.library_changed(),
+                Some(Deleting::Picked(brushes)) => {
+                    for id in brushes {
+                        session.delete_brush_by_id(id);
                     }
                     self.library_changed();
                 }
-                Some(Deleting::Library(i)) if session.delete_brush_library(i) => {
+                Some(Deleting::Library(id)) if session.delete_brush_library_by_id(id) => {
                     // the one in use may be another now
                     self.shown_set = None;
                     self.library_changed();
                 }
-                Some(Deleting::Reset(set, index)) if session.reset_brush(set, index) => {
+                Some(Deleting::Reset(id)) if session.reset_brush_by_id(id) => {
                     self.library_changed();
                     self.changed = true;
                 }
@@ -1245,20 +1257,22 @@ impl Library {
         };
         let delete = Rect::from_min_size(pos2(right - 63.0, top), vec2(63.0, 32.0));
         if word(ui, "Delete", delete, "delete picked") {
-            self.ask_delete(Deleting::Picked);
+            let library = session.brush_library();
+            self.ask_delete(Deleting::Picked(self.picked.iter().map(|&key| number_at(&library, key)).collect()));
         }
         // two picked (the current brush counts): Combine, which a combined one among them refuses
         let current = session.current_brush();
         let pair = match self.picked[..] {
-            [(set, index)] if set == current.set => Some(index),
+            [key] if key.0 == current.set => Some(key),
             _ => None,
         };
         if let Some(second) = pair {
             let combine = Rect::from_min_size(pos2(delete.left() - 4.0 - 80.0, top), vec2(80.0, 32.0));
             if word(ui, "Combine", combine, "combine picked") {
-                if let Some(refusal) = session.combine_refusal(current.set, current.index, second) {
+                let second = number_at(&session.brush_library(), second);
+                if let Some(refusal) = session.combine_refusal_by_id(current.id, second) {
                     self.notice = Some(refusal);
-                } else if session.combine_brushes(current.set, current.index, second) {
+                } else if session.combine_brushes_by_id(current.id, second) {
                     self.library_changed();
                 }
             }
@@ -1269,7 +1283,7 @@ impl Library {
         let title = match what {
             Deleting::Set(_) => tr("Delete this set and its brushes?"),
             Deleting::Brush(..) => tr("Delete this brush?"),
-            Deleting::Picked => tr("Delete these brushes?"),
+            Deleting::Picked(_) => tr("Delete these brushes?"),
             Deleting::Library(_) => tr("Delete this library?"),
             Deleting::Reset(..) => procraft_core::tr("Reset brush?"),
         };
@@ -1295,6 +1309,7 @@ impl Library {
         ctx: &egui::Context,
         look: &mut Look,
         session: &Arc<CanvasSession>,
+        library: &[BrushSetInfo],
         plus: Rect,
         shown: usize,
         backdrops: &mut Vec<f32>,
@@ -1321,18 +1336,16 @@ impl Library {
         match *label {
             // a new brush, opened in the studio
             "Create new brush" => {
-                if let Some(index) = session.new_brush(shown as u32) {
-                    session.select_brush(shown as u32, index);
+                if let Some(id) = library.get(shown).and_then(|set| session.new_brush_by_id(set.id)) {
                     self.library_changed();
-                    self.studio = Some(Some((shown as u32, index)));
+                    self.studio = Some(Some(id));
                 }
             }
             "Create new set" => {
                 let set = session.new_brush_set() as usize;
                 self.shown_set = Some(set);
                 self.recent = false;
-                let name = session.brush_library().get(set).map(|s| s.name.clone()).unwrap_or_default();
-                self.renaming_set = Some((set, name, false));
+                self.renaming_set = session.brush_library().into_iter().nth(set).map(|s| (s.id, s.name, false));
                 self.library_changed();
             }
             _ => {
@@ -1353,7 +1366,12 @@ impl Library {
         library: &[BrushSetInfo],
         backdrops: &mut Vec<f32>,
     ) {
-        let Some(i) = self.set_menu_for else { return };
+        let Some(id) = self.set_menu_for else { return };
+        let Some(i) = library.iter().position(|set| set.id == id) else {
+            self.set_menu.close();
+            self.icon_picker.close();
+            return;
+        };
         let Some(set_rect) = self.set_rects.iter().find(|(s, _)| *s == i).map(|(_, r)| *r) else { return };
         let ink = menu::INK;
         let own = library.get(i).map_or(0, |s| s.icon as usize);
@@ -1397,7 +1415,7 @@ impl Library {
         if let Some(icon) = picked {
             self.icon_picker.close();
             self.set_menu.close();
-            if session.set_brush_set_icon(i as u32, icon as u32) {
+            if session.set_brush_set_icon_by_id(id, icon as u32) {
                 self.library_changed();
             }
             return;
@@ -1417,28 +1435,34 @@ impl Library {
         match *label {
             "Rename" => {
                 let name = library.get(i).map(|s| s.name.clone()).unwrap_or_default();
-                self.renaming_set = Some((i, name, false));
+                self.renaming_set = Some((id, name, false));
             }
             "Duplicate" => {
-                if let Some(copy) = session.duplicate_brush_set(i as u32) {
+                if let Some(copy) = session.duplicate_brush_set_by_id(id) {
                     self.shown_set = Some(copy as usize);
                     self.library_changed();
                 }
             }
             "Share" => {
                 let name = library.get(i).map_or("Brushes", |s| s.name.as_str());
-                if let Some(bytes) = session.brush_set_as_file(i as u32) {
+                if let Some(bytes) = session.brush_set_as_file_by_id(id) {
                     crate::files::save_file(&bytes, name, "brushset", tr("Brush set"));
                 }
             }
-            _ => self.ask_delete(Deleting::Set(i as u32)),
+            _ => self.ask_delete(Deleting::Set(id)),
         }
     }
 
     /// A held brush's menu, under it, their left edges in line: Rename, Duplicate, Share and
     /// Delete; in the Recent set Find, Pin or Unpin, Share and Clear.
     fn brush_menu(&mut self, ctx: &egui::Context, look: &mut Look, session: &CanvasSession, backdrops: &mut Vec<f32>) {
-        let Some((key, pinned)) = self.brush_menu_for else { return };
+        let Some((id, pinned)) = self.brush_menu_for else { return };
+        // where it is now: gone, its menu goes too
+        let Some(BrushInfo { set, index, name, .. }) = session.brush_by_id(id) else {
+            self.brush_menu.close();
+            return;
+        };
+        let key = (set, index);
         let Some(cell) = self.brush_rects.iter().find(|(k, _)| *k == key).map(|(_, r)| *r) else {
             self.brush_menu.close();
             return;
@@ -1479,35 +1503,29 @@ impl Library {
         });
         let Some(Entry::Item(_, label, _)) = tapped.and_then(|t| entries.get(t)) else { return };
         self.brush_menu.close();
-        let name = session
-            .brush_library()
-            .get(key.0 as usize)
-            .and_then(|s| s.brushes.get(key.1 as usize))
-            .map(|b| b.name.clone());
-        let Some(name) = name else { return };
         match *label {
-            "Rename" => self.renaming_brush = Some((key, name, false)),
+            "Rename" => self.renaming_brush = Some((id, name, false)),
             "Duplicate" => {
-                if session.duplicate_brush(key.0, key.1).is_some() {
+                if session.duplicate_brush_by_id(id) {
                     self.library_changed();
                 }
             }
             "Share" => {
-                if let Some(bytes) = session.brush_as_file(key.0, key.1) {
+                if let Some(bytes) = session.brush_as_file_by_id(id) {
                     crate::files::save_file(&bytes, &name, "brush", tr("Brush"));
                 }
             }
-            "Delete" => self.ask_delete(Deleting::Brush(key.0, key.1)),
+            "Delete" => self.ask_delete(Deleting::Brush(id)),
             // shown in its own set, chosen there
             "Find" => {
                 self.recent = false;
                 self.shown_set = Some(key.0 as usize);
                 self.found = Some(key);
-                session.select_brush(key.0, key.1);
+                session.select_brush_by_id(id);
                 self.changed = true;
             }
-            "Pin" | "Unpin" => self.changed |= session.pin_recent_brush(key.0, key.1, *label == "Pin"),
-            _ => self.changed |= session.clear_recent_brush(key.0, key.1),
+            "Pin" | "Unpin" => self.changed |= session.pin_recent_brush_by_id(id, *label == "Pin"),
+            _ => self.changed |= session.clear_recent_brush_by_id(id),
         }
     }
 
@@ -1588,7 +1606,7 @@ impl Library {
                         // held still: its menu shows
                         p.way = Way::Held;
                         self.swiped = None;
-                        self.open_brush_menu(session, p.key);
+                        self.open_brush_menu(session, p.id);
                     } else {
                         ctx.request_repaint_after(brush_hold().saturating_sub(p.since.elapsed()));
                     }
@@ -1606,6 +1624,8 @@ impl Library {
                         let current = session.current_brush();
                         let selected = (current.set, current.index) == p.key;
                         self.dragged_with = dragged_together(p.key, &self.picked, selected);
+                        let library = session.brush_library();
+                        self.dragging = self.dragged_with.iter().map(|&key| number_at(&library, key)).collect();
                         self.dragged_size = self
                             .brush_rects
                             .iter()
@@ -1652,7 +1672,7 @@ impl Library {
                 // first of them there, the rest after it), copied there from another set, moved
                 // along their own; into a list away from its brushes, after the last
                 let over = drop_over(at, &self.set_rects, self.brush_list, &self.brush_rects);
-                let indices = self.dragged_indices(p);
+                let brushes = std::mem::take(&mut self.dragging);
                 self.dragged_with.clear();
                 // the sample strokes drawn go with their brushes, none drawn again
                 let kept: Vec<BrushPlace> = self
@@ -1661,9 +1681,14 @@ impl Library {
                     .filter(|(_, drawn)| drawn.is_some())
                     .map(|(k, _)| BrushPlace { set: k.0, index: k.1 })
                     .collect();
-                if let Some(changes) =
-                    over.and_then(|over| session.drop_brushes_over_keeping(p.key.0, indices, over, kept))
-                {
+                let dropped = over.and_then(|over| {
+                    let (BrushDropOver::OnSet { set }
+                    | BrushDropOver::OnBrush { set, .. }
+                    | BrushDropOver::InList { set, .. }) = over;
+                    let onto = session.brush_library().get(set as usize)?.id;
+                    session.drop_brushes_by_id(brushes, over, onto, kept)
+                });
+                if let Some(changes) = dropped {
                     self.library_changed_keeping(&changes);
                 }
             }
@@ -1742,12 +1767,12 @@ impl Library {
         }
     }
 
-    /// Brush `key`'s menu opens (a brush held, or clicked with the secondary button).
-    fn open_brush_menu(&mut self, session: &CanvasSession, key: (u32, u32)) {
-        let pinned = self
-            .recent
-            .then(|| session.recent_brushes().iter().find(|r| (r.set, r.index) == key).is_some_and(|r| r.pinned));
-        self.brush_menu_for = Some((key, pinned));
+    /// The menu of the brush of number `id` opens (a brush held, or clicked with the secondary
+    /// button).
+    fn open_brush_menu(&mut self, session: &CanvasSession, id: u64) {
+        let pinned =
+            self.recent.then(|| session.recent_brushes().iter().find(|r| r.id == id).is_some_and(|r| r.pinned));
+        self.brush_menu_for = Some((id, pinned));
         self.brush_menu.open();
     }
 
@@ -1781,7 +1806,7 @@ impl Library {
         }
         if let Some(&(to, _)) = self.set_rects.iter().find(|(_, r)| r.contains(at))
             && to != p.set
-            && session.move_brush_set(p.set as u32, to as u32)
+            && session.move_brush_set_by_id(p.id, to as u32)
         {
             let from = p.set;
             self.shown_set = Some(match shown {
@@ -1818,7 +1843,6 @@ impl Library {
         ui: &mut Ui,
         look: &mut Look,
         session: &CanvasSession,
-        i: usize,
         set: &BrushSetInfo,
         selected: bool,
         fill: Option<Color32>,
@@ -1832,7 +1856,7 @@ impl Library {
         let icon = icons::SET_ICONS.get(set.icon as usize).unwrap_or(&icons::BRUSH_SET);
         look.icon(ui, icon, pos2(rect.left() + 24.0, rect.center().y), 40.0, ink);
         let left = rect.left() + 4.0 + 40.0 + 1.0;
-        if let Some((_, typed, focused)) = self.renaming_set.as_mut().filter(|(s, _, _)| *s == i) {
+        if let Some((_, typed, focused)) = self.renaming_set.as_mut().filter(|(id, _, _)| *id == set.id) {
             let field = Rect::from_min_max(
                 pos2(left, rect.center().y - 10.0),
                 pos2(rect.right() - 8.0, rect.center().y + 10.0),
@@ -1854,7 +1878,7 @@ impl Library {
             } else if output.response.lost_focus() {
                 let name = typed.clone();
                 self.renaming_set = None;
-                if session.rename_brush_set(i as u32, name) {
+                if session.rename_brush_set_by_id(set.id, name) {
                     self.library_changed();
                 }
             }
@@ -1913,6 +1937,7 @@ impl Library {
             self.press = Some(Press {
                 list: self.list_at,
                 key,
+                id: b.id,
                 origin,
                 since,
                 way: Way::Undecided,
@@ -1937,7 +1962,7 @@ impl Library {
         let shaded = self.preview_in(&faded, key, at, selected);
         let ink = if selected || picked { Color32::WHITE } else { argb(PANEL_TITLE) }.gamma_multiply(alpha);
         let name_at = at.min + vec2(18.0, 11.75);
-        if self.renaming_brush.as_ref().is_some_and(|(k, _, _)| *k == key) {
+        if self.renaming_brush.as_ref().is_some_and(|(id, _, _)| *id == b.id) {
             let field = Rect::from_min_size(name_at, vec2(at.width() - 18.0 - 12.0, 18.0));
             self.brush_name_field(ui, session, field, ink);
         } else {
@@ -1950,7 +1975,7 @@ impl Library {
         }
         if response.secondary_clicked() {
             self.swiped = None;
-            self.open_brush_menu(session, key);
+            self.open_brush_menu(session, b.id);
         }
         // a pinned brush's mark, at the cell's top right
         if pinned == Some(true) {
@@ -1967,13 +1992,13 @@ impl Library {
     pub fn keep_typed_name(&mut self, session: &CanvasSession) {
         let mut renamed = false;
         if let Some((set, name, true)) = self.renaming_set.take() {
-            renamed |= session.rename_brush_set(set as u32, name);
+            renamed |= session.rename_brush_set_by_id(set, name);
         }
-        if let Some((key, name, true)) = self.renaming_brush.take() {
-            renamed |= session.rename_brush(key.0, key.1, name);
+        if let Some((brush, name, true)) = self.renaming_brush.take() {
+            renamed |= session.rename_brush_by_id(brush, name);
         }
-        if let Some((place, name, true)) = self.renaming_library.take() {
-            renamed |= session.rename_brush_library(place as u32, name);
+        if let Some((library, name, true)) = self.renaming_library.take() {
+            renamed |= session.rename_brush_library_by_id(library, name);
         }
         if renamed {
             self.library_changed();
@@ -1983,7 +2008,7 @@ impl Library {
     /// The brush being renamed: its name typed over at `field`, all of it chosen to start with; the
     /// name it has when the field lets go of the keys is its own.
     fn brush_name_field(&mut self, ui: &mut Ui, session: &CanvasSession, field: Rect, ink: Color32) {
-        let Some((key, typed, focused)) = self.renaming_brush.as_mut() else { return };
+        let Some((id, typed, focused)) = self.renaming_brush.as_mut() else { return };
         let mut output = egui::TextEdit::singleline(typed)
             .font(Weight::SemiBold.font(14.0))
             .text_color(ink)
@@ -1999,9 +2024,9 @@ impl Library {
             output.state.store(ui.ctx(), output.response.id);
             *focused = true;
         } else if output.response.lost_focus() {
-            let (key, name) = (*key, typed.clone());
+            let (id, name) = (*id, typed.clone());
             self.renaming_brush = None;
-            if session.rename_brush(key.0, key.1, name) {
+            if session.rename_brush_by_id(id, name) {
                 self.library_changed();
             }
         }
@@ -3125,6 +3150,31 @@ mod tests {
         assert_eq!(names(&f, key.0 as usize), theirs);
     }
 
+    /// A name being typed, a menu open and brushes dragged keep to the brushes they are of when a set
+    /// joins the library above them (a plugin's, another window's), and go with a brush that goes.
+    #[test]
+    fn a_name_a_menu_and_a_drag_keep_to_their_brush_as_a_set_joins_above() {
+        let mut f = Finger::new();
+        let from = f.on_a_brush();
+        let key = f.library.brush_rects.iter().find(|(_, r)| r.contains(from)).map(|(k, _)| *k).unwrap();
+        let brush = f.session.brush_library()[key.0 as usize].brushes[key.1 as usize].clone();
+        f.library.renaming_brush = Some((brush.id, "Mine".into(), true));
+        f.library.renaming_set = Some((f.session.brush_library()[key.0 as usize].id, "My set".into(), true));
+        assert_eq!(f.session.new_brush_set(), 0);
+        f.library.keep_typed_name(&f.session);
+        let library = f.session.brush_library();
+        assert_eq!(library[key.0 as usize + 1].name, "My set");
+        assert_eq!(library[key.0 as usize + 1].brushes[key.1 as usize].name, "Mine");
+        let named = |name: &str| library.iter().flat_map(|set| &set.brushes).filter(|b| b.name == name).count();
+        assert_eq!((named("Mine"), named("")), (1, 0));
+        // its menu: there while the brush is, gone with it
+        f.library.open_brush_menu(&f.session, brush.id);
+        assert!(f.library.brush_menu.is_open());
+        assert!(f.session.delete_brush_by_id(brush.id));
+        f.frame(Vec::new());
+        assert!(!f.library.brush_menu.is_open());
+    }
+
     /// Brushes picked go with the one held and dragged; held over a set that isn't shown, the set
     /// opens, and let go on one of its brushes they take its place there, in their order.
     #[test]
@@ -3192,7 +3242,7 @@ mod tests {
         // held still: its menu, for it
         held(&mut f);
         assert!(f.library.brush_menu.is_open());
-        assert_eq!(f.library.brush_menu_for.map(|(k, _)| k), Some(key));
+        assert_eq!(f.library.brush_menu_for.map(|(id, _)| id), Some(number_at(&f.session.brush_library(), key)));
         // let go there, the menu stays, and nothing is chosen or moved
         f.up(from);
         f.frame(Vec::new());
@@ -3222,7 +3272,7 @@ mod tests {
         f.library.brush_menu.close();
         f.frame(Vec::new());
         // Rename: the name typed over, kept when the field lets go
-        f.library.renaming_brush = Some((key, "old".into(), false));
+        f.library.renaming_brush = Some((number_at(&f.session.brush_library(), key), "old".into(), false));
         f.frame(Vec::new());
         f.frame(vec![Event::Text("My brush".into())]);
         let enter = egui::Event::Key {
@@ -3237,7 +3287,8 @@ mod tests {
         assert!(f.library.renaming_brush.is_none());
         // the panel closed while a name is typed: kept too, and nothing left being renamed
         let set = f.session.brush_library()[key.0 as usize].name.clone();
-        f.library.renaming_set = Some((key.0 as usize, format!("{set} 2"), true));
+        let renamed = f.session.brush_library()[key.0 as usize].id;
+        f.library.renaming_set = Some((renamed, format!("{set} 2"), true));
         f.library.keep_typed_name(&f.session);
         assert!(f.library.renaming_set.is_none());
         assert_eq!(f.session.brush_library()[key.0 as usize].name, format!("{set} 2"));
@@ -3301,8 +3352,8 @@ mod tests {
             f.frame(Vec::new());
         };
         // a brush chosen in set 1, then in set 0, which shows
-        assert!(f.session.select_brush(1, 2));
-        assert!(f.session.select_brush(0, 3));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (1, 2))));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (0, 3))));
         f.library.tool_changed();
         f.frame(Vec::new());
         assert_eq!(f.library.highlighted, Some((0, 3)));
@@ -3340,7 +3391,7 @@ mod tests {
             .find(|&s| {
                 s as u32 != but
                     && f.session.brush_library()[s].brushes.len() > 1
-                    && f.session.brush_set_choice(s as u32).map(|b| b.index) == Some(0)
+                    && f.session.brush_set_choice_by_id(f.session.brush_library()[s].id).map(|b| b.index) == Some(0)
             })
             .expect("a set never chosen in")
     }
@@ -3405,7 +3456,7 @@ mod tests {
         };
         // a brush in sight already: nothing scrolls
         let first = f.session.brush_library()[0].brushes[0].clone();
-        assert!(f.session.select_brush(first.set, first.index));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (first.set, first.index))));
         f.library.opens(&f.session);
         settle(&mut f);
         assert_eq!(f.library.list_at, 0.0);
@@ -3414,7 +3465,7 @@ mod tests {
         let longest = library.iter().max_by_key(|s| s.brushes.len()).unwrap();
         let last = longest.brushes.last().unwrap().clone();
         assert!(longest.brushes.len() > 12, "{} brushes", longest.brushes.len());
-        assert!(f.session.select_brush(last.set, last.index));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (last.set, last.index))));
         f.library.opens(&f.session);
         settle(&mut f);
         let (_, _, area) = f.library.brush_list.unwrap();
@@ -3449,8 +3500,8 @@ mod tests {
             .find(|(s, r)| *s != key.0 as usize && (0.0..650.0).contains(&r.center().y))
             .map(|(s, r)| (*s, r.center()))
             .unwrap();
-        assert!(f.session.select_brush(to as u32, 2));
-        assert!(f.session.select_brush(start.set, start.index));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (to as u32, 2))));
+        assert!(f.session.select_brush_by_id(number_at(&f.session.brush_library(), (start.set, start.index))));
         f.library.tool_changed();
         f.frame(Vec::new());
         let sizes: Vec<usize> = f.session.brush_library().iter().map(|s| s.brushes.len()).collect();

@@ -138,7 +138,7 @@ extension CanvasModel {
 
     /// Sets button `i` of the ring to give brush `b` to the current tool.
     func setQuickSlotBrush(_ i: Int, _ b: BrushInfo) {
-        let key = session.quickBrushKey(set: b.set, index: b.index)
+        let key = session.quickBrushKeyById(brush: b.id)
         guard key != 0 else { return }
         QuickMenus.shared.setSlot(i, .brushes, brush: key)
         // the library keeps the brush's key, following it about

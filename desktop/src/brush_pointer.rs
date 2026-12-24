@@ -546,9 +546,9 @@ mod tests {
         let mut seen: HashMap<Vec<Vec<u32>>, (f32, f32)> = HashMap::new();
         let mut shot: Vec<(f32, String)> = Vec::new();
         let (mut brushes, mut most) = (0, 0.0f32);
-        for (set, s) in session.brush_library().iter().enumerate() {
-            for (i, brush) in s.brushes.iter().enumerate() {
-                assert!(session.select_brush(set as u32, i as u32));
+        for s in session.brush_library() {
+            for brush in &s.brushes {
+                assert!(session.select_brush_by_id(brush.id));
                 let shape = session.brush_outline();
                 if shape.is_empty() {
                     continue;

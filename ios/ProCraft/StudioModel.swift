@@ -149,7 +149,7 @@ final class StudioModel {
         session.studioEnd(keep: keep)
         // a new brush cancelled is thrown away
         if !keep, brandNew, let b = editing {
-            _ = session.deleteBrush(set: b.set, index: b.index)
+            _ = session.deleteBrushById(brush: b.id)
         }
         brandNew = false
         editing = nil
@@ -281,7 +281,7 @@ final class StudioModel {
     func uncombine() {
         guard let b = editing else { return }
         close(keep: true)
-        if session.uncombineBrush(set: b.set, index: b.index) {
+        if session.uncombineBrushById(brush: b.id) {
             model.libraryChanged()
         }
     }

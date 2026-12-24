@@ -12,7 +12,7 @@ use procraft_engine::curve::Curve;
 use procraft_engine::stroke::LEAST_ROUNDNESS;
 use procraft_engine::textures::{self, TEXTURE_SIZE, grain, shape};
 
-use crate::brush_library::LibrarySet;
+use crate::brush_library::{LibrarySet, Slot, next_number};
 pub use crate::plugin_brushes::BrushFileBytes;
 use crate::stand_ins::{blank_grain, drawn_grain, drawn_shape};
 use crate::stock_images;
@@ -91,7 +91,7 @@ impl CanvasSession {
         brush.with_grain_image_width(side)
     }
 
-    fn brush_pictures(&self, brush: &Brush, set: u32, index: u32) -> Made {
+    fn brush_pictures(&self, brush: &Brush, id: u64) -> Made {
         // its pictures still in their files (or still to be drawn) read on twins of their own, let
         // go once written: a library of thousands written out held every brush's after (#415)
         let mut apart = brush.clone();
@@ -105,7 +105,7 @@ impl CanvasSession {
         let brush = &apart;
         // the preview it came with, else one drawn
         let thumbnail = brush.thumbnail.as_deref().map(<[u8]>::to_vec).unwrap_or_else(|| {
-            self.brush_preview_for_file(set, index, THUMBNAIL.0, THUMBNAIL.1)
+            self.brush_preview_for_file(id, THUMBNAIL.0, THUMBNAIL.1)
                 .map(|t| crate::project::rgba_png(t.width, t.height, &t.rgba))
                 .unwrap_or_else(|| crate::project::rgba_png(1, 1, &[0, 0, 0, 0]))
         });
@@ -418,9 +418,10 @@ fn read_any_brushes_saying(bytes: &[u8], file_name: Option<String>) -> Result<Re
 impl CanvasSession {
     /// Adds brushes read from a file ([`read_any_brushes`]) to the library: a set of their own at
     /// the top, one brush to the top of the "Imported" set (made at the top of the library if
-    /// there isn't one), one of ours from before as its file says (a brush into set `shown`).
-    /// Returns the set they went into, or none if they couldn't be added.
-    pub fn add_read_brushes(&self, read: ReadBrushes, shown: u32) -> Option<u32> {
+    /// there isn't one), one of ours from before as its file says (a brush into the set of number
+    /// `shown`, the first if that is gone). Returns the set they went into, or none if they couldn't
+    /// be added.
+    pub fn add_read_brushes(&self, read: ReadBrushes, shown: u64) -> Option<u32> {
         match read {
             ReadBrushes::Set { name, mut brushes, file, .. } => {
                 // the brush engines of plugins on make brushes of another app's file too
@@ -439,9 +440,9 @@ impl CanvasSession {
                 // (the big pictures of the stock images a set's brushes name are made as each is
                 // chosen, not all of them now)
                 let name = if name.trim().is_empty() { IMPORTED.to_owned() } else { name.trim().to_owned() };
-                let origins = vec![None; brushes.len()];
-                let icon = crate::brush_library::IMPORTED_ICON;
-                st.library.insert(0, LibrarySet { name, stock_name: None, brushes, origins, icon, plugin: None });
+                let slots = Slot::fresh(brushes.len());
+                let (id, icon) = (next_number(), crate::brush_library::IMPORTED_ICON);
+                st.library.insert(0, LibrarySet { id, name, stock_name: None, brushes, slots, icon, plugin: None });
                 st.move_brush_refs(|(rs, ri)| Some((rs + 1, ri)));
                 Some(0)
             }
@@ -455,10 +456,11 @@ impl CanvasSession {
                         st.library.insert(
                             0,
                             LibrarySet {
+                                id: next_number(),
                                 name: IMPORTED.to_owned(),
                                 stock_name: Some(false),
                                 brushes: Vec::new(),
-                                origins: Vec::new(),
+                                slots: Vec::new(),
                                 icon: crate::brush_library::IMPORTED_ICON,
                                 plugin: None,
                             },
@@ -469,11 +471,11 @@ impl CanvasSession {
                 };
                 let entry = st.library.get_mut(at)?;
                 entry.brushes.insert(0, *brush);
-                entry.origins.insert(0, None);
+                entry.slots.insert(0, Slot::new(None));
                 st.move_brush_refs(|(rs, ri)| Some(if rs == at { (rs, ri + 1) } else { (rs, ri) }));
                 Some(at as u32)
             }
-            ReadBrushes::Text(text) => self.import_brush_file(shown, text),
+            ReadBrushes::Text(text) => self.import_brush_file(shown, &text),
             ReadBrushes::Library { name, sets, tools } => self.add_brush_library(name, sets, tools),
             ReadBrushes::Several { sets, .. } => {
                 // each goes to the top: the last first
@@ -1020,9 +1022,10 @@ impl BrushesRead {
 #[uniffi::export]
 impl CanvasSession {
     /// Adds brushes read meanwhile ([`read_brushes`]) to the library, as
-    /// [`CanvasSession::add_read_brushes`] does (one of ours from before into set `shown`).
+    /// [`CanvasSession::add_read_brushes`] does (one of ours from before into the set of number
+    /// `shown`).
     /// Returns the set they went into; none if they were added already or couldn't be.
-    pub fn add_brushes_read(&self, read: std::sync::Arc<BrushesRead>, shown: u32) -> Option<u32> {
+    pub fn add_brushes_read(&self, read: std::sync::Arc<BrushesRead>, shown: u64) -> Option<u32> {
         let brushes = read.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()?;
         self.add_read_brushes(brushes, shown)
     }
@@ -1043,46 +1046,31 @@ impl CanvasSession {
     }
 
     /// Adds the brushes in a file the user chose, called `file_name` (if known), into the library
-    /// (see [`read_any_brushes`]; one of ours from before put in set `shown`). Returns the set
-    /// they went into, or none if the file holds none.
-    pub fn import_any_brushes(&self, bytes: Vec<u8>, file_name: Option<String>, shown: u32) -> Option<u32> {
+    /// (see [`read_any_brushes`]; one of ours from before put in the set of number `shown`). Returns
+    /// the set they went into, or none if the file holds none.
+    pub fn import_any_brushes(&self, bytes: Vec<u8>, file_name: Option<String>, shown: u64) -> Option<u32> {
         self.add_read_brushes(read_any_brushes(&bytes, file_name)?, shown)
     }
 
-    /// Brush `index` of `set` as a brush file.
-    pub fn brush_as_file(&self, set: u32, index: u32) -> Option<Vec<u8>> {
-        self.write_brush_into(Vec::new(), set, index)?.ok()
+    /// A set as a set file (put together in memory: see [`CanvasSession::write_brush_set_file_by_id`]).
+    pub fn brush_set_as_file_by_id(&self, set: u64) -> Option<Vec<u8>> {
+        let (name, brushes) = self.set_name_and_brushes(set)?;
+        self.write_set_into(Vec::new(), &brushes, &name, now_seed(), &BrushFileWriting::default()).ok()
     }
 
-    /// Brush `index` of `set` written as a brush file at `path` (whole, or not at all).
-    pub fn write_brush_file(&self, set: u32, index: u32, path: String) -> Result<(), MobileError> {
-        write_file(&path, |out| {
-            self.write_brush_into(out, set, index).unwrap_or_else(|| Err(std::io::Error::other("no such brush")))
-        })
-    }
-
-    /// Set `set` as a set file (put together in memory: see [`CanvasSession::write_brush_set_file`]).
-    pub fn brush_set_as_file(&self, set: u32) -> Option<Vec<u8>> {
-        let (name, count) = self.set_name_and_count(set)?;
-        self.brushes_as_set_file(set, 0..count, &name, now_seed())
-    }
-
-    /// Set `set` written as a set file at `path` a brush at a time: each brush's pictures are made,
+    /// A set written as a set file at `path` a brush at a time: each brush's pictures are made,
     /// written and let go before the next's, so however big the set, only one brush's are held.
-    /// `writing` follows it and can stop it; stopped or failed, nothing is left at `path`.
-    pub fn write_brush_set_file(
+    /// `writing` follows it and can stop it; stopped or failed (one of its brushes deleted
+    /// meanwhile), nothing is left at `path`.
+    pub fn write_brush_set_file_by_id(
         &self,
-        set: u32,
+        set: u64,
         path: String,
         writing: Option<std::sync::Arc<BrushFileWriting>>,
     ) -> Result<(), MobileError> {
-        let (name, count) = self.set_name_and_count(set).ok_or_else(|| file_error(crate::tr("no such set")))?;
+        let (name, brushes) = self.set_name_and_brushes(set).ok_or_else(|| file_error(crate::tr("no such set")))?;
         let writing = writing.unwrap_or_default();
-        let seed = now_seed();
-        write_file(&path, |out| {
-            self.write_set_into(out, set, 0..count, &name, seed, &writing)
-                .unwrap_or_else(|| Err(std::io::Error::other("no such set")))
-        })
+        write_file(&path, |out| self.write_set_into(out, &brushes, &name, now_seed(), &writing))
     }
 
     /// The library in use as a library file: its sets and their brushes in order, each tool's
@@ -1093,7 +1081,7 @@ impl CanvasSession {
     }
 
     /// The library in use written as a library file at `path` a brush at a time, as
-    /// [`CanvasSession::write_brush_set_file`] writes a set; fails if it has no brushes.
+    /// [`CanvasSession::write_brush_set_file_by_id`] writes a set; fails if it has no brushes.
     pub fn write_brush_library_file(
         &self,
         path: String,
@@ -1168,7 +1156,7 @@ fn file_error(why: impl std::fmt::Display) -> MobileError {
 
 /// The file at `path` written whole through a buffer by `write`, or not at all (what was begun is
 /// removed).
-fn write_file(
+pub(crate) fn write_file(
     path: &str,
     write: impl FnOnce(std::io::BufWriter<std::fs::File>) -> std::io::Result<std::io::BufWriter<std::fs::File>>,
 ) -> Result<(), MobileError> {
@@ -1181,24 +1169,23 @@ fn write_file(
 }
 
 impl CanvasSession {
-    fn set_name_and_count(&self, set: u32) -> Option<(String, usize)> {
+    /// The name of the set of number `set`, and its brushes' numbers.
+    pub(crate) fn set_name_and_brushes(&self, set: u64) -> Option<(String, Vec<u64>)> {
         let st = self.shared.lock();
-        let entry = st.library.get(set as usize)?;
-        Some((entry.name.clone(), entry.brushes.len()))
+        let entry = st.library.get(st.set_place(set)?)?;
+        Some((entry.name.clone(), entry.brush_ids()))
     }
 
-    /// Brush `index` of `set` as a brush file, written into `out`; none if there is no such brush.
-    fn write_brush_into<W: std::io::Write>(&self, out: W, set: u32, index: u32) -> Option<std::io::Result<W>> {
-        let brush = {
-            let st = self.shared.lock();
-            st.with_sliders(st.library.get(set as usize)?.brushes.get(index as usize)?, set as usize, index as usize)
-        };
-        let made = self.brush_pictures(&brush, set, index);
+    /// The brush of number `id` as a brush file, written into `out`; none if it is gone.
+    pub(crate) fn write_brush_into<W: std::io::Write>(&self, out: W, id: u64) -> Option<std::io::Result<W>> {
+        let brush = self.brush_with_sliders(id)?;
+        let made = self.brush_pictures(&brush, id);
         let brush = self.as_written(brush);
         Some(brushfile::write_to(out, &brush, author_name(&brush), &made.pictures()))
     }
 
     /// Brushes `range` of set `set` as a set file called `name`, their folders named from `seed`.
+    #[cfg(test)]
     pub(crate) fn brushes_as_set_file(
         &self,
         set: u32,
@@ -1206,37 +1193,39 @@ impl CanvasSession {
         name: &str,
         seed: u64,
     ) -> Option<Vec<u8>> {
-        self.write_set_into(Vec::new(), set, range, name, seed, &BrushFileWriting::default())?.ok()
+        let brushes = self.shared.lock().library.get(set as usize)?.brush_ids().get(range)?.to_vec();
+        self.write_set_into(Vec::new(), &brushes, name, seed, &BrushFileWriting::default()).ok()
     }
 
-    /// Brushes `range` of set `set` as a set file called `name` written into `out` a brush at a
-    /// time (see [`CanvasSession::write_brush_set_file`]); none if the set has no such brushes.
-    fn write_set_into<W: std::io::Write>(
+    /// The brushes of numbers `brushes` as a set file called `name` written into `out` a brush at a
+    /// time (see [`CanvasSession::write_brush_set_file_by_id`]): by their numbers, so that whatever
+    /// joins, moves or goes meanwhile, each is the one the set had as this began.
+    pub(crate) fn write_set_into<W: std::io::Write>(
         &self,
         out: W,
-        set: u32,
-        range: std::ops::Range<usize>,
+        brushes: &[u64],
         name: &str,
         seed: u64,
         writing: &BrushFileWriting,
-    ) -> Option<std::io::Result<W>> {
-        // none if the set hasn't these brushes
-        self.shared.lock().library.get(set as usize)?.brushes.get(range.clone())?;
-        writing.begin(range.len());
-        let mut file = brushfile::SetWriter::begin(out, name, range.len(), |i| folder_id(seed, i));
-        for i in range {
+    ) -> std::io::Result<W> {
+        writing.begin(brushes.len());
+        let mut file = brushfile::SetWriter::begin(out, name, brushes.len(), |i| folder_id(seed, i));
+        for &id in brushes {
             if writing.cancelled() {
                 file.fail(stopped());
                 break;
             }
             // each brush's settings taken as it is written, its pictures made, written and let go
-            let Some(brush) = self.brush_with_sliders(set as usize, i) else { break };
-            let made = self.brush_pictures(&brush, set, i as u32);
+            let Some(brush) = self.brush_with_sliders(id) else {
+                file.fail(std::io::ErrorKind::NotFound.into());
+                break;
+            };
+            let made = self.brush_pictures(&brush, id);
             let brush = self.as_written(brush);
             file.add(&brush, author_name(&brush), &made.pictures());
             writing.wrote_one();
         }
-        Some(file.finish())
+        file.finish()
     }
 
     /// The library in use as a library file written into `out` a brush at a time (see
@@ -1245,16 +1234,16 @@ impl CanvasSession {
         // the sets as they are now (each brush is taken as it is written)
         let (sets, tools) = {
             let st = self.shared.lock();
-            let sets: Vec<(String, u32, usize)> =
-                st.library.iter().map(|set| (set.name.clone(), set.icon, set.brushes.len())).collect();
+            let sets: Vec<(String, u32, Vec<u64>)> =
+                st.library.iter().map(|set| (set.name.clone(), set.icon, set.brush_ids())).collect();
             let tools = [crate::ToolKind::Paint, crate::ToolKind::Smudge, crate::ToolKind::Erase]
                 .map(|tool| Some(st.brush_ref(tool)));
             (sets, tools)
         };
-        if sets.iter().all(|(_, _, count)| *count == 0) {
+        if sets.iter().all(|(_, _, brushes)| brushes.is_empty()) {
             return None;
         }
-        writing.begin(sets.iter().map(|(_, _, count)| count).sum());
+        writing.begin(sets.iter().map(|(_, _, brushes)| brushes.len()).sum());
         let heads: Vec<(&str, Option<&str>)> = sets
             .iter()
             .map(|(name, icon, _)| (name.as_str(), crate::brush_library::shipped_icon_name(*icon)))
@@ -1263,15 +1252,18 @@ impl CanvasSession {
         let seed = now.as_nanos() as u64;
         let id = |i| folder_id(seed, i).replace('-', "").to_lowercase();
         let mut file = brushlibrary::LibraryWriter::begin(out, &heads, tools, id, now.as_secs());
-        'sets: for (s, (_, _, count)) in sets.iter().enumerate() {
-            for i in 0..*count {
+        'sets: for (s, (_, _, brushes)) in sets.iter().enumerate() {
+            for &id in brushes {
                 if writing.cancelled() {
                     file.fail(stopped());
                     break 'sets;
                 }
                 // each brush's settings taken as it is written, its pictures made, written and let go
-                let Some(brush) = self.brush_with_sliders(s, i) else { continue 'sets };
-                let made = self.brush_pictures(&brush, s as u32, i as u32);
+                let Some(brush) = self.brush_with_sliders(id) else {
+                    file.fail(std::io::ErrorKind::NotFound.into());
+                    break 'sets;
+                };
+                let made = self.brush_pictures(&brush, id);
                 file.add(s, &brush, author_name(&brush), &made.pictures());
                 writing.wrote_one();
             }
@@ -1279,9 +1271,10 @@ impl CanvasSession {
         Some(file.finish())
     }
 
-    /// Brush `index` of set `set` as the library has it now, with its sliders where they stand.
-    fn brush_with_sliders(&self, set: usize, index: usize) -> Option<Brush> {
+    /// The brush of number `id` as the library has it now, with its sliders where they stand.
+    fn brush_with_sliders(&self, id: u64) -> Option<Brush> {
         let st = self.shared.lock();
+        let (set, index) = st.brush_place(id)?;
         Some(st.with_sliders(st.library.get(set)?.brushes.get(index)?, set, index))
     }
 }

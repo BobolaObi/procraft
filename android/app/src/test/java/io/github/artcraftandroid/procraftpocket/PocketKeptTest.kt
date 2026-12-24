@@ -130,7 +130,7 @@ class PocketKeptTest {
     @Test
     fun whatChangesTheLibraryKeepsIt() {
         val dir = File("../../pocket/android/ui/src/main/java/io/github/artcraftandroid/procraftpocket")
-        val changes = Regex("""session\.(newBrushLibrary|openBrushLibrary|renameBrushLibrary|duplicateBrush|deleteBrush)\(""")
+        val changes = Regex("""session\.(newBrushLibrary|openBrushLibraryById|renameBrushLibraryById|duplicateBrushById|deleteBrushById)\(""")
         val lines = File(dir, "PocketBrushes.kt").readLines()
         val at = lines.indices.filter { changes.containsMatchIn(lines[it]) }
         assertEquals(5, at.size)
@@ -144,9 +144,9 @@ class PocketKeptTest {
 
     @Test
     fun aNameTypedInTheStudioIsKeptAsItCloses() {
-        val s = session { if (it == "currentBrush") BrushInfo(1u, 2u, "Ink") else if (it == "renameBrush" || it == "deleteBrush") true else null }
+        val s = session { if (it == "currentBrush") BrushInfo(1u, 2u, "Ink", 7uL) else if (it == "renameBrushById" || it == "deleteBrushById") true else null }
         endStudio(s, LibraryAdding(), true, "Ink", " Wet Ink ")
-        assertTrue("$calls", calls.contains("renameBrush(1, 2, Wet Ink)"))
+        assertTrue("$calls", calls.contains("renameBrushById(7, Wet Ink)"))
         calls.clear()
         endStudio(s, LibraryAdding(), false, "Ink", "Wet Ink")
         assertEquals(listOf("studioEnd(false)"), calls)

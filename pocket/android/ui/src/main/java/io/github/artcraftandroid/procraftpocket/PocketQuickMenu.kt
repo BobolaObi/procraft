@@ -590,7 +590,7 @@ private fun QuickSetAction(vm: PocketViewModel, k: QuickColours, cx: Dp, cy: Dp)
                 val set = remember(vm.revision, page.set) { vm.session?.brushLibrary()?.getOrNull(page.set) }
                 val mine = remember(key) { if (key == 0uL) null else vm.session?.quickBrush(key) }
                 val blue = if (mine != null && mine.set.toInt() == page.set) mine.index.toInt() else 0
-                set?.brushes.orEmpty().mapIndexed { i, b -> QuickSetRow(b.name, i == blue, false) { vm.pickQuickBrush(b.set.toInt(), b.index.toInt()) } }
+                set?.brushes.orEmpty().mapIndexed { i, b -> QuickSetRow(b.name, i == blue, false) { vm.pickQuickBrush(b.id) } }
             }
         }
         val scroll = rememberScrollState()

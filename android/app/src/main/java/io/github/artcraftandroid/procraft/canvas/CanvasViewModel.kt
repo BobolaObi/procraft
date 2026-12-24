@@ -162,22 +162,6 @@ internal fun sliderPanelKeeps(at: androidx.compose.ui.geometry.Offset, bar: andr
     bar.contains(at) || panel.contains(at)
 
 /**
- * Whether place [set] of the brush library ([index]: that brush of it) holds [now] what it held as a change to it was asked
- * for ([was]). A change waiting for the canvas goes by place, and one before it may have left another there: a brush or set
- * deleted twice, nothing having gone yet, took the next one with it.
- */
-internal fun samePlaceStill(was: List<BrushSetInfo>, now: List<BrushSetInfo>, set: Int, index: Int? = null): Boolean {
-    val before = was.getOrNull(set)
-    val after = now.getOrNull(set)
-    return when {
-        before == null || after == null -> false
-        was.size != now.size || before.name != after.name || before.brushes.size != after.brushes.size -> false
-        index == null -> before.brushes == after.brushes
-        else -> before.brushes.getOrNull(index) == after.brushes.getOrNull(index)
-    }
-}
-
-/**
  * What [read] reads of the brush library's files once every write of them asked for ([writes]) has ended. An artwork opened
  * while the last one's brushes were still being kept (a big set just brought in takes seconds) read the library without
  * them, and the next change to it there kept it so: the brushes brought in were gone.
@@ -196,10 +180,6 @@ internal fun takeFrames(count: Int, open: () -> Boolean, take: (Int) -> Boolean?
     }
     return false
 }
-
-/** Whether library [index] is [now] the one it was as a change to it was asked for ([was]), which waited for the libraries' files (see [samePlaceStill]). */
-internal fun sameLibraryStill(was: List<String>, now: List<String>, index: Int): Boolean =
-    index in was.indices && was.size == now.size && was[index] == now[index]
 
 /** Whether [b] is the brush in use ([current]): the one the library shows highlighted, and opens in the studio when tapped. */
 internal fun isBrushInUse(b: BrushInfo, current: BrushInfo?): Boolean = current != null && current.set == b.set && current.index == b.index
@@ -2557,7 +2537,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val now = withContext(Dispatchers.Default) {
                 kept.keys.associateWith { key ->
-                    pickedPlace(key)?.let { (set, index) -> runCatching { s.brushPreviewLook(set, index) }.getOrNull() }
+                    strokePlace(key)?.let { (set, index) -> runCatching { s.brushPreviewLook(set, index) }.getOrNull() }
                 }
             }
             if (session !== s) return@launch
@@ -5381,7 +5361,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Sets button [i] of the ring to give brush [b] to the current tool. */
     fun setQuickSlotBrush(i: Int, b: BrushInfo) {
         val s = session ?: return
-        val key = s.quickBrushKey(b.set, b.index)
+        val key = s.quickBrushKeyById(b.id)
         if (key == 0uL) return
         setQuickSlot(i, QuickAction.BRUSHES, key)
         // the library keeps the brush's key, following it about
@@ -6115,7 +6095,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val brush = currentBrush ?: return
         if (target == tool || !switchModes(ModeButton.ToolHeld)) return
         select(target)
-        if (s.selectBrush(brush.set, brush.index)) {
+        if (s.selectBrushById(brush.id)) {
             currentBrush = s.currentBrush()
             readSliders()
             brushSets = s.brushLibrary()
@@ -6140,7 +6120,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
         // the set's last chosen brush becomes the current one, as choosing it again would: the
         // brush it shows highlighted is the one that paints
-        session?.brushSetChoice(index.toUInt())?.let { chooseBrush(it) }
+        brushSets.getOrNull(index)?.let { session?.brushSetChoiceById(it.id) }?.let { chooseBrush(it) }
     }
 
     // ---- time-lapse ----
@@ -7363,8 +7343,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     // editing the library
 
-    /** The set whose name is being edited in place. */
-    var renamingSet by mutableStateOf<Int?>(null)
+    /**
+     * The set whose name is being edited in place, by its number: what is asked of a brush, a set or a library is asked by
+     * its number, which stays its own while the app runs (the core answers for one that is gone), never by its place.
+     */
+    var renamingSet by mutableStateOf<ULong?>(null)
 
     private val canvasTurns by lazy { CanvasTurns(viewModelScope) }
 
@@ -7378,14 +7361,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         canvasTurns.take(s::canvasFreeSoon, s::awaitCanvas) { if (session === s) act() }
     }
 
-    /** [act], a change to brush [index] of set [set] (none: to the set), [whenCanvasFree] if it is still the one there. */
-    private fun atPlaceWhenFree(set: Int, index: Int? = null, act: () -> Unit) {
-        val was = brushSets
-        whenCanvasFree { if (samePlaceStill(was, brushSets, set, index)) act() }
-    }
-
-    /** The studio is open on a brush just made: cancelling throws it away. */
-    private var studioNew = false
+    /** The brush just made that the studio is open on (its number), if it is on one: cancelling throws it away. */
+    private var studioNew: ULong? = null
 
     /**
      * After a change to the library: read it again, keep it, and draw previews again (they go by place); or, with the
@@ -7400,10 +7377,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 previews[was]?.let { Triple(now, it, shadedNames[was] == true) to previewLooks[was] }
             }
         }
-        // picks go by place, which may hold another brush now, and so do sample strokes being drawn
+        // (sample strokes being drawn go by place, which may hold another brush now)
         pickedBrushes.clear()
         previewRound++
         brushSets = s.brushLibrary()
+        // a brush or set gone meanwhile takes the name being typed for it with it
+        renamingSet = renamingSet?.takeIf { id -> brushSets.any { it.id == id } }
+        renamingBrush = renamingBrush?.takeIf { id -> brushSets.any { set -> set.brushes.any { it.id == id } } }
         readLibraries()
         currentBrush = s.currentBrush()
         if (shownSet != RECENT_SET) shownSet = shownSet.coerceIn(0, (brushSets.size - 1).coerceAtLeast(0))
@@ -7415,49 +7395,48 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun duplicateBrush(b: BrushInfo) = whenCanvasFree {
-        session?.duplicateBrush(b.set, b.index) ?: return@whenCanvasFree
-        libraryChanged()
+        if (session?.duplicateBrushById(b.id) == true) libraryChanged()
     }
 
-    fun deleteBrush(b: BrushInfo) = atPlaceWhenFree(b.set.toInt(), b.index.toInt()) {
-        if (session?.deleteBrush(b.set, b.index) == true) libraryChanged()
+    fun deleteBrush(b: BrushInfo) = whenCanvasFree {
+        if (session?.deleteBrushById(b.id) == true) libraryChanged()
     }
 
     /** The places in set [set] of the brushes that came with the app and are changed: their library rows offer Reset. */
     fun resettableBrushes(set: Int): Set<UInt> = session?.resettableBrushes(set.toUInt())?.toSet() ?: emptySet()
 
     /** A changed brush that came with the app back to how it came (its name kept); a tool using it paints so. */
-    fun resetBrush(b: BrushInfo) = atPlaceWhenFree(b.set.toInt(), b.index.toInt()) {
-        if (session?.resetBrush(b.set, b.index) != true) return@atPlaceWhenFree
+    fun resetBrush(b: BrushInfo) = whenCanvasFree {
+        if (session?.resetBrushById(b.id) != true) return@whenCanvasFree
         libraryChanged()
         readSliders()
     }
 
-    /** The brush whose name is being edited in place, from its menu (its place, "set-index"). */
-    var renamingBrush by mutableStateOf<String?>(null)
+    /** The brush whose name is being edited in place, from its menu (its number). */
+    var renamingBrush by mutableStateOf<ULong?>(null)
 
     fun renameBrush(b: BrushInfo, name: String) {
         renamingBrush = null
-        atPlaceWhenFree(b.set.toInt(), b.index.toInt()) { if (session?.renameBrush(b.set, b.index, name) == true) libraryChanged() }
+        whenCanvasFree { if (session?.renameBrushById(b.id, name) == true) libraryChanged() }
     }
 
-    /** The brushes of the shown set picked by a swipe right, by place ("set-index"). */
-    val pickedBrushes = androidx.compose.runtime.mutableStateListOf<String>()
+    /** The brushes of the shown set picked by a swipe right, by number. */
+    val pickedBrushes = androidx.compose.runtime.mutableStateListOf<ULong>()
 
     fun togglePickedBrush(b: BrushInfo) {
-        val key = "${b.set}-${b.index}"
-        if (!pickedBrushes.remove(key)) pickedBrushes.add(key)
+        if (!pickedBrushes.remove(b.id)) pickedBrushes.add(b.id)
     }
 
     /** One brush is picked, in the current brush's set (which counts as picked): two, so Combine shows. */
     val canCombinePicked: Boolean
         get() {
             val c = currentBrush ?: return false
-            val (set, _) = pickedBrushes.singleOrNull()?.let(::pickedPlace) ?: return false
-            return set == c.set
+            val picked = pickedBrushes.singleOrNull() ?: return false
+            return brushSets.getOrNull(c.set.toInt())?.brushes.orEmpty().any { it.id == picked }
         }
 
-    private fun pickedPlace(key: String): Pair<UInt, UInt>? {
+    /** The place (set, index) a sample stroke is held by, from its key ("set-index"). */
+    private fun strokePlace(key: String): Pair<UInt, UInt>? {
         val (set, index) = key.split('-').map { it.toUIntOrNull() ?: return null }
         return set to index
     }
@@ -7466,13 +7445,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun combinePicked() = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
         val c = currentBrush ?: return@whenCanvasFree
-        val (_, index) = pickedBrushes.singleOrNull()?.let(::pickedPlace) ?: return@whenCanvasFree
-        s.combineRefusal(c.set, c.index, index)?.let {
+        val picked = pickedBrushes.singleOrNull() ?: return@whenCanvasFree
+        s.combineRefusalById(c.id, picked)?.let {
             showNotice(it)
             return@whenCanvasFree
         }
         pickedBrushes.clear()
-        if (s.combineBrushes(c.set, c.index, index)) {
+        if (s.combineBrushesById(c.id, picked)) {
             currentBrush = s.currentBrush()
             libraryChanged()
         }
@@ -7480,10 +7459,9 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deletePickedBrushes() = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
-        // from the last up, so the places of the rest hold
-        val places = pickedBrushes.mapNotNull(::pickedPlace).sortedByDescending { it.second }
+        val picked = pickedBrushes.toList()
         pickedBrushes.clear()
-        if (places.count { (set, index) -> s.deleteBrush(set, index) } > 0) libraryChanged()
+        if (picked.count { s.deleteBrushById(it) } > 0) libraryChanged()
     }
 
     /**
@@ -7492,23 +7470,32 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      * another set they are copied there, those dragged staying where they were (the core's
      * `brushDropPlace` says where).
      */
-    fun dropBrushesOver(brushes: List<BrushInfo>, over: io.github.artcraftandroid.procraft.core.BrushDropOver) = whenCanvasFree {
-        val s = session ?: return@whenCanvasFree
-        val first = brushes.firstOrNull() ?: return@whenCanvasFree
-        val indices = brushes.filter { it.set == first.set }.map { it.index }
-        // the sample strokes held go with their brushes, none drawn again (the rows would show blank meanwhile)
-        val kept = previews.keys.mapNotNull(::pickedPlace).map { (set, index) -> io.github.artcraftandroid.procraft.core.BrushPlace(set, index) }
-        libraryChanged(s.dropBrushesOverKeeping(first.set, indices, over, kept) ?: return@whenCanvasFree)
+    fun dropBrushesOver(brushes: List<BrushInfo>, over: io.github.artcraftandroid.procraft.core.BrushDropOver) {
+        // (the set let go over, as the library shows it now: the canvas may be some time)
+        val onto = when (over) {
+            is io.github.artcraftandroid.procraft.core.BrushDropOver.OnSet -> over.set
+            is io.github.artcraftandroid.procraft.core.BrushDropOver.OnBrush -> over.set
+            is io.github.artcraftandroid.procraft.core.BrushDropOver.InList -> over.set
+        }
+        val set = brushSets.getOrNull(onto.toInt())?.id ?: return
+        whenCanvasFree {
+            val s = session ?: return@whenCanvasFree
+            // the sample strokes held go with their brushes, none drawn again (the rows would show blank meanwhile)
+            val kept = previews.keys.mapNotNull(::strokePlace).map { (set, index) -> io.github.artcraftandroid.procraft.core.BrushPlace(set, index) }
+            libraryChanged(s.dropBrushesById(brushes.map { it.id }, over, set, kept) ?: return@whenCanvasFree)
+        }
     }
 
     /** A new brush at the top of the shown set, opened in the studio. */
-    fun newBrush() = whenCanvasFree {
-        val s = session ?: return@whenCanvasFree
+    fun newBrush() {
         if (shownSet == RECENT_SET) shownSet = currentBrush?.set?.toInt() ?: 0
-        s.newBrush(shownSet.toUInt()) ?: return@whenCanvasFree
-        libraryChanged()
-        studioNew = true
-        openStudio()
+        val set = brushSets.getOrNull(shownSet)?.id ?: return
+        whenCanvasFree {
+            val made = session?.newBrushById(set) ?: return@whenCanvasFree
+            libraryChanged()
+            studioNew = made
+            openStudio()
+        }
     }
 
     /** Every brush library, the one in use among them: for the libraries' cards and the title. */
@@ -7518,15 +7505,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** The library popover shows every library's card rather than the one in use. */
     var showingLibraries by mutableStateOf(false)
 
-    /** The library whose name is being edited (its place), if one is. */
-    var renamingLibrary by mutableStateOf<Int?>(null)
+    /** The library whose name is being edited (its number), if one is. */
+    var renamingLibrary by mutableStateOf<ULong?>(null)
 
-    /** The library to delete (its place), once that is confirmed. */
-    var deletingLibrary by mutableStateOf<Int?>(null)
+    /** The library to delete (its number), once that is confirmed. */
+    var deletingLibrary by mutableStateOf<ULong?>(null)
 
-    /** The library in use's name, and its place. */
+    /** The library in use's name, and its number. */
     val libraryName: String get() = brushLibraries.firstOrNull { it.current }?.name ?: tr("Brush library")
-    val libraryPlace: Int get() = brushLibraries.indexOfFirst { it.current }.coerceAtLeast(0)
+    val libraryInUse: ULong get() = brushLibraries.firstOrNull { it.current }?.id ?: 0uL
 
     private fun readLibraries() {
         brushLibraries = session?.brushLibraries().orEmpty()
@@ -7573,29 +7560,28 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Brings library [i] into use and shows it. */
-    fun openLibrary(i: Int) {
+    /** Brings library [id] into use and shows it. */
+    fun openLibrary(id: ULong) {
         showingLibraries = false
-        if (brushLibraries.getOrNull(i)?.current == true) return
-        libraryWork(true, tr("This library can't be opened.")) { it.openBrushLibrary(i.toUInt()) }
+        if (libraryInUse == id) return
+        libraryWork(true, tr("This library can't be opened.")) { it.openBrushLibraryById(id) }
     }
 
-    fun renameLibrary(i: Int, name: String) {
+    fun renameLibrary(id: ULong, name: String) {
         renamingLibrary = null
-        if (name.isBlank() || brushLibraries.getOrNull(i)?.name == name.trim()) return
-        libraryWork(false, tr("The library couldn't be renamed.")) { it.renameBrushLibrary(i.toUInt(), name) }
+        if (name.isBlank() || brushLibraries.firstOrNull { it.id == id }?.name == name.trim()) return
+        libraryWork(false, tr("The library couldn't be renamed.")) { it.renameBrushLibraryById(id, name) }
     }
 
     fun newLibrary() = libraryWork(false, tr("A new library couldn't be made.")) { it.newBrushLibrary() != null }
 
-    fun duplicateLibrary(i: Int) = libraryWork(false, tr("The library couldn't be copied.")) { it.duplicateBrushLibrary(i.toUInt()) != null }
+    fun duplicateLibrary(id: ULong) = libraryWork(false, tr("The library couldn't be copied.")) { it.duplicateBrushLibraryById(id) != null }
 
-    fun deleteLibrary(i: Int) {
+    fun deleteLibrary(id: ULong) {
         deletingLibrary = null
-        val was = brushLibraries.map { it.name }
-        libraryWork(brushLibraries.getOrNull(i)?.current == true, tr("The library couldn't be deleted.")) { s ->
-            // asked twice while the first waited for the brushes being kept: the next library isn't it
-            !sameLibraryStill(was, s.brushLibraries().map { it.name }, i) || s.deleteBrushLibrary(i.toUInt())
+        libraryWork(libraryInUse == id, tr("The library couldn't be deleted.")) { s ->
+            // asked twice while the first waited for the brushes being kept: gone, as asked
+            s.brushLibraries().none { it.id == id } || s.deleteBrushLibraryById(id)
         }
     }
 
@@ -7607,29 +7593,29 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return@whenCanvasFree
         shownSet = s.newBrushSet().toInt()
         libraryChanged()
-        renamingSet = shownSet
+        renamingSet = brushSets.getOrNull(shownSet)?.id
     }
 
-    fun renameBrushSet(i: Int, name: String) {
+    fun renameBrushSet(id: ULong, name: String) {
         renamingSet = null
-        atPlaceWhenFree(i) { if (session?.renameBrushSet(i.toUInt(), name) == true) libraryChanged() }
+        whenCanvasFree { if (session?.renameBrushSetById(id, name) == true) libraryChanged() }
     }
 
-    fun changeBrushSetIcon(i: Int, icon: Int) = atPlaceWhenFree(i) {
-        if (session?.setBrushSetIcon(i.toUInt(), icon.toUInt()) == true) libraryChanged()
+    fun changeBrushSetIcon(id: ULong, icon: Int) = whenCanvasFree {
+        if (session?.setBrushSetIconById(id, icon.toUInt()) == true) libraryChanged()
     }
 
     /**
-     * Moves set [from] to place [to] (a set held and dragged onto another); the shown set stays
+     * Moves set [id] to place [to] (a set held and dragged onto another); the shown set stays
      * shown, and what is held by place goes with its set.
      */
-    fun moveBrushSet(from: Int, to: Int) = whenCanvasFree {
-        if (from == to || session?.moveBrushSet(from.toUInt(), to.toUInt()) != true) return@whenCanvasFree
+    fun moveBrushSet(id: ULong, to: Int) = whenCanvasFree {
+        val from = brushSets.indexOfFirst { it.id == id }
+        if (from < 0 || from == to || session?.moveBrushSetById(id, to.toUInt()) != true) return@whenCanvasFree
         // past the end is the last place, as the core takes it
         val at = to.coerceAtMost(brushSets.lastIndex)
         val moved = { set: Int -> placeAfterSetMove(set, from, at) }
         if (shownSet != RECENT_SET) shownSet = moved(shownSet)
-        lastBrush = lastBrush?.let { (set, index) -> moved(set.toInt()).toUInt() to index }
         swipedBrush = null
         // no brush changed: their sample strokes go with their sets, not drawn again
         val place = { key: String -> key.substringBefore('-').toIntOrNull()?.let { "${moved(it)}-${key.substringAfter('-')}" } ?: key }
@@ -7640,14 +7626,15 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         shadedNames.putAll(shaded)
     }
 
-    fun duplicateBrushSet(i: Int) = whenCanvasFree {
-        shownSet = session?.duplicateBrushSet(i.toUInt())?.toInt() ?: return@whenCanvasFree
+    fun duplicateBrushSet(id: ULong) = whenCanvasFree {
+        shownSet = session?.duplicateBrushSetById(id)?.toInt() ?: return@whenCanvasFree
         libraryChanged()
     }
 
-    fun deleteBrushSet(i: Int) = atPlaceWhenFree(i) {
-        if (session?.deleteBrushSet(i.toUInt()) != true) return@atPlaceWhenFree
-        if (shownSet >= i) shownSet = (shownSet - 1).coerceAtLeast(0)
+    fun deleteBrushSet(id: ULong) = whenCanvasFree {
+        val at = brushSets.indexOfFirst { it.id == id }
+        if (session?.deleteBrushSetById(id) != true) return@whenCanvasFree
+        if (shownSet >= at) shownSet = (shownSet - 1).coerceAtLeast(0)
         libraryChanged()
     }
 
@@ -7658,20 +7645,21 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun brushFileToShare(b: BrushInfo?): File? {
         val s = session ?: return null
-        val name = b?.name ?: brushSets.getOrNull(shownSet)?.name ?: return null
+        val shown = brushSets.getOrNull(shownSet)
+        val name = b?.name ?: shown?.name ?: return null
         val file = File(exportFolder(), brushFileName(name, single = b != null))
         if (b != null) {
             val written = withContext(Dispatchers.IO) {
-                runCatching { s.writeBrushFile(b.set, b.index, file.path) }.onFailure { AppLog.e(TAG, "sharing a brush", it) }.isSuccess
+                runCatching { s.writeBrushFileById(b.id, file.path) }.onFailure { AppLog.e(TAG, "sharing a brush", it) }.isSuccess
             }
             if (!written) showNotice(tr("This brush couldn't be shared."), warning = true)
             return file.takeIf { written }
         }
-        val set = shownSet.toUInt()
+        val set = shown?.id ?: return null
         val writing = io.github.artcraftandroid.procraft.core.BrushFileWriting()
         return withCard(tr("This brush set couldn't be shared."), writing::progress, writing::cancel, what = tr("brush set"), discard = { it.delete() }) {
             withContext(Dispatchers.IO) {
-                runCatching { s.writeBrushSetFile(set, file.path, writing) }
+                runCatching { s.writeBrushSetFileById(set, file.path, writing) }
                     .onFailure { if (!exportCancelled) AppLog.e(TAG, "sharing a brush set", it) }
                     .getOrNull()?.let { file }
             }
@@ -7960,10 +7948,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         for (read in brushesRead.toList()) {
             // a library of its own is brought into use off the main thread (its files written)
             if (read.isLibrary()) {
-                libraryWork(true, tr("This library couldn't be added.")) { it.addBrushesRead(read, 0u) != null }
+                libraryWork(true, tr("This library couldn't be added.")) { it.addBrushesRead(read, 0uL) != null }
                 continue
             }
-            s.addBrushesRead(read, shownSet.toUInt())?.let { shownSet = it.toInt() }
+            // (the set shown as the core has it now, one read before this having come in above it)
+            s.addBrushesRead(read, s.brushLibrary().getOrNull(shownSet)?.id ?: 0uL)?.let { shownSet = it.toInt() }
         }
         brushesRead.clear()
         libraryChanged()
@@ -8031,8 +8020,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseBrush(b: BrushInfo) = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
         val before = currentBrush
-        if (s.selectBrush(b.set, b.index)) {
-            if (before != null && (before.set != b.set || before.index != b.index)) lastBrush = before.set to before.index
+        if (s.selectBrushById(b.id)) {
+            if (before != null && before.id != b.id) lastBrush = before.id
             currentBrush = s.currentBrush()
             readSliders()
             keepChoices(s)
@@ -8047,7 +8036,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Pins a brush of the Recent set there, or unpins it. */
     fun pinRecentBrush(b: BrushInfo, pinned: Boolean) = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
-        if (!s.pinRecentBrush(b.set, b.index, pinned)) return@whenCanvasFree
+        if (!s.pinRecentBrushById(b.id, pinned)) return@whenCanvasFree
         recentBrushes = s.recentBrushes()
         keepChoices(s)
     }
@@ -8055,7 +8044,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Takes a brush out of the Recent set. */
     fun clearRecentBrush(b: BrushInfo) = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
-        if (!s.clearRecentBrush(b.set, b.index)) return@whenCanvasFree
+        if (!s.clearRecentBrushById(b.id)) return@whenCanvasFree
         recentBrushes = s.recentBrushes()
         keepChoices(s)
     }
@@ -8075,16 +8064,16 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         foundBrush = "${b.set}-${b.index}"
     }
 
-    /** The brush chosen before the current one (set, place in it), for Previous brush. */
-    private var lastBrush: Pair<UInt, UInt>? = null
+    /** The brush chosen before the current one (its number), for Previous brush. */
+    private var lastBrush: ULong? = null
 
     /** Back to the brush chosen before this one (and Previous brush again comes back here). */
     fun previousBrush() = whenCanvasFree {
         val s = session ?: return@whenCanvasFree
-        val (set, index) = lastBrush ?: return@whenCanvasFree
+        val last = lastBrush ?: return@whenCanvasFree
         val now = currentBrush
-        if (s.selectBrush(set, index)) {
-            lastBrush = now?.let { it.set to it.index }
+        if (s.selectBrushById(last)) {
+            lastBrush = now?.id
             currentBrush = s.currentBrush()
             readSliders()
             keepChoices(s)
@@ -8504,7 +8493,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         val s = session ?: return@whenCanvasFree
         val brush = currentBrush ?: return@whenCanvasFree
         studioClosed(keep = true)
-        if (s.uncombineBrush(brush.set, brush.index)) libraryChanged()
+        if (s.uncombineBrushById(brush.id)) libraryChanged()
     }
 
     /** Closes the studio: [keep] keeps the edits, otherwise the brush goes back to how it opened. */
@@ -8513,8 +8502,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     private fun studioClosed(keep: Boolean) {
         session?.studioEnd(keep)
         // a new brush cancelled is thrown away
-        if (!keep && studioNew) currentBrush?.let { session?.deleteBrush(it.set, it.index) }
-        studioNew = false
+        if (!keep) studioNew?.let { session?.deleteBrushById(it) }
+        studioNew = null
         studioOpen = false
         padShown = false
         padMenuOpen = false

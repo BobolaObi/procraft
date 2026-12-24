@@ -73,7 +73,7 @@ enum Page {
 enum Tap {
     Go(Page),
     Action(QuickAction),
-    Brush(u32, u32),
+    Brush(u64),
 }
 
 /// What a tapped button does: its action (the menu opened at the point), or its brush given to the
@@ -363,8 +363,8 @@ impl QuickMenu {
             let picked = self.picker(ctx, look, session, i, brush, (centre_x, top, top + BUTTON.1), screen);
             let set = match picked {
                 Some(Tap::Action(a)) => Some((a, 0)),
-                Some(Tap::Brush(set, index)) => {
-                    let key = session.quick_brush_key(set, index);
+                Some(Tap::Brush(brush)) => {
+                    let key = session.quick_brush_key_by_id(brush);
                     *keep_brushes |= key != 0;
                     (key != 0).then_some((QuickAction::Brushes, key))
                 }
@@ -471,7 +471,7 @@ impl QuickMenu {
                 sets.iter().enumerate().map(|(s, set)| (set.name.clone(), true, Tap::Go(Page::Brushes(s)))).collect()
             }
             Page::Brushes(s) => sets.get(s).map_or_else(Vec::new, |set| {
-                set.brushes.iter().map(|b| (b.name.clone(), false, Tap::Brush(b.set, b.index))).collect()
+                set.brushes.iter().map(|b| (b.name.clone(), false, Tap::Brush(b.id))).collect()
             }),
         };
         let chosen = match self.page {

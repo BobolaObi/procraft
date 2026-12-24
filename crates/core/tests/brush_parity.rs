@@ -7,6 +7,11 @@ use std::sync::Arc;
 
 use procraft_core::{CanvasSession, PenSample, PointerKind};
 
+/// The number of the brush at `set`, `index`.
+fn number(s: &CanvasSession, set: u32, index: u32) -> u64 {
+    s.brush_library()[set as usize].brushes[index as usize].id
+}
+
 fn session() -> Option<Arc<CanvasSession>> {
     let s = CanvasSession::new(256, 256);
     if !s.prepare_offscreen() {
@@ -26,7 +31,7 @@ fn find(s: &CanvasSession, set: &str, name: &str) -> Option<(u32, u32)> {
 
 fn setting(s: &CanvasSession, set: &str, name: &str, key: &str) -> Option<f32> {
     let (set, index) = find(s, set, name)?;
-    assert!(s.select_brush(set, index));
+    assert!(s.select_brush_by_id(number(&s, set, index)));
     s.studio_begin();
     let value = s.studio_settings(vec![key.to_owned()]).first().copied();
     s.studio_end(false);
@@ -37,7 +42,7 @@ fn setting(s: &CanvasSession, set: &str, name: &str, key: &str) -> Option<f32> {
 /// the darkest alpha along its middle.
 fn stroke(s: &CanvasSession, set: &str, name: &str, pressure: f32) -> (usize, u128) {
     let (set, index) = find(s, set, name).expect("the brush");
-    assert!(s.select_brush(set, index));
+    assert!(s.select_brush_by_id(number(&s, set, index)));
     s.studio_begin();
     s.set_studio_setting("streamline".to_owned(), 0.0);
     s.studio_end(true);
@@ -165,7 +170,7 @@ fn a_brush_survives_the_round_trip_through_its_file() {
             .map(|k| (*k).to_owned())
             .collect();
     let values = |set: u32, index: u32| {
-        assert!(s.select_brush(set, index));
+        assert!(s.select_brush_by_id(number(&s, set, index)));
         s.studio_begin();
         let v = s.studio_settings(keys.clone());
         s.studio_end(false);
@@ -173,7 +178,7 @@ fn a_brush_survives_the_round_trip_through_its_file() {
     };
     let before = values(brush.set, brush.index);
     let before_preview = s.brush_preview(brush.set, brush.index, 240, 60).expect("preview");
-    let bytes = s.brush_as_file(brush.set, brush.index).expect("the brush's file");
+    let bytes = s.brush_as_file_by_id(brush.id).expect("the brush's file");
     let imported = s.import_any_brushes(bytes, Some("6B Pencil.brush".to_owned()), 0).expect("the imported set");
     let library = s.brush_library();
     let brought = library.get(imported as usize).and_then(|set| set.brushes.iter().find(|b| b.name == "6B Pencil"));
@@ -193,7 +198,7 @@ fn a_set_survives_the_round_trip_through_its_file() {
     let lib = s.brush_library();
     let set = lib.iter().find(|s| s.name == "Inking").expect("Inking");
     let before: Vec<String> = set.brushes.iter().map(|b| b.name.clone()).collect();
-    let bytes = s.brush_set_as_file(set.brushes.first().expect("a brush").set).expect("the set's file");
+    let bytes = s.brush_set_as_file_by_id(set.id).expect("the set's file");
     let imported = s.import_any_brushes(bytes, Some("Inking.brushset".to_owned()), 0).expect("the imported set");
     let library = s.brush_library();
     let after: Vec<String> =
@@ -210,7 +215,7 @@ fn a_studio_setting_reaches_both_the_preview_and_the_canvas() {
         p.rgba.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
     };
     let set_flow = |v: f32| {
-        s.select_brush(set, index);
+        s.select_brush_by_id(number(&s, set, index));
         s.studio_begin();
         s.set_studio_setting("flow".to_owned(), v);
         s.studio_end(true);

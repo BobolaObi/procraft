@@ -345,24 +345,26 @@ final class CanvasModel {
     private(set) var recentBrushes: [RecentBrush] = []
     /// The library's brush swiped open to its buttons (its key), if one is.
     var swipedBrush: String?
-    /// The brushes of the shown set picked by sliding them right, by place ("set-index").
-    var pickedBrushes: [String] = []
-    /// The set whose name is being edited.
-    var renamingSet: Int?
-    /// The brush whose name is being edited in place, from its menu (its key).
-    var renamingBrush: String?
+    /// The brushes of the shown set picked by sliding them right, by number.
+    var pickedBrushes: [UInt64] = []
+    /// The set whose name is being edited, by its number: what is asked of a brush, a set or a
+    /// library is asked by its number, which stays its own while the app runs (the core answers for
+    /// one that is gone), never by its place.
+    var renamingSet: UInt64?
+    /// The brush whose name is being edited in place, from its menu (its number).
+    var renamingBrush: UInt64?
     /// A brush found from the Recent set, to be scrolled to in its own.
     var foundBrush: String?
-    /// The brush chosen before the current one, for Previous brush.
-    @ObservationIgnored private var lastBrush: (set: UInt32, index: UInt32)?
+    /// The brush chosen before the current one (its number), for Previous brush.
+    @ObservationIgnored private var lastBrush: UInt64?
     /// Brushes read from files, waiting to join the library.
     @ObservationIgnored private var brushesRead: [BrushesRead] = []
     /// Every brush library, the one in use among them: for the libraries' cards and the title.
     private(set) var brushLibraries: [BrushLibraryInfo] = []
     /// The library panel shows every library's card rather than the one in use.
     var showingLibraries = false
-    /// The library whose name is being edited (its place), if one is.
-    var renamingLibrary: Int?
+    /// The library whose name is being edited (its number), if one is.
+    var renamingLibrary: UInt64?
     /// Libraries on their way into use, off the main thread: the brush studio, which goes by its
     /// brush's place, doesn't open until they are.
     @ObservationIgnored private(set) var librariesChanging = 0
@@ -533,7 +535,7 @@ final class CanvasModel {
     func toolHeld(_ target: ToolKind) {
         guard let brush = currentBrush, target != tool, switchModes(.toolHeld) else { return }
         select(target)
-        if session.selectBrush(set: brush.set, index: brush.index) {
+        if session.selectBrushById(brush: brush.id) {
             currentBrush = session.currentBrush()
             readSliders()
         }
@@ -586,22 +588,23 @@ final class CanvasModel {
             recentBrushes = session.recentBrushes()
             return
         }
-        guard index >= 0, let choice = session.brushSetChoice(set: UInt32(index)) else { return }
+        guard brushSets.indices.contains(index), let choice = session.brushSetChoiceById(set: brushSets[index].id) else { return }
         chooseBrush(choice)
     }
 
     func chooseBrush(_ b: BrushInfo) {
         let before = currentBrush
-        guard session.selectBrush(set: b.set, index: b.index) else { return }
+        guard session.selectBrushById(brush: b.id) else { return }
         // the set left behind keeps showing the brush it had
         if let before {
-            if before.set != b.set || before.index != b.index {
-                lastBrush = (before.set, before.index)
+            if before.id != b.id {
+                lastBrush = before.id
             }
             setChoice[Int(before.set)] = Int(before.index)
         }
-        currentBrush = session.currentBrush()
-        setChoice[Int(b.set)] = Int(b.index)
+        let now = session.currentBrush()
+        currentBrush = now
+        setChoice[Int(now.set)] = Int(now.index)
         readSliders()
         keepChoices()
     }
@@ -672,7 +675,6 @@ final class CanvasModel {
             .compactMap { i, c in rank[key(c.was)].map { ($0, i, c) } }
             .sorted { ($0.0, $0.1) < ($1.0, $1.1) }
             .compactMap { _, _, c in previews[key(c.was)].map { (key(c.now), $0, shadedNames[key(c.was)] ?? false) } }
-        // picks go by place, which may hold another brush now
         pickedBrushes = []
         brushSets = session.brushLibrary()
         readLibraries()
@@ -695,12 +697,12 @@ final class CanvasModel {
     }
 
     func duplicateBrush(_ b: BrushInfo) {
-        guard session.duplicateBrush(set: b.set, index: b.index) != nil else { return }
+        guard session.duplicateBrushById(brush: b.id) else { return }
         libraryChanged()
     }
 
     func deleteBrush(_ b: BrushInfo) {
-        if session.deleteBrush(set: b.set, index: b.index) {
+        if session.deleteBrushById(brush: b.id) {
             libraryChanged()
         }
     }
@@ -722,54 +724,46 @@ final class CanvasModel {
     /// A changed brush that came with the app back to how it came (its name kept); a tool using it
     /// paints so.
     func resetBrush(_ b: BrushInfo) {
-        if session.resetBrush(set: b.set, index: b.index) {
+        if session.resetBrushById(brush: b.id) {
             libraryChanged()
         }
     }
 
     /// A brush of the shown set slid right: picked, or no longer.
     func togglePickedBrush(_ b: BrushInfo) {
-        let key = Self.brushKey(b)
-        if let i = pickedBrushes.firstIndex(of: key) {
+        if let i = pickedBrushes.firstIndex(of: b.id) {
             pickedBrushes.remove(at: i)
         } else {
-            pickedBrushes.append(key)
+            pickedBrushes.append(b.id)
         }
-    }
-
-    /// A picked brush's place ("set-index").
-    private func pickedPlace(_ key: String) -> (set: UInt32, index: UInt32)? {
-        let parts = key.split(separator: "-").compactMap { UInt32($0) }
-        guard parts.count == 2 else { return nil }
-        return (parts[0], parts[1])
     }
 
     /// One brush is picked, in the current brush's set (which counts as picked): two, so Combine
     /// shows beside Delete.
     var canCombinePicked: Bool {
-        guard let c = currentBrush, pickedBrushes.count == 1, let p = pickedBrushes.first.flatMap(pickedPlace) else { return false }
-        return p.set == c.set
+        guard let c = currentBrush, pickedBrushes.count == 1, let picked = pickedBrushes.first else { return false }
+        return brushSets.indices.contains(Int(c.set)) && brushSets[Int(c.set)].brushes.contains { $0.id == picked }
     }
 
     /// The picked brush becomes the current brush's second; a tool on either has the pair. Either
     /// a pair already, or one the app comes with: said so, nothing done.
     func combinePicked() {
-        guard let c = currentBrush, pickedBrushes.count == 1, let p = pickedBrushes.first.flatMap(pickedPlace) else { return }
-        if let refusal = session.combineRefusal(set: c.set, first: c.index, second: p.index) {
+        guard let c = currentBrush, pickedBrushes.count == 1, let picked = pickedBrushes.first else { return }
+        if let refusal = session.combineRefusalById(first: c.id, second: picked) {
             showNotice(refusal)
             return
         }
         pickedBrushes = []
-        if session.combineBrushes(set: c.set, first: c.index, second: p.index) {
+        if session.combineBrushesById(first: c.id, second: picked) {
             libraryChanged()
         }
     }
 
-    /// The picked brushes deleted, from the last up so the places of the rest hold.
+    /// The picked brushes deleted.
     func deletePickedBrushes() {
-        let places = pickedBrushes.compactMap(pickedPlace).sorted { $0.index > $1.index }
+        let picked = pickedBrushes
         pickedBrushes = []
-        let deleted = places.filter { session.deleteBrush(set: $0.set, index: $0.index) }
+        let deleted = picked.filter { session.deleteBrushById(brush: $0) }
         if !deleted.isEmpty {
             libraryChanged()
         }
@@ -780,15 +774,20 @@ final class CanvasModel {
     /// there and the rest after it; onto another set they are copied there, those dragged staying
     /// where they were (the core's `brushDropPlace` says where).
     func dropBrushesOver(_ brushes: [BrushInfo], over: BrushDropOver) {
-        guard let first = brushes.first else { return }
-        let indices = brushes.filter { $0.set == first.set }.map(\.index)
+        let onto: UInt32 = switch over {
+        case let .onSet(set): set
+        case let .onBrush(set, _, _): set
+        case let .inList(set, _): set
+        }
+        guard brushSets.indices.contains(Int(onto)) else { return }
+        let set = brushSets[Int(onto)].id
         // the sample strokes held go with their brushes, none drawn again (the rows would show
         // blank meanwhile)
         let kept: [BrushPlace] = previews.keys.compactMap { key in
             let parts = key.split(separator: "-").compactMap { UInt32($0) }
             return parts.count == 2 ? BrushPlace(set: parts[0], index: parts[1]) : nil
         }
-        if let moved = session.dropBrushesOverKeeping(set: first.set, indices: indices, over: over, kept: kept) {
+        if let moved = session.dropBrushesById(brushes: brushes.map(\.id), over: over, onto: set, kept: kept) {
             libraryChanged(moved: moved)
         }
     }
@@ -798,7 +797,7 @@ final class CanvasModel {
         if shownSet == Self.recentSet {
             shownSet = currentBrush.map { Int($0.set) } ?? 0
         }
-        guard librariesChanging == 0, session.newBrush(set: UInt32(shownSet)) != nil else { return }
+        guard librariesChanging == 0, brushSets.indices.contains(shownSet), session.newBrushById(set: brushSets[shownSet].id) != nil else { return }
         libraryChanged()
         studio.brandNew = true
         studio.open()
@@ -808,34 +807,36 @@ final class CanvasModel {
     func newBrushSet() {
         shownSet = Int(session.newBrushSet())
         libraryChanged()
-        renamingSet = shownSet
+        renamingSet = brushSets.indices.contains(shownSet) ? brushSets[shownSet].id : nil
     }
 
     /// Names brush `b` (from its menu in the library).
     func renameBrush(_ b: BrushInfo, name: String) {
         renamingBrush = nil
-        if session.renameBrush(set: b.set, index: b.index, name: name) {
+        if session.renameBrushById(brush: b.id, name: name) {
             libraryChanged()
         }
     }
 
-    func renameBrushSet(_ i: Int, name: String) {
+    func renameBrushSet(_ id: UInt64, name: String) {
         renamingSet = nil
-        if session.renameBrushSet(set: UInt32(i), name: name) {
+        if session.renameBrushSetById(set: id, name: name) {
             libraryChanged()
         }
     }
 
-    func changeBrushSetIcon(_ i: Int, icon: Int) {
-        if session.setBrushSetIcon(set: UInt32(i), icon: UInt32(icon)) {
+    func changeBrushSetIcon(_ id: UInt64, icon: Int) {
+        if session.setBrushSetIconById(set: id, icon: UInt32(icon)) {
             libraryChanged()
         }
     }
 
-    /// Moves set `from` to place `to` (a set held and dragged onto another); the shown set stays
+    /// Moves set `id` to place `to` (a set held and dragged onto another); the shown set stays
     /// shown.
-    func moveBrushSet(from: Int, to: Int) {
-        guard from != to, session.moveBrushSet(set: UInt32(from), to: UInt32(to)) else { return }
+    func moveBrushSet(_ id: UInt64, to: Int) {
+        guard let from = brushSets.firstIndex(where: { $0.id == id }), from != to,
+              session.moveBrushSetById(set: id, to: UInt32(to))
+        else { return }
         if shownSet == from {
             shownSet = to
         } else if shownSet > from, shownSet <= to {
@@ -846,14 +847,14 @@ final class CanvasModel {
         libraryChanged()
     }
 
-    func duplicateBrushSet(_ i: Int) {
-        guard let made = session.duplicateBrushSet(set: UInt32(i)) else { return }
+    func duplicateBrushSet(_ id: UInt64) {
+        guard let made = session.duplicateBrushSetById(set: id) else { return }
         shownSet = Int(made)
         libraryChanged()
     }
 
-    func deleteBrushSet(_ i: Int) {
-        guard session.deleteBrushSet(set: UInt32(i)) else { return }
+    func deleteBrushSet(_ id: UInt64) {
+        guard let i = brushSets.firstIndex(where: { $0.id == id }), session.deleteBrushSetById(set: id) else { return }
         if shownSet >= i {
             shownSet = max(shownSet - 1, 0)
         }
@@ -862,13 +863,13 @@ final class CanvasModel {
 
     // the brush libraries
 
-    /// The library in use's name, and its place among them.
+    /// The library in use's name, and its number.
     var libraryName: String {
         brushLibraries.first { $0.current }?.name ?? tr("Brush library")
     }
 
-    var libraryPlace: Int {
-        brushLibraries.firstIndex { $0.current } ?? 0
+    var libraryInUse: UInt64 {
+        brushLibraries.first { $0.current }?.id ?? 0
     }
 
     private func readLibraries() {
@@ -929,37 +930,19 @@ final class CanvasModel {
         }
     }
 
-    /// Where the library shown at `i` among `shown` is now: work asked for before (a copy made, one
-    /// deleted) may have moved the places since its card was tapped. None if it can't be told apart.
-    private static func libraryNow(_ i: Int, of shown: [BrushLibraryInfo], in session: CanvasSession) -> UInt32? {
-        guard shown.indices.contains(i) else { return nil }
-        let names = session.brushLibraries().map { $0.name }
-        if names == shown.map({ $0.name }) {
-            return UInt32(i)
-        }
-        let there = names.indices.filter { names[$0] == shown[i].name }
-        return there.count == 1 ? UInt32(there[0]) : nil
-    }
-
-    /// Brings library `i` into use and shows it.
-    func openLibrary(_ i: Int) {
+    /// Brings library `id` into use and shows it.
+    func openLibrary(_ id: UInt64) {
         showingLibraries = false
-        guard brushLibraries.indices.contains(i), !brushLibraries[i].current else { return }
-        let shown = brushLibraries
-        libraryWork(changed: true, failure: tr("This library can't be opened.")) { session in
-            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
-            return session.openBrushLibrary(index: now)
-        }
+        guard libraryInUse != id else { return }
+        libraryWork(changed: true, failure: tr("This library can't be opened.")) { $0.openBrushLibraryById(library: id) }
     }
 
-    func renameLibrary(_ i: Int, name: String) {
+    func renameLibrary(_ id: UInt64, name: String) {
         renamingLibrary = nil
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, brushLibraries.indices.contains(i), brushLibraries[i].name != trimmed else { return }
-        let shown = brushLibraries
-        libraryWork(changed: false, failure: tr("The library couldn't be renamed.")) { session in
-            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
-            return session.renameBrushLibrary(index: now, name: name)
+        guard !trimmed.isEmpty, brushLibraries.first(where: { $0.id == id })?.name != trimmed else { return }
+        libraryWork(changed: false, failure: tr("The library couldn't be renamed.")) {
+            $0.renameBrushLibraryById(library: id, name: name)
         }
     }
 
@@ -967,21 +950,17 @@ final class CanvasModel {
         libraryWork(changed: false, failure: tr("A new library couldn't be made.")) { $0.newBrushLibrary() != nil }
     }
 
-    func duplicateLibrary(_ i: Int) {
-        let shown = brushLibraries
-        libraryWork(changed: false, failure: tr("The library couldn't be copied.")) { session in
-            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
-            return session.duplicateBrushLibrary(index: now) != nil
+    func duplicateLibrary(_ id: UInt64) {
+        libraryWork(changed: false, failure: tr("The library couldn't be copied.")) {
+            $0.duplicateBrushLibraryById(library: id) != nil
         }
     }
 
-    /// Deletes the library that was at `i` among `shown` when its Delete was tapped.
-    func deleteLibrary(_ i: Int, of shown: [BrushLibraryInfo]) {
-        let current = shown.indices.contains(i) && shown[i].current
+    func deleteLibrary(_ id: UInt64) {
         // (one asked for just before may have come into use by then)
-        libraryWork(changed: current || librariesChanging > 0, failure: tr("The library couldn't be deleted.")) { session in
-            guard let now = Self.libraryNow(i, of: shown, in: session) else { return false }
-            return session.deleteBrushLibrary(index: now)
+        libraryWork(changed: libraryInUse == id || librariesChanging > 0, failure: tr("The library couldn't be deleted.")) { session in
+            // asked twice, the first is as asked: it is gone
+            !session.brushLibraries().contains { $0.id == id } || session.deleteBrushLibraryById(library: id)
         }
     }
 
@@ -1013,14 +992,14 @@ final class CanvasModel {
 
     /// Pins a brush of the Recent set there, or unpins it.
     func pinRecentBrush(_ b: BrushInfo, pinned: Bool) {
-        guard session.pinRecentBrush(set: b.set, index: b.index, pinned: pinned) else { return }
+        guard session.pinRecentBrushById(brush: b.id, pinned: pinned) else { return }
         recentBrushes = session.recentBrushes()
         keepChoices()
     }
 
     /// Takes a brush out of the Recent set.
     func clearRecentBrush(_ b: BrushInfo) {
-        guard session.clearRecentBrush(set: b.set, index: b.index) else { return }
+        guard session.clearRecentBrushById(brush: b.id) else { return }
         recentBrushes = session.recentBrushes()
         keepChoices()
     }
@@ -1044,10 +1023,11 @@ final class CanvasModel {
     func previousBrush() {
         guard let last = lastBrush else { return }
         let now = currentBrush
-        guard session.selectBrush(set: last.set, index: last.index) else { return }
-        lastBrush = now.map { ($0.set, $0.index) }
-        currentBrush = session.currentBrush()
-        setChoice[Int(last.set)] = Int(last.index)
+        guard session.selectBrushById(brush: last) else { return }
+        lastBrush = now?.id
+        let back = session.currentBrush()
+        currentBrush = back
+        setChoice[Int(back.set)] = Int(back.index)
         readSliders()
         keepChoices()
     }
@@ -1055,9 +1035,8 @@ final class CanvasModel {
     /// A brush, or (no brush) the shown set, written to a file and handed to the share sheet.
     func shareBrush(_ b: BrushInfo?) {
         let session = session
-        let set = shownSet
-        guard b != nil || brushSets.indices.contains(set) else { return }
-        let name = b?.name ?? brushSets[set].name
+        let set = brushSets.indices.contains(shownSet) ? brushSets[shownSet] : nil
+        guard let name = b?.name ?? set?.name else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // written straight to the file, a set a brush at a time (whole, or not at all)
             let file = Sharing.exportsDir
@@ -1065,9 +1044,9 @@ final class CanvasModel {
                 .appendingPathExtension(b != nil ? "brush" : "brushset")
             let written: Void?
             if let b {
-                written = try? session.writeBrushFile(set: b.set, index: b.index, path: file.path)
+                written = try? session.writeBrushFileById(brush: b.id, path: file.path)
             } else {
-                written = try? session.writeBrushSetFile(set: UInt32(set), path: file.path, writing: nil)
+                written = try? session.writeBrushSetFileById(set: set?.id ?? 0, path: file.path, writing: nil)
             }
             let made: URL? = written != nil ? file : nil
             DispatchQueue.main.async {
@@ -1226,7 +1205,10 @@ final class CanvasModel {
                 continue
             }
             joined = true
-            if let set = session.addBrushesRead(read: read, shown: UInt32(shownSet)) {
+            // (the set shown as the core has it now, one read before this having come in above it)
+            let sets = session.brushLibrary()
+            let shown = sets.indices.contains(shownSet) ? sets[shownSet].id : 0
+            if let set = session.addBrushesRead(read: read, shown: shown) {
                 shownSet = Int(set)
             }
         }

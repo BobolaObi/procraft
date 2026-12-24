@@ -359,7 +359,7 @@ class PocketPluginsTest {
         assertTrue(open.contains("runPluginAction(it)\n            return"))
         // the current brush's tap goes that way; nothing opens the studio past it
         val brushes = File("$dir/PocketBrushes.kt").readText()
-        assertTrue(brushes.contains("if (on) vm.openStudio() else vm.selectBrush(b.set, b.index)"))
+        assertTrue(brushes.contains("if (on) vm.openStudio() else vm.selectBrush(b.id)"))
         val elsewhere = File(dir).listFiles()!!.filter { it.name.endsWith(".kt") }.sumOf { Regex("open\\(Panel\\.Studio\\)").findAll(it.readText()).count() }
         assertEquals(1, elsewhere)
     }
@@ -410,7 +410,7 @@ class PocketPluginsTest {
         val pending = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketViewModel.kt").readText()
             .substringAfter("private fun addPendingBrushes() {").substringBefore("\n    }\n")
         val engines = pending.indexOf("runCatching { s.makeEngineBrushes(read, null) }")
-        assertTrue(engines >= 0 && engines < pending.indexOf("s.addBrushesRead(read, 0u)"))
+        assertTrue(engines >= 0 && engines < pending.indexOf("s.addBrushesRead(read, 0uL)"))
     }
 
     private val penRows = listOf(PluginBrushControl("pen.nib", "Nib", listOf("Round", "Flat")), PluginBrushControl("pen.ink", "Ink", listOf("Wet", "Dry", "Dusty")))
