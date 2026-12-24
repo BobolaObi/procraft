@@ -62,6 +62,8 @@ pub struct KritaBrush {
     pub size_pressure: Option<Vec<Vec2>>,
     pub opacity_pressure: Option<Vec<Vec2>>,
     pub flow_pressure: Option<Vec<Vec2>>,
+    /// How the hand's speed scales them.
+    pub speed: KritaSpeed,
     /// Its opacity and flow (0 to 1).
     pub opacity: f32,
     pub flow: f32,
@@ -77,6 +79,20 @@ pub struct KritaBrush {
     /// Its masking brush, if it has one turned on whose tip can be had.
     pub masking: Option<Box<KritaMasking>>,
 }
+
+/// How the hand's speed scales a preset's size, opacity and flow: the curve of each one's speed
+/// sensor, none where it has none. Across is the speed on the screen, straight from none to
+/// [`SPEED_FULL`]; up the share kept.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KritaSpeed {
+    pub size: Option<Vec<Vec2>>,
+    pub opacity: Option<Vec<Vec2>>,
+    pub flow: Option<Vec<Vec2>>,
+}
+
+/// The speed Krita's speed sensor is full at, screen points a second: its "Maximum brush speed"
+/// setting as it comes, 30 pixels a millisecond. Few strokes reach a quarter of it.
+pub const SPEED_FULL: f32 = 30_000.0;
 
 /// How a preset scatters its stamps: each as far as `amount` diameters (at most), at random, along
 /// the stroke and across it as it says; as far as pressure lets it, by its curve, if it does.
@@ -459,6 +475,11 @@ fn brush_of<'p>(
         size_pressure: pressure_curve(param, "Size", true),
         opacity_pressure: pressure_curve(param, "Opacity", false),
         flow_pressure: pressure_curve(param, "Flow", false),
+        speed: KritaSpeed {
+            size: driven_curve(param, "Size", true, "speed"),
+            opacity: driven_curve(param, "Opacity", false, "speed"),
+            flow: driven_curve(param, "Flow", false, "speed"),
+        },
         // none of either would lay nothing, which no brush is made to (older presets keep a flow
         // of 0 from before brushes had one): taken as all of it
         opacity: value("OpacityValue").filter(|v| *v > 0.0).unwrap_or(1.0).clamp(0.0, 1.0),
@@ -477,6 +498,17 @@ fn brush_of<'p>(
 /// as they do unless told not to: its own key, else the sensor read last, else the older keys,
 /// else a straight line; or, not shared, the pressure sensor's own.
 fn pressure_curve<'p>(param: &dyn Fn(&str) -> Option<&'p str>, option: &str, checkable: bool) -> Option<Vec<Vec2>> {
+    driven_curve(param, option, checkable, "pressure")
+}
+
+/// How the sensor `id` scales the setting `option`, if it does, as [`pressure_curve`] has it for
+/// the pressure's.
+fn driven_curve<'p>(
+    param: &dyn Fn(&str) -> Option<&'p str>,
+    option: &str,
+    checkable: bool,
+    id: &str,
+) -> Option<Vec<Vec2>> {
     let key = |what: &str| param(&format!("{option}{what}"));
     if (checkable && param(&format!("Pressure{option}")) != Some("true")) || key("UseCurve") == Some("false") {
         return None;
@@ -488,10 +520,9 @@ fn pressure_curve<'p>(param: &dyn Fn(&str) -> Option<&'p str>, option: &str, che
         Some(r) => vec![r],
         None => Vec::new(),
     };
-    if !sensors.is_empty() && !sensors.iter().any(|s| s.attribute("id") == Some("pressure")) {
-        return None;
-    }
-    Some(sensor_curve(param, option, "pressure"))
+    let drives =
+        if sensors.is_empty() { id == "pressure" } else { sensors.iter().any(|s| s.attribute("id") == Some(id)) };
+    drives.then(|| sensor_curve(param, option, id))
 }
 
 /// The curve the setting `option` of those `param` gives follows for its sensor `id`: the one its
@@ -1224,6 +1255,29 @@ mod tests {
         let sized = sized_with(true, &[("SizeSensor", curve)]);
         assert_eq!(sized.size_pressure, pts(&[(0.0, 0.4), (1.0, 1.0)]));
         assert_eq!(read(&[("SizeSensor", curve)]).size_pressure, None);
+    }
+
+    #[test]
+    fn a_preset_keeps_what_the_hands_speed_scales() {
+        let round = r#"<Brush type="auto_brush"><MaskGenerator type="circle"/></Brush>"#;
+        let read = |sized: bool, params: &[(&str, &str)]| {
+            let extra: String = params.iter().map(|(k, v)| param(k, v)).collect();
+            let xml = preset("Pen", round, sized).replace("</Preset>", &format!("{extra}</Preset>"));
+            read_preset(&kpp(&xml), &|_| None).unwrap()
+        };
+        let pts = |v: &[(f32, f32)]| Some(v.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>());
+        // the size by the speed alone: its curve, and no pressure
+        let alone = r#"<!DOCTYPE params> <params id="speed"> <curve>0,1;1,0.5;</curve> </params> "#;
+        let b = read(true, &[("SizeSensor", alone), ("OpacitySensor", alone)]);
+        assert_eq!((b.speed.size, b.size_pressure), (pts(&[(0.0, 1.0), (1.0, 0.5)]), None));
+        assert_eq!((b.speed.opacity, b.speed.flow), (pts(&[(0.0, 1.0), (1.0, 0.5)]), None));
+        // beside the pressure, each by its own curve
+        let both = r#"<!DOCTYPE params> <params id="sensorslist"> <ChildSensor id="speed"> <curve>0,1;1,0;</curve> </ChildSensor> <ChildSensor id="pressure"> <curve>0,0.75;1,1;</curve> </ChildSensor> </params> "#;
+        let b = read(true, &[("SizeSensor", both), ("SizeUseSameCurve", "false")]);
+        assert_eq!((b.speed.size, b.size_pressure), (pts(&[(0.0, 1.0), (1.0, 0.0)]), pts(&[(0.0, 0.75), (1.0, 1.0)])));
+        // switched off, or no sensor named (the pressure's alone): none
+        assert_eq!(read(false, &[("SizeSensor", alone)]).speed, KritaSpeed::default());
+        assert_eq!(read(true, &[]).speed, KritaSpeed::default());
     }
 
     #[test]

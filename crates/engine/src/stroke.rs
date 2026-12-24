@@ -345,6 +345,11 @@ const FINGER_RATE: f64 = 120.0;
 /// a sample at the rates above, and those streamline still holds share the time since the sample
 /// before them evenly, as the input they stand for came at a steady rate.
 const BATCHED_MS: f64 = 0.5;
+/// How many of `samples` came in one batch with the first of them (see [`BATCHED_MS`]), it too.
+fn in_batch(samples: &[Sample]) -> usize {
+    let together = |w: &&[Sample]| matches!(w, [a, b] if (b.time_ms - a.time_ms).abs() < BATCHED_MS);
+    1 + samples.windows(2).take_while(together).count()
+}
 
 /// How much of where it was the path keeps at each point at the rates above, for an `amount` of
 /// streamline: strong from the first, as measured (a corner at 600 points a second is cut 18 at
@@ -417,6 +422,28 @@ fn by_speed(amount: f32, speed: f32) -> f32 {
     if amount >= 0.0 { 1.0 - amount * speed } else { 1.0 + amount * (1.0 - speed) }
 }
 
+/// The straight rule (a brush's `speed_straight` on): its speed is counted evenly over a range of
+/// its own, from `speed_from` to `speed_full` screen points a second (both scaled by the input's
+/// speed distance), and on past its end, as a share of the range; it changes by at most
+/// `STRAIGHT_CHANGE` shares a second, so a quick turn stays thin and a start fills in over a
+/// moment, and counts up to `STRAIGHT_MOST` shares. Brushes read from other apps' files use it.
+const STRAIGHT_CHANGE: f32 = 12.0;
+const STRAIGHT_MOST: f32 = 2.0;
+
+/// What a speed control of `amount` (-2..2) leaves of a size or opacity by the straight rule at
+/// `share` of the brush's speed range (0 at its start, 1 at its end; on past it unless `capped`):
+/// an amount above 0 takes that much away over the range (above 1, all of it before the range's
+/// end); below 0, a stroke at rest keeps 1 / (1 - amount) and gains -amount over the range, on
+/// past what it is at rest... and past its own size (up to as much again).
+fn by_straight(amount: f32, share: f32, capped: bool) -> f32 {
+    let share = if capped { share.clamp(0.0, 1.0) } else { share.max(0.0) };
+    if amount >= 0.0 {
+        (1.0 - amount * share.min(1.0)).max(0.0)
+    } else {
+        (1.0 - amount * (share - 1.0 / (1.0 - amount)).min(1.0)).max(0.0)
+    }
+}
+
 /// Stabilisation averages each point with those either side of it: at full strength this many
 /// samples' worth each way (at the rate above), fewer as the strength to this power falls.
 const MOST_AVERAGED: f32 = 120.0;
@@ -466,6 +493,8 @@ struct Extras {
     speed_size: f32,
     speed_opacity: f32,
     speed_spacing: f32,
+    /// The straight rule's range, screen points a second, for a brush that goes by it.
+    speed_range: Option<(f32, f32)>,
     stabilization: f32,
     flip_x: bool,
     flip_y: bool,
@@ -568,6 +597,11 @@ impl Extras {
         let both = |k: &str| b.setting(k).clamp(-1.0, 1.0);
         let switch = |k: &str| (b.setting(k) >= 0.5).then(|| unit(&format!("{k}_angle")));
         let jitter = |k: &str| b.setting(k).clamp(0.0, MOST_JITTER);
+        let straight = b.setting("speed_straight") >= 0.5;
+        // (the straight rule's amounts reach twice as far; without a range, the usual one)
+        let speed = |k: &str| if straight { b.setting(k).clamp(-2.0, 2.0) } else { both(k) };
+        let (from, full) = (b.setting("speed_from").max(0.0), b.setting("speed_full"));
+        let usual = (SLOW * 60.0, (SLOW + SPAN) * 60.0);
         Extras {
             spacing_jitter: unit("spacing_jitter"),
             jitter_lateral: jitter("jitter_lateral"),
@@ -577,9 +611,10 @@ impl Extras {
             pressure_roundness: both("pressure_roundness"),
             tilt_roundness: both("tilt_roundness"),
             roundness_jitter: [unit("roundness_jitter_y"), unit("roundness_jitter_x")],
-            speed_size: both("speed_size"),
-            speed_opacity: both("speed_opacity"),
+            speed_size: speed("speed_size"),
+            speed_opacity: speed("speed_opacity"),
             speed_spacing: unit("speed_spacing"),
+            speed_range: straight.then_some(if full > from { (from, full) } else { usual }),
             stabilization: unit("stabilization"),
             flip_x: unit("flip_x") >= 0.5,
             flip_y: unit("flip_y") >= 0.5,
@@ -998,6 +1033,11 @@ pub struct StrokeBuilder {
     /// the one before; and how many of the newest came in one batch (see [`BATCHED_MS`]).
     streaming: VecDeque<(PathPoint, f64)>,
     batch: usize,
+    /// The batch the newest sample came in (none: it came alone, or the stroke began with it), for
+    /// the speed: how long each of its samples took, sharing the time since the sample before it
+    /// evenly; and what part that time is of the samples motion filtering and stabilisation
+    /// counted for it.
+    batch_took: Option<(f64, f64)>,
     last_sample: Option<Sample>,
     /// The time of the sample being added (see [`Stamp::time_ms`]).
     now_ms: f64,
@@ -1472,7 +1512,7 @@ impl StrokeBuilder {
                     *v = 0.0;
                 }
             }
-            self.push(s, &mut none);
+            self.push(s, &[], &mut none);
         }
         Some(self.hand_outside())
     }
@@ -1533,7 +1573,7 @@ impl StrokeBuilder {
         }));
         let mut none = Vec::new();
         for s in samples.iter().filter(|s| s.is_finite()) {
-            ahead.push(*s, &mut none);
+            ahead.push(*s, &[], &mut none);
         }
         ahead.average_on(&mut none);
         ahead.stream_on(&mut none);
@@ -1634,6 +1674,7 @@ impl StrokeBuilder {
             smoothed: None,
             streaming: VecDeque::new(),
             batch: 0,
+            batch_took: None,
             last_sample: None,
             now_ms: 0.0,
             head: None,
@@ -1784,8 +1825,8 @@ impl StrokeBuilder {
         }
         let mut out = Vec::new();
         self.take_finer(&mut out);
-        for s in samples.iter().filter(|s| s.is_finite()) {
-            self.push(*s, &mut out);
+        for (i, s) in samples.iter().enumerate().filter(|(_, s)| s.is_finite()) {
+            self.push(*s, samples.get(i..).unwrap_or_default(), &mut out);
         }
         out
     }
@@ -1824,8 +1865,8 @@ impl StrokeBuilder {
         self.quiet = true;
         let mut placed = Vec::new();
         self.take_finer(&mut placed);
-        for s in samples.iter().filter(|s| s.is_finite()) {
-            self.push(*s, &mut placed);
+        for (i, s) in samples.iter().enumerate().filter(|(_, s)| s.is_finite()) {
+            self.push(*s, samples.get(i..).unwrap_or_default(), &mut placed);
         }
         self.quiet = false;
         let start = self.start_span();
@@ -2365,7 +2406,9 @@ impl StrokeBuilder {
         }
     }
 
-    fn push(&mut self, s: Sample, out: &mut Vec<Stamp>) {
+    /// Takes the input on to `s`, the first of `coming`, those handed over with it that are still
+    /// to come.
+    fn push(&mut self, s: Sample, coming: &[Sample], out: &mut Vec<Stamp>) {
         self.now_ms = s.time_ms;
         let pen = self.pointer.has_pressure();
         // the samples at the tuned rate this one stands for (one if it came with the last's time,
@@ -2374,6 +2417,14 @@ impl StrokeBuilder {
         let since = self.last_sample.map_or(0.0, |last| (s.time_ms - last.time_ms).abs());
         let batched = self.last_sample.is_some() && since < BATCHED_MS;
         let steps = if batched || since <= 0.0 { 1.0 } else { (since / interval).min(MOST_STEPS) as f32 };
+        if !batched {
+            let n = in_batch(coming);
+            self.batch_took = self.last_sample.filter(|_| n > 1).map(|last| {
+                let took = (s.time_ms - last.time_ms).clamp(0.5, 50.0);
+                let counted = (took / interval).min(MOST_STEPS) + (n - 1) as f64;
+                (took / n as f64, took / (counted * interval))
+            });
+        }
         // a pen's pressure through the app's curve; one given as it was given (the curve is the
         // pen's); a finger's full
         let raw = match (pen, self.given_pressure) {
@@ -2443,8 +2494,7 @@ impl StrokeBuilder {
     /// rate), streamlined: it goes into the window, and those it pushes out are settled and go on
     /// to stabilisation.
     fn go_on(&mut self, target: PathPoint, dt: Option<f64>, batched: bool, samples: f64, out: &mut Vec<Stamp>) {
-        let streams = self.streamline() > 0.0 || self.pressure_streams();
-        let Some(dt) = dt.filter(|_| !self.exact && !self.steady && streams) else {
+        let Some(dt) = dt.filter(|_| self.streams()) else {
             self.smoothed = Some(target);
             self.stabilise_to(target, dt, samples, out);
             return;
@@ -2548,6 +2598,11 @@ impl StrokeBuilder {
         self.pressure_counts() && self.pressure_smoothing() > 0.0
     }
 
+    /// Whether the input goes through streamline's window.
+    fn streams(&self) -> bool {
+        !self.exact && !self.steady && (self.streamline() > 0.0 || self.pressure_streams())
+    }
+
     /// Whether the samples' pressure counts: a pen's, or one given (see
     /// [`StrokeBuilder::with_given_pressure`]). A finger's otherwise doesn't.
     fn pressure_counts(&self) -> bool {
@@ -2566,6 +2621,22 @@ impl StrokeBuilder {
         self.end_span(run_on).max(self.pressure_taper(1))
     }
 
+    /// The milliseconds from one settled point to the next by the pen's own pace, where `dt` came
+    /// of samples handed over in one batch (none: it didn't, `dt` is right). Timed as they came,
+    /// the first of a batch is slow (a sample's way in all the time since the last batch) and the
+    /// others stand for a sample at the tuned rate however many they are, which read a steady quick
+    /// stroke as half its speed or less. Streamline shares a batch's time by itself.
+    fn paced(&self, dt: f64) -> Option<f64> {
+        let (each, part) = self.batch_took?;
+        if self.averaged() > 0 || (!self.streams() && self.stabilised() > 0) {
+            Some(dt * part)
+        } else if self.streams() {
+            None
+        } else {
+            Some(each)
+        }
+    }
+
     /// `p`, a point motion filtering, streamline and stabilisation have all settled (`dt`
     /// milliseconds after the last; none: the first), with each use's pressure as the brush's
     /// curves take its pressure (a finger's full, whatever they say): followed as they lag and
@@ -2581,13 +2652,23 @@ impl StrokeBuilder {
             (p.pos.distance(from), frames)
         });
         if let Some((moved, frames)) = gone {
+            let frames = dt.and_then(|dt| self.paced(dt)).map_or(frames, |ms| (ms * 0.06) as f32);
             let moved = moved * self.points_per_pixel / frames;
             let scale = self.input.speed_distance.clamp(0.25, 1.0);
-            let over = (moved - SLOW * scale) / (SPAN * scale);
-            let now = if over > 0.0 && !self.steady { over.sqrt().min(1.0) } else { 0.0 };
-            // the first move as it is; later ones smoothed over a few frames
-            let held = if self.speed_known { SPEED_FRAMES / frames } else { 0.0 };
-            self.speed = ((now + held * self.speed) / (held + 1.0)).clamp(0.0, 1.0);
+            if let Some((from, full)) = self.extras.speed_range {
+                // points a second, evenly over the brush's own range and on past it; the first
+                // move as it is, later ones changing no faster than the rule lets them
+                let over = (moved * 60.0 - from * scale) / ((full - from) * scale);
+                let now = if self.steady { 0.0 } else { over.clamp(0.0, STRAIGHT_MOST) };
+                let most = STRAIGHT_CHANGE * frames / 60.0;
+                self.speed = if self.speed_known { self.speed + (now - self.speed).clamp(-most, most) } else { now };
+            } else {
+                let over = (moved - SLOW * scale) / (SPAN * scale);
+                let now = if over > 0.0 && !self.steady { over.sqrt().min(1.0) } else { 0.0 };
+                // the first move as it is; later ones smoothed over a few frames
+                let held = if self.speed_known { SPEED_FRAMES / frames } else { 0.0 };
+                self.speed = ((now + held * self.speed) / (held + 1.0)).clamp(0.0, 1.0);
+            }
             self.speed_known = true;
         }
         let soft = match (gone, self.soft) {
@@ -3204,7 +3285,12 @@ impl StrokeBuilder {
 
     /// What faster input leaves of the size at a point (an amount below 0: slower input).
     fn speed_size(&self, p: PathPoint) -> f32 {
-        by_speed(self.extras.speed_size, p.speed).max(0.0)
+        let x = self.extras;
+        if x.speed_range.is_some() {
+            by_straight(x.speed_size, p.speed, true)
+        } else {
+            by_speed(x.speed_size, p.speed).max(0.0)
+        }
     }
 
     /// The stamp diameter at a point of the path, before jitter and taper.
@@ -3399,7 +3485,7 @@ impl StrokeBuilder {
     /// it) and by the input's speed. Gaps only ever widen.
     fn gap(&mut self, p: PathPoint, at: f32, last: f32) -> f32 {
         let x = self.extras;
-        let mut widen = p.speed * x.speed_spacing * SPACING_FILE_SCALE;
+        let mut widen = p.speed.min(1.0) * x.speed_spacing * SPACING_FILE_SCALE;
         if x.spacing_jitter > 0.0 {
             let by = self.brush.pressure_curves.at(PressureCurve::SpacingJitter, p.soft[4].clamp(0.0, 1.0));
             widen += by * x.spacing_jitter * SPACING_FILE_SCALE * self.random.next();
@@ -3503,7 +3589,12 @@ impl StrokeBuilder {
         // leaning fades the stamp by the square root of how far it has gone
         let fade = self.leaning(p, x.tilt_angles.opacity).sqrt() * self.brush.tilt.opacity;
         let tilt_alpha = if fade >= 0.0 { 1.0 - fade } else { 1.0 - (fade + self.brush.tilt.opacity) };
-        let speed_alpha = by_speed(x.speed_opacity, p.speed).clamp(0.0, 1.0);
+        let speed_alpha = if x.speed_range.is_some() {
+            // (of the opacity a stamp lays: its root, which the easing below takes back)
+            by_straight(x.speed_opacity, p.speed, false).min(1.0).powf(1.0 / FLOW_POWER)
+        } else {
+            by_speed(x.speed_opacity, p.speed).clamp(0.0, 1.0)
+        };
         // the fall off fades the stroke out by the cube root of how far it has gone
         let falloff = 1.0 - run_out(x.falloff, distance);
         use PressureCurve as PC;
@@ -4510,6 +4601,319 @@ mod tests {
         // Max at full speed: the brush's least size, as the tip of a taper
         let (fastest, _) = drawn("speed_size", 1.0, 200.0, 1.0, 1.0);
         assert!(fastest < 0.05 * 40.0, "{fastest}");
+    }
+
+    /// The straight rule against what it is for (a brush counting speed evenly from 500 to 2500
+    /// screen points a second): what a steady hand leaves of a size and of the opacity laid, at
+    /// slow, middle and quick speeds, whatever the zoom and the display's scale (`seen_at`) and
+    /// the samples a second, by pen and by finger.
+    #[test]
+    fn the_straight_speed_rule_counts_evenly_over_a_brush_s_own_range_on_the_screen() {
+        // worked out apart from the engine, for a setting k = -amount
+        let expected = |amount: f32, v: f32, capped: bool| {
+            let raw = ((v - 500.0) / 2000.0).max(0.0);
+            let (raw, k) = (if capped { raw.min(1.0) } else { raw }, -amount);
+            let share = if k > 0.0 { raw - 1.0 / (k + 1.0) } else { raw };
+            (1.0 + k * share.clamp(-1.0, 1.0)).max(0.0)
+        };
+        let drawn = |control: &str, amount: f32, v: f32, seen: f32, rate: f64, pointer: Pointer| {
+            let mut b = Brush { min_size: 0.0, max_size: 400.0, min_opacity: 0.0, max_opacity: 1.0, ..plain() };
+            for (key, value) in
+                [(control, amount), ("speed_straight", 1.0), ("speed_from", 500.0), ("speed_full", 2500.0)]
+            {
+                b.set_setting(key, value);
+            }
+            let (step, n) = (v / rate as f32 / seen, (rate * 0.6) as usize);
+            let samples: Vec<Sample> = (0..=n)
+                .map(|i| Sample::at(Vec2::new(20.0 + step * i as f32, 50.0), 1.0, i as f64 * 1000.0 / rate))
+                .collect();
+            let mut s = StrokeBuilder::new(b, 40.0, pointer).seen_at(seen);
+            s.add(&samples);
+            let stamps = s.finish();
+            let mid = samples.get(n * 2 / 3).map_or(0.0, |s| s.pos.x);
+            let at = stamps.iter().min_by(|a, b| (a.center.x - mid).abs().total_cmp(&(b.center.x - mid).abs()));
+            at.map_or((0.0, 0.0), |s| (s.radius * 2.0, s.alpha))
+        };
+        let mut worst: f32 = 0.0;
+        for (seen, rate, pointer) in [
+            (0.3125, 240.0, Pointer::Stylus),
+            (0.5, 120.0, Pointer::Stylus),
+            (2.0, 60.0, Pointer::Stylus),
+            (0.125, 240.0, Pointer::Stylus),
+            (1.0, 120.0, Pointer::Finger),
+        ] {
+            for amount in [1.0, 0.5, 2.0, -1.0, -2.0] {
+                for v in [300.0, 1000.0, 1500.0, 2500.0, 4000.0] {
+                    let (size, _) = drawn("speed_size", amount, v, seen, rate, pointer);
+                    let (_, alpha) = drawn("speed_opacity", amount, v, seen, rate, pointer);
+                    let (base, plain_alpha) = drawn("speed_size", 0.0, v, seen, rate, pointer);
+                    let (thick, opaque) = (expected(amount, v, true), expected(amount, v, false).min(1.0));
+                    if seen == 0.5 {
+                        println!(
+                            "amount {amount} at {v}: size {:.3} ({thick:.3}), opacity {:.3} ({opaque:.3})",
+                            size / base,
+                            alpha / plain_alpha
+                        );
+                    }
+                    worst = worst.max((size / base - thick).abs()).max((alpha / plain_alpha - opaque).abs());
+                }
+            }
+        }
+        assert!(worst < 0.03, "off the rule by {worst}");
+        // without the switch a brush goes by the usual rule, its range and amounts as they were
+        let mut usual = Brush { min_size: 0.0, ..plain() };
+        usual.set_setting("speed_size", 2.0);
+        usual.set_setting("speed_from", 500.0);
+        assert_eq!((Extras::of(&usual).speed_size, Extras::of(&usual).speed_range), (1.0, None));
+    }
+
+    /// How a stroke's samples come: how many a second, how many are handed over at a time (more
+    /// than one timed as one, as a desktop's are; one: each with its own time), and whether read
+    /// in whole pixels and whole milliseconds (as Android's pens may be).
+    #[derive(Clone, Copy, Debug)]
+    struct Comes {
+        pointer: Pointer,
+        rate: f64,
+        together: usize,
+        whole: bool,
+    }
+
+    /// The canvas shown at `zoom` window pixels a pixel on a screen of `scale` pixels a point.
+    #[derive(Clone, Copy, Debug)]
+    struct Shown {
+        zoom: f32,
+        scale: f32,
+    }
+
+    /// `brush`, 40 points across, along `path` (points on the screen by the second) for `lasts`
+    /// seconds, its samples as they `come`: where each was, in points, and the stamps laid, theirs
+    /// in points too.
+    fn drawn_as_it_comes(
+        brush: Brush,
+        come: Comes,
+        shown: Shown,
+        lasts: f64,
+        path: impl Fn(f64) -> Vec2,
+    ) -> (Vec<Vec2>, Vec<Stamp>) {
+        let (Shown { zoom, scale }, batch) = (shown, come.together);
+        let points: Vec<Vec2> = (0..=(come.rate * lasts) as usize).map(|i| path(i as f64 / come.rate)).collect();
+        let samples: Vec<Sample> = points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let ms = if batch > 1 {
+                    // the last of its batch's time, a hundredth of a millisecond after one another
+                    i.div_ceil(batch) as f64 * batch as f64 * 1000.0 / come.rate
+                        + 0.01 * ((i + batch - 1) % batch) as f64
+                } else {
+                    i as f64 * 1000.0 / come.rate
+                };
+                let at = *p * scale;
+                let (at, ms) = if come.whole { (Vec2::new(at.x.round(), at.y.round()), ms.round()) } else { (at, ms) };
+                Sample::at(at * (1.0 / zoom), 1.0, ms)
+            })
+            .collect();
+        let mut b = StrokeBuilder::new(brush, 40.0 * scale / zoom, come.pointer).seen_at(zoom / scale);
+        if come.whole {
+            b = b.read_in_whole_pixels(zoom);
+        }
+        let (first, rest) = samples.split_at(1);
+        b.add(first);
+        for some in rest.chunks(batch) {
+            b.add(some);
+        }
+        let by = zoom / scale;
+        let stamps = b.finish().iter().map(|s| Stamp { center: s.center * by, radius: s.radius * by, ..*s }).collect();
+        (points, stamps)
+    }
+
+    /// The stamp of `stamps` nearest `at`.
+    fn stamp_at(stamps: &[Stamp], at: Vec2) -> Stamp {
+        *stamps.iter().min_by(|a, b| a.center.distance(at).total_cmp(&b.center.distance(at))).expect("stamps")
+    }
+
+    /// The speed dynamics read the pen's pace on the screen, in points a second, the same whatever
+    /// the input: a pen, a finger or a mouse of 60 to 960 samples a second, timed one by one, read
+    /// in whole pixels and milliseconds, or handed over a frame's worth at a time timed as one (a
+    /// desktop's: these thinned a steady quick stroke half as far or less, unless streamline
+    /// shared their time); the canvas at any zoom, on a screen of any density, the path smoothed
+    /// or not.
+    #[test]
+    fn speed_thins_and_fades_alike_however_the_input_comes() {
+        // what a pace of `v` points a second leaves of a size at `amount`, worked out apart
+        const FLOW: f32 = crate::brush::FLOW_POWER;
+        let expected = |amount: f32, v: f32| {
+            let s = ((v / 60.0 - 25.0) / 100.0).max(0.0).sqrt().min(1.0);
+            if amount >= 0.0 { 1.0 - amount * s } else { 1.0 + amount * (1.0 - s) }
+        };
+        let left = |amount: f32, v: f32, come: Comes, shown: Shown, [streamline, stabilization]: [f32; 2]| {
+            let mut b = Brush { spacing: 0.5, streamline, ..plain() };
+            b.set_setting("stabilization", stabilization);
+            let at = |s: f64| Vec2::new(20.0 + v * s as f32, 50.0);
+            let of = |control: &str| {
+                let mut b = b.clone();
+                b.set_setting(control, amount);
+                stamp_at(&drawn_as_it_comes(b, come, shown, 0.4, at).1, at(0.25))
+            };
+            let (size, opacity) = (of("speed_size"), of("speed_opacity"));
+            (size.radius / opacity.radius, opacity.alpha / size.alpha)
+        };
+        let timed = |pointer: Pointer, rate: f64| Comes { pointer, rate, together: 1, whole: false };
+        let whole = |pointer: Pointer, rate: f64| Comes { whole: true, ..timed(pointer, rate) };
+        let batched = |pointer: Pointer, rate: f64, together: usize| Comes { together, ..timed(pointer, rate) };
+        let kinds = [
+            (
+                "each timed",
+                vec![
+                    timed(Pointer::Stylus, 60.0),
+                    timed(Pointer::Stylus, 120.0),
+                    timed(Pointer::Stylus, 240.0),
+                    timed(Pointer::Finger, 60.0),
+                    timed(Pointer::Finger, 120.0),
+                    timed(Pointer::Finger, 240.0),
+                ],
+            ),
+            ("whole pixels", vec![whole(Pointer::Stylus, 240.0), whole(Pointer::Finger, 120.0)]),
+            (
+                "a frame at once",
+                vec![
+                    batched(Pointer::Stylus, 120.0, 2),
+                    batched(Pointer::Stylus, 240.0, 4),
+                    batched(Pointer::Stylus, 480.0, 8),
+                    batched(Pointer::Finger, 120.0, 2),
+                    batched(Pointer::Mouse, 480.0, 8),
+                    batched(Pointer::Mouse, 960.0, 16),
+                ],
+            ),
+        ];
+        // the table: size and opacity left at Max and -100%, by the pace
+        let plainly = Shown { zoom: 1.0, scale: 2.0 };
+        for amount in [1.0, -1.0] {
+            for v in [500.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 6500.0, 8000.0] {
+                let want = expected(amount, v);
+                let mut row = format!("{amount:>4} {v:>5} pt/s: worked out {want:.2} {:.2}", want.powf(FLOW));
+                for come in [
+                    timed(Pointer::Stylus, 240.0),
+                    timed(Pointer::Finger, 120.0),
+                    batched(Pointer::Stylus, 240.0, 4),
+                    batched(Pointer::Finger, 120.0, 2),
+                    batched(Pointer::Mouse, 960.0, 16),
+                ] {
+                    let (size, alpha) = left(amount, v, come, plainly, [0.0, 0.0]);
+                    row += &format!(" | {:?} {}x{} {size:.2} {alpha:.2}", come.pointer, come.rate, come.together);
+                }
+                eprintln!("{row}");
+            }
+        }
+        let mut off = Vec::new();
+        for (kind, comes) in &kinds {
+            let smoothings = [("as it came", [0.0, 0.0]), ("streamline", [0.5, 0.0]), ("stabilisation", [0.0, 0.4])];
+            for (smoothed, smoothing) in smoothings {
+                let mut worst = (0.0f32, String::new());
+                for &come in comes {
+                    for (zoom, scale) in [(0.25, 1.0), (1.0, 1.0), (4.0, 2.0), (1.0, 3.0), (0.25, 3.0), (4.0, 3.0)] {
+                        for (amount, v) in [(1.0, 1000.0), (1.0, 2500.0), (1.0, 4500.0), (-1.0, 2500.0)] {
+                            let shown = Shown { zoom, scale };
+                            let (size, alpha) = left(amount, v, come, shown, smoothing);
+                            let want = expected(amount, v);
+                            let by = (size - want).abs().max((alpha - want.max(0.01).powf(FLOW)).abs());
+                            if by >= worst.0 {
+                                let what =
+                                    format!("{amount} at {v} pt/s, {come:?}, {shown:?}: {size:.3} for {want:.3}");
+                                worst = (by, what);
+                            }
+                        }
+                    }
+                }
+                eprintln!("{kind}, {smoothed}: off by at most {:.3} ({})", worst.0, worst.1);
+                let bound = if comes.iter().all(|c| c.together == 1 && !c.whole) { 0.02 } else { 0.06 };
+                if worst.0 > bound {
+                    off.push(format!("{kind}, {smoothed}: {:.3}, {}", worst.0, worst.1));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{off:#?}");
+    }
+
+    /// A quick zigzag, 680 points across and back in 0.4 s (5300 points a second at its quickest,
+    /// still at each turn), with a speed size of Max: a desktop's pen and mouse, a frame's samples
+    /// timed as one, draw it as thin between the turns as a tablet's pen, each sample timed. With
+    /// `SPEED_PICTURES` naming a folder, the three go there one under another, `zigzag.png`.
+    #[test]
+    fn a_quick_zigzag_thins_alike_from_a_desktop_and_a_tablet() {
+        let path = |s: f64| {
+            let turned = (s * std::f64::consts::TAU / 0.4).cos();
+            Vec2::new((400.0 - 340.0 * turned) as f32, (30.0 + 90.0 * s) as f32)
+        };
+        let draw = |pointer: Pointer, rate: f64, together: usize| {
+            let mut b = plain();
+            b.set_setting("speed_size", 1.0);
+            let come = Comes { pointer, rate, together, whole: false };
+            drawn_as_it_comes(b, come, Shown { zoom: 1.0, scale: 1.0 }, 2.0, path)
+        };
+        let (points, tablet) = draw(Pointer::Stylus, 240.0, 1);
+        let (pen, mouse) = (draw(Pointer::Stylus, 240.0, 4).1, draw(Pointer::Mouse, 960.0, 16).1);
+        if let Some(folder) = std::env::var_os("SPEED_PICTURES") {
+            let (w, h) = (800, 240);
+            let grey: Vec<u8> = [&tablet, &pen, &mouse].iter().flat_map(|s| laid_in_grey(s, w, h)).collect();
+            std::fs::write(std::path::Path::new(&folder).join("zigzag.png"), grey_png(w, 3 * h, &grey)).expect("saved");
+        }
+        for (name, stamps) in [("pen", &pen), ("mouse", &mouse)] {
+            // (past the first two frames)
+            let off: Vec<f32> = points
+                .iter()
+                .skip(8)
+                .map(|&p| (stamp_at(stamps, p).radius - stamp_at(&tablet, p).radius).abs() / 20.0)
+                .collect();
+            let (most, mean) =
+                (off.iter().copied().fold(0.0, f32::max), off.iter().sum::<f32>() / off.len().max(1) as f32);
+            let least = |s: &[Stamp]| s.iter().map(|s| s.radius / 20.0).fold(1.0, f32::min);
+            eprintln!(
+                "{name}: {most:.3} off at most, {mean:.3} on average; thinnest {:.2}, the tablet's {:.2}",
+                least(stamps),
+                least(&tablet)
+            );
+            assert!(most < 0.15 && mean < 0.03, "{name}: {most} at most, {mean} on average");
+        }
+    }
+
+    /// `stamps`, round and black on white, on a picture `w` by `h`: its rows of grey.
+    fn laid_in_grey(stamps: &[Stamp], w: usize, h: usize) -> Vec<u8> {
+        let mut grey = vec![255u8; w * h];
+        for s in stamps {
+            let reach = s.radius + 1.0;
+            let (top, end) = ((s.center.y - reach).max(0.0) as usize, (s.center.y + reach).max(0.0) as usize);
+            let (left, right) = ((s.center.x - reach).max(0.0) as usize, (s.center.x + reach).max(0.0) as usize);
+            for y in top..=end.min(h - 1) {
+                for x in left..=right.min(w - 1) {
+                    let from = s.center.distance(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
+                    let shade = 255.0 * (1.0 - s.alpha * (s.radius - from + 0.5).clamp(0.0, 1.0));
+                    let at = &mut grey[y * w + x];
+                    *at = (*at).min(shade as u8);
+                }
+            }
+        }
+        grey
+    }
+
+    /// A PNG of `w` by `h` grey pixels.
+    fn grey_png(w: usize, h: usize, grey: &[u8]) -> Vec<u8> {
+        let rows: Vec<u8> = grey.chunks(w).flat_map(|row| std::iter::once(0).chain(row.iter().copied())).collect();
+        let mut size: Vec<u8> = [w as u32, h as u32].iter().flat_map(|v| v.to_be_bytes()).collect();
+        size.extend([8, 0, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let pixels = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+        for (name, data) in [(b"IHDR", &size), (b"IDAT", &pixels), (b"IEND", &Vec::new())] {
+            png.extend((data.len() as u32).to_be_bytes());
+            let from = png.len();
+            png.extend(name);
+            png.extend(data);
+            let sum = png[from..].iter().fold(u32::MAX, |sum, &byte| {
+                (0..8).fold(sum ^ u32::from(byte), |c, _| if c & 1 == 1 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 })
+            });
+            png.extend((!sum).to_be_bytes());
+        }
+        png
     }
 
     #[test]

@@ -2346,7 +2346,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "tidak ada yang harus dibaca"),
     ("noting the artwork being opened", "mencatat karya seni yang dibuka"),
     ("noting the folder", "mencatat folder"),
-    ("opacity by speed", "opasitas menurut kecepatan"),
     ("opening a layer", "membuka lapisan"),
     ("opening the artwork again", "membuka kembali karya"),
     ("opening the file", "membuka berkas"),

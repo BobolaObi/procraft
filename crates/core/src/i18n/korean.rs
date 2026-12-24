@@ -2229,7 +2229,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "읽을 것 없음"),
     ("noting the artwork being opened", "열고 있는 작품을 기록하는 중"),
     ("noting the folder", "폴더를 기록하는 중"),
-    ("opacity by speed", "속도로 불투명도"),
     ("opening a layer", "레이어 열기"),
     ("opening the artwork again", "작품을 다시 여는 중"),
     ("opening the file", "파일을 여는 중"),

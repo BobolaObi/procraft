@@ -2166,7 +2166,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "वाचण्याकरीता काहीच नाही"),
     ("noting the artwork being opened", "उघडत असलेल्या कलाकृतीची नोंद घेणे"),
     ("noting the folder", "फोल्डरची नोंद घेणे"),
-    ("opacity by speed", "वेगनुरूप अपारदर्शकता"),
     ("opening a layer", "स्तर उघडा"),
     ("opening the artwork again", "कलाकृती पुन्हा उघडत आहे"),
     ("opening the file", "फाइल उघडत आहे"),

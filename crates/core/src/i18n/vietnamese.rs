@@ -2262,7 +2262,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "không có gì để đọc"),
     ("noting the artwork being opened", "đang ghi nhận tác phẩm được mở"),
     ("noting the folder", "đang ghi nhận thư mục"),
-    ("opacity by speed", "Độ mờ theo tốc độ"),
     ("opening a layer", "mở lớp"),
     ("opening the artwork again", "đang mở lại tác phẩm"),
     ("opening the file", "đang mở tệp"),

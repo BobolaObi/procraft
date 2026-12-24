@@ -1489,8 +1489,8 @@ fn missed_said(unread: usize) -> Option<String> {
 }
 
 /// What of an ibisPaint brush our engine doesn't draw, as its plugin does, in plain words: its type
-/// (Watercolor, Double, a pattern in its own colours), ends timed or swelling, opacity by speed,
-/// blur, particles, a blend mode and the pictures it names.
+/// (Watercolor, Double, a pattern in its own colours), ends timed or swelling, blur (by speed
+/// too), particles, a blend mode and the pictures it names.
 fn ibis_left_out(i: &procraft_engine::ibis::IbisBrush) -> Vec<&'static str> {
     use procraft_engine::ibis::IbisKind;
     let ends = [i.start_thickness, i.end_thickness, i.start_opacity, i.end_opacity];
@@ -1500,7 +1500,6 @@ fn ibis_left_out(i: &procraft_engine::ibis::IbisBrush) -> Vec<&'static str> {
         (i.kind == IbisKind::Double, crate::tr("Double brush")),
         (matches!(i.kind, IbisKind::Colour | IbisKind::Other(_)), crate::tr("color patterns")),
         (ends.iter().any(|e| (e - 1.0).abs() > IBIS_LEAST_END), crate::tr("timed taper")),
-        (i.speed_opacity != 0.0, crate::tr("opacity by speed")),
         (blurs.iter().any(|b| *b != 0.0), crate::tr("blur")),
         (i.switches & IBIS_SCATTER != 0, crate::tr("particles")),
         (i.blend != 0, crate::tr("blend modes")),
@@ -1577,8 +1576,8 @@ fn lightness_on_white(px: &[u8]) -> u8 {
 /// its size and opacity sliders start, its least and most thickness the size's ends, its pattern's
 /// opacity our flow; its spacing, the pressure on its thickness and opacity (with their curves,
 /// from 14.0), its ends thinning and fading (over our pen's own lengths), its jitter and its
-/// colour's jitter (brightness above 0 lighter, below darker) come as ours, and speed thins it
-/// (the code's below 0, thinner when faster). A stroke thicker or more opaque at an end than in its
+/// colour's jitter (brightness above 0 lighter, below darker) come as ours. Speed thins and fades it as in its app (see
+/// [`IBIS_SPEED`]), and its dabs thin on below its size slider's least (see [`IBIS_LEAST_DAB`]). A stroke thicker or more opaque at an end than in its
 /// middle is as its middle there. Its blur in a stroke's middle softens our tip as far (its blur
 /// at the ends, its blur shape and what moves its blur are left out). A Watercolor brush's colour mix,
 /// wetness and dragging are wet paint's that keeps its body (see `wet_body`). Left out: its angle
@@ -1594,7 +1593,7 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
     // (the spacing first: it sets how big it may be)
     b.spacing = Brush::spacing_within_reach(i.spacing);
     b.max_size = i.max_thickness.max(i.thickness).clamp(0.5, b.most_size() * b.size_unit());
-    b.min_size = i.min_thickness.clamp(0.0, b.max_size);
+    b.min_size = i.min_thickness.min(IBIS_LEAST_DAB).clamp(0.0, b.max_size);
     let (least, most) = (b.min_size, b.biggest());
     let size = if most > least {
         ((i.thickness - least) / (most - least)).clamp(0.0, 1.0).powf(1.0 / SIZE_CURVE)
@@ -1628,8 +1627,16 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
             opacity: fades[0].max(fades[1]),
         };
     }
-    if i.speed_thickness != 0.0 {
-        b.set_setting("speed_size", -i.speed_thickness);
+    // speed, as its app counts it (the code's below 0: thinner or fainter when faster; above 0:
+    // when slower, fuller when faster)
+    let sped = |k: f32| if k.is_finite() { -k.clamp(-2.0, 2.0) } else { 0.0 };
+    let (thins, fades) = (sped(i.speed_thickness), sped(i.speed_opacity));
+    if thins != 0.0 || fades != 0.0 {
+        b.set_setting("speed_size", thins);
+        b.set_setting("speed_opacity", fades);
+        b.set_setting("speed_straight", 1.0);
+        b.set_setting("speed_from", IBIS_SPEED[0]);
+        b.set_setting("speed_full", IBIS_SPEED[1]);
     }
     let [place, thickness, opacity, spacing, _] = i.jitter;
     if place > 0.0 {
@@ -1671,6 +1678,17 @@ fn ibis_brush(i: &procraft_engine::ibis::IbisBrush) -> Brush {
 
 /// The least an ibisPaint brush's end thins or fades by that tapers it.
 const IBIS_LEAST_END: f32 = 0.005;
+
+/// Where an ibisPaint brush's speed starts to tell and where it tells fully: the hand's speed on
+/// the screen, points a second, counted evenly between them (the engine's straight rule). Our own
+/// brushes' speed starts at three times that and rises as a square root, so a brush read onto it
+/// drew a quick stroke nearly as a slow one.
+const IBIS_SPEED: [f32; 2] = [500.0, 2500.0];
+
+/// The thinnest pressure and speed make an ibisPaint brush's dabs, canvas pixels: the thinnest its
+/// app's size slider goes for any brush. The brush's own least (where its slider starts, often the
+/// size it comes at) is no floor to them: a brush drawn at it thinned and tapered not at all.
+const IBIS_LEAST_DAB: f32 = 0.3;
 
 /// A brush of a Clip Studio sub tool: its tip (an image, else round with its edge and roundness),
 /// spacing, angle and how it turns, size, opacity and flow, and its texture.
@@ -1928,12 +1946,12 @@ fn csp_curve_at(points: &[(f32, f32)], x: f32) -> f32 {
 /// Gives `b` what of a Clip Studio sub tool follows the pen. Pressure takes a setting down to what
 /// it leaves at none, along its curve (ours, for the size, opacity, flow and roundness); a setting
 /// the file has but no pressure drives doesn't follow it. Chance takes it down as far, as jitter.
-/// Speed is left out: how fast the file's own fastest is isn't known, and taken as ours a pen
-/// fades to its least on any quick stroke. Of tilt, only fading the opacity and flattening the tip
-/// as the pen leans are ours (as far as tilt takes them, its curve left out); tilt growing or
-/// shrinking the size is not. What scales our opacity before it is eased (by the power
-/// [`procraft_engine::brush::FLOW_POWER`]) is unwound by that power, so a stamp lays what the file
-/// says.
+/// Speed takes the size, and how much ink each stamp lays, down as far as it does there at the
+/// paces a hand draws at ([`by_pace`], [`csp_pace`]); of the other settings it is left out. Of
+/// tilt, only fading the opacity and flattening the tip as the pen leans are ours (as far as tilt
+/// takes them, its curve left out); tilt growing or shrinking the size is not. What scales our
+/// opacity before it is eased (by the power [`procraft_engine::brush::FLOW_POWER`]) is unwound by
+/// that power, so a stamp lays what the file says.
 fn csp_pen(b: &mut Brush, pen: &procraft_engine::csp::CspPen) {
     use procraft_engine::brush::{FLOW_POWER, PressureCurve};
     let taken = |least: Option<f32>| least.map_or(0.0, |l| 1.0 - l.clamp(0.0, 1.0));
@@ -1951,6 +1969,16 @@ fn csp_pen(b: &mut Brush, pen: &procraft_engine::csp::CspPen) {
             None => b.pressure_size = 0.0,
         }
         b.set_setting("jitter_size", taken(d.random));
+        if let Some(s) = &d.speed {
+            let (most, amount) = by_pace(|pace| csp_pace(s, pace));
+            b.set_setting("speed_size", amount);
+            (b.min_size, b.max_size) = (b.min_size * most, b.max_size * most);
+        }
+    }
+    // (so does the speed, of both at once)
+    let speeds = [&pen.opacity, &pen.flow].map(|d| d.as_ref().and_then(|d| d.speed.as_ref()));
+    if speeds.iter().any(Option::is_some) {
+        fade_by_pace(b, |pace| speeds.iter().flatten().map(|s| csp_pace(s, pace)).product());
     }
     // the opacity and the flow both lay how much ink: chance by the more of the two
     let mut chance = 0.0f32;
@@ -1982,6 +2010,48 @@ fn csp_pen(b: &mut Brush, pen: &procraft_engine::csp::CspPen) {
         b.set_setting("tilt_roundness", taken(d.tilt.as_ref().map(|t| t.least)));
         b.set_setting("roundness_jitter_y", taken(d.random));
     }
+}
+
+/// The share of a setting a Clip Studio velocity leaves at a pace, screen points a second. Measured
+/// (constant strokes from 50 to 9600 pixels a second, within 0.02): full at 9150 pixels a second,
+/// rising all but straight.
+fn csp_pace(speed: &procraft_engine::csp::CspCurve, pace: f32) -> f32 {
+    let quick = (pace.max(0.0) / 9150.0).powf(0.934).min(1.0);
+    let least = speed.least.clamp(0.0, 1.0);
+    least + (1.0 - least) * csp_curve_at(&speed.points, quick)
+}
+
+/// Our speed control nearest what another app leaves of a setting at each pace of the hand (`left`,
+/// 0 to 1, at screen points a second): the share of the setting ours has at its most (all of it,
+/// where a hand held still has all), and the amount, above 0 where quicker strokes leave less.
+///
+/// Ours is none up to 1500 points a second and full at 7500, rising as the square root
+/// (`stroke.rs`), where others rise about straight from none: the amount is the one nearest theirs
+/// over those paces (least squares), not their own at their fastest, which few strokes reach. A
+/// setting that rises has, as far as ours stands still, the mean of theirs there.
+fn by_pace(left: impl Fn(f32) -> f32) -> (f32, f32) {
+    const STEP: f32 = 500.0;
+    let ours = |pace: f32| ((pace - 1500.0) / 6000.0).clamp(0.0, 1.0).sqrt();
+    let mean = (0..=3).map(|k| left(k as f32 * STEP)).sum::<f32>() / 4.0;
+    let still = left(0.0).max(mean).clamp(0.0, 1.0);
+    let (along, square) = (4..=15).map(|k| k as f32 * STEP).fold((0.0, 0.0), |(along, square), pace| {
+        (along + ours(pace) * (left(pace) - still), square + ours(pace) * ours(pace))
+    });
+    let quick = (still + along / square).clamp(0.0, 1.0);
+    let most = still.max(quick);
+    if most <= 0.0 {
+        return (1.0, 0.0);
+    }
+    (most, if quick < still { 1.0 - quick / still } else { still / quick - 1.0 })
+}
+
+/// Gives `b` what of its ink another app leaves at each pace of the hand (`left`, as [`by_pace`]
+/// has it): ours scales a stamp's opacity before it is eased, so by its root.
+fn fade_by_pace(b: &mut Brush, left: impl Fn(f32) -> f32) {
+    use procraft_engine::brush::FLOW_POWER;
+    let (most, amount) = by_pace(|pace| left(pace).clamp(0.0, 1.0).powf(1.0 / FLOW_POWER));
+    b.set_setting("speed_opacity", amount);
+    b.flow *= most.powf(FLOW_POWER);
 }
 
 /// Gives `b` a Clip Studio sub tool's start and end, for a pen and a finger alike: as long as its
@@ -2611,6 +2681,7 @@ fn krita_brush(k: &procraft_engine::krita::KritaBrush) -> Brush {
         _ => (k.flow, k.flow_pressure.clone()),
     };
     krita_paint(&mut b, k.opacity, flow, k.opacity_pressure.as_deref(), flow_pressure.as_deref(), k.wash);
+    krita_speed(&mut b, &k.speed);
     if let Some(t) = &k.texture {
         krita_paper(&mut b, t, k.speckled, &k.name);
     }
@@ -2833,6 +2904,20 @@ fn krita_scatter(b: &mut Brush, s: &procraft_engine::krita::KritaScatter) {
             b.set_setting(key, control);
             b.pressure_curves.set(by, curve.clone());
         }
+    }
+}
+
+/// Gives `b` how a Krita preset's size, opacity and flow follow the hand's speed, by their speed
+/// sensors' curves. The preset's own size isn't kept, so the size chosen is its widest.
+fn krita_speed(b: &mut Brush, s: &procraft_engine::krita::KritaSpeed) {
+    let at = |curve: &Curve, pace: f32| curve.eval(pace / procraft_engine::krita::SPEED_FULL).clamp(0.0, 1.0);
+    if let Some(points) = &s.size {
+        let curve = Curve::new(points);
+        b.set_setting("speed_size", by_pace(|pace| at(&curve, pace)).1);
+    }
+    let inks: Vec<Curve> = [&s.opacity, &s.flow].into_iter().flatten().map(|p| Curve::new(p)).collect();
+    if !inks.is_empty() {
+        fade_by_pace(b, |pace| inks.iter().map(|c| at(c, pace)).product());
     }
 }
 
@@ -3978,6 +4063,7 @@ mod tests {
                 flow: 1.0,
                 wash: true,
                 texture: Some(texture),
+                speed: Default::default(),
                 missing: Vec::new(),
                 masking: None,
             })
@@ -4053,6 +4139,7 @@ mod tests {
                 flow: 0.5,
                 wash: false,
                 texture: Some(texture),
+                speed: Default::default(),
                 missing: Vec::new(),
                 masking: None,
             })
@@ -4167,6 +4254,7 @@ mod tests {
             flow: 1.0,
             wash: true,
             texture: Some(texture.clone()),
+            speed: Default::default(),
             missing: Vec::new(),
             masking: None,
         };
@@ -4223,6 +4311,7 @@ mod tests {
             flow: 0.5,
             wash: false,
             texture: None,
+            speed: Default::default(),
             missing: Vec::new(),
             masking: None,
         };
@@ -4272,6 +4361,7 @@ mod tests {
             flow: 1.0,
             wash: true,
             texture: None,
+            speed: Default::default(),
             missing: Vec::new(),
             masking: None,
         };
@@ -4330,6 +4420,7 @@ mod tests {
             flow: 1.0,
             wash: true,
             texture: None,
+            speed: Default::default(),
             missing: Vec::new(),
             masking: None,
         };
@@ -4672,7 +4763,7 @@ mod tests {
                 size: Some(CspDynamics { pressure: Some(bent.clone()), random: Some(0.6), ..Default::default() }),
                 opacity: Some(CspDynamics {
                     tilt: Some(CspCurve { least: 0.2, ..straight() }),
-                    speed: Some(0.5),
+                    speed: Some(CspCurve { least: 0.5, points: vec![(0.0, 1.0), (1.0, 0.0)] }),
                     ..Default::default()
                 }),
                 flow: Some(CspDynamics { pressure: Some(straight()), random: Some(0.9), ..Default::default() }),
@@ -4697,11 +4788,12 @@ mod tests {
         assert!(near(none, 0.3) && near(full, 1.0), "{none} {full}");
         assert!(near(b.setting("jitter_size"), 0.4));
         // no pressure on the opacity; leaning fades it to 20 % and chance (the flow's) takes a
-        // tenth: tilt scales it before it is eased, so by its root; speed is left out
+        // tenth: tilt scales it before it is eased, so by its root, and
+        // speed, a little under its root (see `by_pace`)
         assert_eq!(b.pressure_opacity, 0.0);
         let kept = ["tilt_opacity", "speed_opacity", "jitter_opacity"].map(|k| b.setting(k));
         let root = |v: f32| 1.0 - v.powf(1.0 / procraft_engine::brush::FLOW_POWER);
-        assert!(near(kept[0], root(0.2)) && kept[1] == 0.0 && near(kept[2], 0.1), "{kept:?}");
+        assert!(near(kept[0], root(0.2)) && (0.15..root(0.5)).contains(&kept[1]) && near(kept[2], 0.1), "{kept:?}");
         // pressure on the opacity: a stamp lays what the curve says once eased
         let pressed = csp_brush(&CspBrush {
             pen: CspPen {
@@ -4733,6 +4825,124 @@ mod tests {
             csp_brush(&CspBrush { pen: CspPen { size: Some(CspDynamics::default()), ..Default::default() }, ..c });
         assert_eq!(flat.pressure_size, 0.0);
         assert_eq!(csp_brush(&CspBrush::default()).pressure_size, Brush::round_pen().pressure_size);
+    }
+
+    /// The size and the opacity of a stamp well into a straight pen stroke of `b`, at the largest its
+    /// slider goes, drawn at `pace` screen points a second.
+    fn stamp_at(b: &Brush, pace: f32) -> (f32, f32) {
+        use procraft_engine::geom::Vec2;
+        use procraft_engine::input::{Pointer, Sample};
+        use procraft_engine::stroke::StrokeBuilder;
+        let along = |i: i32| 20.0 + pace / 240.0 * i as f32;
+        let samples: Vec<Sample> =
+            (0..=60).map(|i| Sample::at(Vec2::new(along(i), 50.0), 1.0, f64::from(i) * 1000.0 / 240.0)).collect();
+        // (no taper: a slow stroke is all taper)
+        let mut plain = b.clone();
+        for key in ["pen_taper_size", "pen_taper_opacity"] {
+            plain.set_setting(key, 0.0);
+        }
+        let mut s = StrokeBuilder::new(plain, b.diameter(1.0), Pointer::Stylus);
+        s.add(&samples);
+        let off = |x: f32| (x - along(40)).abs();
+        let stamps = s.finish();
+        let at = stamps.iter().min_by(|a, b| off(a.center.x).total_cmp(&off(b.center.x))).unwrap();
+        (at.radius * 2.0, at.alpha)
+    }
+
+    /// Clip Studio's velocity, as measured: a quick stroke is thinner and fainter (the other way
+    /// about, if its curve is turned round), by as much at each pace of a hand as there.
+    #[test]
+    fn a_sub_tool_thins_and_fades_by_the_pens_speed_as_clip_studio_does() {
+        use procraft_engine::csp::{CspBrush, CspCurve, CspDynamics, CspPen};
+        let falling = [(0.0, 1.0), (1.0, 0.0)];
+        let rising = [(0.0, 0.0), (1.0, 1.0)];
+        let tool = |speed: Option<(f32, [(f32, f32); 2])>| {
+            let driven = || CspDynamics {
+                speed: speed.map(|(least, p)| CspCurve { least, points: p.into() }),
+                ..Default::default()
+            };
+            let pen = CspPen { size: Some(driven()), flow: Some(driven()), ..Default::default() };
+            csp_brush(&CspBrush { name: "Pen".into(), size: Some(40.0), pen, ..Default::default() })
+        };
+        let plain = tool(None);
+        assert_eq!((plain.setting("speed_size"), plain.setting("speed_opacity")), (0.0, 0.0));
+        // the leasts of real files' sizes and flows, and none at all
+        for (least, points) in [(0.62, falling), (0.4, falling), (0.9, falling), (0.0, falling), (0.4, rising)] {
+            let b = tool(Some((least, points)));
+            for pace in [500.0, 1500.0, 3000.0, 4500.0, 6000.0, 7500.0] {
+                // worked out apart from the reader
+                let quick = (pace / 9150.0f32).powf(0.934);
+                let want = least + (1.0 - least) * if points == falling { 1.0 - quick } else { quick };
+                let ((size, ink), (size0, ink0)) = (stamp_at(&b, pace), stamp_at(&plain, pace));
+                let (sized, inked) = (size / size0, ink / ink0);
+                let near = |got: f32| (got - want).abs() < 0.19 * (1.0 - least) + 0.01;
+                assert!(near(sized), "size at {pace}, least {least}: {sized} for {want}");
+                assert!(near(inked), "ink at {pace}, least {least}: {inked} for {want}");
+            }
+        }
+        // a hand held still draws the size the file says
+        assert!((stamp_at(&tool(Some((0.4, falling))), 100.0).0 / stamp_at(&plain, 100.0).0 - 1.0).abs() < 1e-3);
+    }
+
+    /// Krita's speed sensor: straight up to 30 pixels a millisecond, along the preset's own curve.
+    #[test]
+    fn a_krita_brush_thins_or_widens_by_the_hands_speed_as_its_sensor_says() {
+        use procraft_engine::geom::Vec2;
+        use procraft_engine::krita::{KritaBrush, KritaSpeed, KritaTip};
+        let line = |a: (f32, f32), b: (f32, f32)| Some(vec![Vec2::new(a.0, a.1), Vec2::new(b.0, b.1)]);
+        let read = |speed: KritaSpeed| {
+            krita_brush(&KritaBrush {
+                name: "Pen".into(),
+                tip: KritaTip::Round { hardness: 1.0, roundness: 1.0 },
+                spacing: None,
+                angle: 0.0,
+                follows: false,
+                turns_at_random: false,
+                speckled: false,
+                rotation_random: 0.0,
+                rotation_per_stroke: false,
+                follows_tilt: false,
+                mirror: (false, false),
+                scatter: None,
+                color_random: [0.0; 4],
+                color_per_stroke: [0.0; 4],
+                ratio_random: 0.0,
+                ratio_pressure: None,
+                mix_pressure: None,
+                size_pressure: None,
+                opacity_pressure: None,
+                flow_pressure: None,
+                speed,
+                opacity: 1.0,
+                flow: 1.0,
+                wash: false,
+                texture: None,
+                missing: Vec::new(),
+                masking: None,
+            })
+        };
+        let plain = read(KritaSpeed::default());
+        // the size: a fine pen thinning to nothing at full speed (a quarter of the way at the
+        // quickest of ours), and one that widens from all but nothing, as wide as chosen when quick
+        let thins = read(KritaSpeed { size: line((0.0, 1.0), (1.0, 0.0)), ..Default::default() });
+        let widens = read(KritaSpeed { size: line((0.0, 0.08), (0.525, 1.0)), ..Default::default() });
+        for pace in [500.0, 1500.0, 3000.0, 4500.0, 6000.0, 7500.0] {
+            let share = |b: &Brush| stamp_at(b, pace).0 / stamp_at(&plain, pace).0;
+            let quick = pace / 30_000.0;
+            assert!((share(&thins) - (1.0 - quick)).abs() < 0.06, "{pace}: {}", share(&thins));
+            // its quickest here leaves 0.52, drawn by ours at the size chosen
+            let want = (0.08 + 1.752 * quick) / 0.518;
+            assert!((share(&widens) - want).abs() < 0.15, "{pace}: {} for {want}", share(&widens));
+        }
+        // the ink: both sensors at once
+        let faded = line((0.0, 1.0), (1.0, 0.0));
+        let fades = read(KritaSpeed { opacity: faded.clone(), flow: faded, size: None });
+        for pace in [1500.0, 3000.0, 6000.0] {
+            let (share, want) =
+                (stamp_at(&fades, pace).1 / stamp_at(&plain, pace).1, (1.0 - pace / 30_000.0f32).powi(2));
+            assert!((share - want).abs() < 0.11, "{pace}: {share} for {want}");
+        }
+        assert_eq!((plain.setting("speed_size"), plain.setting("speed_opacity")), (0.0, 0.0));
     }
 
     #[test]
@@ -5922,7 +6132,7 @@ mod tests {
         // a brush as thick and opaque at its ends as in its middle has no taper
         let b = ibis(IBIS_XD_LINE);
         let [size, _] = b.sliders[0].unwrap();
-        assert!((b.diameter(size) - 6.0).abs() < 0.01 && (b.min_size - 4.0).abs() < 1e-4);
+        assert!((b.diameter(size) - 6.0).abs() < 0.01 && (b.min_size - IBIS_LEAST_DAB).abs() < 1e-4);
         assert_eq!((b.pen_taper.start, b.pen_taper.end, b.touch_taper.start, b.touch_taper.end), (0.0, 0.0, 0.0, 0.0));
         assert_eq!((b.pressure_size, b.pressure_opacity), (0.0, 0.0));
 
@@ -5939,12 +6149,112 @@ mod tests {
         assert_eq!((b.pressure_size, b.pressure_opacity), (0.0, 1.0));
         // thinner when faster
         assert!((b.setting("speed_size") - 0.55).abs() < 1e-4);
+        assert_eq!(b.setting("speed_straight"), 1.0);
+        assert_eq!([b.setting("speed_from"), b.setting("speed_full")], IBIS_SPEED);
         assert_eq!(b.setting("jitter_lateral"), 0.0);
 
         let b = ibis(IBIS_FLOWERS);
         assert!(b.setting("jitter_lateral") > 0.5, "{}", b.setting("jitter_lateral"));
         assert_eq!(b.setting("jitter_lateral"), b.setting("jitter_linear"));
         assert_eq!(b.setting("speed_size"), 0.0);
+        assert_eq!(b.setting("speed_straight"), 0.0);
+    }
+
+    /// A code's speed on opacity comes too (it was left out), either way round and no further than
+    /// its app's settings go; and a brush whose size slider starts where it stands thins below that.
+    #[test]
+    fn an_ibis_brush_fades_by_speed_and_thins_below_its_slider_s_least() {
+        let mut i = procraft_engine::ibis::read_code(&ibis_code(IBIS_XD_LINE)).unwrap();
+        (i.speed_thickness, i.speed_opacity) = (0.0, -1.04);
+        let b = ibis_brush(&i);
+        assert!((b.setting("speed_opacity") - 1.04).abs() < 1e-4, "{}", b.setting("speed_opacity"));
+        assert_eq!((b.setting("speed_size"), b.setting("speed_straight")), (0.0, 1.0));
+        (i.speed_thickness, i.speed_opacity) = (-5.0, 1.5);
+        let b = ibis_brush(&i);
+        assert_eq!((b.setting("speed_size"), b.setting("speed_opacity")), (2.0, -1.5));
+        (i.thickness, i.min_thickness) = (1.0, 1.0);
+        let b = ibis_brush(&i);
+        let [size, _] = b.sliders[0].unwrap();
+        assert!((b.diameter(size) - 1.0).abs() < 0.01 && b.min_size < 0.5, "{} {}", b.diameter(size), b.min_size);
+    }
+
+    /// A quick zigzag (three legs of 300 screen points in 0.2 s each, still at its ends and turns,
+    /// 2356 points a second between) by a 1 px brush of a code whose thickness (-50 %) and opacity
+    /// (-100 %) fall with speed, at its slider's least: it thins and fades where the hand is quick
+    /// as its app's rule says, zoomed out and in, at 60, 120 and 240 samples a second. It drew one
+    /// even line. With `SPEED_DYN_OUT` naming a folder, its picture (stamps laid by this test).
+    #[test]
+    fn an_ibis_brush_s_quick_zigzag_thins_and_fades_where_the_hand_is_quick() {
+        use procraft_engine::geom::Vec2;
+        use procraft_engine::input::{Pointer, Sample};
+        use procraft_engine::stroke::StrokeBuilder;
+        let mut i = procraft_engine::ibis::read_code(&ibis_code(IBIS_XD_LINE)).unwrap();
+        (i.thickness, i.min_thickness, i.opacity, i.pattern_opacity) = (1.0, 1.0, 1.0, 1.0);
+        (i.speed_thickness, i.speed_opacity, i.pressure_thickness, i.pressure_opacity) = (-0.5, -1.0, 0.0, 0.0);
+        let b = ibis_brush(&i);
+        let [size, _] = b.sliders[0].unwrap();
+        let corners = [(40.0_f32, 40.0_f32), (252.0, 252.0), (120.0, 60.0), (332.0, 272.0)];
+        let mut worst: f32 = 0.0;
+        for (seen, rate) in [(0.5_f32, 240.0_f64), (0.5, 120.0), (0.5, 60.0), (0.125, 240.0), (2.0, 240.0)] {
+            let per_leg = (rate * 0.2) as usize;
+            let samples: Vec<Sample> = (0..=3 * per_leg)
+                .map(|n| {
+                    let (leg, u) = ((n / per_leg).min(2), (n - (n / per_leg).min(2) * per_leg) as f32 / per_leg as f32);
+                    let along = (1.0 - (std::f32::consts::PI * u).cos()) / 2.0;
+                    let (a, c) = (corners[leg], corners[leg + 1]);
+                    let at = Vec2::new(a.0 + (c.0 - a.0) * along, a.1 + (c.1 - a.1) * along);
+                    Sample::at(Vec2::new(at.x / seen, at.y / seen), 1.0, n as f64 * 1000.0 / rate)
+                })
+                .collect();
+            let mut s = StrokeBuilder::new(b.clone(), b.diameter(size), Pointer::Stylus).seen_at(seen);
+            s.add(&samples);
+            let stamps = s.finish();
+            // the stamp nearest a place given in screen points: how thick and how opaque it is
+            let near = |x: f32, y: f32| {
+                let d = |c: Vec2| (c.x * seen - x).hypot(c.y * seen - y);
+                let st = stamps.iter().min_by(|p, q| d(p.center).total_cmp(&d(q.center))).unwrap();
+                (st.radius * 2.0, st.alpha)
+            };
+            let (turn, quick) = (near(252.0, 252.0), near(186.0, 156.0));
+            // its app at the middle of a leg: g = (2356 - 500) / 2000
+            let g = (2356.0 - 500.0) / 2000.0;
+            let (thick, opaque) = (quick.0 / turn.0, quick.1 / turn.1);
+            println!(
+                "seen {seen} at {rate}/s: turn {turn:?}, quick {quick:?}: {thick:.3} of the thickness (its app {:.3}), {opaque:.3} of the opacity ({:.3})",
+                1.0 - 0.5 * g,
+                1.0 - g
+            );
+            worst = worst.max((thick - (1.0 - 0.5 * g)).abs()).max((opaque - (1.0 - g)).abs());
+            if let (Ok(dir), true) = (std::env::var("SPEED_DYN_OUT"), rate == 240.0) {
+                let (w, h) = ((372.0 / seen) as usize, (312.0 / seen) as usize);
+                let mut ink = vec![0.0_f32; w * h];
+                for st in &stamps {
+                    let r = st.radius.max(0.01);
+                    let (x0, x1) = ((st.center.x - r - 1.0).floor() as isize, (st.center.x + r + 1.0).ceil() as isize);
+                    let (y0, y1) = ((st.center.y - r - 1.0).floor() as isize, (st.center.y + r + 1.0).ceil() as isize);
+                    for y in y0.max(0)..y1.min(h as isize) {
+                        for x in x0.max(0)..x1.min(w as isize) {
+                            // how much of the pixel the stamp covers, at 4 by 4 places in it
+                            let inside = (0..16)
+                                .filter(|k| {
+                                    let (px, py) = (
+                                        x as f32 + (k % 4) as f32 / 4.0 + 0.125,
+                                        y as f32 + (k / 4) as f32 / 4.0 + 0.125,
+                                    );
+                                    (px - st.center.x).hypot(py - st.center.y) <= r
+                                })
+                                .count();
+                            let at = y as usize * w + x as usize;
+                            ink[at] += (1.0 - ink[at]) * st.alpha * inside as f32 / 16.0;
+                        }
+                    }
+                }
+                let grey: Vec<u8> = ink.iter().map(|a| (255.0 * (1.0 - a)).round() as u8).collect();
+                let name = format!("{dir}/builtin-zigzag-seen{seen}.png");
+                std::fs::write(name, sized_gray_png(w as u32, h as u32, &grey)).unwrap();
+            }
+        }
+        assert!(worst < 0.12, "off its app's rule by {worst}");
     }
 
     #[test]
@@ -6048,7 +6358,8 @@ mod tests {
         assert_eq!(moved(&|i| i.kind = IbisKind::Double), ["Double brush"]);
         assert_eq!(moved(&|i| i.start_thickness = 0.0), ["timed taper"]);
         assert_eq!(moved(&|i| i.end_opacity = 2.0), ["timed taper"]);
-        assert_eq!(moved(&|i| i.speed_opacity = -1.04), ["opacity by speed"]);
+        assert!(moved(&|i| i.speed_opacity = -1.04).is_empty());
+        assert_eq!(moved(&|i| i.speed_blur = 0.5), ["blur"]);
         assert_eq!(moved(&|i| i.blur[1] = 0.5), ["blur"]);
         assert_eq!(moved(&|i| i.switches |= IBIS_SCATTER), ["particles"]);
         assert_eq!(moved(&|i| i.blend = 14), ["blend modes"]);

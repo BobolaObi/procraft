@@ -885,19 +885,24 @@ const PLUGIN_ROWS: &str = "Plugins/Rows.txt";
 const MOST_PLUGIN_ROWS: usize = 256;
 const MOST_PLUGIN_ROW_KEY: usize = 256;
 
-/// Settings of ours the file format has no key for, 0 to 1 each, kept beside the plugins' rows: a wet
-/// stamp keeps its body where nothing lies under it, and how far its water thins that.
-const OWN_ROWS: [&str; 2] = ["wet_body", "wet_thins"];
+/// Settings of ours the file format has no key for, kept beside the plugins' rows: a wet stamp keeps
+/// its body where nothing lies under it, and how far its water thins that (0 to 1 each); and a
+/// brush's own speed range (see `speed_straight` in the stroke's speed), screen points a second.
+const OWN_ROWS: [&str; 5] = ["wet_body", "wet_thins", "speed_straight", "speed_from", "speed_full"];
+/// The most one of [`OWN_ROWS`] may be: a speed, screen points a second; any other, 1.
+fn own_row_most(key: &str) -> f32 {
+    if matches!(key, "speed_from" | "speed_full") { 100_000.0 } else { 1.0 }
+}
 
 /// The plugins' rows in `text` (see [`PLUGIN_ROWS`]), as many as hold up: a key of a plugin's row,
-/// then a whole number from 0 to 255; or one of [`OWN_ROWS`] and a number from 0 to 1.
+/// then a whole number from 0 to 255; or one of [`OWN_ROWS`] and a number from 0 to its most.
 fn plugin_rows(text: &[u8]) -> Vec<(String, f32)> {
     let text = String::from_utf8_lossy(text);
     let rows = text.lines().filter_map(|line| {
         let (key, value) = line.trim().rsplit_once(' ')?;
         let value: f32 = value.parse().ok()?;
         if OWN_ROWS.contains(&key) {
-            return (0.0..=1.0).contains(&value).then(|| (key.to_owned(), value));
+            return (0.0..=own_row_most(key)).contains(&value).then(|| (key.to_owned(), value));
         }
         let fits = key.starts_with("plugin:") && key.len() <= MOST_PLUGIN_ROW_KEY && !key.contains(char::is_whitespace);
         (fits && (0.0..=255.0).contains(&value)).then(|| (key.to_owned(), value.round()))

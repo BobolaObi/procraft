@@ -2361,7 +2361,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "Hakuna cha kusoma"),
     ("noting the artwork being opened", "inaandika mchoro unaofunguliwa"),
     ("noting the folder", "inaandika folda"),
-    ("opacity by speed", "uwazi kwa kasi"),
     ("opening a layer", "kufungua safu"),
     ("opening the artwork again", "inafungua mchoro tena"),
     ("opening the file", "inafungua faili"),

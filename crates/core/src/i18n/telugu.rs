@@ -2115,7 +2115,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "చదవడానికి ఏమీ లేదు"),
     ("noting the artwork being opened", "తెరుచుకుంటున్న చిత్రాన్ని నమోదు చేస్తోంది"),
     ("noting the folder", "ఫోల్డర్‌ను నమోదు చేస్తోంది"),
-    ("opacity by speed", "వేగముచేత అస్పష్టత"),
     ("opening a layer", "వరుసను తెరువు"),
     ("opening the artwork again", "చిత్రాన్ని మళ్లీ తెరుస్తోంది"),
     ("opening the file", "ఫైల్‌ను తెరుస్తోంది"),

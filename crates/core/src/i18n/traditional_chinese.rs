@@ -2064,7 +2064,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "沒有什麼好讀的"),
     ("noting the artwork being opened", "正在記錄要開啟的作品"),
     ("noting the folder", "正在記錄資料夾"),
-    ("opacity by speed", "不透明度以速度表示"),
     ("opening a layer", "打開一個圖層"),
     ("opening the artwork again", "正在重新開啟作品"),
     ("opening the file", "正在開啟檔案"),

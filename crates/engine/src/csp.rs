@@ -73,13 +73,14 @@ pub struct CspPen {
 }
 
 /// What drives one setting, as the file's effect sources keep it: for each that does, the share
-/// of the setting left at its least (no pressure; the tilt curve's 0; the fastest; the least
-/// chance), and pressure's and tilt's curves.
+/// of the setting left at its least (no pressure; the tilt curve's 0; the velocity curve's 0, a
+/// quick stroke unless its curve is turned round; the least chance), and pressure's, tilt's and the
+/// velocity's curves.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CspDynamics {
     pub pressure: Option<CspCurve>,
     pub tilt: Option<CspCurve>,
-    pub speed: Option<f32>,
+    pub speed: Option<CspCurve>,
     pub random: Option<f32>,
 }
 
@@ -333,8 +334,10 @@ fn brush(name: &str, variant: Option<(&Table, &Vec<Value>)>, materials: Option<&
 }
 
 /// What drives a setting, from its effect source list: a header (its length, 40 to 48 bytes, at
-/// 0; what drives it at 8; the least each source leaves, in percent, at 12, 16, 20 and 24; and
-/// how long pressure's and tilt's curves are at 32 and 36), then those curves.
+/// 0; what drives it at 8; the least each source leaves, in percent, at 12, 16, 20 and 24; how
+/// long pressure's and tilt's curves are at 32 and 36; and in the longest, newer files', how long
+/// the velocity's is at 44), then those curves. A velocity without one falls straight, from all of
+/// the setting held still to its least at the quickest.
 fn dynamics(blob: &[u8]) -> Option<CspDynamics> {
     let word = |at: usize| blob.get(at..at.checked_add(4)?).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
     let head = word(0)? as usize;
@@ -351,6 +354,13 @@ fn dynamics(blob: &[u8]) -> Option<CspDynamics> {
         .checked_add(pressure_bytes)
         .filter(|_| tilt_bytes > 0 && (pressure_bytes == 0 || pressure_curve.is_some()))
         .and_then(|at| curve(blob, at, tilt_bytes));
+    let speed_bytes = if head >= 48 { word(44)? as usize } else { 0 };
+    let speed_curve = head
+        .checked_add(pressure_bytes)
+        .and_then(|at| at.checked_add(tilt_bytes))
+        .filter(|_| speed_bytes > 0)
+        .and_then(|at| curve(blob, at, speed_bytes))
+        .unwrap_or_else(|| vec![(0.0, 1.0), (1.0, 0.0)]);
     let straight = || vec![(0.0, 0.0), (1.0, 1.0)];
     let source = |bit: u32, k: usize, points: Option<Vec<(f32, f32)>>| {
         (on & bit != 0).then(|| CspCurve { least: least(k), points: points.unwrap_or_else(straight) })
@@ -358,7 +368,7 @@ fn dynamics(blob: &[u8]) -> Option<CspDynamics> {
     Some(CspDynamics {
         pressure: source(BY_PRESSURE, 0, pressure_curve),
         tilt: source(BY_TILT, 1, tilt_curve),
-        speed: (on & BY_SPEED != 0).then(|| least(2)),
+        speed: source(BY_SPEED, 2, Some(speed_curve)),
         random: (on & BY_CHANCE != 0).then(|| least(3)),
     })
 }
@@ -775,6 +785,34 @@ mod tests {
         out
     }
 
+    #[test]
+    fn a_velocity_keeps_its_own_curve_after_the_others_and_else_falls() {
+        let (pressure, tilt) = ([(0.0, 0.0), (0.75, 0.25), (1.0, 1.0)], [(0.0, 1.0), (1.0, 0.0)]);
+        let falling = vec![(0.0, 1.0), (1.0, 0.0)];
+        // a header of 44 bytes keeps no curve of the velocity's: quicker strokes leave less
+        let older = effector(0x50, [0, 100, 62, 0], &pressure, &tilt);
+        let speed = dynamics(&older).unwrap().speed;
+        assert_eq!(speed, Some(CspCurve { least: 0.62, points: falling.clone() }));
+        // one of 48 says how long the velocity's is, kept after the pressure's and the tilt's
+        let newer = |on: u32, curve: &[(f64, f64)]| {
+            let kept = effector(on, [0, 100, 62, 0], &pressure, &tilt);
+            let own = effector(0, [0; 4], curve, &[])[44..].to_vec();
+            let head = [&48u32.to_be_bytes()[..], &kept[4..44], &(own.len() as u32).to_be_bytes()].concat();
+            [head, kept[44..].to_vec(), own].concat()
+        };
+        let turned = dynamics(&newer(0x50, &[(0.0, 0.0), (0.5, 0.75), (1.0, 1.0)])).unwrap();
+        let points = vec![(0.0, 0.0), (0.5, 0.75), (1.0, 1.0)];
+        assert_eq!(turned.speed, Some(CspCurve { least: 0.62, points }));
+        assert_eq!(turned.pressure.map(|p| p.points.len()), Some(3));
+        // none kept, or cut short: falling; not driven by it: none
+        let whole = newer(0x40, &[(0.0, 0.0), (1.0, 1.0)]);
+        let cut = whole.get(..whole.len() - 1).unwrap();
+        for blob in [newer(0x40, &[]).as_slice(), cut] {
+            assert_eq!(dynamics(blob).unwrap().speed.map(|s| s.points), Some(falling.clone()));
+        }
+        assert_eq!(dynamics(&newer(0x10, &[(0.0, 0.0), (1.0, 1.0)])).unwrap().speed, None);
+    }
+
     /// What a start and end act on: entries of a setting's number, whether on, and how far.
     fn taper_list(entries: &[(u32, u32, u32)]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -905,9 +943,10 @@ mod tests {
         let size = pen.size.as_ref().unwrap();
         let points = vec![(0.0, 0.0), (0.75, 0.25), (1.0, 1.0)];
         assert_eq!(size.pressure, Some(CspCurve { least: 0.3, points }));
-        assert_eq!((size.tilt.as_ref(), size.speed, size.random), (None, None, Some(0.6)));
+        assert_eq!((size.tilt.as_ref(), size.speed.as_ref(), size.random), (None, None, Some(0.6)));
         assert_eq!(pen.opacity, Some(CspDynamics::default()));
-        assert_eq!(pen.flow.as_ref().map(|f| f.speed), Some(Some(0.4)));
+        let falling = CspCurve { least: 0.4, points: vec![(0.0, 1.0), (1.0, 0.0)] };
+        assert_eq!(pen.flow.as_ref().and_then(|f| f.speed.clone()), Some(falling));
         let straight = vec![(0.0, 0.0), (1.0, 1.0)];
         assert_eq!(
             pen.thickness.as_ref().and_then(|t| t.pressure.clone()),

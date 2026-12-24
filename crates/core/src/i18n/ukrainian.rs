@@ -2292,7 +2292,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("nothing to read", "немає нічого для читання"),
     ("noting the artwork being opened", "позначення роботи як відкритої"),
     ("noting the folder", "запам'ятовування теки"),
-    ("opacity by speed", "Непрозорість за швидкістю"),
     ("opening a layer", "відкриття шару"),
     ("opening the artwork again", "повторне відкриття роботи"),
     ("opening the file", "відкриття файлу"),
