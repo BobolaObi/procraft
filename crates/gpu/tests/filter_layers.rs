@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Instant;
 
 use procraft_engine::document::{BlendMode, Document, LayerFilter, LayerId};
@@ -36,7 +37,32 @@ const MIRROR: &str = "fn pixel(colour: vec4<f32>, at: vec2<f32>) -> vec4<f32> {
     return layer_at(vec2<f32>(canvas_size().x - at.x, at.y));
 }";
 
+/// The errors logged so far (a validation error's own words among them), for a failed test to say.
+struct Heard;
+static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+impl log::Log for Heard {
+    fn enabled(&self, of: &log::Metadata<'_>) -> bool {
+        of.level() == log::Level::Error
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            HEARD.lock().unwrap().push(record.args().to_string());
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// No validation errors on `gpu` so far.
+#[track_caller]
+fn assert_drew(gpu: &Gpu) {
+    assert_eq!(gpu.errors(), 0, "GPU validation errors: {}", HEARD.lock().unwrap().join("\n"));
+}
+
 fn gpu() -> Option<Gpu> {
+    if log::set_logger(&Heard).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
     match Gpu::headless() {
         Ok(g) => Some(g),
         Err(e) => {
@@ -83,6 +109,13 @@ fn filters(gpu: &Gpu) -> HashMap<String, LayerFilterProgram> {
     all.insert("t.curves".to_owned(), tabled(CURVES, FilterTable::Curves { channels: 5 }, "curves"));
     all.insert("t.gradient".to_owned(), tabled(GRADIENT, FilterTable::Gradient, "gradient"));
     all
+}
+
+/// [`filters`], once the pipelines of a canvas are made: made with the first filter, on Direct3D 12
+/// by the compiler Windows has, they alone took more than the 15 s a filter may.
+fn filters_after_a_canvas(gpu: &Gpu) -> HashMap<String, LayerFilterProgram> {
+    drop(Canvas::new(gpu, &Document::new(8, 8)).unwrap());
+    filters(gpu)
 }
 
 fn at(px: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
@@ -398,6 +431,7 @@ fn a_growing_fill_composited_in_its_parts_shows_as_in_the_rectangle_about_them()
     let window_view = window.create_view(&Default::default());
     let to_screen = View::fit((SIDE, SIDE), (WINDOW, WINDOW)).to_screen();
     // each frame's composite and window, the layer once laid; the pixels composited and copied
+    let ready = filters_after_a_canvas(&gpu);
     let drawn = |filter: Option<&str>, cached: bool, parted: bool| -> (Vec<Vec<u8>>, u64, u64) {
         let mut doc = Document::new(SIDE, SIDE);
         let base = doc.current();
@@ -424,7 +458,7 @@ fn a_growing_fill_composited_in_its_parts_shows_as_in_the_rectangle_about_them()
         let top = doc.add_layer();
         doc.set_current(on);
         let mut canvas = Canvas::new(&gpu, &doc).unwrap();
-        canvas.set_layer_filters(filters(&gpu));
+        canvas.set_layer_filters(ready.clone());
         canvas.set_cache_composites(cached);
         canvas.show_from_copies(true);
         canvas.set_parted_composite(parted);
@@ -457,7 +491,7 @@ fn a_growing_fill_composited_in_its_parts_shows_as_in_the_rectangle_about_them()
                     break;
                 }
             }
-            assert_eq!(gpu.errors(), 0, "GPU validation errors");
+            assert_drew(&gpu);
             [canvas.read_composite(&gpu).unwrap(), read_texture(&gpu, &window, WINDOW, WINDOW).unwrap()]
         };
         let mut shown: Vec<Vec<u8>> = frame(&mut canvas).into();
@@ -504,4 +538,79 @@ fn a_growing_fill_composited_in_its_parts_shows_as_in_the_rectangle_about_them()
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
+}
+
+/// A frame that composites an artwork of many layers twice, what changed whole and what changed in
+/// parts (a fill's first region and its growth), has room for all its uniforms: 30 clipping groups
+/// of two layers, a third of them clipped to by a filter layer too, with a filter that reads around
+/// over them all. Sized for one a layer, the GPU refused the whole frame, the fill's paint with it.
+/// Printed: the layers. Bounds: no validation error, and the picture the same as composited whole.
+#[test]
+fn a_fill_growing_over_many_layers_is_drawn_whole() {
+    use procraft_engine::geom::IRect;
+    use procraft_gpu::{StrokeStyle, StrokeTool};
+    const SIDE: u32 = 256;
+    let Some(gpu) = gpu() else { return };
+    let ready = filters_after_a_canvas(&gpu);
+    let drawn = |parted: bool| -> Vec<Vec<u8>> {
+        let mut doc = Document::new(SIDE, SIDE);
+        let mut on = doc.current();
+        let mut made = vec![on];
+        for i in 0..30 {
+            let base = doc.add_layer();
+            let clipped = doc.add_layer();
+            doc.set_blend(clipped, BlendMode::Multiply);
+            doc.set_clipped(clipped, true);
+            if i % 3 == 0 {
+                let grey = doc.add_filter_layer(LayerFilter::new("t.grey", []), "Filter");
+                doc.set_clipped(grey, true);
+            }
+            made.extend([base, clipped]);
+            if i == 15 {
+                on = base;
+            }
+        }
+        doc.add_filter_layer(LayerFilter::new("t.box", []), "Filter");
+        doc.set_current(on);
+        println!("{} layers", doc.layers().len());
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        canvas.set_layer_filters(ready.clone());
+        canvas.set_cache_composites(false);
+        canvas.set_parted_composite(parted);
+        for (k, id) in made.iter().enumerate() {
+            let (k, across) = (k as u32, SIDE / 8);
+            let pixel = |i: u32| {
+                let here = (i % SIDE / across + i / SIDE / across * 3 + k).is_multiple_of(7);
+                if here { [(k * 40 % 200) as u8, (k * 25 % 200) as u8, 90, 200] } else { [0; 4] }
+            };
+            canvas.put_layer(*id, (0..SIDE * SIDE).flat_map(pixel).collect());
+            // (a few a render: all of them in one had it make room for more than a frame's composites)
+            if k % 8 == 7 {
+                canvas.render(&gpu, &mut doc, None);
+            }
+        }
+        let mut shown = Vec::new();
+        let mut frame = |canvas: &mut Canvas| {
+            canvas.render(&gpu, &mut doc, None);
+            assert_drew(&gpu);
+            shown.push(canvas.read_composite(&gpu).unwrap());
+        };
+        frame(&mut canvas);
+        canvas.begin_stroke(on, StrokeStyle::new(StrokeTool::Paint, [0.8, 0.2, 0.4], 0.8).as_fill());
+        let first = IRect::new(100, 100, 140, 140);
+        canvas.fill_stroke(first, vec![200; first.area() as usize]);
+        for k in 0..3 {
+            let part = |r: IRect| (r, vec![255; r.area() as usize]);
+            canvas.fill_stroke_parts(
+                (0..8).map(|b| part(IRect::new(8 + 24 * b, 32 * b, 40 + 24 * b + 8 * k, 32 * b + 32))).collect(),
+            );
+            frame(&mut canvas);
+        }
+        canvas.end_stroke();
+        frame(&mut canvas);
+        shown
+    };
+    let (whole, parts) = (drawn(false), drawn(true));
+    assert!(whole.windows(2).take(3).all(|two| two[0] != two[1]), "the fill shows as it grows");
+    assert!(whole == parts, "in parts as whole");
 }

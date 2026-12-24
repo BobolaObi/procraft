@@ -174,13 +174,30 @@ fn tiles(rects: &[IRect]) -> usize {
 
 /// A frame of a stroke: the pixels it uploaded, composited and copied, the tiles its composite met,
 /// how many frames behind the pen the region it shows is, and how long (ms, once the frame is done).
-/// The time it took is `ms`.
+/// The time it took is `ms`; it was done at `done` (ms from the stroke's first sample), showing the
+/// region to where the pen was at `pen`.
 struct Frame {
     pixels: [u64; 3],
     ms: f64,
     tiles: usize,
     behind: usize,
     late_ms: f64,
+    done: f64,
+    pen: f64,
+}
+
+/// How far behind the pen what shows is, ms, looked at each millisecond of a stroke of `long` ms: in
+/// the middle of the stroke's while, and the most. `shown`: when each frame was done, and when the
+/// pen was where it shows the region to. (By the frame instead, the many quick ones of a fill still
+/// small hide the few long ones later, which are most of the while.)
+fn age(shown: &[(f64, f64)], long: f64) -> (f64, f64) {
+    let ages: Vec<f64> = (0..long as usize)
+        .map(|t| {
+            let t = t as f64;
+            t - shown.iter().filter(|(done, _)| *done <= t).map(|(_, pen)| *pen).fold(0.0, f64::max)
+        })
+        .collect();
+    (middle(ages.clone()), most(&ages))
 }
 
 /// When a stroke's frames are drawn.
@@ -228,6 +245,8 @@ fn drawn(s: &CanvasSession, window: &wgpu::Texture, (n, secs): (usize, f64), fra
             tiles: if pixels[1] > 0 { tiles(&parts) } else { 0 },
             behind,
             late_ms,
+            done,
+            pen: shown as f64 * every,
         });
         done
     };
@@ -260,18 +279,28 @@ fn drawn(s: &CanvasSession, window: &wgpu::Texture, (n, secs): (usize, f64), fra
 /// composited and copied (the middle one and the most), the tiles of its composite, how many frames
 /// and how long behind the pen it shows the region; and the layer after, summed up, the same however
 /// it was drawn and before and after a change here. Bounds: over all the strokes, half as many pixels
-/// again composited as uploaded at most (the rest is what parts taken together spare: it was 5 to 8
-/// times as many, the rectangle about a thin wedge) and fewer copied than uploaded; with the frames
-/// as fast as they are done, the middle frame shows the region to where the pen was as it began (it
-/// was a frame behind) and no more than 80 ms late.
+/// again composited as uploaded at most (the rest is what parts taken together spare) and fewer
+/// copied than uploaded; with the frames as fast as they are done, the middle frame shows the region
+/// to where the pen was as it began (it was a frame behind) and no more than 80 ms late. The same is
+/// drawn with the parts composited as the rectangle about them, as it was: twice as many pixels
+/// composited for each uploaded at the least, and what shows twice as far behind the pen in the
+/// middle of the longest stroke's while.
 #[test]
 fn a_growing_fill_s_frames_on_a_weak_tablet_cost_what_it_grew_by() {
     let Some((s, _gpu, window)) = weak() else { return };
     // (the caches of the layers round it made first, as they are before a stroke)
     settle(&s, &window);
     let mut wrong = Vec::new();
-    for as_logged in [true, false] {
-        println!("{}:", if as_logged { "drawn when the tablet drew" } else { "drawn as the modelled GPU is done" });
+    // the pixels composited for each uploaded, and how far behind what shows is, in parts and as one
+    let (mut each, mut ages) = (Vec::new(), Vec::new());
+    for (as_logged, parted) in [(true, true), (false, true), (false, false)] {
+        println!(
+            "{}, {}:",
+            if as_logged { "drawn when the tablet drew" } else { "drawn as the modelled GPU is done" },
+            if parted { "in parts" } else { "as one" }
+        );
+        s.shared.lock().canvas.as_mut().unwrap().set_parted_composite(parted);
+        let mut longest = (0.0, 0.0);
         let mut all = [0u64; 3];
         let (mut behind, mut late) = (Vec::new(), Vec::new());
         for (n, secs, count) in STROKES {
@@ -309,6 +338,15 @@ fn a_growing_fill_s_frames_on_a_weak_tablet_cost_what_it_grew_by() {
                 lift.pixels[1] as f64 / 1e3
             );
             late.extend(own_late);
+            let shown: Vec<(f64, f64)> = drawn.iter().map(|f| (f.done, f.pen)).collect();
+            let behind = age(&shown, secs * 1e3);
+            println!(
+                "  {n} samples in {secs} s: what shows is {:.0} ms behind the pen ({:.0} most)",
+                behind.0, behind.1
+            );
+            if n == STROKES[2].0 {
+                longest = behind;
+            }
             for f in &drawn {
                 for (sum, p) in all.iter_mut().zip(f.pixels) {
                     *sum += p;
@@ -328,6 +366,13 @@ fn a_growing_fill_s_frames_on_a_weak_tablet_cost_what_it_grew_by() {
             "  all: {up:.1}M px uploaded, {comp:.1}M composited, {copied:.1}M copied; the middle frame {behind} behind \
              the pen, {late:.0} ms late"
         );
+        if !as_logged {
+            each.push(comp / up);
+            ages.push(longest.0);
+        }
+        if !parted {
+            continue;
+        }
         if comp > up * 1.5 || copied > up {
             wrong.push(format!("as logged {as_logged}: {comp:.1}M composited, {copied:.1}M copied, {up:.1}M uploaded"));
         }
@@ -335,19 +380,25 @@ fn a_growing_fill_s_frames_on_a_weak_tablet_cost_what_it_grew_by() {
             wrong.push(format!("the middle frame {behind} behind the pen, {late:.0} ms late"));
         }
     }
+    println!("composited for each pixel uploaded, in parts and as one: {each:.2?}; behind the pen: {ages:.0?} ms");
+    if each[1] < each[0] * 2.0 || ages[1] < ages[0] * 2.0 {
+        wrong.push(format!("in parts no better than as one: {each:.2?} composited, {ages:.0?} ms behind"));
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("; "));
 }
 
 /// What a fill drawn by the render loop on the modelled tablet came to: the frames shown while it
-/// was drawn, how long apart they were and how long after the pen each showed the region (the middle
-/// one and the most), and how long after the lift it was all laid, ms.
+/// was drawn, how long apart they were done (the middle one and the most), how far behind the pen
+/// what shows was (see [`age`]), and how long after the lift it was all laid, ms; and the pixels
+/// composited for each uploaded until the lift.
 #[derive(Debug)]
 #[allow(dead_code)] // (printed whole)
 struct Lived {
     frames: usize,
     apart: (f64, f64),
-    late: (f64, f64),
+    behind: (f64, f64),
     after: f64,
+    composited: f64,
 }
 
 /// The strokes drawn by [`lived`] so far, each's touches 20 s after the one's before.
@@ -370,6 +421,7 @@ fn lived(s: &CanvasSession, gpu: &Gpu, shown: &Mutex<Vec<(Instant, Vec2)>>, (n, 
     procraft_gpu::model_slow(&gpu.device, Some(model));
     procraft_gpu::model_pixels(&gpu.device, Some(RATES));
     shown.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    let before = pixels(s);
     let from = 20_000.0 * STROKES_LIVED.fetch_add(1, Ordering::Relaxed) as f64;
     let touches: Vec<PenSample> =
         path.iter().enumerate().map(|(i, p)| shown_at(s, *p, from + i as f64 * every * 1e3)).collect();
@@ -384,6 +436,9 @@ fn lived(s: &CanvasSession, gpu: &Gpu, shown: &Mutex<Vec<(Instant, Vec2)>>, (n, 
             drop(s.touch_tick(touch.time_ms + 1.0));
         }
     }
+    // (the lift lays all of the fill again, however it was shown)
+    let after = pixels(s);
+    let composited = (after[1] - before[1]) as f64 / (after[0] - before[0]).max(1) as f64;
     drop(s.touch_up(1, vec![]));
     let lifted = Instant::now();
     while lifted.elapsed() < Duration::from_secs(20) {
@@ -402,24 +457,27 @@ fn lived(s: &CanvasSession, gpu: &Gpu, shown: &Mutex<Vec<(Instant, Vec2)>>, (n, 
     procraft_gpu::model_pixels(&gpu.device, None);
     procraft_gpu::model_slow(&gpu.device, None);
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
-    let apart: Vec<f64> = frames.windows(2).map(|w| ms(w[1].0 - w[0].0)).collect();
-    let late: Vec<f64> = frames
+    let apart: Vec<f64> = frames.windows(2).map(|w| ms(w[1].0.saturating_duration_since(w[0].0))).collect();
+    let done: Vec<(f64, f64)> = frames
         .iter()
-        .map(|(at, pen)| ms(at.saturating_duration_since(began)) - nearest(&path, *pen) as f64 * every * 1e3)
+        .map(|(at, pen)| (ms(at.saturating_duration_since(began)), nearest(&path, *pen) as f64 * every * 1e3))
         .collect();
     Lived {
         frames: frames.len(),
         apart: (middle(apart.clone()), most(&apart)),
-        late: (middle(late.clone()), most(&late)),
+        behind: age(&done, secs * 1e3),
         after,
+        composited,
     }
 }
 
 /// #644, as it is lived: the log's fills drawn by the render loop at the speed they were drawn, on a
 /// GPU modelled as that tablet's, the changed region shown again in its parts and, as it was, in the
-/// rectangle about them. Printed: the frames, how far apart, how late they show the region, and the
-/// while after the lift. Bounds: in parts, twice the frames, shown under half as late, 100 ms late at
-/// most in the middle frame.
+/// rectangle about them. Printed: the frames, how far apart they are done, how far behind the pen what
+/// shows is, the while after the lift, and the pixels composited for each uploaded. Bounds: in parts,
+/// what shows is 150 ms behind at most in the middle of the stroke's while (the log's frames came 260
+/// and 300 ms apart), and half as many pixels are composited for each uploaded as in the rectangle, at
+/// most. (Not frames counted against the rectangle's: how many there are goes by the computer too.)
 #[test]
 fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
     let Some((s, gpu, window)) = weak() else { return };
@@ -434,7 +492,7 @@ fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
     // where the pen was as each frame's region was made
     let shown: Arc<Mutex<Vec<(Instant, Vec2)>>> = Arc::default();
     let render = {
-        let (shared, shown) = (Arc::clone(&s.shared), Arc::clone(&shown));
+        let (shared, shown, device) = (Arc::clone(&s.shared), Arc::clone(&shown), gpu.device.clone());
         let mut screen = SlowScreen::new(window, gpu.clone(), true);
         std::thread::Builder::new()
             .name("render".into())
@@ -442,7 +500,9 @@ fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
                 crate::frame_loop::draw_loop(&shared, &mut screen, || {
                     let pen = shared.lock().fill_shown_to().and_then(|(pen, _)| pen);
                     let mut shown = shown.lock().unwrap_or_else(PoisonError::into_inner);
-                    shown.extend(pen.map(|p| (Instant::now(), p)));
+                    // (seen once the GPU is done with it)
+                    let done = Instant::now() + Duration::from_secs_f64(procraft_gpu::take_most_behind(&device) / 1e3);
+                    shown.extend(pen.map(|p| (done, p)));
                 });
             })
             .unwrap()
@@ -456,7 +516,7 @@ fn a_fill_keeps_up_with_the_pen_on_a_weak_tablet() {
             lived
         };
         let (was, now) = (of(false), of(true));
-        if now.frames < was.frames * 2 || now.late.0 * 2.0 > was.late.0 || now.late.0 > 100.0 {
+        if now.behind.0 > 150.0 || now.composited * 2.0 > was.composited {
             wrong.push(format!("{n} samples: {now:.0?} against {was:.0?}"));
         }
     }

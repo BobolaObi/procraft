@@ -11360,12 +11360,15 @@ impl Canvas {
         // left to the renders after
         let in_place_most = self.in_place_most(gpu, target_shown, queued_in_place, gpu_was_busy);
         let full = self.full();
-        // the uniforms: the display takes four slots, and frosted panels three and one for each;
-        // remaking the caches composites the layers once more
+        // the uniforms: a composite takes two slots at most for a layer (a filter layer's filter and
+        // its blend, a clipping group's base and the group) and two more (the background, the cached
+        // picture above), and is made for what changed whole, for what changed in parts, once more as
+        // the caches are remade and for what is traced; the display takes four, a smaller copy one,
+        // and frosted panels three and one for each
         let frosted = target.as_ref().and_then(|t| t.backdrop).map_or(0, |b| b.regions.len() + b.windows.len() + 3);
-        let cached = if self.cache_composites { doc.layers().len() + 2 } else { 0 };
+        let composites = 2 + usize::from(self.cache_composites) + usize::from(self.trace.is_some());
         let veiled = usize::from(self.veil.is_some());
-        let fixed = doc.layers().len() + 4 + veiled + frosted + cached;
+        let fixed = composites * (2 * doc.layers().len() + 2) + 5 + veiled + frosted;
         let uniforms_most = usize::try_from(self.slots_most(device)).unwrap_or(usize::MAX);
         let op_slots: Vec<usize> = ops.iter().map(|op| self.slots_for(op, &ops)).collect();
         // what this render may lay: no more stamps than one upload takes, nor (showing the canvas)
@@ -15532,17 +15535,13 @@ impl Canvas {
             self.composite_within(gpu, doc, encoder, uniforms, parts);
             return;
         }
-        // (one part at a time, each with what is round it; or all as one where that makes less)
-        let about = parts.iter().fold(IRect::EMPTY, |all, part| all.union(*part));
-        let work: u64 = parts.iter().map(|part| self.filter_work(doc, *part).area()).sum();
-        let as_one = [about];
-        let parts = if work > self.filter_work(doc, about).area() { &as_one[..] } else { parts };
-        for &shown in parts {
-            let rect = self.filter_work(doc, shown);
-            self.keep_around(gpu, encoder, rect, shown);
-            self.composite_within(gpu, doc, encoder, uniforms, &[rect]);
-            self.put_back_around(gpu, encoder, rect, shown);
-        }
+        // (all in the same passes too: made one part at a time, each took a uniform a layer, more
+        // together than their buffer holds, and the GPU refused the whole frame)
+        let work = apart(parts.iter().map(|part| self.filter_work(doc, *part)), PART_SPARE, PARTS_MOST);
+        let bands = filter_layers::around(&work, parts);
+        self.keep_around(gpu, encoder, &bands);
+        self.composite_within(gpu, doc, encoder, uniforms, &work);
+        self.put_back_around(gpu, encoder, &bands);
     }
 
     /// The composite made again within `rects` (none meeting another), as it shows there if nothing
