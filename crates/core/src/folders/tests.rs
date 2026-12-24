@@ -779,6 +779,55 @@ fn an_artwork_opened_while_its_newer_package_is_read_is_not_brought_in_over() {
     });
 }
 
+/// An artwork is in use from the moment it is opened, not only once it is kept saved in its folder: a
+/// plugin's import in its place is refused, before the package is read and after, the folder left as
+/// it is and nothing left beside it. Shut, it is replaced; opened only to be read, or as it can't be
+/// opened, its folder isn't held.
+#[test]
+fn a_plugins_import_never_takes_the_folder_of_an_artwork_just_opened() {
+    use craft_plugin_host::documents::{DocumentAccess, DocumentError, Placing};
+    EDITION.set(Edition::V2);
+    let app = App::new("import-open", &[]);
+    let (dragon, other) = (app.artwork("Dragon", [2, 2, 2, 255]), app.artwork("Other", [3, 3, 3, 255]));
+    let package = app.root.join("Newer.procraft");
+    std::fs::write(&package, package_bytes("Dragon", [40, 50, 60, 255])).unwrap();
+    let folders = app.folders();
+    folders.note_gallery(PathBuf::from(app.store.root()));
+    let documents = crate::documents::AppDocuments { folders: &folders, open: None };
+    let id = folder_name(&dragon);
+    let import = || documents.import(&package, "Newer.procraft", Placing::Replace(&id), Naming::AsItCame);
+    let artworks = || std::fs::read_dir(app.store.root()).unwrap().flatten().filter(|e| e.path().is_dir()).count();
+    let open = |dir: &Path| CanvasSession::open(dir.to_string_lossy().into_owned());
+    let (before, held) = (artworks(), Arc::new(Mutex::new(None)));
+
+    // opened while the package was read
+    let (dir, opened) = (dragon.clone(), Arc::clone(&held));
+    crate::documents::brought_hook::on_brought(Box::new(move || {
+        *opened.lock().unwrap() = Some(open(&dir).unwrap());
+    }));
+    assert!(matches!(import(), Err(DocumentError::Busy(_))));
+    // open before
+    assert!(matches!(import(), Err(DocumentError::Busy(_))));
+    assert_eq!((artworks(), artwork_colour(&dragon)), (before, [2, 2, 2, 255]));
+    // being opened
+    let opening = Opening::begin(&dragon);
+    *held.lock().unwrap() = None;
+    assert!(matches!(import(), Err(DocumentError::Busy(_))));
+    drop(opening);
+
+    // another one open, this one only read or not openable: replaced
+    let _other = open(&other).unwrap();
+    let _read = CanvasSession::open_to_read(dragon.to_string_lossy().into_owned()).unwrap();
+    let whole = std::fs::read(dragon.join("artwork.json")).unwrap();
+    std::fs::write(dragon.join("artwork.json"), b"{").unwrap();
+    assert!(open(&dragon).is_err());
+    std::fs::write(dragon.join("artwork.json"), whole).unwrap();
+    let placed = import().unwrap();
+    assert!(!dragon.exists());
+    let new = Path::new(&app.store.root()).join(placed.document);
+    assert_eq!((artworks(), artwork_colour(&new)), (before, [40, 50, 60, 255]));
+}
+
 #[test]
 fn an_artwork_changed_on_both_sides_is_kept_both_ways() {
     on_both(|_edition| {

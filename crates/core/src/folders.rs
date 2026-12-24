@@ -966,8 +966,11 @@ impl Folders {
             let local = record.artwork.as_deref().and_then(|id| find_artwork(&root, id));
             // the gallery's copy, if it is as it was when the two were the same (what it holds, not
             // its being saved since: #441), and isn't open
-            let as_it_was =
-                |d: &Path| record.artwork_key.is_some() && ArtworkKey::of(d) == record.artwork_key && !is_open(d);
+            let as_it_was = |d: &Path| {
+                record.artwork_key.is_some()
+                    && ArtworkKey::of(d) == record.artwork_key
+                    && unless_in_use(d, || ()).is_some()
+            };
             let ext = Path::new(&entry.name).extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
             let staged = work.join(format!("incoming.{ext}"));
             let read =
@@ -993,12 +996,11 @@ impl Folders {
                 // newer there, the same here: it comes in over the gallery's copy, in its place
                 (Some(old), true) => bring_package(store, &staged, &into, None).map(|new| {
                     // (and again now it is made: opened meanwhile, both are kept)
-                    if !as_it_was(old.as_path()) {
+                    let as_it_was = as_it_was(old.as_path());
+                    if !as_it_was || put_over(store, old, &new).is_none() {
                         brought.copies += 1;
                         return Record { stamp: Some(Stamp::of(entry)), ..record.clone() };
                     }
-                    store.put_in_place_of(old, &new);
-                    let _ = std::fs::remove_dir_all(old);
                     brought.updated += 1;
                     brought_record(entry, &new)
                 }),
@@ -1155,6 +1157,57 @@ pub(crate) fn find_artwork(root: &Path, id: &str) -> Option<PathBuf> {
 /// The artworks open now, by their folders: an open one is never brought in over.
 static OPEN: Mutex<Vec<(PathBuf, Weak<CanvasSession>)>> = Mutex::new(Vec::new());
 
+/// The artworks opened from their folders ([`CanvasSession::open`]), kept saved there yet or not: those
+/// being opened now, and the sessions made of them.
+struct Used {
+    opening: Vec<PathBuf>,
+    from: Vec<(PathBuf, Weak<CanvasSession>)>,
+}
+
+static USED: Mutex<Used> = Mutex::new(Used { opening: Vec::new(), from: Vec::new() });
+
+/// An artwork being opened, from before anything of it is read: its folder is in use from then on, as
+/// the session made of it is ([`Opening::done`]) while that is on, or until this goes.
+pub(crate) struct Opening(PathBuf);
+
+impl Opening {
+    /// (Waits while something is put in the place of an artwork: see [`unless_in_use`].)
+    pub(crate) fn begin(dir: &Path) -> Opening {
+        locked(&USED).opening.push(dir.to_path_buf());
+        Opening(dir.to_path_buf())
+    }
+
+    pub(crate) fn done(self, session: &Arc<CanvasSession>) {
+        let mut used = locked(&USED);
+        used.from.retain(|(_, s)| s.strong_count() > 0);
+        used.from.push((self.0.clone(), Arc::downgrade(session)));
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut used = locked(&USED);
+        if let Some(at) = used.opening.iter().position(|d| *d == self.0) {
+            used.opening.swap_remove(at);
+        }
+    }
+}
+
+/// `take`, which takes away the artwork in `dir` or puts something in its place, done unless a session
+/// has it: open, being opened, or opened and not kept saved there yet. One opened from now on waits
+/// until it is done. None if it is in use, nothing done.
+pub(crate) fn unless_in_use<T>(dir: &Path, take: impl FnOnce() -> T) -> Option<T> {
+    let used = locked(&USED);
+    // (held until the lock is let go: one let go here last would end under it)
+    let sessions: Vec<Arc<CanvasSession>> =
+        used.from.iter().filter(|(d, _)| d == dir).filter_map(|(_, s)| s.upgrade()).collect();
+    let free = !used.opening.iter().any(|d| d == dir) && sessions.iter().all(|s| s.closed()) && !is_open(dir);
+    let done = free.then(take);
+    drop(used);
+    drop(sessions);
+    done
+}
+
 /// The artwork in `dir` is open as `session` (kept saved there).
 pub(crate) fn opened(dir: &Path, session: Weak<CanvasSession>) {
     let mut open = locked(&OPEN);
@@ -1183,6 +1236,15 @@ pub(crate) fn open_dir_named(id: &str) -> Option<PathBuf> {
         .iter()
         .find(|(d, s)| folder_name(d) == id && s.upgrade().is_some_and(|s| !s.closed()))
         .map(|(d, _)| d.clone())
+}
+
+/// The artwork folder `new` in the place of `old`, which goes, in the gallery `store`; none, nothing
+/// done, if a session has `old` (see [`unless_in_use`]).
+pub(crate) fn put_over(store: &ArtworkStore, old: &Path, new: &Path) -> Option<()> {
+    unless_in_use(old, || {
+        store.put_in_place_of(old, new);
+        let _ = std::fs::remove_dir_all(old);
+    })
 }
 
 /// The package at `source` brought into the gallery `store` as a new artwork in `into` (the

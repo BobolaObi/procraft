@@ -2208,6 +2208,8 @@ impl CanvasSession {
         // opening that ends the app, even as its session is built, is asked about when next picked.
         // One that fails here is told, and its mark goes
         let open_mark = crate::open_marks::Mark::new(&dir);
+        // nothing takes the place of its folder from here on, not only once it is kept saved there
+        let opening = with_history.then(|| crate::folders::Opening::begin(&dir));
         let text = fs::read_to_string(dir.join("artwork.json"))
             .map_err(|e| file_error(crate::message!("reading the artwork"), e))?;
         let file: ArtworkFile =
@@ -2340,6 +2342,9 @@ impl CanvasSession {
                 data: fs::read(dir.join(PLUGIN_DATA)).ok(),
                 layer: file.plugin_layer,
             });
+        }
+        if let Some(opening) = opening {
+            opening.done(&session);
         }
         Ok(session)
     }

@@ -43,6 +43,11 @@ fn entry(dir: &Path, stack: Option<&Path>) -> Option<DocumentEntry> {
     })
 }
 
+/// Why nothing is brought in over an artwork a session has.
+fn in_use() -> DocumentError {
+    DocumentError::Busy("it is open".into())
+}
+
 impl AppDocuments<'_> {
     fn store(&self) -> Option<ArtworkStore> {
         self.folders.gallery().map(ArtworkStore::reading)
@@ -116,17 +121,20 @@ impl DocumentAccess for AppDocuments<'_> {
             Placing::Replace(id) => {
                 let old = local(id)?;
                 // an open one is never brought in over
-                if folders::is_open(&old) {
-                    return Err(DocumentError::Busy("it is open".into()));
-                }
+                folders::unless_in_use(&old, || ()).ok_or_else(in_use)?;
                 (old.parent().map_or_else(|| root.clone(), Path::to_path_buf), Some(old))
             }
         };
         let new = folders::bring_package_named(&store, from, &into, naming).map_err(DocumentError::Failed)?;
+        #[cfg(test)]
+        brought_hook::brought();
         match (&old, placing) {
             (Some(old), _) => {
-                store.put_in_place_of(old, &new);
-                let _ = std::fs::remove_dir_all(old);
+                // (nor one opened while the package was read, which takes seconds with a big one)
+                if folders::put_over(&store, old, &new).is_none() {
+                    let _ = std::fs::remove_dir_all(&new);
+                    return Err(in_use());
+                }
                 self.folders.note_brought(|b| b.updated += 1);
             }
             (None, Placing::Beside(_)) => self.folders.note_brought(|b| b.copies += 1),
@@ -134,5 +142,29 @@ impl DocumentAccess for AppDocuments<'_> {
         }
         let stack = (into != root).then_some(into.as_path());
         entry(&new, stack).ok_or_else(|| DocumentError::Failed("it came in without its file".into()))
+    }
+}
+
+/// What runs as a package was made into an artwork, before it is put in another's place: in tests,
+/// something done in the app while a big one was being read.
+#[cfg(test)]
+pub(crate) mod brought_hook {
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static BROUGHT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// What runs, once, on this thread.
+    pub(crate) fn on_brought(hook: Hook) {
+        BROUGHT.set(Some(hook));
+    }
+
+    pub(crate) fn brought() {
+        if let Some(hook) = BROUGHT.take() {
+            hook();
+        }
     }
 }
