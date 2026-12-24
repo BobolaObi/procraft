@@ -1507,6 +1507,52 @@ fn speed_is_the_hands_on_the_screen_at_any_zoom() {
     assert!(worst < 0.01, "off its rule by {worst}");
 }
 
+/// A quick zigzag (three legs in 0.2 s each, the hand still at its turns; the middle one 233 dp long,
+/// 1830 dp a second at its quickest) through the engine on the hand's own samples: at the middle
+/// leg's middle it thins and fades as [`speed_factor`] says at that speed, at 240 and 60 samples a
+/// second.
+#[test]
+fn a_quick_zigzag_thins_and_fades_at_a_leg_s_middle_as_its_speed_says() {
+    let ends = [("start_thickness", 1.0), ("end_thickness", 1.0)];
+    let b = pen(&[ends[0], ends[1], ("speed_thickness", -0.5), ("speed_opacity", -1.0)]);
+    let corners = [(40.0_f32, 40.0_f32), (252.0, 252.0), (120.0, 60.0), (332.0, 272.0)];
+    let quickest = (corners[2].0 - corners[1].0).hypot(corners[2].1 - corners[1].1) * std::f32::consts::PI / 0.4;
+    let want = [speed_factor(-0.5, quickest, true), speed_factor(-1.0, quickest, false)];
+    let seen_at = 0.5;
+    for rate in [240.0_f32, 60.0] {
+        let mut s = Stroke::new(Rc::clone(&b), Begin { diameter: 30.0, seed: 7, seen_at, ..Begin::default() });
+        let per_leg = (rate * 0.2) as usize;
+        let samples: Vec<Sample> = (0..=3 * per_leg)
+            .map(|n| {
+                let leg = (n / per_leg).min(2);
+                let along = (1.0 - (std::f32::consts::PI * (n - leg * per_leg) as f32 / per_leg as f32).cos()) / 2.0;
+                let (a, c) = (corners[leg], corners[leg + 1]);
+                Sample {
+                    x: (a.0 + (c.0 - a.0) * along) / seen_at,
+                    y: (a.1 + (c.1 - a.1) * along) / seen_at,
+                    pressure: 1.0,
+                    ms: n as f64 * 1000.0 / f64::from(rate),
+                }
+            })
+            .collect();
+        let mut dabs = Vec::new();
+        for batch in samples.chunks(4) {
+            s.add(batch);
+            dabs.append(&mut s.out);
+        }
+        s.finish();
+        dabs.append(&mut s.out);
+        let away = |d: &Dab, x: f32, y: f32| (d.x * seen_at - x).hypot(d.y * seen_at - y);
+        let near = |x: f32, y: f32| {
+            let dab = dabs.iter().min_by(|p, q| away(p, x, y).total_cmp(&away(q, x, y)));
+            dab.map_or([0.0; 2], |d| [d.diameter / 30.0, d.opacity])
+        };
+        let (turn, quick) = (near(252.0, 252.0), near(186.0, 156.0));
+        println!("zigzag at {rate}/s: a turn {turn:.3?}, a leg's middle {quick:.3?} (its rule {want:.3?})");
+        assert!((quick[0] - want[0]).abs() < 0.1 && (quick[1] - want[1]).abs() < 0.1, "at {rate}/s: {quick:?}");
+    }
+}
+
 /// The app tells how many dp a canvas pixel spans in field 13 of a stroke's start; told nothing (an
 /// app older than that) or nonsense, it is taken as before.
 #[test]

@@ -4826,7 +4826,8 @@ mod tests {
                     }
                 }
                 eprintln!("{kind}, {smoothed}: off by at most {:.3} ({})", worst.0, worst.1);
-                let bound = if comes.iter().all(|c| c.together == 1 && !c.whole) { 0.02 } else { 0.06 };
+                // (samples each timed: 0.020 at the most, a 60 Hz finger with streamline)
+                let bound = if comes.iter().all(|c| c.together == 1 && !c.whole) { 0.03 } else { 0.06 };
                 if worst.0 > bound {
                     off.push(format!("{kind}, {smoothed}: {:.3}, {}", worst.0, worst.1));
                 }

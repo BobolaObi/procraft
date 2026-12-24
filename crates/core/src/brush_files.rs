@@ -6289,83 +6289,98 @@ mod tests {
         assert!((b.diameter(size) - 1.0).abs() < 0.01 && b.min_size < 0.5, "{} {}", b.diameter(size), b.min_size);
     }
 
-    /// A quick zigzag (three legs of 300 screen points in 0.2 s each, still at its ends and turns,
-    /// 2356 points a second between) by a 1 px brush of a code whose thickness (-50 %) and opacity
-    /// (-100 %) fall with speed, at its slider's least: it thins and fades where the hand is quick
-    /// as its app's rule says, zoomed out and in, at 60, 120 and 240 samples a second. It drew one
-    /// even line. With `SPEED_DYN_OUT` naming a folder, its picture (stamps laid by this test).
+    /// A quick zigzag (three legs in 0.2 s each, still at its ends and turns; the middle one 233
+    /// screen points long, 1830 points a second at its quickest) by a brush of a code whose thickness
+    /// (-50 %) and opacity (-100 %) fall with speed: at the middle leg's middle it thins and fades as its app's rule
+    /// says, zoomed out and in, at 60, 120 and 240 samples a second, 8 px across and 1 px at its
+    /// slider's least (which drew one even line). With `SPEED_DYN_OUT` naming a folder, their
+    /// pictures (stamps laid by this test).
     #[test]
     fn an_ibis_brush_s_quick_zigzag_thins_and_fades_where_the_hand_is_quick() {
         use procraft_engine::geom::Vec2;
         use procraft_engine::input::{Pointer, Sample};
         use procraft_engine::stroke::StrokeBuilder;
-        let mut i = procraft_engine::ibis::read_code(&ibis_code(IBIS_XD_LINE)).unwrap();
-        (i.thickness, i.min_thickness, i.opacity, i.pattern_opacity) = (1.0, 1.0, 1.0, 1.0);
-        (i.speed_thickness, i.speed_opacity, i.pressure_thickness, i.pressure_opacity) = (-0.5, -1.0, 0.0, 0.0);
-        let b = ibis_brush(&i);
-        let [size, _] = b.sliders[0].unwrap();
         let corners = [(40.0_f32, 40.0_f32), (252.0, 252.0), (120.0, 60.0), (332.0, 272.0)];
-        let mut worst: f32 = 0.0;
-        for (seen, rate) in [(0.5_f32, 240.0_f64), (0.5, 120.0), (0.5, 60.0), (0.125, 240.0), (2.0, 240.0)] {
-            let per_leg = (rate * 0.2) as usize;
-            let samples: Vec<Sample> = (0..=3 * per_leg)
-                .map(|n| {
-                    let (leg, u) = ((n / per_leg).min(2), (n - (n / per_leg).min(2) * per_leg) as f32 / per_leg as f32);
-                    let along = (1.0 - (std::f32::consts::PI * u).cos()) / 2.0;
-                    let (a, c) = (corners[leg], corners[leg + 1]);
-                    let at = Vec2::new(a.0 + (c.0 - a.0) * along, a.1 + (c.1 - a.1) * along);
-                    Sample::at(Vec2::new(at.x / seen, at.y / seen), 1.0, n as f64 * 1000.0 / rate)
-                })
-                .collect();
-            let mut s = StrokeBuilder::new(b.clone(), b.diameter(size), Pointer::Stylus).seen_at(seen);
-            s.add(&samples);
-            let stamps = s.finish();
-            // the stamp nearest a place given in screen points: how thick and how opaque it is
-            let near = |x: f32, y: f32| {
-                let d = |c: Vec2| (c.x * seen - x).hypot(c.y * seen - y);
-                let st = stamps.iter().min_by(|p, q| d(p.center).total_cmp(&d(q.center))).unwrap();
-                (st.radius * 2.0, st.alpha)
-            };
-            let (turn, quick) = (near(252.0, 252.0), near(186.0, 156.0));
-            // its app at the middle of a leg: g = (2356 - 500) / 2000
-            let g = (2356.0 - 500.0) / 2000.0;
-            let (thick, opaque) = (quick.0 / turn.0, quick.1 / turn.1);
-            println!(
-                "seen {seen} at {rate}/s: turn {turn:?}, quick {quick:?}: {thick:.3} of the thickness (its app {:.3}), {opaque:.3} of the opacity ({:.3})",
-                1.0 - 0.5 * g,
-                1.0 - g
-            );
-            worst = worst.max((thick - (1.0 - 0.5 * g)).abs()).max((opaque - (1.0 - g)).abs());
-            if let (Ok(dir), true) = (std::env::var("SPEED_DYN_OUT"), rate == 240.0) {
-                let (w, h) = ((372.0 / seen) as usize, (312.0 / seen) as usize);
-                let mut ink = vec![0.0_f32; w * h];
-                for st in &stamps {
-                    let r = st.radius.max(0.01);
-                    let (x0, x1) = ((st.center.x - r - 1.0).floor() as isize, (st.center.x + r + 1.0).ceil() as isize);
-                    let (y0, y1) = ((st.center.y - r - 1.0).floor() as isize, (st.center.y + r + 1.0).ceil() as isize);
-                    for y in y0.max(0)..y1.min(h as isize) {
-                        for x in x0.max(0)..x1.min(w as isize) {
-                            // how much of the pixel the stamp covers, at 4 by 4 places in it
-                            let inside = (0..16)
-                                .filter(|k| {
-                                    let (px, py) = (
-                                        x as f32 + (k % 4) as f32 / 4.0 + 0.125,
-                                        y as f32 + (k / 4) as f32 / 4.0 + 0.125,
-                                    );
-                                    (px - st.center.x).hypot(py - st.center.y) <= r
-                                })
-                                .count();
-                            let at = y as usize * w + x as usize;
-                            ink[at] += (1.0 - ink[at]) * st.alpha * inside as f32 / 16.0;
+        // its app at the middle of the middle leg, where the hand is at its quickest there: the
+        // leg's length times pi over twice its time, and g = (that - 500) / 2000
+        let quickest = (corners[2].0 - corners[1].0).hypot(corners[2].1 - corners[1].1) * std::f32::consts::PI / 0.4;
+        let g = (quickest - 500.0) / 2000.0;
+        let mut off = Vec::new();
+        for across in [8.0_f32, 1.0] {
+            let mut i = procraft_engine::ibis::read_code(&ibis_code(IBIS_XD_LINE)).unwrap();
+            (i.thickness, i.min_thickness, i.opacity, i.pattern_opacity) = (across, 1.0, 1.0, 1.0);
+            (i.speed_thickness, i.speed_opacity, i.pressure_thickness, i.pressure_opacity) = (-0.5, -1.0, 0.0, 0.0);
+            let b = ibis_brush(&i);
+            let [size, _] = b.sliders[0].unwrap();
+            for (seen, rate) in [(0.5_f32, 240.0_f64), (0.5, 120.0), (0.5, 60.0), (0.125, 240.0), (2.0, 240.0)] {
+                let per_leg = (rate * 0.2) as usize;
+                let samples: Vec<Sample> = (0..=3 * per_leg)
+                    .map(|n| {
+                        let leg = (n / per_leg).min(2);
+                        let along =
+                            (1.0 - (std::f32::consts::PI * (n - leg * per_leg) as f32 / per_leg as f32).cos()) / 2.0;
+                        let (a, c) = (corners[leg], corners[leg + 1]);
+                        let at = Vec2::new(a.0 + (c.0 - a.0) * along, a.1 + (c.1 - a.1) * along);
+                        Sample::at(Vec2::new(at.x / seen, at.y / seen), 1.0, n as f64 * 1000.0 / rate)
+                    })
+                    .collect();
+                let mut s = StrokeBuilder::new(b.clone(), b.diameter(size), Pointer::Stylus).seen_at(seen);
+                s.add(&samples);
+                let stamps = s.finish();
+                // the stamp nearest a place given in screen points: how thick and how opaque it is
+                let near = |x: f32, y: f32| {
+                    let d = |c: Vec2| (c.x * seen - x).hypot(c.y * seen - y);
+                    let st = stamps.iter().min_by(|p, q| d(p.center).total_cmp(&d(q.center))).unwrap();
+                    (st.radius * 2.0, st.alpha)
+                };
+                let (turn, quick) = (near(252.0, 252.0), near(186.0, 156.0));
+                let (thick, opaque) = (quick.0 / turn.0, quick.1 / turn.1);
+                println!(
+                    "{across} px, seen {seen} at {rate}/s: turn {turn:?}, quick {quick:?}: {thick:.3} of the thickness (its app {:.3}), {opaque:.3} of the opacity ({:.3})",
+                    1.0 - 0.5 * g,
+                    1.0 - g
+                );
+                // (a 1 px dab thins towards its least, 0.3 px: its share of 1 px doesn't say how far;
+                // at 60 samples a second a leg is 12 samples, and the one nearest a turn isn't at rest)
+                let bound = if rate < 100.0 { 0.1 } else { 0.06 };
+                let thins = across <= 1.0 || (thick - (1.0 - 0.5 * g)).abs() < bound;
+                if !thins || (opaque - (1.0 - g)).abs() > bound {
+                    off.push(format!(
+                        "{across} px, seen {seen} at {rate}/s: {thick} of the thickness, {opaque} of the opacity"
+                    ));
+                }
+                if let (Ok(dir), true) = (std::env::var("SPEED_DYN_OUT"), rate == 240.0) {
+                    let (w, h) = ((372.0 / seen) as usize, (312.0 / seen) as usize);
+                    let mut ink = vec![0.0_f32; w * h];
+                    for st in &stamps {
+                        let r = st.radius.max(0.01);
+                        let (x0, x1) =
+                            ((st.center.x - r - 1.0).floor() as isize, (st.center.x + r + 1.0).ceil() as isize);
+                        let (y0, y1) =
+                            ((st.center.y - r - 1.0).floor() as isize, (st.center.y + r + 1.0).ceil() as isize);
+                        for y in y0.max(0)..y1.min(h as isize) {
+                            for x in x0.max(0)..x1.min(w as isize) {
+                                // how much of the pixel the stamp covers, at 4 by 4 places in it
+                                let inside = (0..16)
+                                    .filter(|k| {
+                                        let px = x as f32 + (k % 4) as f32 / 4.0 + 0.125;
+                                        let py = y as f32 + (k / 4) as f32 / 4.0 + 0.125;
+                                        (px - st.center.x).hypot(py - st.center.y) <= r
+                                    })
+                                    .count();
+                                let at = y as usize * w + x as usize;
+                                ink[at] += (1.0 - ink[at]) * st.alpha * inside as f32 / 16.0;
+                            }
                         }
                     }
+                    let grey: Vec<u8> = ink.iter().map(|a| (255.0 * (1.0 - a)).round() as u8).collect();
+                    let which = if across > 1.0 { "-8px" } else { "" };
+                    let name = format!("{dir}/builtin-zigzag{which}-seen{seen}.png");
+                    std::fs::write(name, sized_gray_png(w as u32, h as u32, &grey)).unwrap();
                 }
-                let grey: Vec<u8> = ink.iter().map(|a| (255.0 * (1.0 - a)).round() as u8).collect();
-                let name = format!("{dir}/builtin-zigzag-seen{seen}.png");
-                std::fs::write(name, sized_gray_png(w as u32, h as u32, &grey)).unwrap();
             }
         }
-        assert!(worst < 0.12, "off its app's rule by {worst}");
+        assert!(off.is_empty(), "off its app's rule: {off:#?}");
     }
 
     #[test]

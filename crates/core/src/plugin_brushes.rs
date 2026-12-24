@@ -2433,8 +2433,12 @@ pub(crate) mod tests {
         // down the middle of the stroke: black outline, then the white body, then black again
         let column: Vec<&[u8]> = (0..120).map(|y| pixel(100, y)).filter(|p| p[3] > 200).collect();
         assert!(column.len() > 4, "the stroke laid ink: {} pixels", column.len());
-        let (first, middle) = (column[0], pixel(100, 60));
-        assert!(first[0] < 60, "its edge the current colour: {first:?}");
+        // (the outline's outermost pixels are part clear, and its first whole one may be half the
+        // body's: by their own colour, the alpha taken out)
+        let rim: Vec<&[u8]> = (0..120).map(|y| pixel(100, y)).filter(|p| p[3] > 60).take(3).collect();
+        let edge = rim.iter().map(|p| u32::from(p[0]) * 255 / u32::from(p[3])).min().unwrap_or(255);
+        assert!(edge < 60, "its edge the current colour: {rim:?}");
+        let middle = pixel(100, 60);
         assert!(middle[0] > 200 && middle[3] > 200, "its body the brush's own white: {middle:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
