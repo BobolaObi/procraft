@@ -104,6 +104,13 @@ impl Holder {
         self.last.lock().as_ref().map(|t| t.since.elapsed())
     }
 
+    /// Whether the calling thread is the one that took the lock last: waiting for it while it is still
+    /// held, it waits for itself.
+    #[cfg(test)]
+    pub(crate) fn is_own(&self) -> bool {
+        self.last.lock().as_ref().is_some_and(|t| t.id == std::thread::current().id())
+    }
+
     /// The thread that took the lock last (the tests put a wait on it down to that thread).
     #[cfg(test)]
     pub(crate) fn thread(&self) -> Option<Arc<str>> {
@@ -292,6 +299,23 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// A thread asking for the canvas it holds itself would wait for ever (an artwork's opening did, the
+    /// lock taken twice in one line): the tests end there, both places named.
+    #[test]
+    fn a_thread_that_waits_for_itself_is_told() {
+        let s = crate::CanvasSession::new(32, 32);
+        let asked = std::thread::spawn(move || {
+            let _held = s.shared.lock();
+            let _again = s.shared.lock();
+        });
+        let said = asked.join().unwrap_err();
+        let said = said.downcast_ref::<String>().unwrap();
+        assert!(
+            said.starts_with("the canvas is asked for at held.rs:") && said.contains("taken at held.rs:"),
+            "{said}"
+        );
     }
 
     /// The app's thread reads the canvas a dozen times as the layers change (as the tablet's

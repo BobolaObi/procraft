@@ -2446,6 +2446,10 @@ pub(crate) struct Shared {
     pub(crate) lays_whole: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     pub(crate) studio_waits: std::sync::atomic::AtomicBool,
+    /// The share of a save's that held the canvas longest: how long, what it gave the GPU and waited
+    /// for by the model, and its real waits for it.
+    #[cfg(test)]
+    pub(crate) longest_share: parking_lot::Mutex<(std::time::Duration, procraft_gpu::WorkHere, std::time::Duration)>,
     /// Pen input that came while something held the canvas (a frame laying a stroke's paint), or
     /// while the frames take it (see [`Shared::pen_waits_for_frames`]), and whether there is any:
     /// taken by the next frame or the next input, never waited for (see
@@ -3045,6 +3049,18 @@ impl Shared {
         // with the touches' last presses and lifts (see `touch_ring.rs`)
         touch_ring::write("as a call waited long for the canvas");
         let started = std::time::Instant::now();
+        // a thread asking again for the canvas it holds itself waits for ever: a test says so
+        #[cfg(test)]
+        if self.holder.is_own() {
+            match self.state.try_lock_for(std::time::Duration::from_secs(5)) {
+                Some(guard) => return guard,
+                None => panic!(
+                    "the canvas is asked for at {} by the thread that has it: {}",
+                    held::place(at),
+                    self.holder.said()
+                ),
+            }
+        }
         let guard = self.state.lock();
         held::note_wait(at, began.elapsed(), &self.holder);
         log::warn!(
@@ -3134,7 +3150,19 @@ impl Shared {
             canvas.render(gpu, doc, None);
             return canvas.busy();
         }
-        canvas.render_share(gpu, doc)
+        #[cfg(test)]
+        let (began, here, waited) =
+            (std::time::Instant::now(), procraft_gpu::work_here(), procraft_gpu::gpu_waited_here());
+        let more = canvas.render_share(gpu, doc);
+        #[cfg(test)]
+        {
+            let (took, mut longest) = (began.elapsed(), self.longest_share.lock());
+            if took > longest.0 {
+                let waited = procraft_gpu::gpu_waited_here().saturating_sub(waited);
+                *longest = (took, procraft_gpu::work_here().since(here), waited);
+            }
+        }
+        more
     }
 
     /// Waits, the state let go meanwhile, while the frames being drawn lay work a share at a time
@@ -4077,6 +4105,8 @@ impl CanvasSession {
                 lays_whole: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 studio_waits: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                longest_share: parking_lot::Mutex::default(),
                 queued: Box::default(),
                 input_queued: std::sync::atomic::AtomicBool::new(false),
                 stroke_lag: Box::default(),

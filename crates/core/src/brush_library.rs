@@ -2138,7 +2138,8 @@ impl CanvasSession {
             .as_deref()
             .map_or_else(|| FIRST_SHIPPED.to_vec(), |t| t.split(',').filter_map(|v| v.trim().parse().ok()).collect());
         // shipped brushes join only the library they join (not in use: at a later start)
-        let (stock, stands_in) = (self.shared.lock().libraries.stock(), self.brushes_stand_in());
+        let stock = self.shared.lock().libraries.stock();
+        let stands_in = self.brushes_stand_in();
         let shipped = match (loaded, stock) {
             (true, true) => self.add_shipped_brushes(seen.clone()),
             (true, false) => seen.clone(),

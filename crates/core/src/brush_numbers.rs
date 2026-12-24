@@ -332,7 +332,8 @@ impl CanvasSession {
     }
 
     pub(crate) fn brush_as_file(&self, set: u32, index: u32) -> Option<Vec<u8>> {
-        self.brush_as_file_by_id(self.shared.lock().brush_id((set as usize, index as usize)))
+        let id = self.shared.lock().brush_id((set as usize, index as usize));
+        self.brush_as_file_by_id(id)
     }
 
     pub(crate) fn brush_set_as_file(&self, set: u32) -> Option<Vec<u8>> {
