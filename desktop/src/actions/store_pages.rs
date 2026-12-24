@@ -61,8 +61,6 @@ pub(crate) struct CardExtra {
     pub update: bool,
     /// A download is under way: the row says so and does nothing.
     pub busy: bool,
-    /// What it can do, while its row has it shown.
-    pub can_do: Option<String>,
 }
 
 /// What a thread of the store's came back with.
@@ -135,8 +133,6 @@ pub(crate) struct StoreUi {
     away: bool,
     /// The plugin whose link was copied from its page, which then says so.
     pub copied: Option<String>,
-    /// The plugin whose card on the Plugins page says what it can do, and those words.
-    can_do: Option<(String, String)>,
     /// The pictures on the page open.
     pub pictures: Pictures,
     /// The updates known have been counted, once the Plugins page first showed.
@@ -247,14 +243,7 @@ impl StoreUi {
             note: self.notes.get(&plugin.id).cloned(),
             update: !restricted && self.update_ids.contains(&plugin.id),
             busy: self.fetching || self.updating,
-            can_do: self.can_do.as_ref().filter(|(id, _)| *id == plugin.id).map(|(_, words)| words.clone()),
         }
-    }
-
-    /// What plugin `id` can do shown under its row on its card, or no more.
-    pub fn show_can_do(&mut self, plugins: &Plugins, id: String) {
-        let shown = self.can_do.take().is_some_and(|(shown, _)| shown == id);
-        self.can_do = plugins.what_it_can_do(id.clone()).filter(|_| !shown).map(|words| (id, words));
     }
 
     /// Whether the store's card has Update all.

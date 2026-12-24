@@ -443,13 +443,32 @@ fun OwnColourPickers(vm: PocketViewModel, rgb: Int, tab: ColourTab, modifier: Mo
         keptHue = h
         picked(colourModelRgb(ColourModel.HSB, h, s, v).toInt() and 0xFFFFFF)
     }
+    HsbColourPickers(vm, rgb, hue, hsv[1], hsv[2], tab, modifier, pick, pickSwatch = { picked(it) })
+}
+
+/** The pickers of [tab] on the colour [rgb] standing at hue [h], saturation [s] and brightness [v] (0 to 1): each step tells [pick] where it stands, a palette's swatch [pickSwatch]. With [brightnessSlider], the disc has a brightness slider under it (a plugin's colour). */
+@Composable
+fun HsbColourPickers(
+    vm: PocketViewModel, rgb: Int, h: Float, s: Float, v: Float, tab: ColourTab, modifier: Modifier,
+    pick: (Float, Float, Float) -> Unit, pickSwatch: (Int) -> Unit, brightnessSlider: Boolean = false,
+) {
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         when (tab) {
-            ColourTab.Disc -> DiscPicker(hue, hsv[1], hsv[2], pick)
-            ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, { h, n -> vm.session?.pickerPicture(h, n) }) }, pick)
-            ColourTab.Harmony -> HarmonyPicker(hue, hsv[1], hsv[2], pick)
-            ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }, pick)
-            ColourTab.Palettes -> androidx.compose.runtime.CompositionLocalProvider(LocalSwatchPick provides { picked(it) }) { PalettesPage(vm, Modifier.fillMaxSize()) }
+            ColourTab.Disc -> if (brightnessSlider) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // the disc gives way where the popover is too short for both (a phone on its side)
+                    Box(Modifier.weight(1f, fill = false)) { DiscPicker(h, s, v, pick) }
+                    // from black to the colour at its brightest, its hue and saturation staying as they are
+                    val stops = listOf(0x000000, colourModelRgb(ColourModel.HSB, h, s, 1f).toInt())
+                    ColourLine(v, stops, PERCENT_STEP, false, Modifier.padding(top = BrightnessUnderDisc - ValueSize.LineTouch)) { pick(h, s, it) }
+                }
+            } else {
+                DiscPicker(h, s, v, pick)
+            }
+            ColourTab.Classic -> ClassicPicker(h, s, v, remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, { hue, n -> vm.session?.pickerPicture(hue, n) }) }, pick)
+            ColourTab.Harmony -> HarmonyPicker(h, s, v, pick)
+            ColourTab.Value -> ValuePicker(rgb, h, s, v, remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }, pick)
+            ColourTab.Palettes -> androidx.compose.runtime.CompositionLocalProvider(LocalSwatchPick provides pickSwatch) { PalettesPage(vm, Modifier.fillMaxSize()) }
         }
     }
 }
@@ -471,6 +490,9 @@ fun IconTabs(tab: ColourTab, cell: Dp, cellHeight: Dp, pitch: Dp, capsule: Dp, c
         }
     }
 }
+
+/** The room the brightness slider takes under a disc, the gap between them included. */
+internal val BrightnessUnderDisc = 40.dp
 
 /** The disc: the hue ring round the saturation and brightness disc, as the core draws and reads them. */
 @Composable
@@ -875,30 +897,37 @@ fun valueTap(x: Float, width: Float, value: Float, steps: Boolean, end: Float, u
 @Composable
 private fun ValueLineRow(index: Int, name: String, value: Float, text: String, stops: List<Int>, unit: Float, steps: Boolean, onChange: (Float) -> Unit) {
     val c = LocalPocketColors.current
-    val change by rememberUpdatedState(onChange)
-    val now by rememberUpdatedState(value)
-    val stepping by rememberUpdatedState(steps)
     val s = ValueSize
     Box(Modifier.offset(y = s.FirstLine + s.LinePitch * index - s.LineTouch / 2).fillMaxWidth().height(s.LineTouch)) {
         Text(name, Modifier.align(Alignment.CenterStart).padding(start = s.NameX), color = c.rowText, fontSize = 14.sp, maxLines = 1)
         Text(text, Modifier.align(Alignment.CenterEnd).padding(end = s.ValueEnd), color = c.rowText, fontSize = 14.sp, maxLines = 1)
-        Canvas(
-            Modifier.padding(start = s.TrackX, end = s.TrackEnd).fillMaxWidth().height(s.LineTouch).pointerInput(Unit) {
-                detectTapGestures { p -> change(valueTap(p.x, size.width.toFloat(), now, stepping, ValueStepEnd.toPx(), unit)) }
-            }.pointerInput(Unit) {
-                detectDragGestures { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
-            },
-        ) {
-            val y = size.height / 2f
-            val track = s.Track.toPx()
-            drawRoundRect(
-                Brush.horizontalGradient(stops.map { rgbColour(it) }), Offset(0f, y - track / 2f), Size(size.width, track), CornerRadius(track / 2f),
-            )
-            val tw = s.ThumbWidth.toPx()
-            val th = s.ThumbHeight.toPx()
-            val x = (size.width - tw) * value.coerceIn(0f, 1f)
-            drawRoundRect(rgbColour(trackColourAt(stops, value)), Offset(x, y - th / 2f), Size(tw, th), CornerRadius(th / 2f))
-        }
+        ColourLine(value, stops, unit, steps, Modifier.padding(start = s.TrackX, end = s.TrackEnd), onChange)
+    }
+}
+
+/** A slider's track running evenly through [stops] (0xRRGGBB) and its thumb at [value] (0..1), filled with the colour under it; a tap or a slide sets the value, with [steps] a tap at either end one [unit]. */
+@Composable
+private fun ColourLine(value: Float, stops: List<Int>, unit: Float, steps: Boolean, modifier: Modifier, onChange: (Float) -> Unit) {
+    val change by rememberUpdatedState(onChange)
+    val now by rememberUpdatedState(value)
+    val stepping by rememberUpdatedState(steps)
+    val s = ValueSize
+    Canvas(
+        modifier.fillMaxWidth().height(s.LineTouch).pointerInput(Unit) {
+            detectTapGestures { p -> change(valueTap(p.x, size.width.toFloat(), now, stepping, ValueStepEnd.toPx(), unit)) }
+        }.pointerInput(Unit) {
+            detectDragGestures { ch, _ -> change((ch.position.x / size.width).coerceIn(0f, 1f)) }
+        },
+    ) {
+        val y = size.height / 2f
+        val track = s.Track.toPx()
+        drawRoundRect(
+            Brush.horizontalGradient(stops.map { rgbColour(it) }), Offset(0f, y - track / 2f), Size(size.width, track), CornerRadius(track / 2f),
+        )
+        val tw = s.ThumbWidth.toPx()
+        val th = s.ThumbHeight.toPx()
+        val x = (size.width - tw) * value.coerceIn(0f, 1f)
+        drawRoundRect(rgbColour(trackColourAt(stops, value)), Offset(x, y - th / 2f), Size(tw, th), CornerRadius(th / 2f))
     }
 }
 

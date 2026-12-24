@@ -21,8 +21,8 @@ pub(crate) use craft_plugin_host::text::{
 
 use crate::plugin_run::{self, Hook, MODULE, MOST_MODULE};
 use crate::plugins::{
-    self, PluginBrushControl, PluginControl, PluginFile, PluginFileKind, PluginFolder, PluginPart, PluginSlider,
-    PluginSwitch, PluginTexture,
+    self, PluginBrushControl, PluginColour, PluginControl, PluginFile, PluginFileKind, PluginFolder, PluginPart,
+    PluginSlider, PluginSwitch, PluginTexture,
 };
 
 /// The manifest's name in a plugin file, and in its folder.
@@ -30,7 +30,7 @@ pub(crate) const MANIFEST: &str = "craft-extension.json";
 /// The manifest format read here: a newer one may mean anything, so it is refused.
 const SCHEMA: u64 = 1;
 /// What a plugin's code is written to, see [`crate::plugin_run`]: a newer one is refused too.
-pub(crate) const INTERFACE: u32 = 24;
+pub(crate) const INTERFACE: u32 = 25;
 /// The first interface with features (several plugins' worth in one, each a switch of its own).
 const FEATURES_FROM: u32 = 16;
 /// The interface filter layers came in.
@@ -41,6 +41,8 @@ const FILTER_EDITORS_FROM: u32 = 18;
 const TAKES_FROM: u32 = 19;
 /// The interface `folder` controls came in, with the hooks that name one.
 const FOLDERS_FROM: u32 = 22;
+/// The interface `colour` controls came in, each standing for three sliders.
+const COLOURS_FROM: u32 = 25;
 /// A plugin of features: so many features, controls under each (besides its own switch) and
 /// actions under each; and in all so many controls (files among them), hooks and actions.
 const MOST_FEATURES: usize = 16;
@@ -1028,6 +1030,13 @@ struct RawControl {
     /// The keys of the file controls of pictures a texture offers too.
     #[serde(default)]
     own: Option<Vec<String>>,
+    /// The keys of the sliders a colour stands for.
+    #[serde(default)]
+    hue: Option<String>,
+    #[serde(default)]
+    saturation: Option<String>,
+    #[serde(default)]
+    brightness: Option<String>,
 }
 
 /// A control's key: it goes in a settings line, after the plugin's id, so it is one plain word.
@@ -1058,6 +1067,50 @@ fn textures_hold_up(controls: &[PluginControl], interface: Option<u32>) -> bool 
         }
     }
     !any || interface.is_some_and(|interface| interface >= 15)
+}
+
+/// Whether the colours among `raw` hold up: written to interface 25 or later, each standing for a hue,
+/// a saturation and a brightness slider among them, one colour to a slider, under the switch it is
+/// under itself and nowhere but on the card.
+fn colours_hold_up(raw: &[RawControl], interface: Option<u32>) -> bool {
+    let mut stood = HashSet::new();
+    let mut any = false;
+    for c in raw.iter().filter(|c| c.kind == "colour") {
+        any = true;
+        for key in [&c.hue, &c.saturation, &c.brightness] {
+            let slider = raw.iter().find(|s| s.kind == "slider" && Some(&s.key) == key.as_ref());
+            if !slider.is_some_and(|s| s.under == c.under && s.place.is_none() && stood.insert(&s.key)) {
+                return false;
+            }
+        }
+    }
+    !any || interface.is_some_and(|interface| interface >= COLOURS_FROM)
+}
+
+/// Each colour among `raw` put in its place among `controls`, the others in their order, standing for
+/// the sliders it names (see [`checked_control`], which reads every other kind).
+fn with_colours(id: &str, raw: &[RawControl], others: Vec<PluginControl>) -> Result<Vec<PluginControl>, Refusal> {
+    let mut controls = others.clone();
+    for (at, c) in raw.iter().enumerate().filter(|(_, c)| c.kind == "colour") {
+        let plain = !c.label.trim().is_empty() && shows_plainly(&c.label, 40);
+        let more = c.keeps.is_some() || c.starts.is_some() || c.description.is_some() || c.hooks.is_some();
+        if !valid_key(&c.key) || !plain || more {
+            return Err(Refusal::Described);
+        }
+        let part = |key: &Option<String>| format!("{id}.{}", key.as_deref().unwrap_or_default());
+        // (one that keeps a setting the app used to have is kept under that one's key)
+        let key_of = |key: &Option<String>| {
+            let slider = raw.iter().find(|s| Some(&s.key) == key.as_ref());
+            slider.and_then(|s| s.keeps.clone()).unwrap_or_else(|| part(key))
+        };
+        let parts = [key_of(&c.hue), key_of(&c.saturation), key_of(&c.brightness)];
+        let colour = PluginColour::of(format!("{id}.{}", c.key), c.label.clone(), parts, &others);
+        controls.insert(
+            at.min(controls.len()),
+            PluginControl::Colour { control: Box::new(colour.ok_or(Refusal::Described)?) },
+        );
+    }
+    Ok(controls)
 }
 
 /// `control` as the list has it, its key under the plugin's id.
@@ -1272,7 +1325,15 @@ pub(crate) fn read_manifest(text: &[u8]) -> Result<Manifest, Refusal> {
     }
     let id = raw.id;
     let keys: Vec<String> = raw.controls.iter().map(|c| c.key.clone()).collect();
-    let controls = raw.controls.into_iter().map(|c| checked_control(&id, c)).collect::<Result<Vec<_>, _>>()?;
+    // a colour is its sliders': for code alone, as a filter reads each of its controls
+    let coloured = raw.controls.iter().any(|c| c.kind == "colour");
+    let codes = holds.contains(&PluginPart::Hooks) && !filter_reads_all;
+    if (coloured && !codes) || !colours_hold_up(&raw.controls, compat.interface) {
+        return Err(Refusal::Described);
+    }
+    let others = raw.controls.iter().filter(|c| c.kind != "colour").cloned();
+    let others = others.map(|c| checked_control(&id, c)).collect::<Result<Vec<_>, _>>()?;
+    let controls = with_colours(&id, &raw.controls, others)?;
     // a menu of its own, setting its controls
     shape.menu = menu_of(&id, raw.menu, &keys, &controls, holds.contains(&PluginPart::Hooks), menu_under)?;
     shape.digest = content_digest(text, None);
@@ -1578,7 +1639,8 @@ fn shape_of(
         None => Ok(None),
     };
     let control_at = |key: &str| {
-        controls.iter().position(|c| c.key == key && c.kind != "file" && c.kind != "folder").ok_or(Refusal::Described)
+        let reads = |kind: &str| !matches!(kind, "file" | "folder" | "colour");
+        controls.iter().position(|c| c.key == key && reads(&c.kind)).ok_or(Refusal::Described)
     };
     let mut under = Vec::new();
     for c in controls {
@@ -1609,7 +1671,7 @@ fn shape_of(
         };
         let fits = matches!(place, plugins::PluginPlace::Card | plugins::PluginPlace::Canvas);
         let elsewhere = place != plugins::PluginPlace::Card;
-        if !fits || (elsewhere && matches!(c.kind.as_str(), "file" | "texture" | "feature" | "folder")) {
+        if !fits || (elsewhere && matches!(c.kind.as_str(), "file" | "texture" | "feature" | "folder" | "colour")) {
             return Err(Refusal::Described);
         }
         places.push(place);
@@ -1632,7 +1694,8 @@ fn shape_of(
     let action_presses = action_presses.collect::<Result<Vec<_>, _>>()?;
     // kept with each artwork: a switch or a slider that keeps no setting the app used to have
     let artwork: Vec<bool> = controls.iter().map(|c| c.artwork == Some(true)).collect();
-    let unkeepable = |c: &RawControl| matches!(c.kind.as_str(), "file" | "feature" | "folder") || c.keeps.is_some();
+    let unkeepable =
+        |c: &RawControl| matches!(c.kind.as_str(), "file" | "feature" | "folder" | "colour") || c.keeps.is_some();
     if controls.iter().zip(&artwork).any(|(c, &kept)| kept && unkeepable(c)) {
         return Err(Refusal::Described);
     }
@@ -3104,6 +3167,62 @@ pub(crate) mod tests {
             let read = pictures(own.clone(), interface, starts.clone(), place.clone());
             assert_eq!(read.err(), Some(Refusal::Described), "{own} {interface} {starts} {place}");
         }
+    }
+
+    #[test]
+    fn a_colour_control_stands_for_three_sliders_of_its_plugin_from_interface_25() {
+        let module = crate::plugin_run::tests::position_module(
+            r#"(func (export "procraft_control") (param i32 f32))"#,
+            "(i64.const 0)",
+        );
+        let read = |interface: u32, change: &dyn Fn(&mut Value)| {
+            let slider = |key: &str, most: f64, step: f64| json!({ "key": key, "type": "slider", "label": key, "least": 0, "most": most, "step": step, "starts": 0 });
+            let mut controls = json!([
+                { "key": "tint", "type": "colour", "label": "Tint", "hue": "h", "saturation": "s", "brightness": "b" },
+                slider("h", 360.0, 1.0), slider("s", 1.0, 0.01), slider("b", 1.0, 0.01),
+                { "key": "more", "type": "switch", "label": "More", "starts": false },
+            ]);
+            change(&mut controls);
+            let mut manifest = coded("org.example.tint", &module);
+            manifest["compat"]["procraft"]["interface"] = json!(interface);
+            manifest["controls"] = controls;
+            read_package(&pack(&manifest, &[(MODULE, module.as_slice())]))
+        };
+        let package = read(25, &|_| {}).unwrap();
+        let PluginControl::Colour { control } = &package.manifest.controls[0] else { panic!() };
+        assert_eq!(control.key, "org.example.tint.tint");
+        assert_eq!(control.sliders().map(|s| s.key.as_str()), ["h", "s", "b"].map(|k| format!("org.example.tint.{k}")));
+        assert_eq!(package.manifest.controls.len(), 5, "its sliders are still there, to be set and kept");
+        assert_eq!(read(24, &|_| {}).err(), Some(Refusal::Described), "before interface 25");
+        type Change = (&'static str, fn(&mut Value));
+        let wrong: [Change; 10] = [
+            ("no saturation named", |c| {
+                c[0].as_object_mut().unwrap().remove("saturation");
+            }),
+            ("a slider that isn't there", |c| c[0]["hue"] = json!("none")),
+            ("a switch", |c| c[0]["hue"] = json!("more")),
+            ("a hue in shares", |c| c[0]["hue"] = json!("s")),
+            ("one slider twice", |c| c[0]["brightness"] = json!("s")),
+            ("a saturation in percent", |c| c[2]["most"] = json!(100)),
+            ("a slider under a switch the colour isn't under", |c| c[3]["under"] = json!("more")),
+            ("a slider another colour stands for", |c| {
+                let mut other = c[0].clone();
+                other["key"] = json!("other");
+                c.as_array_mut().unwrap().push(other);
+            }),
+            ("a place in the Canvas tab", |c| c[0]["place"] = json!("canvas")),
+            ("a start of its own", |c| c[0]["starts"] = json!(3)),
+        ];
+        for (what, change) in wrong {
+            assert_eq!(read(25, &change).err(), Some(Refusal::Described), "{what}");
+        }
+        // all of them under one switch: fine
+        let under = read(25, &|c| {
+            for n in 0..4 {
+                c[n]["under"] = json!("more");
+            }
+        });
+        assert!(under.is_ok(), "{:?}", under.err());
     }
 
     #[test]

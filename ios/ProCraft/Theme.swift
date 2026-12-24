@@ -10,6 +10,8 @@ final class Look {
     var accentGiven: UInt32?
     /// How opaque a plugin makes the side bar's slider tracks, if one does.
     var trackOpacity: Float?
+    /// The colour a plugin gives those tracks (0xRRGGBB), if one does.
+    var trackColour: UInt32?
     /// A plugin has the tracks frosted as the bar's glass is, rather than barely softened.
     var tracksFrosted = false
     /// Whether the notices of what undo and redo did, and of anything else done, show: a plugin
@@ -220,8 +222,11 @@ enum Pc {
     static var sideBar: Color { frost(0xE717_1717, 0xCFE5_E5E5) }
     // a track: 93 over white along its middle, as measured
     static var sliderTrack: Color {
-        let own = pick(0xD63E_3E3E, 0xBFF0_F0F0)
-        return Look.shared.trackOpacity.map { own.opacity(Double(min(max($0, 0), 1))) } ?? own
+        // as measured, but where a plugin says otherwise: its colour, and how opaque it is
+        let own: UInt32 = Look.shared.light ? 0xBFF0_F0F0 : 0xD63E_3E3E
+        let rgb = Look.shared.trackColour ?? (own & 0xFF_FFFF)
+        let opacity = Look.shared.trackOpacity.map { min(max($0, 0), 1) } ?? Float(own >> 24) / 255
+        return Color(argb: 0xFF00_0000 | rgb).opacity(Double(opacity))
     }
     /// A track's two ends catch the light (its sides don't): white this strong in each half-point
     /// band in from an end, a bright rim (192 then 161 over white) fading in to the track's own

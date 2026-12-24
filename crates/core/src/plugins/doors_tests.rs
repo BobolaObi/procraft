@@ -341,6 +341,40 @@ fn a_door_of_a_module_under_another_name_answers_under_its_prefix() {
     }
 }
 
+#[test]
+fn a_version_2_plugin_s_colour_row_shows_in_place_of_its_sliders_on_or_off() {
+    let dir = store("colour-row");
+    let id = "jane.tint";
+    let slider = |key: &str, most: f64, step: f64, value: f64| json!({ "key": key, "type": "slider", "label": key, "least": 0, "most": most, "step": step, "value": value });
+    let colour =
+        json!({ "key": "tint", "type": "colour", "label": "Tint", "hue": "x", "saturation": "y", "brightness": "z" });
+    let rows = json!({ "rows": [slider("x", 360.0, 1.0, 120.0), slider("y", 1.0, 0.01, 1.0), slider("z", 1.0, 0.01, 0.5), colour] });
+    let calls = [("ui.settings", rows.to_string()), open("position")];
+    let plugins = started(&dir, id, &module(&calls, &[], POSITION));
+    let hooks = plugins.hooks();
+    until("the door opened", || hooks.listens(Hook::Position));
+    let shown = |p: &Plugins| {
+        let controls = p.plugins().into_iter().find(|c| c.id == id).unwrap().controls;
+        let [PluginControl::Colour { control }] = controls.as_slice() else { panic!("{controls:?}") };
+        crate::plugin_colour_rgb((**control).clone())
+    };
+    assert_eq!(shown(&plugins), 0x00_8000);
+    // the wheel sets its sliders, and the plugin is told
+    assert_eq!(plugins.set_colour(format!("{id}.tint"), 0.0, 1.0, 1.0).len(), 2);
+    assert_eq!(shown(&plugins), 0xFF_0000);
+    assert_eq!(hooks.position(10.0, 20.0), (10.0, 21.0));
+    // off: still on its card, and set there
+    assert!(plugins.set_on(id.into(), false));
+    assert_eq!(shown(&plugins), 0xFF_0000);
+    plugins.set_colour(format!("{id}.tint"), 2.0 / 3.0, 1.0, 1.0);
+    assert_eq!(shown(&plugins), 0x00_00FF);
+    assert!(plugins.set_on(id.into(), true));
+    until("the door opened again", || hooks.listens(Hook::Position));
+    assert_eq!(hooks.position(10.0, 20.0), (250.0, 21.0));
+    drop(plugins);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `bytes` as a string in the text format.
 fn data(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("\\{b:02x}")).collect()

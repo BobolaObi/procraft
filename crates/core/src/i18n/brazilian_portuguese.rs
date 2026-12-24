@@ -2215,7 +2215,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Mistura úmida"),
     ("Wetness jitter", "Variação da umidade"),
     ("What came back can't be read.", "Não é possível ler a resposta recebida."),
-    ("What it can do", "O que ele pode fazer"),
     ("What's new", "Novidades"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

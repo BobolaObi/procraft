@@ -442,11 +442,12 @@ pub use plugin_registry::{
 pub use plugin_run::set_memory_available;
 pub use plugin_window::{StoreWindowPlace, store_list_row, store_window};
 pub use plugins::{
-    DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING, InterfacePart, NoticeKind,
-    PickedFile, PluginAction, PluginChoice, PluginControl, PluginFeature, PluginFileKind, PluginFolder, PluginHeader,
-    PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPick, PluginPickFrom, PluginPicture, PluginPlace,
-    PluginPlatform, PluginPressed, PluginRequest, PluginResponse, PluginSlider, PluginSource, PluginSwitch,
-    PluginTexture, Plugins, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME, WebAnswer, WebPanel, plugin_file_most_bytes,
+    ColourWheelPlace, ColourWheelSide, DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect, FULL_ACCESS_WARNING,
+    InterfacePart, NoticeKind, PickedFile, PluginAction, PluginChoice, PluginColour, PluginControl, PluginFeature,
+    PluginFileKind, PluginFolder, PluginHeader, PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPick,
+    PluginPickFrom, PluginPicture, PluginPlace, PluginPlatform, PluginPressed, PluginRequest, PluginResponse,
+    PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME,
+    WebAnswer, WebPanel, colour_wheel_place, plugin_colour_rgb, plugin_colour_within, plugin_file_most_bytes,
     plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen,
     plugin_slider_shown, plugin_slider_whole,
 };

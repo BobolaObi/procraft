@@ -2095,7 +2095,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "습식 혼합"),
     ("Wetness jitter", "물기 지터"),
     ("What came back can't be read.", "받은 내용을 읽을 수 없습니다."),
-    ("What it can do", "할 수 있는 작업"),
     ("What's new", "새로운 기능"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

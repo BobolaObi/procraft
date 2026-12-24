@@ -2224,7 +2224,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Campuran basah"),
     ("Wetness jitter", "Kebasahan rawak"),
     ("What came back can't be read.", "Apa yang diterima tidak dapat dibaca."),
-    ("What it can do", "Apa yang boleh dilakukannya"),
     ("What's new", "Apa yang baharu"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

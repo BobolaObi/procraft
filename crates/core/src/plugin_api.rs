@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::plugin_file::{safe_path, shows_plainly, valid_key};
 use crate::plugin_host::{HostShared, HostState, MenuItem, OwnCommand, PluginEvent, ShownPanel};
-use crate::plugins::{PluginAction, PluginControl, PluginPlace, PluginSlider, PluginSwitch};
+use crate::plugins::{PluginAction, PluginColour, PluginControl, PluginPlace, PluginSlider, PluginSwitch};
 use crate::{CanvasSession, ToolKind};
 
 /// What went wrong with a call: a code a plugin can act on, and words for a person.
@@ -128,7 +128,7 @@ impl Kept {
 
     /// Plugin `id`'s settings as its card shows them, of the rows it last gave, at the values kept.
     pub(crate) fn controls(&self, id: &str) -> Vec<PluginControl> {
-        self.rows.iter().filter_map(|row| setting_control(id, row, &self.settings).ok()).collect()
+        self.rows.iter().filter_map(|row| setting_row(id, row, &self.rows, &self.settings).ok()).collect()
     }
 
     /// Kept whole in `store` for `id`; false if it couldn't be.
@@ -466,7 +466,9 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             let mut values = Map::new();
             let card = state.shared.plugins.upgrade().map(|p| p.card_controls(&state.shared.id)).unwrap_or_default();
             let registry = state.shared.registry();
-            for control in registry.settings.iter().chain(&card) {
+            // (a colour is its sliders)
+            let valued = |c: &&PluginControl| !matches!(c, PluginControl::Colour { .. });
+            for control in registry.settings.iter().chain(&card).filter(valued) {
                 let short = control.key().rsplit('.').next().unwrap_or_default().to_owned();
                 values.insert(short, setting_value(control));
             }
@@ -1032,7 +1034,7 @@ fn ui_settings(state: &HostState, args: &Value) -> Answer {
         if !seen.insert(short.to_owned()) {
             return Err(ApiError::bad("each setting has a key of its own: lowercase letters, digits and _"));
         }
-        let mut control = setting_control(id, row, &kept)?;
+        let mut control = setting_row(id, row, rows, &kept)?;
         crate::i18n::with_languages(|languages| control.localize(&state.shared.messages, languages));
         controls.push(control);
     }
@@ -1057,12 +1059,45 @@ fn ui_settings(state: &HostState, args: &Value) -> Answer {
     Ok(json!({}))
 }
 
+/// Plugin `id`'s setting `row` as its card shows it, among all its `rows`: a `colour` standing for the
+/// three sliders among them it names (`hue`, `saturation`, `brightness`), or as [`setting_control`]
+/// has it.
+fn setting_row(id: &str, row: &Value, rows: &[Value], kept: &Map<String, Value>) -> Result<PluginControl, ApiError> {
+    if text(row, "type")? != "colour" {
+        return setting_control(id, row, kept);
+    }
+    let short = text(row, "key")?;
+    if !valid_key(short) {
+        return Err(ApiError::bad("each setting has a key of its own: lowercase letters, digits and _"));
+    }
+    let named = [text(row, "hue")?, text(row, "saturation")?, text(row, "brightness")?];
+    let is = |r: &&Value| r.get("key").and_then(Value::as_str).is_some_and(|key| named.contains(&key));
+    let sliders = rows.iter().filter(is).filter(|r| r.get("type").and_then(Value::as_str) == Some("slider"));
+    let sliders = sliders.map(|r| setting_control(id, r, kept)).collect::<Result<Vec<_>, _>>()?;
+    let once = rows.iter().filter(|r| r.get("type").and_then(Value::as_str) == Some("colour")).all(|r| {
+        let others = ["hue", "saturation", "brightness"].map(|part| r.get(part).and_then(Value::as_str));
+        r.get("key").and_then(Value::as_str) == Some(short) || !others.iter().flatten().any(|k| named.contains(k))
+    });
+    let colour = PluginColour::of(
+        format!("{id}.{short}"),
+        labelled(row, "label", 40)?,
+        named.map(|key| format!("{id}.{key}")),
+        &sliders,
+    );
+    let control = colour.filter(|_| once).ok_or_else(|| {
+        ApiError::bad(
+            "a colour names three sliders of its own: `hue` 0 to 360, `saturation` and `brightness` within 0 to 1", // i18n: literal
+        )
+    })?;
+    Ok(PluginControl::Colour { control: Box::new(control) })
+}
+
 /// Plugin `id`'s setting `row` (of `ui.settings`) as its card shows it, at the value `kept` for it if
 /// there is one of its kind.
 pub(crate) fn setting_control(id: &str, row: &Value, kept: &Map<String, Value>) -> Result<PluginControl, ApiError> {
     let short = text(row, "key")?;
     if !valid_key(short) {
-        return Err(ApiError::bad("each setting has a key of its own: lowercase letters, digits and _"));
+        return Err(ApiError::bad("each setting has a key of its own: lowercase letters, digits and _")); // i18n: literal
     }
     let key = format!("{id}.{short}");
     let label = labelled(row, "label", 40)?;
@@ -1113,7 +1148,7 @@ pub(crate) fn setting_control(id: &str, row: &Value, kept: &Map<String, Value>) 
             slider.value = value;
             PluginControl::Slider { control: slider }
         }
-        other => return Err(ApiError::bad(format!("no kind of setting `{other}`: switch or slider"))),
+        other => return Err(ApiError::bad(format!("no kind of setting `{other}`: switch, slider or colour"))), // i18n: literal
     })
 }
 

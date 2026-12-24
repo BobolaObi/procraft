@@ -1,8 +1,8 @@
 //! Interface: the interface as one likes it, each part on while its switch is (under the
 //! feature's). Its size, a little bigger or smaller for a screen it doesn't suit (and its parts each
 //! bigger or smaller again, if one likes), and on a phone kept clear of the status bar and the
-//! camera; its accent, the blue of what is chosen and switched on, in a hue and saturation of one's
-//! own; and undo and redo without the notice naming what they took back, or every action without
+//! camera; its accent, the blue of what is chosen and switched on, in a colour of one's own, down
+//! to black; and undo and redo without the notice naming what they took back, or every action without
 //! the notice saying it was done (what went wrong still says so).
 //!
 //! The app asks how big to show, and each part on top of that, and draws at those numbers, whether
@@ -10,7 +10,7 @@
 //! so), which colour, and whether to show the notice. The drawing and undo stay the app's.
 
 use crate::{
-    CLEAR, COLOUR, CONTROLS, FLOATING, HIDE_NOTICES, HIDE_UNDO, HUE, INTERFACE as FEATURE, PARTS, SATURATION, SIZE,
+    BRIGHTNESS, CLEAR, COLOUR, CONTROLS, FLOATING, HIDE_NOTICES, HIDE_UNDO, HUE, INTERFACE as FEATURE, PARTS, SATURATION, SIZE,
     SIZE_ON,
 };
 
@@ -32,8 +32,8 @@ const STEP: f32 = 5.0;
 const LEAST_WIDTH: f32 = 640.0;
 const LEAST_HEIGHT: f32 = 480.0;
 
-/// How bright the accent is: the usual blue's, 253 of 255.
-const BRIGHTNESS: f32 = 253.0 / 255.0;
+/// How bright the accent is at full brightness: the usual blue's, 253 of 255.
+const BRIGHTEST: f32 = 253.0 / 255.0;
 
 /// As chosen, but a bigger size only as far as it leaves the interface the room it needs, on a step.
 fn fitted(chosen: f32, width: f32, height: f32) -> f32 {
@@ -76,7 +76,7 @@ pub fn colour(role: i32) -> i32 {
     }
     let hue = CONTROLS.get(HUE).clamp(0.0, 360.0);
     let saturation = CONTROLS.get(SATURATION).clamp(0.0, 1.0);
-    let [r, g, b] = rgb(hue, saturation, BRIGHTNESS);
+    let [r, g, b] = rgb(hue, saturation, CONTROLS.get(BRIGHTNESS).clamp(0.0, 1.0) * BRIGHTEST);
     (channel(r) << 16) | (channel(g) << 8) | channel(b)
 }
 
@@ -180,6 +180,38 @@ mod tests {
         // a control the plugin doesn't have changes nothing
         procraft_control(crate::STARTS.len() as i32, 1.0);
         assert_eq!(said(), (1.0, 0, -1, 0, 0));
+    }
+
+    #[test]
+    fn the_accent_is_the_colour_chosen_at_every_brightness_down_to_black() {
+        let _turn = crate::fresh(FEATURE);
+        procraft_control(COLOUR as i32, 1.0);
+        for hue in (0..=360).step_by(5) {
+            procraft_control(HUE as i32, hue as f32);
+            for saturation in [0.0, 0.35, 1.0] {
+                procraft_control(SATURATION as i32, saturation);
+                let mut last = -1;
+                for percent in 0..=100 {
+                    let brightness = percent as f32 / 100.0;
+                    procraft_control(BRIGHTNESS as i32, brightness);
+                    let [r, g, b] = rgb(hue as f32, saturation, brightness * BRIGHTEST);
+                    let shown = colour(0);
+                    assert_eq!(
+                        shown,
+                        (channel(r) << 16) | (channel(g) << 8) | channel(b),
+                        "{hue} {saturation} {percent}"
+                    );
+                    // each step darker shows darker
+                    let strongest = (shown >> 16 & 255).max(shown >> 8 & 255).max(shown & 255);
+                    assert!(strongest > last, "{hue} {saturation} {percent}");
+                    last = strongest;
+                }
+                // at full, as it starts, what the accent always was
+                assert_eq!(last, 253, "{hue} {saturation}");
+                procraft_control(BRIGHTNESS as i32, 0.0);
+                assert_eq!(colour(0), 0, "{hue} {saturation}: black");
+            }
+        }
     }
 
     #[test]

@@ -1348,11 +1348,17 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                     if (io.github.artcraftandroid.procraft.core.pluginSliderWhole(c.control)) edit.putInt(c.control.key, c.control.value.roundToInt()) else edit.putFloat(c.control.key, c.control.value)
                 is io.github.artcraftandroid.procraft.core.PluginControl.File -> Unit
                 is io.github.artcraftandroid.procraft.core.PluginControl.Folder -> Unit
+                is io.github.artcraftandroid.procraft.core.PluginControl.Colour -> Unit
                 is io.github.artcraftandroid.procraft.core.PluginControl.Texture -> edit.putInt(c.control.key, c.control.value)
             }
         }
         edit.apply()
         pluginsChanged()
+    }
+
+    /** A plugin's slider dragged to [value]: what it sets shows, and is kept once it is let go ([setPluginSlider]). */
+    fun showPluginSlider(slider: io.github.artcraftandroid.procraft.core.PluginSlider, value: Float) {
+        if (plugins.setSlider(slider.key, value) != null) pluginsChanged()
     }
 
     /** A plugin's slider let go at [value]; a key no control has changes nothing. A count stays kept as a whole number. */
@@ -1362,6 +1368,11 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (io.github.artcraftandroid.procraft.core.pluginSliderWhole(slider)) edit.putInt(slider.key, landed.roundToInt()) else edit.putFloat(slider.key, landed)
         edit.apply()
         pluginsChanged()
+    }
+
+    /** A plugin's colour [key] set on the wheel ([hue], [saturation] and [brightness], 0 to 1 each): the sliders it stands for kept as set on the card. */
+    fun setPluginColour(key: String, hue: Float, saturation: Float, brightness: Float) {
+        keepPluginControls(plugins.setColour(key, hue, saturation, brightness))
     }
 
     /** A sound picked at [uri] for a plugin's file control [key]: read in the background (any sound Android can play, a minute of it at most), then kept with the plugin; told if it can't be used. */

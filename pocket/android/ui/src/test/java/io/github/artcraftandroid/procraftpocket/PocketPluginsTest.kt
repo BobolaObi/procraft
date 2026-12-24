@@ -18,6 +18,8 @@ import io.github.artcraftandroid.procraft.core.PluginKind
 import io.github.artcraftandroid.procraft.core.PluginBadge
 import io.github.artcraftandroid.procraft.core.BadgeLine
 import io.github.artcraftandroid.procraft.core.PluginLayerFilter
+import io.github.artcraftandroid.procraft.core.PluginColour
+import io.github.artcraftandroid.procraft.core.PluginFeature
 import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.PluginRegistryInterface
 import io.github.artcraftandroid.procraft.core.PluginSlider
@@ -594,7 +596,7 @@ class PocketPluginsTest {
     fun bothColourPanelsClassicGoesByThePlugins() {
         val colours = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketColours.kt").readText()
         assertTrue(colours.contains("ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, session::pickerPicture) }, pick)"))
-        assertTrue(colours.contains("ColourTab.Classic -> ClassicPicker(hue, hsv[1], hsv[2], remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, { h, n -> vm.session?.pickerPicture(h, n) }) }, pick)"))
+        assertTrue(colours.contains("ColourTab.Classic -> ClassicPicker(h, s, v, remember(vm.plugins.list) { classicSquare(vm.plugins.plugins, { hue, n -> vm.session?.pickerPicture(hue, n) }) }, pick)"))
         val picker = colours.substringAfter("private fun ClassicPicker(").substringBefore("\n}\n")
         assertTrue(picker.contains("classicTouch(square, x, y, ring, hue, saturation, brightness)") && picker.contains("classicKnob(plugin, s, v)"))
         // the hue on the plugin's own ring: no hue slider under the square
@@ -986,8 +988,8 @@ class PocketPluginsTest {
     fun valuesLinesStepByTheirUnitsWhileAPluginSaysSo() {
         val colours = File("src/main/java/io/github/artcraftandroid/procraftpocket/PocketColours.kt").readText()
         assertTrue(colours.contains("ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], steps, pick)"))
-        // the onion skins' and a gradient stop's too
-        assertTrue(colours.contains("ColourTab.Value -> ValuePicker(rgb, hue, hsv[1], hsv[2], remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }, pick)"))
+        // the onion skins', a gradient stop's and a plugin's colour's too
+        assertTrue(colours.contains("ColourTab.Value -> ValuePicker(rgb, h, s, v, remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }, pick)"))
         assertTrue(colours.contains("val steps = remember(vm.plugins.list) { colourSteps(vm.plugins.plugins) }"))
         val picker = colours.substringAfter("private fun ValuePicker(").substringBefore("\n}\n")
         assertEquals(1, Regex("HUE_STEP, steps\\)").findAll(picker).count())
@@ -1603,5 +1605,79 @@ class PocketPluginsTest {
         val page = File("../../../android/app/src/main/java/io/github/artcraftandroid/procraft/ui/WebPanel.kt").readText()
         assertTrue(!page.contains("CanvasViewModel") && page.contains("settings.allowFileAccess = false") && page.contains("settings.allowContentAccess = false"))
         assertTrue(page.contains("!host.navigates(request.url.toString())") && page.contains("setOf(\"https://\${panel.originHost}\")"))
+    }
+
+    /** A plugin of one feature, `look`, on, with a switch, a colour of three sliders and one slider besides, as the core tells it: its controls all of them, the feature's what comes under it. */
+    private fun coloured(): PluginInfo {
+        val part = { key: String, most: Float, value: Float -> PluginSlider(key, key, 0f, most, 0.01f, value, value, 1f, "", null, emptyList(), true) }
+        val feature = PluginSwitch("a.look", "Look", true, false)
+        val under = listOf(
+            PluginControl.Colour(PluginColour("a.tint", "Colour", part("a.h", 360f, 120f), part("a.s", 1f, 1f), part("a.b", 1f, 0.5f))),
+            PluginControl.Slider(part("a.size", 1f, 0.25f)),
+        )
+        return info("a", on = true).copy(
+            controls = listOf(PluginControl.Switch(feature)) + under,
+            features = listOf(PluginFeature(feature, "", under, emptyList())),
+        )
+    }
+
+    @Test
+    fun aFeaturesSettingsShowOnceOnTheCard() {
+        val card = coloured()
+        assertEquals(card.controls, cardControls(card))
+        val off = card.features.single().let { it.copy(control = it.control.copy(on = false)) }
+        assertEquals(listOf(PluginControl.Switch(off.control)), cardControls(card.copy(features = listOf(off))))
+        val plain = info("b").copy(controls = card.controls)
+        assertEquals(card.controls, cardControls(plain))
+    }
+
+    @Test
+    fun aColourSetOnTheWheelIsKeptAsItsSlidersAndShowsAtOnce() {
+        var reads = 0
+        val told = mutableListOf<Triple<Float, Float, Float>>()
+        val card = coloured()
+        val before = requireNotNull(pluginColour(listOf(card), "a.tint"))
+        val store = object : Store(listOf(card, info("b"))) {
+            override fun plugins() = cards.also { reads++ }
+            override fun setSlider(key: String, value: Float): Float? = value
+            override fun setColour(key: String, hue: Float, saturation: Float, brightness: Float): List<PluginControl> {
+                if (key != "a.tint") return emptyList()
+                told += Triple(hue, saturation, brightness)
+                // the saturation as it was: not told again
+                return listOf(PluginControl.Slider(before.hue.copy(value = hue * 360f)), PluginControl.Slider(before.brightness.copy(value = brightness)))
+            }
+        }
+        val kept = mutableListOf<Pair<String, Float>>()
+        val pocket = PocketPlugins(store, Prefs(), keepSlider = { _, slider, landed -> kept += slider.key to landed }) {}
+        var changes = 0
+        pocket.changed = { changes++ }
+        reads = 0
+        pocket.setColour("a.tint", 0.5f, 1f, 0.75f)
+        assertEquals(listOf(Triple(0.5f, 1f, 0.75f)), told)
+        assertEquals(listOf("a.h" to 180f, "a.b" to 0.75f), kept)
+        // on the card and under its feature, no plugin read again for a step of a drag
+        for (shown in listOf(pocket.list[0].controls, pocket.list[0].features[0].controls)) {
+            val now = shown.filterIsInstance<PluginControl.Colour>().single().control
+            assertEquals(listOf(180f, 1f, 0.75f), listOf(now.hue.value, now.saturation.value, now.brightness.value))
+        }
+        assertEquals(0 to 1, reads to changes)
+        pocket.setColour("none", 0f, 0f, 0f)
+        assertEquals(1, changes)
+        // a slider under a feature shows where it landed there too
+        val size = card.controls.filterIsInstance<PluginControl.Slider>().single().control
+        pocket.setSlider(size, 0.5f)
+        assertEquals(0.5f, pocket.list[0].features[0].controls.filterIsInstance<PluginControl.Slider>().single().control.value, 0f)
+        assertEquals(0, reads)
+    }
+
+    @Test
+    fun aColourRowOpensTheWheelOverTheCard() {
+        val dir = "src/main/java/io/github/artcraftandroid/procraftpocket"
+        val ui = File("$dir/PocketPluginsUi.kt").readText()
+        assertTrue(ui.substringAfter("private fun ControlRow(").substringBefore("\n}\n").contains("is PluginControl.Colour -> PluginColourRow(vm, control.control)"))
+        assertTrue(File("$dir/PocketCanvasScreen.kt").readText().contains("vm.colourFor?.let { PluginColourWheel(vm, it) }"))
+        // it goes with the panel it came up over
+        val opens = File("$dir/PocketViewModel.kt").readText()
+        assertTrue(opens.contains("        texturesFor = null\n        colourFor = null\n"))
     }
 }

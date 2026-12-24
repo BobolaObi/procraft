@@ -16,6 +16,7 @@ use crate::hooks::Hooks;
 use crate::plugin_file::{self, Added, Manifest, Refusal, Replaced, Shape, Taken};
 use crate::plugin_run::{Hook, Running, Stop};
 
+mod colour;
 #[cfg(test)]
 mod doors_tests;
 mod drawn;
@@ -35,6 +36,10 @@ mod v2_tests;
 #[cfg(test)]
 mod wasm_cost_tests;
 mod web;
+pub use colour::{
+    ColourWheelPlace, ColourWheelSide, PluginColour, colour_wheel_place, plugin_colour_rgb, plugin_colour_within,
+};
+use colour::{card_rows, colours_as_set, stood_for};
 use craft_plugin_host::trust::Shipped;
 pub use drawn::{DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect};
 pub(crate) use v2::HostPlatform;
@@ -299,6 +304,10 @@ pub enum PluginControl {
     Folder {
         control: PluginFolder,
     },
+    /// A colour someone picks, standing for three of its sliders (interface 25).
+    Colour {
+        control: Box<PluginColour>,
+    },
 }
 
 /// One as its page shows it.
@@ -411,6 +420,7 @@ impl PluginControl {
             Self::File { control } => tr(&mut control.label),
             Self::Folder { control } => tr(&mut control.label),
             Self::Texture { control } => tr(&mut control.label),
+            Self::Colour { control } => tr(&mut control.label),
             Self::Slider { control } => {
                 tr(&mut control.label);
                 tr(&mut control.unit);
@@ -427,6 +437,7 @@ impl PluginControl {
             PluginControl::File { control } => &control.key,
             PluginControl::Texture { control } => &control.key,
             PluginControl::Folder { control } => &control.key,
+            PluginControl::Colour { control } => &control.key,
         }
     }
 
@@ -448,8 +459,9 @@ impl PluginControl {
                     control.value = control.within(read);
                 }
             }
-            // what was picked is kept with the plugin, not with the settings
-            PluginControl::File { .. } | PluginControl::Folder { .. } => {}
+            // what was picked is kept with the plugin, not with the settings; a colour is its
+            // sliders
+            PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => {}
         }
     }
 
@@ -459,7 +471,7 @@ impl PluginControl {
             PluginControl::Switch { control } => control.on = control.starts,
             PluginControl::Slider { control } => control.value = control.starts,
             PluginControl::Texture { control } => control.value = control.starts,
-            PluginControl::File { .. } | PluginControl::Folder { .. } => {}
+            PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => {}
         }
     }
 
@@ -469,7 +481,7 @@ impl PluginControl {
             PluginControl::Switch { control } => control.starts = control.on,
             PluginControl::Slider { control } => control.starts = control.value,
             PluginControl::Texture { control } => control.starts = control.value,
-            PluginControl::File { .. } | PluginControl::Folder { .. } => {}
+            PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => {}
         }
     }
 
@@ -479,7 +491,7 @@ impl PluginControl {
             PluginControl::Switch { control } => control.starts = control.on,
             PluginControl::Slider { control } => control.starts = control.value,
             PluginControl::Texture { control } => control.starts = control.value,
-            PluginControl::File { .. } | PluginControl::Folder { .. } => {}
+            PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => {}
         }
         self
     }
@@ -492,6 +504,8 @@ impl PluginControl {
             PluginControl::File { control } => f32::from(u8::from(control.chosen.is_some())),
             PluginControl::Texture { control } => control.value as f32,
             PluginControl::Folder { control } => f32::from(u8::from(control.location.is_some())),
+            // (its sliders say what it is)
+            PluginControl::Colour { .. } => 0.0,
         }
     }
 
@@ -503,6 +517,7 @@ impl PluginControl {
             PluginControl::File { control } => control.chosen.is_some().to_string(),
             PluginControl::Texture { control } => control.value.to_string(),
             PluginControl::Folder { control } => control.location.is_some().to_string(),
+            PluginControl::Colour { .. } => String::new(),
         }
     }
 
@@ -669,6 +684,8 @@ pub struct SliderLook {
     pub track_opacity: Option<f32>,
     /// Whether what is behind them is frosted as the bar's glass is, rather than softened.
     pub frosted: Option<bool>,
+    /// Their colour, 0xRRGGBB (interface 25; the app's own: a grey).
+    pub track_colour: Option<u32>,
 }
 
 /// The most bytes of a picture a file control keeps (interface 11).
@@ -825,14 +842,17 @@ pub enum PluginPressed {
 fn shown(plugin: &PluginInfo, shape: Option<&Shape>) -> PluginInfo {
     let Some(shape) = shape else { return plugin.clone() };
     let shows = |under: &[Option<usize>], at: usize| shape.shows(under.get(at).copied().flatten(), &plugin.controls);
-    let controls = plugin.controls.iter().enumerate().filter(|(at, _)| shows(&shape.under, *at));
+    // a colour as it is now, and not the sliders it stands for
+    let (all, stood) = (colours_as_set(&plugin.controls), stood_for(&plugin.controls));
+    let rows_of = || all.iter().enumerate().filter(|(_, c)| !stood.contains(c.key()));
+    let controls = rows_of().filter(|(at, _)| shows(&shape.under, *at));
     let actions = plugin.actions.iter().enumerate().filter(|(at, _)| shows(&shape.action_under, *at));
     let rows = plugin.brush_controls.iter().enumerate().filter(|(at, _)| shows(&shape.brush_under, *at));
     // each feature's switch, and what comes under it as the card shows it
     let features = shape.features.iter().enumerate().filter_map(|(f, feature)| {
         let Some(PluginControl::Switch { control }) = plugin.controls.get(feature.at) else { return None };
         let mine = |at: usize| at != feature.at && shape.feature_of(at) == Some(f) && shows(&shape.under, at);
-        let controls = plugin.controls.iter().enumerate().filter(|(at, _)| mine(*at));
+        let controls = rows_of().filter(|(at, _)| mine(*at));
         let acts = |at: usize| shape.feature_under(shape.action_under.get(at).copied().flatten()) == Some(f);
         let actions = plugin.actions.iter().enumerate().filter(|(at, _)| acts(*at) && shows(&shape.action_under, *at));
         Some(PluginFeature {
@@ -844,7 +864,7 @@ fn shown(plugin: &PluginInfo, shape: Option<&Shape>) -> PluginInfo {
     });
     // a plugin of features' own, under none of them (interface 22)
     let featured = !shape.features.is_empty();
-    let top = plugin.controls.iter().enumerate().filter(|(at, _)| featured && shape.feature_of(*at).is_none());
+    let top = rows_of().filter(|(at, _)| featured && shape.feature_of(*at).is_none());
     PluginInfo {
         controls: controls.map(|(_, c)| c.clone()).collect(),
         actions: actions.map(|(_, a)| a.clone()).collect(),
@@ -2100,13 +2120,25 @@ impl Plugins {
                         let to = value.map_or(control.starts, |v| control.within(v));
                         std::mem::replace(&mut control.value, to) != to
                     }
-                    PluginControl::File { .. } | PluginControl::Folder { .. } => false,
+                    PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => false,
                 };
                 if changed {
                     self.hooks.control(&plugin.id, at, control.number());
                 }
             }
         }
+    }
+
+    /// The colour under `key`, as it is now: on a card, or among a version 2 plugin's settings.
+    fn colour_of(&self, key: &str) -> Option<PluginColour> {
+        let colour = |controls: &[PluginControl]| {
+            colours_as_set(controls).into_iter().find_map(|c| match c {
+                PluginControl::Colour { control } if control.key == key => Some(*control),
+                _ => None,
+            })
+        };
+        let listed = self.listed().files.iter().find_map(|p| colour(&p.controls));
+        listed.or_else(|| self.plugins().iter().find_map(|p| colour(&p.controls)))
     }
 
     /// The control kept under `key`, as it is now.
@@ -2122,12 +2154,9 @@ impl Plugins {
         // (a file picked is kept with its plugin)
         // (a version 2 plugin's settings are kept with it, in its storage, but a card's)
         let card = |p: &PluginInfo| list.shapes.get(&p.id).is_some_and(|shape| shape.card);
-        let values = list
-            .files
-            .iter()
-            .filter(|p| p.api == 0 || card(p))
-            .flat_map(|p| &p.controls)
-            .filter(|c| !matches!(c, PluginControl::File { .. } | PluginControl::Folder { .. }));
+        let values = list.files.iter().filter(|p| p.api == 0 || card(p)).flat_map(|p| &p.controls).filter(|c| {
+            !matches!(c, PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. })
+        });
         let values = values.map(|c| format!("{} {}", c.key(), c.kept()));
         // one Restricted mode holds off is kept as on, as it was, to start once it's turned off
         let flags = list.files.iter().map(|p| format!("{} {}", p.on_key, p.on || list.restricted_on.contains(&p.id)));
@@ -2918,6 +2947,27 @@ impl Plugins {
         })
     }
 
+    /// Sets the colour kept under `key` to a `hue`, `saturation` and `brightness` (0 to 1 each, as
+    /// the pickers have them), as near as its sliders go. Those of them it changed, as they are now,
+    /// for the app to keep as sliders set on the card; none if there is no such colour.
+    pub fn set_colour(&self, key: String, hue: f32, saturation: f32, brightness: f32) -> Vec<PluginControl> {
+        let Some(colour) = self.colour_of(&key) else { return Vec::new() };
+        if ![hue, saturation, brightness].iter().all(|v| v.is_finite()) {
+            return Vec::new();
+        }
+        let parts = [(colour.hue, hue * 360.0), (colour.saturation, saturation), (colour.brightness, brightness)];
+        let mut changed = Vec::new();
+        for (slider, to) in parts {
+            if slider.stepped(to) == slider.value {
+                continue;
+            }
+            if let Some(value) = self.set_slider(slider.key.clone(), to) {
+                changed.push(PluginControl::Slider { control: PluginSlider { value, ..slider } });
+            }
+        }
+        changed
+    }
+
     /// Sets the texture control kept under `key` to `value` (see [`PluginTexture`]); what it
     /// landed on (none, 0, for a texture it doesn't offer), if there is one.
     pub fn set_texture(&self, key: String, value: i32) -> Option<i32> {
@@ -3688,7 +3738,7 @@ impl Plugins {
                 PluginControl::Switch { control } => control.on = value != 0.0,
                 PluginControl::Slider { control } => control.value = control.stepped(value),
                 PluginControl::Texture { control } => control.value = control.within(value),
-                PluginControl::File { .. } | PluginControl::Folder { .. } => continue,
+                PluginControl::File { .. } | PluginControl::Folder { .. } | PluginControl::Colour { .. } => continue,
             }
             self.hooks.control(&plugin.id, at, control.number());
             if artwork.get(at) == Some(&true) {
@@ -3729,6 +3779,7 @@ impl Plugins {
         SliderLook {
             track_opacity: hooks.slider_look(crate::hooks::SLIDER_OPACITY),
             frosted: hooks.slider_look(crate::hooks::SLIDER_FROSTED).map(|v| v >= 0.5),
+            track_colour: hooks.slider_look(crate::hooks::SLIDER_COLOUR).map(|v| v as u32),
         }
     }
 
@@ -4879,6 +4930,7 @@ mod tests {
                 PluginControl::File { control } => control.label.clone(),
                 PluginControl::Texture { control } => control.label.clone(),
                 PluginControl::Folder { control } => control.label.clone(),
+                PluginControl::Colour { control } => control.label.clone(),
             });
             controls.chain(card.actions.iter().map(|a| a.label.clone())).collect::<Vec<_>>()
         };
@@ -4912,17 +4964,17 @@ mod tests {
             "Size parts separately",
             "UI stays below status bar",
             "Interface colour",
-            "Hue",
-            "Saturation",
+            // its hue, saturation and brightness as one colour, picked on the wheel
+            "Colour",
             "Hide undo notices",
             "Hide all action notices",
         ];
-        assert_eq!(labels(&plugins, INTERFACE_LOOK)[1..10], all);
+        assert_eq!(labels(&plugins, INTERFACE_LOOK)[1..9], all);
         // a switch under a switch under a feature, and what comes under it while all are on
         assert!(plugins.set_switch(format!("{INTERFACE}.parts"), true));
         let parts = ["Floating panels", "Popovers and menus", "Side bar", "Top bar", "Panels"];
         let with_parts: Vec<&str> = all[..3].iter().chain(&parts).chain(&all[3..]).copied().collect();
-        assert_eq!(labels(&plugins, INTERFACE_LOOK)[1..15], with_parts);
+        assert_eq!(labels(&plugins, INTERFACE_LOOK)[1..14], with_parts);
         assert!(plugins.set_switch(format!("{INTERFACE}.size_on"), false));
         assert_eq!(labels(&plugins, INTERFACE_LOOK)[1..3], ["Interface size", "Interface colour"]);
         // the feature off: none of it, its values as they were
@@ -6407,6 +6459,140 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The colours on card `id` as they show: each key's last part and its colour.
+    fn colours_shown(plugins: &Plugins, id: &str) -> Vec<(String, u32)> {
+        let shown = card(plugins, id).controls.into_iter().filter_map(|c| match c {
+            PluginControl::Colour { control } => {
+                let key = control.key.rsplit('.').next().unwrap_or_default().to_owned();
+                Some((key, plugin_colour_rgb(*control)))
+            }
+            _ => None,
+        });
+        shown.collect()
+    }
+
+    /// Whether the interface's accent is `colour` as Interface look draws it: its brightest is the usual
+    /// blue's, two of 255 under the swatch's.
+    fn accented(plugins: &Plugins, colour: u32) -> bool {
+        let near = |shift: u32, accent: u32| ((accent >> shift) & 255).abs_diff((colour >> shift) & 255) <= 2;
+        plugins.accent_colour().is_some_and(|accent| [0, 8, 16].iter().all(|&shift| near(shift, accent)))
+    }
+
+    #[test]
+    fn interface_look_shows_one_colour_for_each_three_sliders_and_what_was_set_stays() {
+        const LOOK: &str = INTERFACE_LOOK;
+        let dir = store("look-colours");
+        let plugins = app_at(&dir);
+        // as 1.1 kept them, from its hue and saturation sliders
+        let kept = [
+            ("on", "true"),
+            ("interface", "true"),
+            ("colour", "true"),
+            ("hue", "10"),
+            ("saturation", "0.5"),
+            ("canvas_surround", "true"),
+            ("surround_hue", "100"),
+            ("surround_saturation", "0.6"),
+            ("surround_brightness", "0.2"),
+            ("coloured_previews", "true"),
+            ("own_colour", "true"),
+            ("preview_hue", "50"),
+            ("preview_saturation", "0.3"),
+            ("preview_brightness", "0.5"),
+        ];
+        let lines: Vec<String> = kept.iter().map(|(key, value)| format!("{LOOK}.{key} {value}")).collect();
+        read_lines(&plugins, &lines);
+        let hsb = |h: f32, s, b| crate::colour_model_rgb(crate::ColourModel::Hsb, h / 360.0, s, b);
+        // the card: a colour each, no slider of theirs
+        let shown = [
+            ("accent".to_owned(), hsb(10.0, 0.5, 1.0)),
+            ("surround".to_owned(), hsb(100.0, 0.6, 0.2)),
+            ("preview".to_owned(), hsb(50.0, 0.3, 0.5)),
+        ];
+        assert_eq!(colours_shown(&plugins, LOOK), shown);
+        let stands_for = |c: &PluginControl| {
+            let key = c.key();
+            ["hue", "saturation", "brightness"].iter().any(|part| key.ends_with(part))
+        };
+        assert!(!card(&plugins, LOOK).controls.iter().any(stands_for));
+        // the interface is as it was, and every value kept under the key it had
+        assert!(accented(&plugins, hsb(10.0, 0.5, 1.0)), "{:x?}", plugins.accent_colour());
+        let now = plugins.kept_lines();
+        for line in &lines {
+            assert!(now.contains(line), "{line}: {now:?}");
+        }
+        for colour in ["accent", "surround", "preview", "track"] {
+            assert!(!now.iter().any(|l| l.starts_with(&format!("{LOOK}.{colour} "))), "{colour} keeps no value");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_colour_set_on_the_wheel_moves_its_sliders_and_the_interface_with_them() {
+        const LOOK: &str = INTERFACE_LOOK;
+        let dir = store("look-wheel");
+        let plugins = featured_app(&dir, LOOK, "interface");
+        assert!(plugins.set_on(LOOK.to_owned(), true));
+        assert!(plugins.set_switch(format!("{LOOK}.colour"), true));
+        let first = plugins.accent_colour().unwrap();
+        let set = plugins.set_colour(format!("{LOOK}.accent"), 0.0, 0.5, 1.0);
+        // told as the sliders it moved, for the app to keep; the brightness stayed
+        let told: Vec<(String, f32)> = set
+            .iter()
+            .map(|c| match c {
+                PluginControl::Slider { control } => (control.key.clone(), control.value),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(told, [(format!("{LOOK}.hue"), 0.0), (format!("{LOOK}.saturation"), 0.5)]);
+        assert!(accented(&plugins, 0xFF_8080), "{:x?}", plugins.accent_colour());
+        assert_eq!(colours_shown(&plugins, LOOK), [("accent".to_owned(), 0xFF_8080)]);
+        // kept, through a restart
+        let next = app_at(&dir);
+        read_lines(&next, &plugins.kept_lines());
+        assert_eq!(next.accent_colour(), plugins.accent_colour());
+        // down to black and up again, its hue and saturation staying; nothing said again, and nothing
+        // for what isn't a colour
+        plugins.set_colour(format!("{LOOK}.accent"), 0.0, 0.5, 0.0);
+        let darkest = card(&plugins, LOOK).controls.iter().find_map(|c| match c {
+            PluginControl::Colour { control } => Some(control.brightness.value),
+            _ => None,
+        });
+        assert_eq!((darkest, plugins.accent_colour()), (Some(0.0), Some(0)));
+        assert!(plugins.set_colour(format!("{LOOK}.accent"), 0.0, 0.5, 0.0).is_empty());
+        assert_eq!(plugins.set_colour(format!("{LOOK}.accent"), 0.0, 0.5, 1.0).len(), 1, "the brightness alone");
+        assert!(accented(&plugins, 0xFF_8080), "{:x?}", plugins.accent_colour());
+        assert!(plugins.set_colour(format!("{LOOK}.accent"), f32::NAN, 0.5, 0.5).is_empty());
+        assert!(plugins.set_colour(format!("{LOOK}.hue"), 0.5, 0.5, 0.5).is_empty());
+        assert!(plugins.set_colour("none".to_owned(), 0.5, 0.5, 0.5).is_empty());
+        // left at its start, it is the colour it always was
+        plugins.set_colour(format!("{LOOK}.accent"), 212.0 / 360.0, 1.0, 1.0);
+        assert_eq!(plugins.accent_colour(), Some(first));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slider_look_gives_the_tracks_a_colour_of_their_own_once_asked() {
+        const LOOK: &str = INTERFACE_LOOK;
+        let dir = store("look-track");
+        let plugins = featured_app(&dir, LOOK, "slider_look");
+        assert!(plugins.set_on(LOOK.to_owned(), true));
+        assert_eq!(plugins.slider_look().track_colour, None, "the app's own at first");
+        assert!(plugins.set_switch(format!("{LOOK}.slider_coloured"), true));
+        let own = colours_shown(&plugins, LOOK);
+        assert_eq!(own.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["track"]);
+        assert_eq!(plugins.slider_look().track_colour, Some(own[0].1));
+        plugins.set_colour(format!("{LOOK}.track"), 1.0 / 3.0, 1.0, 1.0);
+        assert_eq!(plugins.slider_look().track_colour, Some(0x00_FF00));
+        plugins.set_colour(format!("{LOOK}.track"), 0.0, 0.0, 1.0);
+        assert_eq!(plugins.slider_look().track_colour, Some(0xFF_FFFF));
+        plugins.set_colour(format!("{LOOK}.track"), 0.0, 0.0, 0.0);
+        assert_eq!(plugins.slider_look().track_colour, Some(0));
+        assert!(plugins.set_switch(format!("{LOOK}.slider_coloured"), false));
+        assert_eq!(plugins.slider_look().track_colour, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn slider_look_makes_the_tracks_see_through_and_frosted_as_its_controls_say() {
         const LOOK: &str = INTERFACE_LOOK;
@@ -6415,7 +6601,10 @@ mod tests {
         // it comes off: the app's own
         assert_eq!(plugins.slider_look(), SliderLook::default());
         assert!(plugins.set_on(LOOK.to_owned(), true));
-        assert_eq!(plugins.slider_look(), SliderLook { track_opacity: Some(0.35), frosted: Some(true) });
+        assert_eq!(
+            plugins.slider_look(),
+            SliderLook { track_opacity: Some(0.35), frosted: Some(true), track_colour: None }
+        );
         plugins.set_slider(format!("{LOOK}.slider_opacity"), 0.8).unwrap();
         assert!(plugins.set_switch(format!("{LOOK}.frosted"), false));
         let look = plugins.slider_look();

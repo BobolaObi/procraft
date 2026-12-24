@@ -177,11 +177,3 @@ internal fun InstalledFlair(faint: Color, ink: Color) {
         Text(tr("Installed"), color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
-
-/** What the installed plugin a card is of can do, as the import screen said it: a row that shows it under itself once tapped ([says] reads it then). [row] draws the row and [words] the words, each interface's own. */
-@Composable
-fun WhatItCanDo(says: () -> String?, row: @Composable (label: String, onTap: () -> Unit) -> Unit, words: @Composable (String) -> Unit) {
-    var said by remember { mutableStateOf<String?>(null) }
-    row(tr("What it can do")) { said = if (said == null) says() else null }
-    said?.let { words(it) }
-}

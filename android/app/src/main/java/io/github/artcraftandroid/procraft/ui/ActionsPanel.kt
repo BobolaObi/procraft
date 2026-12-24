@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,7 +114,7 @@ private class Toggle(val label: String, val checked: Boolean, val fixed: Boolean
 private class Heading(val label: String) : ActionRow
 
 /** A setting with its value on the right and a slider under its name, always shown. */
-private class Slide(val label: String, val value: String, val fraction: Float, val tall: Dp = 63.dp, val onDone: () -> Unit = {}, val onChange: (Float) -> Unit) : ActionRow
+private class Slide(val label: String, val value: String, val fraction: Float, val tall: Dp = SlideTall, val onDone: () -> Unit = {}, val onChange: (Float) -> Unit) : ActionRow
 
 /**
  * The pages the panel shows: its tabs, or a page reached from one of them (the Plugins tab's plugin
@@ -907,7 +908,7 @@ private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted
 
 /**
  * A plugin: its head ([head] where it is held to drag it), its controls whatever they are, what it
- * does when tapped, and the rows that turn it on or off, say what it can do and remove it ([onRemove], which asks).
+ * does when tapped, and the rows that turn it on or off and remove it ([onRemove], which asks).
  */
 @Composable
 private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
@@ -951,13 +952,6 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, modifier: Modifi
         Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
         ActionRowView(Act(if (plugin.on) tr("Turn off") else tr("Turn on")) { vm.setPluginOn(plugin, !plugin.on) })
         if (plugin.source == PluginSource.FILE) {
-            WhatItCanDo(
-                { vm.plugins.whatItCanDo(plugin.id) },
-                row = { label, onTap ->
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
-                    ActionRowView(Act(label, onClick = onTap))
-                },
-            ) { Text(it, color = Pc.ActionsRow, fontSize = 14.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
             ActionRowView(Act(tr("Remove"), onClick = onRemove))
         }
@@ -987,12 +981,13 @@ private fun PluginControlRow(control: PluginControl, vm: CanvasViewModel) {
         is PluginControl.Switch -> ActionRowView(Toggle(control.control.label, control.control.on) { vm.setPluginSwitch(control.control.key, it) })
         is PluginControl.Slider -> {
             val choices = pluginSliderChoices(control.control)
-            if (choices.isEmpty()) PluginSliderRow(control.control, vm::setPluginSlider)
+            if (choices.isEmpty()) PluginSliderRow(control.control, vm::showPluginSlider, vm::setPluginSlider)
             else PluginChoiceRow(control.control, choices, vm::setPluginSlider)
         }
         is PluginControl.File -> PluginFileRow(control.control, vm)
         is PluginControl.Texture -> PluginTextureRow(control.control, vm)
         is PluginControl.Folder -> PluginFolderRow(control.control, vm)
+        is PluginControl.Colour -> PluginColourRow(control.control, vm)
     }
 }
 
@@ -1311,9 +1306,19 @@ private fun PluginChoiceRow(slider: PluginSlider, choices: List<String>, onSet: 
     }
 }
 
-/** A slider on a card: the row follows the finger, and the value goes in as it lets go, as what it sets may move the row itself, unless it is live. */
+/** A slider on a card. A live one shows what it sets as it is dragged ([onStep]), staying put itself; any other's row follows the finger and the value goes in as it lets go, as what it sets may move the row. [onSet] keeps it. */
 @Composable
-private fun PluginSliderRow(slider: PluginSlider, onSet: (PluginSlider, Float) -> Unit) {
+private fun PluginSliderRow(slider: PluginSlider, onStep: (PluginSlider, Float) -> Unit, onSet: (PluginSlider, Float) -> Unit) {
+    if (slider.live) {
+        key(slider.key) {
+            LiveSlideRow(
+                slider.label, slider.value,
+                shown = { pluginSliderShown(slider, it) }, along = { pluginSliderAlong(slider, it) }, at = { pluginSliderAt(slider, it) },
+                onStep = { onStep(slider, it) }, onSet = { onSet(slider, it) },
+            )
+        }
+        return
+    }
     var moved by remember(slider.key) { mutableStateOf<Float?>(null) }
     val value = moved ?: slider.value
     SlideRow(
@@ -1325,10 +1330,7 @@ private fun PluginSliderRow(slider: PluginSlider, onSet: (PluginSlider, Float) -
                 moved?.let { onSet(slider, it) }
                 moved = null
             },
-            onChange = {
-                val to = pluginSliderAt(slider, it)
-                if (slider.live) onSet(slider, to) else moved = to
-            },
+            onChange = { moved = pluginSliderAt(slider, it) },
         ),
     )
 }
@@ -1463,10 +1465,11 @@ private fun PressurePage(vm: CanvasViewModel, onBack: () -> Unit) {
 private fun SlideRow(row: Slide) {
     val change by rememberUpdatedState(row.onChange)
     val done by rememberUpdatedState(row.onDone)
-    Box(
+    SlideLook(
+        row.label, row.value, row.fraction,
         Modifier.fillMaxWidth().height(row.tall)
             .pointerInput(Unit) {
-                val inset = 16.dp.toPx()
+                val inset = SlideInset.toPx()
                 fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
                 detectTapGestures {
                     change(at(it.x))
@@ -1474,26 +1477,38 @@ private fun SlideRow(row: Slide) {
                 }
             }
             .pointerInput(Unit) {
-                val inset = 16.dp.toPx()
+                val inset = SlideInset.toPx()
                 fun at(x: Float) = ((x - inset) / (size.width - 2f * inset)).coerceIn(0f, 1f)
                 detectHorizontalDragGestures(onDragStart = { change(at(it.x)) }, onDragEnd = { done() }, onDragCancel = { done() }) { c, _ ->
                     c.consume()
                     change(at(c.position.x))
                 }
-            }
+            },
+    )
+}
+
+/** How far in from its row's sides a slider's track runs, and how tall the row is. */
+internal val SlideInset = 16.dp
+internal val SlideTall = 63.dp
+
+/** A slider's row as it looks: [label] and [value] on top, the bar under them blue up to its knob, [fraction] along it. */
+@Composable
+internal fun SlideLook(label: String, value: String, fraction: Float, modifier: Modifier) {
+    Box(
+        modifier
             .drawBehind {
-                val inset = 16.dp.toPx()
+                val inset = SlideInset.toPx()
                 val y = size.height - 17.5.dp.toPx()
                 val h = 3.dp.toPx()
-                val x = inset + row.fraction.coerceIn(0f, 1f) * (size.width - 2f * inset)
+                val x = inset + fraction.coerceIn(0f, 1f) * (size.width - 2f * inset)
                 drawRect(Pc.SlideTrack, Offset(inset, y - h / 2f), Size(size.width - 2f * inset, h))
                 drawRect(Pc.Accent, Offset(inset, y - h / 2f), Size(x - inset, h))
                 val knob = Size(16.dp.toPx(), 10.dp.toPx())
                 drawRoundRect(Color.White, Offset(x - knob.width / 2f, y - knob.height / 2f), knob, CornerRadius(knob.height / 2f))
             },
     ) {
-        Text(row.label, color = Pc.SlideLabel, fontSize = 17.sp, maxLines = 1, modifier = Modifier.padding(start = 16.dp, top = 9.dp))
-        Text(row.value, color = Pc.SlideValue, fontSize = 17.sp, maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(end = 19.dp, top = 9.dp))
+        Text(label, color = Pc.SlideLabel, fontSize = 17.sp, maxLines = 1, modifier = Modifier.padding(start = 16.dp, top = 9.dp))
+        Text(value, color = Pc.SlideValue, fontSize = 17.sp, maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(end = 19.dp, top = 9.dp))
     }
 }
 

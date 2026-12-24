@@ -898,7 +898,7 @@ fn side_outline(size: egui::Vec2, arrow_y: f32, left: bool, corner: f32) -> tiny
 }
 
 /// Draws a panel at `rect` (arrow included) with its arrow `below` it (else above), the tip
-/// `arrow_x` from its left edge, rounded `corner` and filled `colour` (nothing shows through): the
+/// `arrow_x` from its left edge (none drawn for a tip off it), rounded `corner` and filled `colour` (nothing shows through): the
 /// shadow round it, then the panel. Returns its body.
 #[allow(clippy::too_many_arguments)]
 pub fn solid_frame(
@@ -925,22 +925,27 @@ pub fn solid_frame(
     };
     ui.painter().add(shadow.as_shape(body, corner));
     let size = rect.size();
+    let points = (0.0..=size.x).contains(&arrow_x);
     let key = ((arrow_x * 100.0).round() as i32, colour, below, (corner * 10.0) as i32);
     look.shape(ui, slot, key, rect, |pixmap, t| {
         let mut pb = tiny_skia::PathBuilder::new();
         let (half, tip, h) = (ARROW_HEIGHT, 2.0, size.y);
         if below {
             round_rect(&mut pb, Rect::from_min_max(Pos2::ZERO, pos2(size.x, h - ARROW_HEIGHT)), [corner; 4]);
-            pb.move_to(arrow_x - half - tip, h - ARROW_HEIGHT - 0.5);
-            pb.line_to(arrow_x - tip, h - tip);
-            pb.quad_to(arrow_x, h, arrow_x + tip, h - tip);
-            pb.line_to(arrow_x + half + tip, h - ARROW_HEIGHT - 0.5);
+            if points {
+                pb.move_to(arrow_x - half - tip, h - ARROW_HEIGHT - 0.5);
+                pb.line_to(arrow_x - tip, h - tip);
+                pb.quad_to(arrow_x, h, arrow_x + tip, h - tip);
+                pb.line_to(arrow_x + half + tip, h - ARROW_HEIGHT - 0.5);
+            }
         } else {
             round_rect(&mut pb, Rect::from_min_max(pos2(0.0, ARROW_HEIGHT), size.to_pos2()), [corner; 4]);
-            pb.move_to(arrow_x - half - tip, ARROW_HEIGHT + 0.5);
-            pb.line_to(arrow_x - tip, tip);
-            pb.quad_to(arrow_x, 0.0, arrow_x + tip, tip);
-            pb.line_to(arrow_x + half + tip, ARROW_HEIGHT + 0.5);
+            if points {
+                pb.move_to(arrow_x - half - tip, ARROW_HEIGHT + 0.5);
+                pb.line_to(arrow_x - tip, tip);
+                pb.quad_to(arrow_x, 0.0, arrow_x + tip, tip);
+                pb.line_to(arrow_x + half + tip, ARROW_HEIGHT + 0.5);
+            }
         }
         pb.close();
         let mut paint = tiny_skia::Paint::default();

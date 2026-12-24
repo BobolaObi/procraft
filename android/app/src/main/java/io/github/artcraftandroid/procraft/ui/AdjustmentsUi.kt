@@ -624,7 +624,7 @@ private fun gradientBrush(g: GradientPreset, from: Float = 0f, to: Float = 1f): 
 
 private val StopSize = 42.dp
 /** Room round a popover shown in a popup of its own, for its shadow. */
-private val PopupShadowRoom = 56.dp
+internal val PopupShadowRoom = 56.dp
 
 /**
  * The gradient being edited: its name to rename, over its bar, with a disc for each stop. A tap on
@@ -1439,7 +1439,7 @@ fun PluginFilterPanel(vm: CanvasViewModel, modifier: Modifier = Modifier) {
                         Box(Modifier.tap { vm.setPluginFilterSwitch(control.control.key, !control.control.on) }) { Switch(control.control.on, enabled = true) }
                     }
                     // (a filter has none)
-                    is PluginControl.File, is PluginControl.Texture, is PluginControl.Folder -> {}
+                    is PluginControl.File, is PluginControl.Texture, is PluginControl.Folder, is PluginControl.Colour -> {}
                 }
             }
         }

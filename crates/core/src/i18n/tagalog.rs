@@ -2227,7 +2227,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Halo ng basang pintura"),
     ("Wetness jitter", "Pag-iiba ng pagkabasa"),
     ("What came back can't be read.", "Hindi mabasa ang ibinalik na sagot."),
-    ("What it can do", "Ang kaya nitong gawin"),
     ("What's new", "Ano ang bago"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

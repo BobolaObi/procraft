@@ -1,5 +1,5 @@
 //! The compact colour picker other screens open (a gradient map's stop, Custom Canvas's
-//! background), as the Android app's (ui/ColorPanel.kt, CompactColors): "Colors", a picker per
+//! background, a plugin's colour), as the Android app's (ui/ColorPanel.kt, CompactColors): "Colors", a picker per
 //! mode and the modes as icons, 260 wide; no swatches, history or palette. It edits a colour of its
 //! own, which the screen that opened it takes as it changes.
 
@@ -10,8 +10,8 @@ use egui::{Align2, Color32, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use procraft_core::{HueControl, Palettes, SLIDER_HUES, hue_at, hue_position};
 
 use crate::colours::{
-    self, EMPTY_SLOT, HarmonyKind, Mode, Pickers, SATURATION_GREY, hex_pad, hex_row, hsv_to_rgb, hue_slider, paint_row,
-    rgb_of, set, slider_row, srgb, take_rgb, to_hex,
+    self, EMPTY_SLOT, HarmonyKind, Mode, Pickers, SATURATION_GREY, SWATCH_EDGE, hex_pad, hex_row, hsv_to_rgb,
+    hue_slider, of_hex, paint_row, rgb_of, set, slider_row, srgb, take_rgb, to_hex,
 };
 use crate::look::{Look, Weight, argb, pc, text};
 use crate::panel::{self, PANEL_TITLE};
@@ -21,8 +21,10 @@ const FILL: u32 = 0xFF1E1E1E;
 const GROUP: u32 = 0xFF292929;
 const HEX_FIELD: u32 = 0xFF343434;
 /// "Colors" (9 above it, 5 below), and the tabs under the picker.
-const TITLE: f32 = 42.0;
+pub const TITLE: f32 = 42.0;
 pub const TABS: f32 = 52.0;
+/// The picker with its tallest page (Value), the arrow included.
+pub const TALLEST: f32 = TITLE + 290.0 + TABS + panel::ARROW_HEIGHT;
 
 /// What the picker did this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,11 @@ pub struct CompactColours {
     hex: Option<String>,
     /// Its arrow under it (pointing down at what it colours), else above it.
     pub arrow_below: bool,
+    /// The colour as it opened, shown beside the colour now at the title's right (a click goes back
+    /// to it).
+    pub before: Option<[f32; 3]>,
+    /// The disc has a brightness slider under it (a plugin's colour).
+    pub brightness_slider: bool,
 }
 
 impl CompactColours {
@@ -58,6 +65,8 @@ impl CompactColours {
             rgb_shown: false,
             hex: None,
             arrow_below: true,
+            before: None,
+            brightness_slider: false,
         }
     }
 
@@ -73,7 +82,7 @@ impl CompactColours {
     /// How tall the mode shown's picker is.
     fn body_height(&self) -> f32 {
         match self.mode {
-            Mode::Disc => 4.0 + 240.0 + 6.0,
+            Mode::Disc => 4.0 + 240.0 + 6.0 + if self.brightness_slider { 36.0 } else { 0.0 },
             Mode::Classic => 248.0 + 40.0,
             Mode::Harmony => 10.0 + 200.0 + 8.0 + 36.0,
             Mode::Value => 36.0 + 6.0 + 188.0 + 6.0 + 44.0 + 10.0,
@@ -127,6 +136,21 @@ impl CompactColours {
                     Weight::Bold,
                     argb(PANEL_TITLE),
                 );
+                if let Some(before) = self.before {
+                    let at = pos2(body.right() - 16.0 - 43.0, body.top() + 10.0);
+                    let swatch = Rect::from_min_size(at, vec2(43.0, 25.0));
+                    let (was, now) = swatch.split_left_right_at_fraction(0.5);
+                    let left = egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 };
+                    let right = egui::CornerRadius { nw: 0, sw: 0, ne: 6, se: 6 };
+                    ui.painter().rect_filled(was, left, srgb(hsv_to_rgb(before)));
+                    ui.painter().rect_filled(now, right, srgb(of_hex(self.rgb())));
+                    let edge = egui::Stroke::new(1.0, argb(SWATCH_EDGE));
+                    ui.painter().rect_stroke(swatch, 6, edge, egui::StrokeKind::Inside);
+                    let id = ui.scope_id().with("colour before"); // i18n: literal
+                    if ui.interact(was, id, Sense::click()).clicked() {
+                        self.hsv = before;
+                    }
+                }
                 let top = body.top() + TITLE;
                 value_hex = self.picker(ui, body.left(), top, palettes, harmony, p3);
                 let tabs = Rect::from_min_size(pos2(body.left(), top + self.body_height()), vec2(WIDTH, TABS));
@@ -159,6 +183,16 @@ impl CompactColours {
             Mode::Disc => {
                 let disc = Rect::from_min_size(pos2(left + 10.0, top + 4.0), vec2(240.0, 240.0));
                 self.pickers.disc(ui, &mut self.hsv, disc);
+                if self.brightness_slider {
+                    // from black to the colour at its brightest, its hue and saturation staying as they are
+                    let [h, s, b] = self.hsv;
+                    let row = Rect::from_min_size(pos2(left + 10.0, disc.bottom() + 6.0), vec2(240.0, 36.0));
+                    let track = [Color32::BLACK, srgb(hsv_to_rgb([h, s, 1.0]))];
+                    let id = ("compact disc", 1); // i18n: literal
+                    if let Some(to) = slider_row(ui, row, id, b, &track) {
+                        self.hsv = [h, s, to];
+                    }
+                }
             }
             Mode::Classic => {
                 let square = Rect::from_min_size(pos2(left + 6.0, top), vec2(248.0, 248.0));

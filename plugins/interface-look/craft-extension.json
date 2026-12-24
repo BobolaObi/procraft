@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.interface-look",
   "name": "Interface look",
-  "version": "1.1.25",
+  "version": "1.2.0",
   "holds": [
     "hooks"
   ],
@@ -12,7 +12,7 @@
   "description": "Change the app's size, colours and canvas background.",
   "compat": {
     "procraft": {
-      "interface": 16
+      "interface": 25
     }
   },
   "permissions": [],
@@ -54,10 +54,11 @@
       "label": "Size",
       "least": 0.75,
       "most": 1.25,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "keeps": "interface_size",
       "under": "size_on"
     },
@@ -73,10 +74,11 @@
       "label": "Floating panels",
       "least": 0.5,
       "most": 1.5,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "under": "parts"
     },
     {
@@ -85,10 +87,11 @@
       "label": "Popovers and menus",
       "least": 0.5,
       "most": 1.5,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "under": "parts"
     },
     {
@@ -97,10 +100,11 @@
       "label": "Side bar",
       "least": 0.5,
       "most": 1.5,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "under": "parts"
     },
     {
@@ -109,10 +113,11 @@
       "label": "Top bar",
       "least": 0.5,
       "most": 1.5,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "under": "parts"
     },
     {
@@ -121,10 +126,11 @@
       "label": "Panels",
       "least": 0.5,
       "most": 1.5,
-      "step": 0.05,
+      "step": 0.01,
       "starts": 1,
       "shown_times": 100,
       "unit": "%",
+      "live": true,
       "under": "parts"
     },
     {
@@ -138,6 +144,15 @@
       "type": "switch",
       "label": "Interface colour",
       "under": "interface"
+    },
+    {
+      "key": "accent",
+      "type": "colour",
+      "label": "Colour",
+      "hue": "hue",
+      "saturation": "saturation",
+      "brightness": "brightness",
+      "under": "colour"
     },
     {
       "key": "hue",
@@ -155,6 +170,19 @@
       "key": "saturation",
       "type": "slider",
       "label": "Saturation",
+      "least": 0,
+      "most": 1,
+      "step": 0.01,
+      "starts": 1,
+      "shown_times": 100,
+      "unit": "%",
+      "live": true,
+      "under": "colour"
+    },
+    {
+      "key": "brightness",
+      "type": "slider",
+      "label": "Brightness",
       "least": 0,
       "most": 1,
       "step": 0.01,
@@ -206,6 +234,59 @@
       "under": "slider_look"
     },
     {
+      "key": "slider_coloured",
+      "type": "switch",
+      "label": "A colour of its own",
+      "under": "slider_look"
+    },
+    {
+      "key": "track",
+      "type": "colour",
+      "label": "Colour",
+      "hue": "slider_hue",
+      "saturation": "slider_saturation",
+      "brightness": "slider_brightness",
+      "under": "slider_coloured"
+    },
+    {
+      "key": "slider_hue",
+      "type": "slider",
+      "label": "Hue",
+      "least": 0,
+      "most": 360,
+      "step": 1,
+      "starts": 212,
+      "unit": "°",
+      "live": true,
+      "under": "slider_coloured"
+    },
+    {
+      "key": "slider_saturation",
+      "type": "slider",
+      "label": "Saturation",
+      "least": 0,
+      "most": 1,
+      "step": 0.01,
+      "starts": 0.6,
+      "shown_times": 100,
+      "unit": "%",
+      "live": true,
+      "under": "slider_coloured"
+    },
+    {
+      "key": "slider_brightness",
+      "type": "slider",
+      "label": "Brightness",
+      "least": 0,
+      "most": 1,
+      "step": 0.01,
+      "starts": 0.7,
+      "shown_times": 100,
+      "unit": "%",
+      "live": true,
+      "under": "slider_coloured"
+    },
+    {
       "key": "canvas_surround",
       "type": "feature",
       "label": "Canvas surround",
@@ -214,6 +295,15 @@
         "interface_colour",
         "surround_picture"
       ]
+    },
+    {
+      "key": "surround",
+      "type": "colour",
+      "label": "Colour",
+      "hue": "surround_hue",
+      "saturation": "surround_saturation",
+      "brightness": "surround_brightness",
+      "under": "canvas_surround"
     },
     {
       "key": "surround_hue",
@@ -282,6 +372,15 @@
       "label": "A colour of its own",
       "starts": false,
       "under": "coloured_previews"
+    },
+    {
+      "key": "preview",
+      "type": "colour",
+      "label": "Colour",
+      "hue": "preview_hue",
+      "saturation": "preview_saturation",
+      "brightness": "preview_brightness",
+      "under": "own_colour"
     },
     {
       "key": "preview_hue",
@@ -406,6 +505,8 @@
       "A picture of your own": "صورة من اختيارك",
       "Brightness": "السطوع",
       "Canvas surround": "خلفية محيط مساحة الرسم",
+      "Change the app's size, colours and canvas background.": "غيّر حجم التطبيق وألوانه وخلفية اللوحة.",
+      "Colour": "اللون",
       "Coloured brush previews": "معاينات فرش ملونة",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "يعرض معاينات ضربات الفرشاة في المكتبة بلون الرسم الحالي أو بلون تختاره.",
       "Floating panels": "اللوحات العائمة",
@@ -430,7 +531,6 @@
       "Slider look": "مظهر المنزلقات",
       "The brush in use too": "يشمل الفرشاة الحالية",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "خصص حجم الواجهة أو كل جزء منها واختر لونها. يمكنك إخفاء إشعارات التراجع والإعادة أو إخفاء جميع إشعارات الإجراءات.",
-      "Change the app's size, colours and canvas background.": "غيّر حجم التطبيق وألوانه وخلفية اللوحة.",
       "Top bar": "الشريط العلوي",
       "UI stays below status bar": "إبقاء الواجهة أسفل شريط الحالة",
       "°": "°"
@@ -441,6 +541,8 @@
       "A picture of your own": "নিজের ছবি",
       "Brightness": "উজ্জ্বলতা",
       "Canvas surround": "ক্যানভাসের চারপাশ",
+      "Change the app's size, colours and canvas background.": "অ্যাপের আকার, রং আর ক্যানভাসের পটভূমি বদলান।",
+      "Colour": "রং",
       "Coloured brush previews": "রঙিন ব্রাশ প্রিভিউ",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "ব্রাশ লাইব্রেরির নমুনা স্ট্রোক সাদার বদলে আঁকার বর্তমান রঙে বা আপনার বেছে নেওয়া রঙে দেখায়।",
       "Floating panels": "ভাসমান প্যানেল",
@@ -465,7 +567,6 @@
       "Slider look": "স্লাইডারের চেহারা",
       "The brush in use too": "বর্তমান ব্রাশেও প্রয়োগ করুন",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ইন্টারফেসের রং ও মাপ পছন্দমতো বদলান। চাইলে প্রতিটি অংশের মাপ আলাদা রাখুন। পূর্বাবস্থায় ফেরা ও পুনরায় করার বার্তা বা কাজের সব বার্তা লুকাতে পারেন।",
-      "Change the app's size, colours and canvas background.": "অ্যাপের আকার, রং আর ক্যানভাসের পটভূমি বদলান।",
       "Top bar": "ওপরের বার",
       "UI stays below status bar": "ইন্টারফেস স্ট্যাটাস বারের নিচে থাকবে",
       "°": "°"
@@ -476,6 +577,8 @@
       "A picture of your own": "Eigenes Bild",
       "Brightness": "Helligkeit",
       "Canvas surround": "Bereich um die Leinwand",
+      "Change the app's size, colours and canvas background.": "Ändere Größe, Farben und Leinwandhintergrund der App.",
+      "Colour": "Farbe",
       "Coloured brush previews": "Farbige Pinselvorschau",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Zeigt die Beispielstriche in der Pinselbibliothek in der aktiven Farbe oder einer Farbe deiner Wahl statt in Weiß.",
       "Floating panels": "Schwebende Bedienfelder",
@@ -500,7 +603,6 @@
       "Slider look": "Reglerdarstellung",
       "The brush in use too": "Auch der aktive Pinsel",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Passe Größe und Farbe der Oberfläche an. Ändere bei Bedarf die Größe einzelner Elemente und wähle, welche Aktionshinweise ausgeblendet werden.",
-      "Change the app's size, colours and canvas background.": "Ändere Größe, Farben und Leinwandhintergrund der App.",
       "Top bar": "Obere Leiste",
       "UI stays below status bar": "Oberfläche unterhalb der Statusleiste halten",
       "°": "°"
@@ -511,6 +613,8 @@
       "A picture of your own": "Una imagen propia",
       "Brightness": "Brillo",
       "Canvas surround": "Entorno del lienzo",
+      "Change the app's size, colours and canvas background.": "Cambia el tamaño, los colores y el fondo del lienzo de la app.",
+      "Colour": "Color",
       "Coloured brush previews": "Muestras de pincel a color",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Muestra los trazos de ejemplo de la biblioteca con el color activo o con uno que elijas, en lugar de blanco.",
       "Floating panels": "Paneles flotantes",
@@ -535,7 +639,6 @@
       "Slider look": "Aspecto de los controles",
       "The brush in use too": "También para el pincel activo",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Ajusta el tamaño y el color de la interfaz. Puedes cambiar el tamaño de cada parte por separado y ocultar los avisos de deshacer y rehacer o todos los avisos.",
-      "Change the app's size, colours and canvas background.": "Cambia el tamaño, los colores y el fondo del lienzo de la app.",
       "Top bar": "Barra superior",
       "UI stays below status bar": "Interfaz debajo de la barra de estado",
       "°": "°"
@@ -546,6 +649,8 @@
       "A picture of your own": "Sarili mong larawan",
       "Brightness": "Liwanag",
       "Canvas surround": "Paligid ng canvas",
+      "Change the app's size, colours and canvas background.": "Baguhin ang laki, mga kulay at background ng canvas ng app.",
+      "Colour": "Kulay",
       "Coloured brush previews": "Mga preview ng brush na may kulay",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Ipinapakita ang mga halimbawang hagod sa library gamit ang kulay na ginagamit mo o kulay na piliin mo.",
       "Floating panels": "Mga lumulutang na panel",
@@ -570,7 +675,6 @@
       "Slider look": "Itsura ng mga slider",
       "The brush in use too": "Pati sa kasalukuyang brush",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Baguhin ang laki at kulay ng interface. Puwede ring baguhin ang laki ng bawat bahagi at itago ang mga abiso para sa undo at redo o para sa lahat ng aksiyon.",
-      "Change the app's size, colours and canvas background.": "Baguhin ang laki, mga kulay at background ng canvas ng app.",
       "Top bar": "Bar sa itaas",
       "UI stays below status bar": "Interface sa ilalim ng status bar",
       "°": "°"
@@ -581,6 +685,8 @@
       "A picture of your own": "Image personnalisée",
       "Brightness": "Luminosité",
       "Canvas surround": "Pourtour de la toile",
+      "Change the app's size, colours and canvas background.": "Changez la taille, les couleurs et le fond de la toile de l'application.",
+      "Colour": "Couleur",
       "Coloured brush previews": "Aperçus colorés des pinceaux",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Affiche les traits d'aperçu de la bibliothèque dans la couleur active ou dans une couleur de votre choix, à la place du blanc.",
       "Floating panels": "Panneaux flottants",
@@ -605,7 +711,6 @@
       "Slider look": "Apparence des curseurs",
       "The brush in use too": "Avec le pinceau actif",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Réglez la taille de l'interface ou de chacun de ses éléments, changez sa couleur et choisissez quelles notifications masquer.",
-      "Change the app's size, colours and canvas background.": "Changez la taille, les couleurs et le fond de la toile de l'application.",
       "Top bar": "Barre supérieure",
       "UI stays below status bar": "Garder l'interface sous la barre d'état",
       "°": "°"
@@ -616,6 +721,8 @@
       "A picture of your own": "अपना चित्र",
       "Brightness": "चमक",
       "Canvas surround": "कैनवास के आसपास का क्षेत्र",
+      "Change the app's size, colours and canvas background.": "ऐप का आकार, रंग और कैनवस का बैकग्राउंड बदलें।",
+      "Colour": "रंग",
       "Coloured brush previews": "रंगीन ब्रश प्रीव्यू",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "ब्रश लाइब्रेरी में नमूना स्ट्रोक सफ़ेद की जगह सक्रिय रंग या आपके चुने हुए रंग में दिखाता है।",
       "Floating panels": "फ़्लोटिंग पैनल",
@@ -640,7 +747,6 @@
       "Slider look": "स्लाइडर का रूप",
       "The brush in use too": "इस्तेमाल हो रहा ब्रश भी",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "इंटरफ़ेस या उसके हिस्सों का आकार और रंग बदलें। चुनें कि अनडू, रीडू या सभी कार्रवाइयों की सूचनाएँ छिपानी हैं।",
-      "Change the app's size, colours and canvas background.": "ऐप का आकार, रंग और कैनवस का बैकग्राउंड बदलें।",
       "Top bar": "ऊपर की पट्टी",
       "UI stays below status bar": "इंटरफ़ेस स्टेटस बार के नीचे रखें",
       "°": "°"
@@ -651,6 +757,8 @@
       "A picture of your own": "Gambar pilihan Anda",
       "Brightness": "Kecerahan",
       "Canvas surround": "Area di sekitar kanvas",
+      "Change the app's size, colours and canvas background.": "Ubah ukuran, warna, dan latar kanvas aplikasi.",
+      "Colour": "Warna",
       "Coloured brush previews": "Pratinjau kuas berwarna",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Pratinjau goresan di pustaka memakai warna yang sedang Anda gunakan atau warna yang Anda pilih.",
       "Floating panels": "Panel mengambang",
@@ -675,7 +783,6 @@
       "Slider look": "Tampilan penggeser",
       "The brush in use too": "Termasuk kuas aktif",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Sesuaikan warna dan ukuran antarmuka, termasuk ukuran tiap bagiannya. Anda juga dapat menyembunyikan notifikasi Urungkan dan Ulangi atau semua notifikasi tindakan.",
-      "Change the app's size, colours and canvas background.": "Ubah ukuran, warna, dan latar kanvas aplikasi.",
       "Top bar": "Bilah atas",
       "UI stays below status bar": "Antarmuka tetap di bawah bilah status",
       "°": "°"
@@ -686,6 +793,8 @@
       "A picture of your own": "Una tua immagine",
       "Brightness": "Luminosità",
       "Canvas surround": "Area intorno alla tela",
+      "Change the app's size, colours and canvas background.": "Cambia dimensione, colori e sfondo della tela dell'app.",
+      "Colour": "Colore",
       "Coloured brush previews": "Anteprime colorate dei pennelli",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Mostra i tratti di anteprima nella libreria con il colore che stai usando o con un colore a tua scelta.",
       "Floating panels": "Pannelli mobili",
@@ -710,7 +819,6 @@
       "Slider look": "Aspetto dei cursori",
       "The brush in use too": "Anche il pennello in uso",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Personalizza dimensioni e colore dell'interfaccia, anche parte per parte. Puoi nascondere le notifiche di Annulla e Ripeti oppure quelle di tutte le azioni.",
-      "Change the app's size, colours and canvas background.": "Cambia dimensione, colori e sfondo della tela dell'app.",
       "Top bar": "Barra superiore",
       "UI stays below status bar": "Interfaccia sotto la barra di stato",
       "°": "°"
@@ -721,6 +829,8 @@
       "A picture of your own": "好きな画像",
       "Brightness": "明るさ",
       "Canvas surround": "キャンバスの周囲",
+      "Change the app's size, colours and canvas background.": "アプリの大きさ、色、キャンバスの背景を変更します。",
+      "Colour": "カラー",
       "Coloured brush previews": "ブラシプレビューに色を付ける",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "ライブラリのブラシ見本を、使用中の描画色または指定した色で表示します。",
       "Floating panels": "フローティングパネル",
@@ -745,7 +855,6 @@
       "Slider look": "スライダーの外観",
       "The brush in use too": "使用中のブラシも",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "インターフェースの色や、部分ごとのサイズを調整できます。取り消しややり直しの通知、またはすべての操作通知を非表示にできます。",
-      "Change the app's size, colours and canvas background.": "アプリの大きさ、色、キャンバスの背景を変更します。",
       "Top bar": "上部バー",
       "UI stays below status bar": "インターフェースをステータスバーより下に表示",
       "°": "°"
@@ -756,6 +865,8 @@
       "A picture of your own": "원하는 이미지",
       "Brightness": "밝기",
       "Canvas surround": "캔버스 주변",
+      "Change the app's size, colours and canvas background.": "앱의 크기, 색상, 캔버스 배경을 바꿉니다.",
+      "Colour": "색상",
       "Coloured brush previews": "브러시 미리보기에 색 입히기",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "브러시 라이브러리의 예시 획을 현재 그리기 색상이나 지정한 색상으로 표시합니다.",
       "Floating panels": "플로팅 패널",
@@ -780,7 +891,6 @@
       "Slider look": "슬라이더 모양",
       "The brush in use too": "사용 중인 브러시도 포함",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "인터페이스의 색상과 각 부분의 크기를 조정할 수 있습니다. 실행 취소 및 다시 실행 알림이나 모든 동작 알림을 숨길 수도 있습니다.",
-      "Change the app's size, colours and canvas background.": "앱의 크기, 색상, 캔버스 배경을 바꿉니다.",
       "Top bar": "상단 막대",
       "UI stays below status bar": "상태 표시줄 아래에 인터페이스 표시",
       "°": "°"
@@ -791,6 +901,8 @@
       "A picture of your own": "स्वतःचे चित्र",
       "Brightness": "उजळपणा",
       "Canvas surround": "कॅनव्हासभोवतीचा भाग",
+      "Change the app's size, colours and canvas background.": "अ‍ॅपचा आकार, रंग आणि कॅनव्हासची पार्श्वभूमी बदला.",
+      "Colour": "रंग",
       "Coloured brush previews": "ब्रशची रंगीत पूर्वदृश्ये",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "ब्रश संग्रहातील नमुना फटकारे पांढऱ्याऐवजी सध्याच्या रंगात किंवा तुम्ही निवडलेल्या रंगात दिसतात.",
       "Floating panels": "तरंगते पॅनेल",
@@ -815,7 +927,6 @@
       "Slider look": "स्लायडरचे स्वरूप",
       "The brush in use too": "सध्याच्या ब्रशसाठीही",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "इंटरफेसचा आकार आणि रंग तुमच्या पसंतीने बदला. हवे असल्यास प्रत्येक भागाचा आकार वेगळा बदला. पूर्ववत आणि पुन्हा करण्याच्या किंवा सर्व कृतींच्या सूचना लपवा.",
-      "Change the app's size, colours and canvas background.": "अ‍ॅपचा आकार, रंग आणि कॅनव्हासची पार्श्वभूमी बदला.",
       "Top bar": "वरची पट्टी",
       "UI stays below status bar": "इंटरफेस स्टेटस बारखाली ठेवा",
       "°": "°"
@@ -826,6 +937,8 @@
       "A picture of your own": "Imej pilihan sendiri",
       "Brightness": "Kecerahan",
       "Canvas surround": "Kawasan sekeliling kanvas",
+      "Change the app's size, colours and canvas background.": "Tukar saiz, warna dan latar kanvas aplikasi.",
+      "Colour": "Warna",
       "Coloured brush previews": "Pratonton berus berwarna",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Paparkan sampel sapuan dalam pustaka berus dengan warna semasa atau warna pilihan anda, menggantikan warna putih.",
       "Floating panels": "Panel terapung",
@@ -850,7 +963,6 @@
       "Slider look": "Rupa gelangsar",
       "The brush in use too": "Termasuk berus semasa",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Laraskan saiz dan warna antara muka. Anda boleh mengubah saiz setiap bahagian dan menyembunyikan pemberitahuan buat asal, buat semula atau semua tindakan.",
-      "Change the app's size, colours and canvas background.": "Tukar saiz, warna dan latar kanvas aplikasi.",
       "Top bar": "Bar atas",
       "UI stays below status bar": "Antara muka kekal di bawah bar status",
       "°": "°"
@@ -861,6 +973,8 @@
       "A picture of your own": "ਆਪਣੀ ਤਸਵੀਰ",
       "Brightness": "ਚਮਕ",
       "Canvas surround": "ਕੈਨਵਸ ਦੇ ਆਲੇ-ਦੁਆਲੇ",
+      "Change the app's size, colours and canvas background.": "ਐਪ ਦਾ ਆਕਾਰ, ਰੰਗ ਅਤੇ ਕੈਨਵਸ ਦਾ ਪਿਛੋਕੜ ਬਦਲੋ।",
+      "Colour": "ਰੰਗ",
       "Coloured brush previews": "ਬੁਰਸ਼ਾਂ ਦੀਆਂ ਰੰਗੀਨ ਝਲਕਾਂ",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "ਬੁਰਸ਼ ਲਾਇਬ੍ਰੇਰੀ ਦੇ ਨਮੂਨਾ ਸਟ੍ਰੋਕ ਚਿੱਟੇ ਦੀ ਥਾਂ ਮੌਜੂਦਾ ਰੰਗ ਜਾਂ ਤੁਹਾਡੇ ਚੁਣੇ ਰੰਗ ਵਿੱਚ ਦਿਸਦੇ ਹਨ।",
       "Floating panels": "ਤੈਰਦੇ ਪੈਨਲ",
@@ -885,7 +999,6 @@
       "Slider look": "ਸਲਾਈਡਰ ਦੀ ਦਿੱਖ",
       "The brush in use too": "ਮੌਜੂਦਾ ਬੁਰਸ਼ ਵੀ",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ਇੰਟਰਫੇਸ ਦਾ ਰੰਗ ਅਤੇ ਆਕਾਰ ਆਪਣੀ ਪਸੰਦ ਅਨੁਸਾਰ ਸੈੱਟ ਕਰੋ। ਚਾਹੋ ਤਾਂ ਹਰ ਹਿੱਸੇ ਦਾ ਆਕਾਰ ਵੱਖਰਾ ਰੱਖੋ। ਵਾਪਸ ਅਤੇ ਮੁੜ ਕਰਨ ਦੀਆਂ ਜਾਂ ਸਾਰੀਆਂ ਸੂਚਨਾਵਾਂ ਬੰਦ ਕਰੋ।",
-      "Change the app's size, colours and canvas background.": "ਐਪ ਦਾ ਆਕਾਰ, ਰੰਗ ਅਤੇ ਕੈਨਵਸ ਦਾ ਪਿਛੋਕੜ ਬਦਲੋ।",
       "Top bar": "ਉੱਪਰਲੀ ਪੱਟੀ",
       "UI stays below status bar": "ਇੰਟਰਫੇਸ ਸਥਿਤੀ ਪੱਟੀ ਹੇਠ ਰਹਿੰਦਾ ਹੈ",
       "°": "°"
@@ -896,6 +1009,8 @@
       "A picture of your own": "Własny obraz",
       "Brightness": "Jasność",
       "Canvas surround": "Otoczenie płótna",
+      "Change the app's size, colours and canvas background.": "Zmień rozmiar, kolory i tło płótna w aplikacji.",
+      "Colour": "Kolor",
       "Coloured brush previews": "Kolorowe podglądy pędzli",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Wyświetla próbki w bibliotece pędzli w bieżącym lub wybranym kolorze zamiast w bieli.",
       "Floating panels": "Ruchome panele",
@@ -920,7 +1035,6 @@
       "Slider look": "Wygląd suwaka",
       "The brush in use too": "Także bieżący pędzel",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Zmień rozmiar i kolor interfejsu. Możesz skalować każdy element osobno i wyłączyć powiadomienia o cofaniu, ponawianiu lub wszystkich działaniach.",
-      "Change the app's size, colours and canvas background.": "Zmień rozmiar, kolory i tło płótna w aplikacji.",
       "Top bar": "Pasek górny",
       "UI stays below status bar": "Interfejs pozostaje poniżej paska stanu",
       "°": "°"
@@ -931,6 +1045,8 @@
       "A picture of your own": "Imagem personalizada",
       "Brightness": "Brilho",
       "Canvas surround": "Área ao redor da tela",
+      "Change the app's size, colours and canvas background.": "Mude o tamanho, as cores e o fundo da tela do app.",
+      "Colour": "Cor",
       "Coloured brush previews": "Prévias coloridas de pincel",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Usa a cor com que você está pintando ou uma cor à sua escolha nas amostras da biblioteca de pincéis.",
       "Floating panels": "Painéis flutuantes",
@@ -955,7 +1071,6 @@
       "Slider look": "Aparência dos controles deslizantes",
       "The brush in use too": "Também no pincel atual",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Ajuste o tamanho e a cor da interface. O tamanho pode ser definido por parte. Você também pode esconder os avisos de Desfazer e Refazer ou de todas as ações.",
-      "Change the app's size, colours and canvas background.": "Mude o tamanho, as cores e o fundo da tela do app.",
       "Top bar": "Barra superior",
       "UI stays below status bar": "Manter interface abaixo da barra de status",
       "°": "°"
@@ -966,6 +1081,8 @@
       "A picture of your own": "Своё изображение",
       "Brightness": "Яркость",
       "Canvas surround": "Область вокруг холста",
+      "Change the app's size, colours and canvas background.": "Меняйте размер, цвета и фон холста приложения.",
+      "Colour": "Цвет",
       "Coloured brush previews": "Цветные образцы кистей",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Образцы штрихов в библиотеке кистей показываются текущим или выбранным вами цветом вместо белого.",
       "Floating panels": "Плавающие панели",
@@ -990,7 +1107,6 @@
       "Slider look": "Вид ползунков",
       "The brush in use too": "И для текущей кисти",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Настройте размер и цвет интерфейса. Размер отдельных частей можно менять независимо. Уведомления об отмене и повторе или обо всех действиях можно скрыть.",
-      "Change the app's size, colours and canvas background.": "Меняйте размер, цвета и фон холста приложения.",
       "Top bar": "Верхняя панель",
       "UI stays below status bar": "Интерфейс под строкой состояния",
       "°": "°"
@@ -1001,6 +1117,8 @@
       "A picture of your own": "Picha yako mwenyewe",
       "Brightness": "Ung'avu",
       "Canvas surround": "Eneo kuzunguka turubai",
+      "Change the app's size, colours and canvas background.": "Badilisha ukubwa, rangi na mandharinyuma ya turubai ya programu.",
+      "Colour": "Rangi",
       "Coloured brush previews": "Sampuli za brashi zenye rangi",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Huonyesha mipigo ya mfano ya maktaba ya brashi kwa rangi unayotumia au unayochagua, badala ya nyeupe.",
       "Floating panels": "Paneli zinazoelea",
@@ -1025,7 +1143,6 @@
       "Slider look": "Mwonekano wa vitelezi",
       "The brush in use too": "Brashi inayotumika pia",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Weka ukubwa na rangi ya kiolesura upendavyo. Unaweza kuweka ukubwa wa kila sehemu kivyake na kuzima arifa za kutendua na kurudia au arifa zote.",
-      "Change the app's size, colours and canvas background.": "Badilisha ukubwa, rangi na mandharinyuma ya turubai ya programu.",
       "Top bar": "Upau wa juu",
       "UI stays below status bar": "Kiolesura hubaki chini ya upau wa hali",
       "°": "°"
@@ -1036,6 +1153,8 @@
       "A picture of your own": "உங்கள் சொந்தப் படம்",
       "Brightness": "பிரகாசம்",
       "Canvas surround": "வரைதளச் சுற்றுப்பகுதி",
+      "Change the app's size, colours and canvas background.": "செயலியின் அளவு, நிறங்கள், கேன்வாஸ் பின்னணியை மாற்றுங்கள்.",
+      "Colour": "நிறம்",
       "Coloured brush previews": "வண்ணத் தூரிகை முன்னோட்டங்கள்",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "தூரிகை நூலகத்தின் மாதிரிக் கோடுகள் வெள்ளைக்குப் பதில் தற்போதைய நிறத்திலோ நீங்கள் தேர்ந்தெடுத்த நிறத்திலோ தோன்றும்.",
       "Floating panels": "மிதக்கும் பலகங்கள்",
@@ -1060,7 +1179,6 @@
       "Slider look": "நகர்த்தியின் தோற்றம்",
       "The brush in use too": "தற்போதைய தூரிகைக்கும்",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "இடைமுகத்தின் அளவையும் நிறத்தையும் விருப்பப்படி அமைக்கலாம். ஒவ்வொரு பகுதியின் அளவையும் தனியே மாற்றலாம். செயல்தவிர், மீளச்செய் அறிவிப்புகளை அல்லது எல்லா அறிவிப்புகளையும் முடக்கலாம்.",
-      "Change the app's size, colours and canvas background.": "செயலியின் அளவு, நிறங்கள், கேன்வாஸ் பின்னணியை மாற்றுங்கள்.",
       "Top bar": "மேல் பட்டை",
       "UI stays below status bar": "இடைமுகம் நிலைப் பட்டைக்குக் கீழே இருக்கும்",
       "°": "°"
@@ -1071,6 +1189,8 @@
       "A picture of your own": "మీ సొంత చిత్రం",
       "Brightness": "ప్రకాశం",
       "Canvas surround": "కాన్వాస్ చుట్టూ",
+      "Change the app's size, colours and canvas background.": "యాప్ పరిమాణం, రంగులు, కాన్వాస్ నేపథ్యం మార్చండి.",
+      "Colour": "రంగు",
       "Coloured brush previews": "రంగులో బ్రష్ ప్రివ్యూలు",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "బ్రష్ లైబ్రరీలోని నమూనా గీతలు తెలుపుకు బదులు మీరు వాడే రంగులో లేదా ఎంచుకున్న రంగులో కనిపిస్తాయి.",
       "Floating panels": "తేలే ప్యానెల్‌లు",
@@ -1095,7 +1215,6 @@
       "Slider look": "స్లైడర్ రూపం",
       "The brush in use too": "ప్రస్తుత బ్రష్‌కూ",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ఇంటర్‌ఫేస్ రంగు, పరిమాణాన్ని మీ ఇష్టానుసారం మార్చవచ్చు. ఒక్కో భాగం పరిమాణాన్ని విడిగా అమర్చవచ్చు. రద్దు, మళ్లీ చేసే నోటిఫికేషన్‌లను లేదా అన్నింటినీ ఆఫ్ చేయవచ్చు.",
-      "Change the app's size, colours and canvas background.": "యాప్ పరిమాణం, రంగులు, కాన్వాస్ నేపథ్యం మార్చండి.",
       "Top bar": "పై పట్టీ",
       "UI stays below status bar": "ఇంటర్‌ఫేస్ స్టేటస్ పట్టీ కింద ఉంటుంది",
       "°": "°"
@@ -1106,6 +1225,8 @@
       "A picture of your own": "ใช้ภาพของคุณเอง",
       "Brightness": "ความสว่าง",
       "Canvas surround": "พื้นที่รอบแคนวาส",
+      "Change the app's size, colours and canvas background.": "เปลี่ยนขนาด สี และพื้นหลังผืนผ้าใบของแอป",
+      "Colour": "สี",
       "Coloured brush previews": "ตัวอย่างแปรงตามสี",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "แสดงเส้นตัวอย่างในคลังแปรงด้วยสีที่กำลังวาดหรือสีที่เลือกเอง แทนการใช้สีขาว",
       "Floating panels": "แผงลอย",
@@ -1130,7 +1251,6 @@
       "Slider look": "หน้าตาตัวเลื่อน",
       "The brush in use too": "รวมแปรงที่ใช้อยู่ด้วย",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "ปรับขนาดและสีของส่วนควบคุมโดยตั้งค่าแต่ละส่วนแยกกันได้ ซ่อนการแจ้งเตือนเลิกทำและทำซ้ำ หรือซ่อนการแจ้งเตือนทุกคำสั่ง",
-      "Change the app's size, colours and canvas background.": "เปลี่ยนขนาด สี และพื้นหลังผืนผ้าใบของแอป",
       "Top bar": "แถบด้านบน",
       "UI stays below status bar": "วางส่วนควบคุมใต้แถบสถานะ",
       "°": "°"
@@ -1141,6 +1261,8 @@
       "A picture of your own": "Kendi görseliniz",
       "Brightness": "Parlaklık",
       "Canvas surround": "Tuval çevresi",
+      "Change the app's size, colours and canvas background.": "Uygulamanın boyutunu, renklerini ve tuval arka planını değiştir.",
+      "Colour": "Renk",
       "Coloured brush previews": "Renkli fırça önizlemeleri",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Fırça kitaplığındaki örnek darbeleri beyaz yerine boyadığınız veya seçtiğiniz renkte gösterir.",
       "Floating panels": "Yüzen paneller",
@@ -1165,7 +1287,6 @@
       "Slider look": "Sürgü görünümü",
       "The brush in use too": "Kullanılan fırça da",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Arayüzün rengini ve boyutunu istediğiniz gibi ayarlayın. Her bölüm ayrı boyutlandırılabilir. Geri alma ve yineleme bildirimlerini veya tüm bildirimleri gizleyin.",
-      "Change the app's size, colours and canvas background.": "Uygulamanın boyutunu, renklerini ve tuval arka planını değiştir.",
       "Top bar": "Üst çubuk",
       "UI stays below status bar": "Arayüzü durum çubuğunun altında tut",
       "°": "°"
@@ -1176,6 +1297,8 @@
       "A picture of your own": "Власне зображення",
       "Brightness": "Яскравість",
       "Canvas surround": "Тло навколо полотна",
+      "Change the app's size, colours and canvas background.": "Змінюйте розмір, кольори та тло полотна застосунку.",
+      "Colour": "Колір",
       "Coloured brush previews": "Кольорові зразки пензлів",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Показує пробні штрихи в бібліотеці пензлів поточним або вибраним кольором.",
       "Floating panels": "Плаваючі панелі",
@@ -1200,7 +1323,6 @@
       "Slider look": "Вигляд повзунків",
       "The brush in use too": "Також поточний пензель",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Змінюйте розмір усього інтерфейсу або окремих частин, його колір і показ сповіщень про дії, скасування й повторення.",
-      "Change the app's size, colours and canvas background.": "Змінюйте розмір, кольори та тло полотна застосунку.",
       "Top bar": "Верхня панель",
       "UI stays below status bar": "Інтерфейс нижче рядка стану",
       "°": "°"
@@ -1211,6 +1333,8 @@
       "A picture of your own": "اپنی تصویر",
       "Brightness": "چمک",
       "Canvas surround": "کینوس کے اطراف",
+      "Change the app's size, colours and canvas background.": "ایپ کا سائز، رنگ اور کینوس کا پس منظر بدلیں۔",
+      "Colour": "رنگ",
       "Coloured brush previews": "برش کے رنگین پیش منظر",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "برش لائبریری کے نمونے سفید کے بجائے موجودہ یا آپ کے چنے ہوئے رنگ میں دکھاتا ہے۔",
       "Floating panels": "تیرتے پینل",
@@ -1235,7 +1359,6 @@
       "Slider look": "سلائیڈر کی شکل",
       "The brush in use too": "استعمال ہونے والا برش بھی",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "انٹرفیس کا رنگ اور سائز اپنی پسند سے بدلیں۔ ہر حصے کا سائز الگ مقرر کر سکتے ہیں۔ واپسی اور تکرار کی اطلاعات یا تمام اطلاعات چھپا سکتے ہیں۔",
-      "Change the app's size, colours and canvas background.": "ایپ کا سائز، رنگ اور کینوس کا پس منظر بدلیں۔",
       "Top bar": "اوپری پٹی",
       "UI stays below status bar": "انٹرفیس اسٹیٹس بار کے نیچے رہے",
       "°": "°"
@@ -1246,6 +1369,8 @@
       "A picture of your own": "Ảnh của bạn",
       "Brightness": "Độ sáng",
       "Canvas surround": "Vùng quanh khung vẽ",
+      "Change the app's size, colours and canvas background.": "Đổi kích thước, màu sắc và nền khung vẽ của ứng dụng.",
+      "Colour": "Màu",
       "Coloured brush previews": "Mẫu cọ có màu",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "Hiện các nét mẫu trong thư viện cọ bằng màu đang vẽ hoặc màu tự chọn thay cho màu trắng.",
       "Floating panels": "Bảng nổi",
@@ -1270,7 +1395,6 @@
       "Slider look": "Kiểu thanh trượt",
       "The brush in use too": "Cả cọ đang dùng",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "Chỉnh cỡ và màu giao diện. Có thể chỉnh riêng cỡ từng phần, ẩn thông báo hoàn tác và làm lại hoặc ẩn mọi thông báo.",
-      "Change the app's size, colours and canvas background.": "Đổi kích thước, màu sắc và nền khung vẽ của ứng dụng.",
       "Top bar": "Thanh trên",
       "UI stays below status bar": "Giao diện nằm dưới thanh trạng thái",
       "°": "°"
@@ -1281,6 +1405,8 @@
       "A picture of your own": "自定义图片",
       "Brightness": "亮度",
       "Canvas surround": "画布周边",
+      "Change the app's size, colours and canvas background.": "更改应用的大小、颜色和画布背景。",
+      "Colour": "颜色",
       "Coloured brush previews": "彩色笔刷预览",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "用当前绘制颜色或指定颜色显示笔刷库的示例笔画。",
       "Floating panels": "浮动面板",
@@ -1305,7 +1431,6 @@
       "Slider look": "滑块外观",
       "The brush in use too": "同时应用于当前笔刷",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "可以调整界面颜色和整体大小，也可分别调整各部分的大小。可以隐藏撤销和重做提示，或隐藏所有操作提示。",
-      "Change the app's size, colours and canvas background.": "更改应用的大小、颜色和画布背景。",
       "Top bar": "顶部栏",
       "UI stays below status bar": "界面保持在状态栏下方",
       "°": "°"
@@ -1316,6 +1441,8 @@
       "A picture of your own": "自訂圖片",
       "Brightness": "亮度",
       "Canvas surround": "畫布周邊",
+      "Change the app's size, colours and canvas background.": "變更應用程式的大小、顏色和畫布背景。",
+      "Colour": "顏色",
       "Coloured brush previews": "彩色筆刷預覽",
       "Draws the brush library's sample strokes in the colour you paint with, or a colour you pick, rather than white.": "用目前繪製顏色或指定顏色顯示筆刷庫的範例筆畫。",
       "Floating panels": "浮動面板",
@@ -1340,7 +1467,6 @@
       "Slider look": "滑桿外觀",
       "The brush in use too": "同時套用至目前筆刷",
       "The interface to suit you: its size, part by part if you like, and colour, and undo and redo or everything done without a notice.": "可以調整介面顏色和整體大小，也可分別調整各部分的大小。可以隱藏復原和重做提示，或隱藏所有操作提示。",
-      "Change the app's size, colours and canvas background.": "變更應用程式的大小、顏色和畫布背景。",
       "Top bar": "上方工具列",
       "UI stays below status bar": "介面保持在狀態列下方",
       "°": "°"

@@ -1924,7 +1924,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "湿混合"),
     ("Wetness jitter", "湿度抖动"),
     ("What came back can't be read.", "返回的内容无法读取。"),
-    ("What it can do", "它能做什么"),
     ("What's new", "新增内容"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

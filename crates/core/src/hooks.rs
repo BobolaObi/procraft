@@ -15,6 +15,8 @@ use crate::{CanvasSession, KeyCombo};
 /// frosted what is behind them is (interface 11).
 pub(crate) const SLIDER_OPACITY: i32 = 0;
 pub(crate) const SLIDER_FROSTED: i32 = 1;
+/// Their colour (interface 25), a whole number.
+pub(crate) const SLIDER_COLOUR: i32 = 2;
 /// What the colour panel's hook asks (interface 12): whether its sliders step one unit at a tap on
 /// either end, and whether its swatch shows the colour as the panel opened beside the colour now.
 pub(crate) const COLOUR_STEPS: i32 = 0;
@@ -870,8 +872,8 @@ impl Hooks {
     }
 
     /// The slider look's hook: what the first plugin by id on it that answers says of `what` of the
-    /// side bar's slider tracks' look (0 their opacity, 1 how frosted what is behind them is), 0 to
-    /// 1; none for the app's own.
+    /// side bar's slider tracks' look (0 their opacity, 1 how frosted what is behind them is, each
+    /// 0 to 1, 2 their colour, 0xRRGGBB); none for the app's own.
     pub(crate) fn slider_look(&self, what: i32) -> Option<f32> {
         if !self.has(Hook::SliderLook) {
             return None;
@@ -2474,6 +2476,13 @@ pub(crate) mod tests {
             hooks.put_on("odd".to_owned(), slider_looking(odd), &[Hook::SliderLook]);
             assert_eq!(hooks.slider_look(SLIDER_OPACITY), None, "{odd}");
             assert_eq!(hooks.take_stopped().len(), 1, "{odd}");
+        }
+        // a colour is up to white, and past it stops it
+        for (colour, answer, stopped) in [("16777215", Some(16_777_215.0), 0), ("16777216", None, 1)] {
+            let hooks = Hooks::default();
+            hooks.put_on("c".to_owned(), slider_looking(&format!("(f32.const {colour})")), &[Hook::SliderLook]);
+            assert_eq!(hooks.slider_look(SLIDER_COLOUR), answer, "{colour}");
+            assert_eq!(hooks.take_stopped().len(), stopped, "{colour}");
         }
     }
 

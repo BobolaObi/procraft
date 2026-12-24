@@ -1918,7 +1918,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "ผสมสีเปียก"),
     ("Wetness jitter", "สุ่มความเปียก"),
     ("What came back can't be read.", "อ่านข้อมูลที่ได้รับกลับมาไม่ได้"),
-    ("What it can do", "สิ่งที่ปลั๊กอินนี้ทำได้"),
     ("What's new", "มีอะไรใหม่"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

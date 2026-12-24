@@ -2227,7 +2227,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Kuchanganya rangi mbichi"),
     ("Wetness jitter", "Mkengeuko wa unyevunyevu"),
     ("What came back can't be read.", "Kilichorejeshwa hakiwezi kusomwa."),
-    ("What it can do", "Inachoweza kufanya"),
     ("What's new", "Mapya"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

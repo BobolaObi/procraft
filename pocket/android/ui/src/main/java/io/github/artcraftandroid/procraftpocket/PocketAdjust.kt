@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.AdjustShown
 import io.github.artcraftandroid.procraft.core.Adjustment
+import io.github.artcraftandroid.procraft.core.ColourWheelSide
 import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.CanvasSession
 import io.github.artcraftandroid.procraft.core.ChromaticKind
@@ -1391,39 +1392,62 @@ private fun GradientEditor(vm: PocketViewModel, index: Int, g: GradientInfo, a: 
 /** A stop's colours: the popover at the screen's left with the pickers, its arrow down to the stop at screen x [stopX]; a tap outside closes it. */
 @Composable
 private fun StopColours(vm: PocketViewModel, rgb: Int, top: Dp, stopX: Dp, onPick: (Int) -> Unit, onClose: () -> Unit) {
+    // Back closes the popover first, as a tap beside it does, the gradient still being edited
+    androidx.activity.compose.BackHandler { onClose() }
+    val left = stopPopoverX(stopX, LocalConfiguration.current.screenWidthDp.dp)
+    ColoursPopover(left, top, AdjustSize.PopHeight, popArrowX(stopX - left), ColourWheelSide.ABOVE, onClose) { tab, modifier ->
+        OwnColourPickers(vm, rgb, tab, modifier, onPick)
+    }
+}
+
+/**
+ * The colours' popover [height] tall at [left], [top], with the pickers ([pickers], for the tab chosen) and their tabs
+ * along its foot, its arrow [tip] from its left edge and pointing at what it is for: down with the popover above that
+ * ([side]), up with it below. [atTitle] stands at the title's right. A tap outside closes it.
+ */
+@Composable
+fun ColoursPopover(
+    left: Dp, top: Dp, height: Dp, tip: Dp, side: ColourWheelSide, onClose: () -> Unit,
+    atTitle: @Composable () -> Unit = {}, pickers: @Composable (ColourTab, Modifier) -> Unit,
+) {
     val c = LocalPocketColors.current
     val s = AdjustSize
     var tab by remember { mutableStateOf(ColourTab.Disc) }
-    // Back closes the popover first, as a tap beside it does, the gradient still being edited
-    androidx.activity.compose.BackHandler { onClose() }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } })
     val shape = SmoothCornerShape(s.PopCorner)
     val fill = if (c.light) Color(0xFFECECEC) else GradientDark.Pop
-    val left = stopPopoverX(stopX, LocalConfiguration.current.screenWidthDp.dp)
-    // the arrow: from the popover's foot down to a round tip over the stop
-    Canvas(Modifier.offset(left, top + s.PopHeight - 1.dp).size(s.PopWidth, s.ArrowHeight + 1.dp)) {
-        val tip = popArrowX(stopX - left).toPx()
-        val half = s.ArrowWidth.toPx() / 2f
-        val h = size.height
-        val round = 2.5.dp.toPx()
-        val p = Path().apply {
-            moveTo(tip - half, 0f)
-            lineTo(tip - round, h - round)
-            quadraticTo(tip, h + round / 2f, tip + round, h - round)
-            lineTo(tip + half, 0f)
-            close()
+    // the arrow: from the popover's edge out to a round tip at what it is for
+    if (side != ColourWheelSide.OVER) {
+        val above = side == ColourWheelSide.ABOVE
+        val arrowTop = if (above) top + height - 1.dp else top - s.ArrowHeight
+        Canvas(Modifier.offset(left, arrowTop).size(s.PopWidth, s.ArrowHeight + 1.dp)) {
+            val at = tip.toPx()
+            val half = s.ArrowWidth.toPx() / 2f
+            val round = 2.5.dp.toPx()
+            val y = { fromEdge: Float -> if (above) fromEdge else size.height - fromEdge }
+            val h = size.height
+            val p = Path().apply {
+                moveTo(at - half, y(0f))
+                lineTo(at - round, y(h - round))
+                quadraticTo(at, y(h + round / 2f), at + round, y(h - round))
+                lineTo(at + half, y(0f))
+                close()
+            }
+            drawPath(p, fill)
         }
-        drawPath(p, fill)
     }
+    // the tabs along the foot, wherever that is
+    val tabsTop = height - (s.PopHeight - s.PopTabsTop)
     Box(
-        Modifier.offset(left, top).size(s.PopWidth, s.PopHeight).shadow(14.dp, shape).clip(shape).background(fill)
+        Modifier.offset(left, top).size(s.PopWidth, height).shadow(14.dp, shape).clip(shape).background(fill)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Text(tr("Colors"), Modifier.padding(start = s.PopTitleX).paddingFromBaseline(top = s.PopTitleBaseline), color = if (c.light) Color.Black else GradientDark.PopTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = PocketSize.TitleTracking, maxLines = 1)
-        OwnColourPickers(vm, rgb, tab, Modifier.offset(s.PopDiscX, s.PopDiscTop).size(s.PopDisc, s.PopTabsTop - s.PopDiscTop - 4.dp), onPick)
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 16.dp)) { atTitle() }
+        pickers(tab, Modifier.offset(s.PopDiscX, s.PopDiscTop).size(s.PopDisc, (tabsTop - s.PopDiscTop - 4.dp).coerceAtLeast(0.dp)))
         // dark, the tabs stand on a bar of their own along the foot
-        if (!c.light) Box(Modifier.offset(y = s.PopTabsTop).fillMaxWidth().height(s.PopHeight - s.PopTabsTop).background(GradientDark.PopTabs))
-        Box(Modifier.offset(y = s.PopTabsTop)) {
+        if (!c.light) Box(Modifier.offset(y = tabsTop).fillMaxWidth().height(height - tabsTop).background(GradientDark.PopTabs))
+        Box(Modifier.offset(y = tabsTop)) {
             IconTabs(tab, s.PopTab, s.PopTab, s.PopTab, 46.dp, 42.dp, if (c.light) Color(0xFFC8C8C8) else GradientDark.PopTabChosen, if (c.light) Color(0xFF3B3B3B) else GradientDark.PopGlyph) { tab = it }
         }
     }

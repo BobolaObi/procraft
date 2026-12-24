@@ -1981,7 +1981,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "తడి రంగు కలయిక"),
     ("Wetness jitter", "తడిలో యాదృచ్ఛికత"),
     ("What came back can't be read.", "వచ్చిన జవాబును చదవలేం."),
-    ("What it can do", "ఇది ఏం చేయగలదు"),
     ("What's new", "కొత్తవి"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

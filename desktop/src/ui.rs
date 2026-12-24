@@ -3695,6 +3695,19 @@ impl Interface {
             edit_layout: self.floating.layout.look().edit,
         };
         let (shown, act) = self.actions_panel.show(ctx, &mut self.look, button, &showing, &mut self.prefs, backdrops);
+        // a live slider held: what it sets shows as it goes, and is kept as it is let go
+        if let Some(keep) = self.actions_panel.hold_slider(ctx, &self.prefs) {
+            self.prefs.apply(session);
+            if keep {
+                self.prefs.keep();
+            }
+        }
+        // a plugin's colour on the wheel, shown on the interface as it is dragged
+        let picks = (&*self.colours.palettes, self.colours.harmony, procraft_core::colours_in_p3(session.profile()));
+        if self.actions_panel.colour_wheel(ctx, &mut self.look, &mut self.prefs, picks) {
+            self.prefs.apply(session);
+            self.prefs.keep();
+        }
         match act {
             Some(Act::ImportPlugin) => {
                 if let Some(path) = crate::files::pick_plugin() {
@@ -4218,6 +4231,7 @@ impl Interface {
                 || self.background_pick.is_some())
                 && self.colours.takes_keys())
             || self.animation.takes_keys()
+            || self.actions_panel.takes_keys()
     }
 
     /// Nothing covers the canvas: no full-screen page or editor is open.

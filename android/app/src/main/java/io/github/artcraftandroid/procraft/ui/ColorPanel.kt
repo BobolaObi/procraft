@@ -660,16 +660,45 @@ private val CompactHexField = Color(0xFF343434)
 /**
  * The compact colour picker other screens open (Custom Canvas's background): "Colors", a picker
  * per mode and the mode tabs as icons, 260 wide; no swatches, history or palette. Held shorter than
- * it is ([modifier]: a phone on its side), the picker scrolls between the title and the tabs.
+ * it is ([modifier]: a phone on its side), the picker scrolls between the title and the tabs. With the
+ * colour as it opened ([before]), that shows beside the colour now at the title's right, a tap going
+ * back to it. With [brightnessSlider], the disc has a brightness slider under it (a plugin's colour).
  */
 @Composable
-fun CompactColors(vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modifier = Modifier, side: ArrowSide = ArrowSide.TOP) {
+fun CompactColors(
+    vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modifier = Modifier, side: ArrowSide = ArrowSide.TOP,
+    before: Int? = null, brightnessSlider: Boolean = false,
+) {
     var mode by remember { mutableStateOf(ColorMode.DISC) }
     Popover(CompactWidth, arrowX, modifier, fill = CompactFill, side = side) {
-        // a 16.5 cap, as measured over a gradient stop
-        Text(tr("Colors"), color = Pc.PanelTitle, fontSize = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 18.dp, top = 9.dp, bottom = 5.dp))
-        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) { CompactBody(vm, c, mode) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // a 16.5 cap, as measured over a gradient stop
+            Text(tr("Colors"), color = Pc.PanelTitle, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 18.dp, top = 9.dp, bottom = 5.dp))
+            if (before != null) BeforeAndNow(before, c, Modifier.padding(start = 8.dp, top = 4.dp, end = 16.dp))
+        }
+        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) {
+            CompactBody(vm, c, mode)
+            if (brightnessSlider && mode == ColorMode.DISC) BrightnessUnderDisc(c)
+        }
         CompactTabs(mode) { mode = it }
+    }
+}
+
+/** The brightness of [c] on a slider under the compact disc, as wide as it: from black to the colour at its brightest, its hue and saturation staying as they are. */
+@Composable
+private fun BrightnessUnderDisc(c: ColorPick) {
+    Box(Modifier.padding(horizontal = 10.dp)) {
+        SliderRow(c.brightness, listOf(Color.Black, hsvColor(c.hue, c.saturation, 1f))) { c.setHsv(c.hue, c.saturation, it) }
+    }
+}
+
+/** The colour [before] (a tap goes back to it) beside [c] as it is now, as the panel's swatch shows them. */
+@Composable
+private fun BeforeAndNow(before: Int, c: ColorPick, modifier: Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Row(modifier.size(43.dp, 25.dp).clip(shape).border(1.dp, Pc.SwatchEdge, shape)) {
+        Box(Modifier.weight(1f).fillMaxHeight().background(rgbColor(before)).clickable { c.setRgb(before) })
+        Box(Modifier.weight(1f).fillMaxHeight().background(rgbColor(c.rgb())))
     }
 }
 

@@ -1933,7 +1933,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "溼混合"),
     ("Wetness jitter", "溼度抖動"),
     ("What came back can't be read.", "無法讀取傳回的內容。"),
-    ("What it can do", "它能做什麼"),
     ("What's new", "新功能"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

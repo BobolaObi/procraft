@@ -2149,7 +2149,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Islak karışım"),
     ("Wetness jitter", "Islaklık değişkenliği"),
     ("What came back can't be read.", "Gelen yanıt okunamıyor."),
-    ("What it can do", "Neler yapabilir"),
     ("What's new", "Yenilikler"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

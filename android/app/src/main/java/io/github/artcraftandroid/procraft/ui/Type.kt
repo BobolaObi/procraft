@@ -273,7 +273,7 @@ fun PartScaled(part: io.github.artcraftandroid.procraft.core.InterfacePart, cont
 
 /** The density of a popup, its text scaled by [textScale]: the interface's, at the menus' size. */
 @Composable
-private fun popupDensity(textScale: Float): Density {
+internal fun popupDensity(textScale: Float): Density {
     val menus = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.MENUS)
     return Density(LocalDensity.current.density / LocalPartScale.current * menus, textScale)
 }

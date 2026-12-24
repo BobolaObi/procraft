@@ -102,7 +102,8 @@
 //!   (`end` 0) and falls to nothing at its end (1), for a stroke whose pressure counts.
 //! - `procraft_slider_look(what: i32) -> f32`: for the hook `slider_look` (interface 11), how the
 //!   side bar's slider tracks look: `what` 0 their opacity (0 to 1), 1 whether what is behind them
-//!   is frosted as the bar's glass (1) or only softened (0); below 0 to leave it as it is.
+//!   is frosted as the bar's glass (1) or only softened (0), 2 their colour (0xRRGGBB as a number,
+//!   interface 25); below 0 to leave it as it is.
 //! - `procraft_panel_layout(part: i32) -> f32`: for the hook `panel_layout` (interface 20), how the
 //!   floating panels are laid out: `part` 0 how near (points, 0 to 64) a panel comes to an edge or
 //!   another before it snaps to it, 1 whether panels fold to a tab (1) or not (0), 2 whether panels
@@ -2859,8 +2860,9 @@ impl Running {
         }
     }
 
-    /// What it says of `what` of the side bar's slider tracks' look, 0 to 1; none where it leaves it
-    /// as it is (below 0). One past 1, or not a number, stops it.
+    /// What it says of `what` of the side bar's slider tracks' look, 0 to 1 (their colour, 0 to
+    /// 0xFFFFFF); none where it leaves it as it is (below 0). One past those, or not a number,
+    /// stops it.
     pub(crate) fn slider_look(&mut self, what: i32) -> Result<Option<f32>, Stop> {
         let Running { store, slider_look, .. } = self;
         let Some(slider_look) = slider_look else { return Ok(None) };
@@ -2868,8 +2870,9 @@ impl Running {
             store.set_fuel(SAMPLE_FUEL).map_err(|_| Stop::Damaged)?;
             slider_look.call(&mut *store, what).map_err(|e| Stop::of(&e))
         })?;
+        let most = if what == crate::hooks::SLIDER_COLOUR { 16_777_215.0 } else { 1.0 };
         match said {
-            _ if said.is_nan() || said > 1.0 => Err(Stop::Nonsense),
+            _ if said.is_nan() || said > most => Err(Stop::Nonsense),
             _ if said < 0.0 => Ok(None),
             _ => Ok(Some(said)),
         }

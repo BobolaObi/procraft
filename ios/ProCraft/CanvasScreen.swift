@@ -339,6 +339,8 @@ struct CanvasScreen: View {
                         .padding(.trailing, 12)
                         .frame(width: screen.size.width, height: screen.size.height, alignment: .topTrailing)
                 }
+                PluginColourWheel(model: model, screen: screen.size)
+                HeldSliderOverlay()
                 ColorDropDot(drop: model.drop)
                 // its Cancel: the card goes at once, and the export stops
                 ProgressCard(shown: model.exportShown, title: tr("Exporting"), glyph: PcIcons.tabShare) {

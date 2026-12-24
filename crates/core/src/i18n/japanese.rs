@@ -2143,7 +2143,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "ウェットミックス"),
     ("Wetness jitter", "水分量のジッター"),
     ("What came back can't be read.", "受信した内容を読み取れません。"),
-    ("What it can do", "できること"),
     ("What's new", "新機能"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

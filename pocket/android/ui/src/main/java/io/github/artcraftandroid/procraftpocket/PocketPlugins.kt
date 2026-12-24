@@ -236,13 +236,22 @@ class PocketPlugins(
 
     /** Slider [key] shows [value] in the list; false if no plugin's card has it. */
     private fun landedOn(key: String, value: Float): Boolean {
-        val has = { c: PluginControl -> c is PluginControl.Slider && c.control.key == key }
-        if (list.none { it.controls.any(has) }) return false
-        list = list.map { info ->
-            if (info.controls.none(has)) info
-            else info.copy(controls = info.controls.map { c -> if (c is PluginControl.Slider && c.control.key == key) PluginControl.Slider(c.control.copy(value = value)) else c })
+        val changed = changedIn(list, { it is PluginControl.Slider && it.control.key == key }) { c ->
+            if (c is PluginControl.Slider) PluginControl.Slider(c.control.copy(value = value)) else c
         }
-        return true
+        if (changed != null) list = changed
+        return changed != null
+    }
+
+    /** A plugin's colour [key] set on the wheel ([hue], [saturation] and [brightness], 0 to 1 each): the sliders it stands for kept as set on the card. */
+    fun setColour(key: String, hue: Float, saturation: Float, brightness: Float) {
+        val set = plugins.setColour(key, hue, saturation, brightness)
+        if (set.isEmpty()) return
+        for (c in set) if (c is PluginControl.Slider) keepSlider(prefs, c.control, c.control.value)
+        // as a slider's: put in the list, rather than every plugin read again at each step
+        val landed = withColour(list, key, set)
+        if (landed != null) list = landed else read()
+        changed()
     }
 
     /** A picture's [bytes] (called [name]) kept for a plugin's file control [key]; false if it can't be used. A long call, not for the main thread. */
@@ -414,3 +423,13 @@ fun pluginPanelWidth(asked: Float, room: Float): Float = if (room > 0f && room <
 fun refusedLine(from: String, name: String?, size: Long?, head: ByteArray, why: String): String =
     runCatching { io.github.artcraftandroid.procraft.core.importRefusedLine(from, name, size?.toULong(), head, listOf("plugins"), why, null) }
         .getOrElse { "import refused, from $from: \"$name\"; tried plugins; $why" } // i18n: literal
+
+/** The plugins [list] with each control [which] picks made what [change] makes of it, on its plugin's card and under its feature there; none if no plugin's card has one. */
+fun changedIn(list: List<PluginInfo>, which: (PluginControl) -> Boolean, change: (PluginControl) -> PluginControl): List<PluginInfo>? {
+    if (list.none { it.controls.any(which) }) return null
+    val changed = { controls: List<PluginControl> -> if (controls.none(which)) controls else controls.map { if (which(it)) change(it) else it } }
+    return list.map { info ->
+        if (info.controls.none(which)) info
+        else info.copy(controls = changed(info.controls), features = info.features.map { f -> if (f.controls.none(which)) f else f.copy(controls = changed(f.controls)) })
+    }
+}

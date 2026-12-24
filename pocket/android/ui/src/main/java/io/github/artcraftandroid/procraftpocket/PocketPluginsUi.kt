@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.PanelBrush
 import io.github.artcraftandroid.procraft.core.PanelRow
 import io.github.artcraftandroid.procraft.core.PluginBadge
+import io.github.artcraftandroid.procraft.core.PluginAction
 import io.github.artcraftandroid.procraft.core.PluginChoice
 import io.github.artcraftandroid.procraft.core.PluginMenuPlace
 import io.github.artcraftandroid.procraft.tr
@@ -355,10 +356,8 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
         )
         for (w in words) Text(w, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), color = c.secondaryText, fontSize = 13.sp)
         if (info.on) {
-            for (control in info.top + info.controls + info.features.flatMap { f -> listOf(PluginControl.Switch(f.control)) + if (f.control.on) f.controls else emptyList() }) {
-                ControlRow(vm, control)
-            }
-            for (a in info.actions.filter { it.place == PluginPlace.CARD } + info.features.filter { it.control.on }.flatMap { it.actions }.filter { it.place == PluginPlace.CARD }) {
+            for (control in cardControls(info)) ControlRow(vm, control)
+            for (a in cardActions(info)) {
                 GroupRow(a.label, onClick = { vm.runPluginAction(a.key) }) {}
             }
         }
@@ -366,10 +365,6 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo) {
         if (updateRowShows(vm.pluginBrowse.updateList.map { it.id }, info.id, vm.plugins.restricted)) {
             GroupRow(if (vm.pluginBrowse.fetching) tr("Downloading…") else tr("Update"), enabled = !vm.pluginBrowse.fetching && !vm.pluginBrowse.updatingAll, onClick = { vm.pluginBrowse.update(info.id) }) {}
         }
-        io.github.artcraftandroid.procraft.ui.WhatItCanDo(
-            { vm.plugins.plugins.whatItCanDo(info.id) },
-            row = { label, onTap -> GroupRow(label, onClick = onTap) {} },
-        ) { Text(it, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), color = c.secondaryText, fontSize = 13.sp) }
         GroupRow(tr("Remove"), onClick = { askRemovePlugin(vm, info) }) {}
     }
 }
@@ -382,8 +377,18 @@ private fun ControlRow(vm: PocketViewModel, control: PluginControl) {
         is PluginControl.File -> PluginFileRow(vm, control.control)
         is PluginControl.Folder -> PluginFolderRow(vm, control.control)
         is PluginControl.Texture -> PluginTextureRow(vm, control.control)
+        is PluginControl.Colour -> PluginColourRow(vm, control.control)
     }
 }
+
+/** The rows of plugin [info]'s card while it is on: one made of features has what comes under none of them, then each feature's switch and, while that is on, what comes under it; any other its own. */
+fun cardControls(info: PluginInfo): List<PluginControl> =
+    if (info.features.isEmpty()) info.controls
+    else info.top + info.features.flatMap { f -> listOf(PluginControl.Switch(f.control)) + if (f.control.on) f.controls else emptyList() }
+
+/** The actions at the foot of plugin [info]'s card while it is on: its own, or those of its features that are on. */
+fun cardActions(info: PluginInfo): List<PluginAction> =
+    (if (info.features.isEmpty()) info.actions else info.features.filter { it.control.on }.flatMap { it.actions }).filter { it.place == PluginPlace.CARD }
 
 /** Every control of the plugins [list]: their cards' tops, their own and their features'. */
 fun allPluginControls(list: List<PluginInfo>): List<PluginControl> = list.flatMap { p -> p.top + p.controls + p.features.flatMap { it.controls } }

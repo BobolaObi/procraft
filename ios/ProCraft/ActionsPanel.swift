@@ -771,6 +771,29 @@ struct ActionSlideRow: View {
 
     var body: some View {
         GeometryReader { g in
+            let span = max(g.size.width - 32, 1)
+            ActionSlideLook(label: label, value: value, share: share)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            change(Float(min(max((drag.location.x - 16) / span, 0), 1)))
+                        }
+                        .onEnded { _ in onDone?() }
+                )
+        }
+        .frame(height: 63)
+    }
+}
+
+/// A slider's row as it looks, 63 tall.
+struct ActionSlideLook: View {
+    let label: String
+    let value: String
+    let share: Float
+
+    var body: some View {
+        GeometryReader { g in
             let w = g.size.width
             let span = max(w - 32, 1)
             let x = 16 + CGFloat(min(max(share, 0), 1)) * span
@@ -799,14 +822,6 @@ struct ActionSlideRow: View {
                     .offset(x: x - 8, y: 63 - 17.5 - 5)
             }
             .frame(width: w, height: 63, alignment: .topLeading)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        change(Float(min(max((drag.location.x - 16) / span, 0), 1)))
-                    }
-                    .onEnded { _ in onDone?() }
-            )
         }
         .frame(height: 63)
     }

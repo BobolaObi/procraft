@@ -766,6 +766,8 @@ impl Plugins {
             plugin.controls.extend(crate::plugin_work::job_rows(&plugin.id));
             let network = shape.map_or(&[][..], |(_, network, _)| network.as_slice());
             plugin.controls.extend(self.network_row(&plugin.id, network));
+            // a colour among its settings, in place of the sliders it stands for
+            plugin.controls = super::card_rows(&plugin.controls);
         }
     }
 

@@ -191,6 +191,7 @@ fun PocketCanvas(vm: PocketViewModel) {
         vm.plugins.drawnPanel?.let { DrawnPanelSheet(vm, it) }
         vm.plugins.webPanel?.let { WebPanelSheet(vm, it) }
         vm.texturesFor?.let { TexturesSheet(vm, it) }
+        vm.colourFor?.let { PluginColourWheel(vm, it) }
         if (panel == Panel.Actions && vm.brushScalingOpen) BrushScalingMenu(vm)
         vm.picking?.let { EyedropperRing(it, vm) }
         if (vm.copyPasteOpen) CopyPastePanel(vm)

@@ -309,7 +309,7 @@ struct PluginFolderRow: View {
 }
 
 /// A slider on a card: the row follows the finger, and the value goes in as it lets go, as what it
-/// sets may move the row itself, unless it is live.
+/// sets may move the row itself; a live one's as it moves, its row staying put.
 struct PluginSliderRow: View {
     let slider: PluginSlider
     let onSet: (PluginSlider, Float) -> Void
@@ -317,18 +317,21 @@ struct PluginSliderRow: View {
     @State private var moved: Float?
 
     var body: some View {
+        if slider.live {
+            LivePluginSliderRow(slider: slider, onSet: onSet)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         let value = moved ?? slider.value
-        ActionSlideRow(
+        return ActionSlideRow(
             label: slider.label,
             value: pluginSliderShown(slider: slider, value: value),
             share: pluginSliderAlong(slider: slider, value: value),
             change: { along in
-                let to = pluginSliderAt(slider: slider, along: along)
-                if slider.live {
-                    onSet(slider, to)
-                } else {
-                    moved = to
-                }
+                moved = pluginSliderAt(slider: slider, along: along)
             },
             onDone: {
                 if let moved {

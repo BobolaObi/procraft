@@ -44,8 +44,8 @@ once was: `colour-tools`, `interface-look`, `view-tools`, `brush-extras`, `layer
   from an action in its options, shows it with the `layer_label` hook and asks for it with a row of
   colours; and ColorDrop tools answers the fill hooks.
 - `interface-look`: Interface answers several hooks, one for each of its switches, a switch under a
-  switch among them; Slider look makes the side bar's sliders see-through frosted glass on the
-  `slider_look` hook; Canvas surround colours the area round the canvas on the `interface_colour`
+  switch among them; Slider look makes the side bar's sliders see-through frosted glass, in a
+  colour of their own if asked, on the `slider_look` hook; Canvas surround colours the area round the canvas on the `interface_colour`
   hook's surround, or shows a picture picked for its `file` control there on the `surround_picture`
   hook; and Coloured brush previews tints the brush library's strokes on the `brush_preview_colour`
   hook.
@@ -110,7 +110,7 @@ one is on in the other, with its settings. What reaches each:
 | Actions: layer options, the Layers panel | yes | yes: under a layer's options and in Layer Actions |
 | Actions: frame options | yes | yes |
 | Actions at the pen (`pen`) | yes | no: no pen buttons |
-| The card: switches, sliders, choices, features | yes | yes |
+| The card: switches, sliders, choices, colours, features | yes | yes |
 | The card: `file` and `texture` controls | yes | yes: `file` controls (a picture or a sound: Import, Clear), folders, and textures picked in a Textures sheet (the app's grains, the plugin's pictures, one more added) |
 | Panels of rows | yes | partly: text, sliders, switches, choices, buttons and keys; rows of colours and brushes as discs on lines of their own under the row's label; `control` rows show texture controls as the card does |
 | Rings, drawn panels and web panels | yes | yes: a ring round the screen's middle, made smaller where the phone is narrower than it; a drawn panel and a web panel's page in sheets, as wide as the phone allows (a drawn panel's plugin told the size) |
@@ -196,7 +196,7 @@ the `paper` hook's grain 15, [features](#features), a row in the brush studio ke
 takes the place of kept it, and the marks of one it takes the place of 16, a feature taken from a
 plugin that stays and a set of brushes under a switch 19, the `panel_layout` hook 20, and
 [`folder` controls](#folders) and the `artwork_saved`, `video_exported` and `gallery_opened` hooks 22,
-and the `view_smooth` hook 23.
+the `view_smooth` hook 23, and [`colour` controls](#colours) and the `slider_look` hook's colour 25.
 
 ### Brushes it comes with
 
@@ -253,7 +253,7 @@ of [features](#features) has more.
 | `shown_times` | The value is shown multiplied by this: 100 shows .5 as 50 |
 | `at_least` | Shown in place of the number at the slider's lowest, such as `"Off"` |
 | `names` | A name for each of a slider's steps from its lowest, shown in place of the number |
-| `live` | The value goes in as the slider moves, rather than as it lets go |
+| `live` | The value goes in as the slider moves, rather than as it lets go. The row stays where and as big as it was until then, whatever the value moves (the interface's size, say), and the value is kept once, as it lets go |
 | `accepts` | What a `file` control takes: `"sound"`, a recording (the app reads it, keeps a minute of it at most with the plugin, and drops it with the plugin); or `"picture"` (interface 11), a PNG or a JPEG of 32 MiB at most, kept as it came |
 | `under` | The `key` of a switch it comes under: on the card it shows after that switch, while the switch is on (its value stays as it was while it's hidden). That switch is at the top of the list, or comes under one there (interface 6): two deep at most (three under a [feature](#features)) |
 | `place` | Where else a switch or a slider shows besides the card: `"canvas"`, see [below](#in-the-canvas-tab-on-a-key-and-with-each-artwork) |
@@ -333,6 +333,28 @@ clears that file control. The plugin is told a grain by its number in the Source
 there (a picture cleared) is still told as it was set, for the plugin to see that none is picked
 there. `starts` is a grain's number, 0 by default. It can't be in the Canvas tab, nor keep a
 setting the app used to have.
+
+### Colours
+
+A `colour` control (interface 25) is a colour someone picks on the app's own colour wheel. It stands
+for three sliders of the same plugin, which its card then leaves out:
+
+```json
+{ "key": "tint", "type": "colour", "label": "Colour", "hue": "hue", "saturation": "saturation", "brightness": "brightness" },
+{ "key": "hue", "type": "slider", "label": "Hue", "least": 0, "most": 360, "step": 1, "starts": 212 },
+{ "key": "saturation", "type": "slider", "label": "Saturation", "least": 0, "most": 1, "step": 0.01, "starts": 1 },
+{ "key": "brightness", "type": "slider", "label": "Brightness", "least": 0.4, "most": 1, "step": 0.01, "starts": 1 }
+```
+
+Its card shows its label and a round swatch; a tap opens the wheel by it, and a drag there sets the
+sliders as it goes, no further than each of them goes. The sliders keep the colour under their own
+keys and the plugin is told them as ever, so a plugin that had them can add a `colour` and nothing
+anyone set changes. The `colour` itself is always told as 0.
+
+The hue goes from 0 to 360, the saturation and brightness within 0 to 1. The three are the plugin's
+own, under the same switch (`under`) as the colour, and no other colour's. A `colour` has no `starts`
+and can't be in the Canvas tab, on a key or kept with an artwork. It takes one place of the most
+controls a plugin may have, its sliders one each. A plugin that is only a filter has none.
 
 ### Folders
 
@@ -929,8 +951,7 @@ library's strokes, the cards of the other libraries' too, but not the brush stud
 answers is used.
 
 Interface look's Coloured brush previews, which the app comes with, shows them in the colour being painted with,
-or in one of its own from its Hue, Saturation and Brightness, and the brush in use so too while
-its switch says.
+or in one of its own, and the brush in use so too while its switch says.
 
 ### `layer_label`
 
@@ -1048,8 +1069,8 @@ pictures with one picked shows none; an answer below -1 or past 255 stops the pl
 the plugins change, and the picture is read again only when the file changes. With several plugins on
 this hook, the first by id that answers is used.
 
-Interface look's Canvas surround, which the app comes with, gives the surround a colour from its Hue, Saturation
-and Brightness (black at none), or, with A picture of your own on, the picture picked for it.
+Interface look's Canvas surround, which the app comes with, gives the surround the colour picked
+for it, or, with A picture of your own on, the picture picked for it.
 
 ### `slider_look`
 
@@ -1063,12 +1084,14 @@ procraft_slider_look(what: i32) -> f32
 |---|---|
 | 0 | How opaque their tracks are, 0 (clear) to 1; the app's own are about .79 (.75 light) |
 | 1 | Whether what is behind them is frosted as the bar's glass is (1), rather than only softened as the app has it (0) |
+| 2 | Their colour, 0xRRGGBB as a number, as opaque as the first says or as the app's own are (interface 25) |
 
 Answer below 0 to leave a part as the app has it, as for one you don't know: more may come. An answer
-past 1, or that isn't a number, stops the plugin. It's asked as the plugins change. With several
-plugins on this hook, the first by id that answers each part is used.
+past 1 (past 0xFFFFFF for the colour), or that isn't a number, stops the plugin. It's asked as the
+plugins change. With several plugins on this hook, the first by id that answers each part is used.
 
-Interface look's Slider look, which the app comes with, makes the tracks frosted and as opaque as its Opacity says.
+Interface look's Slider look, which the app comes with, makes the tracks frosted and as opaque as its Opacity says,
+in a colour of their own with that switch on.
 
 ### `colour_panel`
 
@@ -2585,7 +2608,8 @@ layers' editors, interface 19 a feature taken from a plugin that stays (`takes`)
 under a switch and given as a plugin's it takes the place of (`brushes`), and an artwork's values
 kept for one it takes the place of, interface 20 the `panel_layout` hook, and interface 22 `folder`
 controls (one the whole plugin's, in a plugin of features) and the `artwork_saved`, `video_exported`
-and `gallery_opened` hooks, and interface 23 the `view_smooth` hook. What comes under a switch at
+and `gallery_opened` hooks, interface 23 the `view_smooth` hook, and interface
+25 `colour` controls and the `slider_look` hook's colour. What comes under a switch at
 the top of the list (a menu and a row in the brush studio too), taking the place of other plugins, a
 menu of its own, and controls in the Canvas tab, on a key or kept with each artwork need no newer
 interface: an older app shows every control, leaves the others where they are, shows no menu and

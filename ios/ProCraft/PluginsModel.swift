@@ -98,6 +98,10 @@ final class PluginsModel {
     var removing: PluginInfo?
     /// A texture control whose Textures sheet is open.
     var texturing: TextureAsk?
+    /// A plugin's colour whose wheel is open.
+    var colouring: PluginColorAsk?
+    /// The live slider a finger holds, its row shown where it was taken.
+    var holding: HeldPluginSlider?
     /// The panel a plugin's action showed, while it is open.
     private(set) var panel: PluginPanel?
     /// The panel a plugin draws itself, while it shows (`DrawnPanelView` paints its picture).
@@ -186,6 +190,7 @@ final class PluginsModel {
         let tracks = store.sliderLook()
         look.trackOpacity = tracks.trackOpacity
         look.tracksFrosted = tracks.frosted == true
+        look.trackColour = tracks.trackColour
         look.stepNotices = store.showsNotice(kind: .step)
         look.doneNotices = store.showsNotice(kind: .done)
         var scales: [InterfacePart: CGFloat] = [:]
@@ -350,7 +355,7 @@ final class PluginsModel {
                 keep(one.key, one.on ? "true" : "false")
             case let .slider(one):
                 keep(one.key, "\(one.value)")
-            case .file, .folder:
+            case .file, .folder, .colour:
                 break
             case let .texture(one):
                 keep(one.key, "\(one.value)")
@@ -364,6 +369,19 @@ final class PluginsModel {
         guard let landed = store.setSlider(key: slider.key, value: value) else { return }
         keep(slider.key, "\(landed)")
         changed()
+    }
+
+    /// A slider dragged to `value`: what it sets shows, and is kept once it is let go (`setSlider`).
+    func showSlider(_ slider: PluginSlider, _ value: Float) {
+        if store.setSlider(key: slider.key, value: value) != nil {
+            changed()
+        }
+    }
+
+    /// A plugin's colour set on the wheel (hue, saturation and brightness, 0 to 1 each): the sliders
+    /// it stands for kept as set on the card.
+    func setColour(_ key: String, hue: Float, saturation: Float, brightness: Float) {
+        keepControls(store.setColour(key: key, hue: hue, saturation: saturation, brightness: brightness))
     }
 
     /// A sound picked at `url` for a plugin's file control `key`: read in the background (any sound

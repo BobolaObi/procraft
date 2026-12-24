@@ -345,9 +345,7 @@ A card tapped opens its page, in the app (never the browser). It shows, in this 
   there. For one the app comes with, until its README can be read online, the one in the app's own
   file is shown, its words without pictures. With no README there is no line across either.
 
-**What it can do** is said on the import screen, before anything is installed, and for one installed
-by the row of that name on its card on the Plugins page, which shows the same words under it once
-tapped.
+What a plugin can do is said on the import screen, before anything is installed.
 
 ## 7. Install
 

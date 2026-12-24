@@ -49,7 +49,9 @@ class PocketMeasured32bTest {
                 x += 7
             }
         }
-        assertTrue(File("$dir/PocketAdjust.kt").readText().contains("val tip = popArrowX(stopX - left).toPx()"))
+        // the popover it opens, its arrow where that says
+        val stop = File("$dir/PocketAdjust.kt").readText().substringAfter("private fun StopColours(").substringBefore("\n}\n")
+        assertTrue(stop.contains("ColoursPopover(left, top, AdjustSize.PopHeight, popArrowX(stopX - left), ColourWheelSide.ABOVE, onClose)"))
     }
 
     @Test
@@ -85,6 +87,21 @@ class PocketMeasured32bTest {
         // it was laid in the page's scrolling column, under History, where only its keys' tops showed
         assertTrue(colours.contains("Popup(offset = at, properties = PopupProperties(focusable = false, clippingEnabled = false))"))
         assertFalse(colours.contains("Spacer(Modifier.height(8.dp))\n            HexKeypad"))
+    }
+
+    @Test
+    fun onlyAPluginsColourHasABrightnessSliderUnderTheDisc() {
+        val with = File(dir).walk().filter { it.extension == "kt" && it.readText().contains("brightnessSlider = true") }.map { it.name }.toList()
+        assertEquals(listOf("PocketPluginColour.kt"), with)
+        val colours = File("$dir/PocketColours.kt").readText()
+        // the Colours sheet, a gradient stop's and the onion skins' as they were
+        assertTrue(colours.contains("pickSwatch: (Int) -> Unit, brightnessSlider: Boolean = false,"))
+        // its hue and saturation stay as they are, down to black too
+        assertTrue(colours.contains("ColourLine(v, stops, PERCENT_STEP, false, Modifier.padding(top = BrightnessUnderDisc - ValueSize.LineTouch)) { pick(h, s, it) }"))
+        // the popover is taller by as much, so the disc is no smaller but on a screen too short for both
+        assertEquals(AdjustSize.PopTabsTop.value, AdjustSize.PopDiscTop.value + AdjustSize.PopDisc.value + 6.3f, 0.01f)
+        assertEquals(40f, BrightnessUnderDisc.value, 0f)
+        assertTrue(File("$dir/PocketPluginColour.kt").readText().contains("(s.PopHeight + BrightnessUnderDisc).coerceAtMost("))
     }
 
     @Test

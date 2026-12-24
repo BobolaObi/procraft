@@ -83,7 +83,7 @@ object PluginValues {
                 is io.github.artcraftandroid.procraft.core.PluginControl.Slider ->
                     if (io.github.artcraftandroid.procraft.core.pluginSliderWhole(c.control)) edit.putInt(c.control.key, kotlin.math.round(c.control.value).toInt()) else edit.putFloat(c.control.key, c.control.value)
                 is io.github.artcraftandroid.procraft.core.PluginControl.Texture -> edit.putInt(c.control.key, c.control.value)
-                is io.github.artcraftandroid.procraft.core.PluginControl.File, is io.github.artcraftandroid.procraft.core.PluginControl.Folder -> Unit
+                is io.github.artcraftandroid.procraft.core.PluginControl.File, is io.github.artcraftandroid.procraft.core.PluginControl.Folder, is io.github.artcraftandroid.procraft.core.PluginControl.Colour -> Unit
             }
         }
         edit.apply()

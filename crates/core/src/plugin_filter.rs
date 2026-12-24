@@ -508,7 +508,8 @@ mod tests {
             PluginControl::Switch { .. }
             | PluginControl::File { .. }
             | PluginControl::Texture { .. }
-            | PluginControl::Folder { .. } => None,
+            | PluginControl::Folder { .. }
+            | PluginControl::Colour { .. } => None,
         });
         assert_eq!(cut, Some(0.5));
         // Undo the same, and it stays open
@@ -741,7 +742,10 @@ mod tests {
                             s.plugin_filter_switch(control.key, !control.starts);
                             layer(&s);
                         }
-                        PluginControl::File { .. } | PluginControl::Texture { .. } | PluginControl::Folder { .. } => {}
+                        PluginControl::File { .. }
+                        | PluginControl::Texture { .. }
+                        | PluginControl::Folder { .. }
+                        | PluginControl::Colour { .. } => {}
                     }
                 }
                 assert_eq!(s.adjustment_shown().adjustment, Some(Adjustment::Plugin), "{id} stopped");

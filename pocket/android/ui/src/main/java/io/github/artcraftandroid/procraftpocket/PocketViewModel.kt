@@ -297,6 +297,9 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     /** The texture control whose Textures sheet is open (its key), over the card or the panel that showed it. */
     var texturesFor by mutableStateOf<String?>(null)
 
+    /** The plugin colour whose wheel is open, over the card or the panel that showed it. */
+    var colourFor by mutableStateOf<PluginColourAsked?>(null)
+
     /** The app's grains a texture control offers, in the order of their values (the first, Blank, for none), with their pictures: read once, off the main thread; empty until then. */
     var textureGrains by mutableStateOf<List<Pair<String, ImageBitmap?>>>(emptyList())
         private set
@@ -903,6 +906,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         alert = null
         delaysOpen = false
         texturesFor = null
+        colourFor = null
         pluginBrowse.closeWindow()
         brushScalingOpen = false
     }

@@ -2128,7 +2128,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "Pha màu ướt"),
     ("Wetness jitter", "Dao động độ ướt"),
     ("What came back can't be read.", "Không đọc được dữ liệu trả về."),
-    ("What it can do", "Tiện ích làm được gì"),
     ("What's new", "Có gì mới"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

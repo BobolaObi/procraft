@@ -171,6 +171,8 @@ struct PluginControlView: View {
             PluginTextureRow(texture: one) { model.showNotice($0, warning: true) }
         case let .folder(one):
             PluginFolderRow(folder: one) { model.showNotice($0, warning: true) }
+        case let .colour(one):
+            PluginColourRow(colour: one)
         }
     }
 }

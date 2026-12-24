@@ -11,15 +11,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use egui::emath::TSTransform;
 use egui::{Align2, Color32, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use procraft_core::{
-    PanelRow, PluginAction, PluginControl, PluginInfo, PluginPanel, PluginSlider, PluginSource, Plugins,
-    plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen,
-    plugin_slider_shown,
+    ColourWheelSide, PanelRow, PluginAction, PluginColour, PluginControl, PluginInfo, PluginPanel, PluginSlider,
+    PluginSource, Plugins, colour_wheel_place, plugin_colour_rgb, plugin_colour_within, plugin_slider_along,
+    plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown,
 };
 
 use crate::alert::{Alert, Answer};
 use crate::animated_export::Animated;
+use crate::colours::SWATCH_EDGE;
+use crate::compact_colours::{CompactColours, Picked};
 use crate::files::Format;
 use crate::icons;
 use crate::look::{Look, Themed, Weight, argb, cubic_bezier, highlight, mix, pc, text, text_in, wrapped};
@@ -34,6 +37,8 @@ pub(crate) use store_pages::StoreUi;
 const ACTIONS_WIDTH: f32 = 390.0;
 const TAB_IDLE: Themed = Themed(0xFFA3A3A3, 0xFF404040);
 const ACTIONS_GROUP: Themed = Themed(0x420C0C0C, 0xFFE8E8E8);
+/// The panel under a group, solid: under a slider's row held over everything.
+const HELD_UNDER: Themed = Themed(0xFF262626, 0xFFE6E6E6);
 const ACTIONS_SEPARATOR: Themed = Themed(0x06FFFFFF, 0xFFE2E2E2);
 const ACTIONS_ROW: Themed = Themed(0xFFA8A8A8, 0xFF393939);
 const ACTIONS_DISABLED: Themed = Themed(0xFF5E5E5E, 0xFFABABAB);
@@ -356,6 +361,7 @@ fn plugin_placed_rows(showing: &Showing) -> Vec<Row> {
         PluginControl::File { control } => Row::Button(kept_label(&control.label), None, None),
         PluginControl::Texture { control } => Row::Button(kept_label(&control.label), None, None),
         PluginControl::Folder { control } => Row::Button(kept_label(&control.label), None, None),
+        PluginControl::Colour { control } => Row::Button(kept_label(&control.label), None, None),
     });
     let actions = showing.plugin_actions.iter().map(|action| Row::Button(kept_label(&action.label), None, None));
     // each by its place, as far as a number counts
@@ -655,7 +661,10 @@ pub struct Actions {
     plugin_menu: Menu,
     plugin_choice: Option<PluginChoice>,
     /// A plugin's texture row clicked: the control's key, for the Textures sheet (interface 15).
-    textures_asked: Option<String>,
+    /// Or its colour row: the colour, and the swatch's place in the window, for its wheel.
+    asked: Asked,
+    /// A plugin's colour being picked on the wheel (interface 25).
+    colouring: Option<Colouring>,
     /// Remove tapped on a plugin's card: the question it asks, and the plugin's id.
     removing: Alert,
     /// Restricted mode being turned off: the warning it asks first.
@@ -691,6 +700,73 @@ struct PluginChoice {
     slider: PluginSlider,
     row: Rect,
     clicked: bool,
+}
+
+/// What a card's rows were clicked for, for what opens over the panel: a texture control's key, or a
+/// colour with its swatch as the window shows it.
+#[derive(Default)]
+struct Asked {
+    texture: Option<String>,
+    colour: Option<(PluginColour, Rect)>,
+    /// The live slider the pointer holds; what it sets shows as it goes ([`Actions::hold_slider`]).
+    hold: Option<HeldSlide>,
+}
+
+/// A live slider's row as the pointer took it: until it lets go the row stays where and as big as it
+/// was, over everything, whatever it sets moves (the interface's size, its own row with it), and the
+/// value goes by where the pointer is on that.
+struct HeldSlide {
+    slider: PluginSlider,
+    /// The row as it was laid out, its way to the window's points then, and the size of those.
+    cell: Rect,
+    to_window: TSTransform,
+    zoom: f32,
+    /// The value now, and whether it is set yet.
+    value: f32,
+    set: bool,
+    /// Let go in the frame just shown.
+    let_go: bool,
+}
+
+impl HeldSlide {
+    fn new(ctx: &egui::Context, slider: PluginSlider, cell: Rect, value: f32) -> HeldSlide {
+        let (to_window, zoom) = (panel::to_window(ctx), ctx.zoom_factor());
+        HeldSlide { slider, cell, to_window, zoom, value, set: false, let_go: false }
+    }
+
+    /// From the row as laid out to the window's points while those are `zoom` big.
+    fn place(&self, zoom: f32) -> TSTransform {
+        TSTransform::from_scaling(self.zoom / zoom) * self.to_window
+    }
+
+    /// The value with the pointer at `at` (points `zoom` big).
+    fn at(&self, at: Pos2, zoom: f32) -> f32 {
+        plugin_slider_at(self.slider.clone(), slide_along(self.cell, self.place(zoom).inverse() * at))
+    }
+}
+
+/// A plugin's colour on the app's own colour wheel: which, its swatch in the window, and the wheel.
+struct Colouring {
+    colour: PluginColour,
+    swatch: Rect,
+    wheel: CompactColours,
+}
+
+/// Where a colour wheel `size` big opens for the swatch at `swatch` in window `screen`
+/// ([`procraft_core::colour_wheel_place`]): its place, its arrow's tip (off it for none) and whether the
+/// arrow is under it. The side is the one its tallest page fits, so it stays as the page changes.
+fn wheel_place(swatch: Rect, size: egui::Vec2, screen: Rect) -> (Rect, f32, bool) {
+    let at = swatch.translate(-screen.min.to_vec2());
+    let tallest = crate::compact_colours::TALLEST;
+    let place =
+        colour_wheel_place(at.center().x, at.top(), at.bottom(), size.x, tallest, screen.width(), screen.height());
+    let left = screen.left() + place.left;
+    let rect = |top: f32| Rect::from_min_size(pos2(left, top), size);
+    match place.side {
+        ColourWheelSide::Above => (rect(swatch.top() - size.y), left + place.tip, true),
+        ColourWheelSide::Below => (rect(swatch.bottom()), left + place.tip, false),
+        ColourWheelSide::Over => (rect(screen.top() + place.top), f32::NEG_INFINITY, true),
+    }
 }
 
 type Swipes = HashMap<(usize, usize), Swipe>;
@@ -743,7 +819,10 @@ impl Actions {
                 let to = plugin_slider_choice(control.clone(), next);
                 prefs.plugins.set_slider(control.key.clone(), to).is_some()
             }
-            PluginControl::File { .. } | PluginControl::Texture { .. } | PluginControl::Folder { .. } => false,
+            PluginControl::File { .. }
+            | PluginControl::Texture { .. }
+            | PluginControl::Folder { .. }
+            | PluginControl::Colour { .. } => false,
         };
         changed.then_some(Act::Prefs)
     }
@@ -755,7 +834,103 @@ impl Actions {
 
     /// The key of the texture control whose row was last clicked, once: its Textures sheet opens.
     pub fn take_textures_asked(&mut self) -> Option<String> {
-        self.textures_asked.take()
+        self.asked.texture.take()
+    }
+
+    /// The live slider held, once a frame after the panel: its row over everything where it was taken,
+    /// and what the pointer sets it to. Whether to keep what changed, if anything did: only as it is
+    /// let go. A touch taken away has it go back to where it was.
+    pub fn hold_slider(&mut self, ctx: &egui::Context, prefs: &Prefs) -> Option<bool> {
+        if self.asked.hold.as_ref().is_some_and(|h| h.let_go) {
+            self.asked.hold = None;
+        }
+        let held = self.asked.hold.as_mut()?;
+        let zoom = ctx.zoom_factor();
+        // (where the pointer is by this frame's events alone: an earlier one's were in the points then)
+        let (at, down, cancelled) = ctx.input(|i| {
+            let at = i.events.iter().rev().find_map(|e| match e {
+                egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } => Some(*at),
+                _ => None,
+            });
+            let cancel = |e: &egui::Event| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. });
+            (at, i.pointer.any_down(), i.events.iter().any(cancel))
+        });
+        let mut changed = None;
+        let to = if cancelled { held.slider.value } else { at.map_or(held.value, |at| held.at(at, zoom)) };
+        if to != held.value || !held.set {
+            held.value = to;
+            held.set = true;
+            prefs.plugins.set_slider(held.slider.key.clone(), to);
+            changed = Some(false);
+            ctx.request_repaint();
+        }
+        if cancelled || !down {
+            held.let_go = true;
+            changed = Some(!cancelled);
+            ctx.request_repaint();
+        }
+        let layer = egui::LayerId::new(Order::Tooltip, Id::unique("held slider")); // i18n: literal
+        ctx.set_transform_layer(layer, held.place(zoom));
+        let painter = ctx.layer_painter(layer).with_clip_rect(held.cell);
+        painter.rect_filled(held.cell, 0, argb(HELD_UNDER));
+        painter.rect_filled(held.cell, 0, argb(ACTIONS_GROUP));
+        let (shown, along) =
+            (plugin_slider_shown(held.slider.clone(), to), plugin_slider_along(held.slider.clone(), to));
+        slide_look(&painter, held.cell, &held.slider.label, &shown, along);
+        changed
+    }
+
+    /// The pointer holds a live slider: what it sets shows as it goes.
+    pub fn holds_slider(&self) -> bool {
+        self.asked.hold.as_ref().is_some_and(|h| !h.let_go)
+    }
+
+    /// The colour wheel over everything while a plugin's colour is picked: a colour row just clicked
+    /// opens it, a drag sets the colour as it goes, a click off it or Escape closes it. Palettes and
+    /// Harmony as the Colours panel has them (`palettes`, `harmony`, on a canvas in P3 if `p3`). True
+    /// when the colour changed.
+    pub fn colour_wheel(
+        &mut self,
+        ctx: &egui::Context,
+        look: &mut Look,
+        prefs: &mut Prefs,
+        (palettes, harmony, p3): (&procraft_core::Palettes, crate::colours::HarmonyKind, bool),
+    ) -> bool {
+        if let Some((colour, swatch)) = self.asked.colour.take() {
+            let rgb = plugin_colour_rgb(colour.clone());
+            let mut wheel = CompactColours::new(rgb, 0.0);
+            // as its sliders have it, so a grey or black keeps its hue
+            wheel.hsv = [colour.hue.value / 360.0, colour.saturation.value, colour.brightness.value];
+            wheel.before = Some(wheel.hsv);
+            wheel.brightness_slider = true;
+            self.colouring = Some(Colouring { colour, swatch, wheel });
+        }
+        let Some(open) = self.colouring.as_mut() else { return false };
+        let (rect, tip, below) = wheel_place(open.swatch, open.wheel.size(), ctx.content_rect());
+        open.wheel.arrow_below = below;
+        let picked = open.wheel.show(ctx, look, rect, tip, palettes, harmony, p3);
+        match picked {
+            Some(Picked::Colour(_)) => {
+                // no further than its sliders go
+                let [h, s, b] = open.wheel.hsv;
+                if let [h, s, b] = plugin_colour_within(open.colour.clone(), h, s, b)[..] {
+                    open.wheel.hsv = [h, s, b];
+                }
+                let [h, s, b] = open.wheel.hsv;
+                !prefs.plugins.set_colour(open.colour.key.clone(), h, s, b).is_empty()
+            }
+            picked => {
+                if picked == Some(Picked::Closed) || crate::ui::escape(ctx) {
+                    self.colouring = None;
+                }
+                false
+            }
+        }
+    }
+
+    /// The colour wheel's hex keypad takes the keys.
+    pub fn takes_keys(&self) -> bool {
+        self.colouring.as_ref().is_some_and(|c| c.wheel.takes_keys())
     }
 
     /// Shows the panel hanging from `button`; returns where it is (points) and what a row asked. A setting changed in `prefs` returns
@@ -1021,6 +1196,9 @@ impl Actions {
     pub fn modal(&self) -> bool {
         self.scaling.is_open()
             || self.plugin_menu.is_open()
+            || self.colouring.is_some()
+            || self.asked.colour.is_some()
+            || self.asked.hold.is_some()
             || self.curve.menu_open()
             || self.removing.is_open()
             || self.restricting.is_open()
@@ -1052,6 +1230,8 @@ impl Actions {
         self.shown_tab = self.tab;
         self.scaling.close();
         self.plugin_menu.close();
+        self.colouring = None;
+        self.asked = Asked::default();
         self.curve.close();
         self.swipes.clear();
         self.card_press = None;
@@ -1314,7 +1494,7 @@ impl Actions {
         let searching = !self.store.installed_query.trim().is_empty();
         let restricted_on = prefs.plugins.restricted();
         let show: Vec<bool> = shown.iter().map(|p| self.store.matches(p)).collect();
-        let (mut store_click, mut update, mut can_do) = (None, None, None);
+        let (mut store_click, mut update) = (None, None);
         let total = shown.len();
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ScrollArea::vertical()
@@ -1351,10 +1531,9 @@ impl Actions {
                                     &mut self.plugin_moved,
                                     &mut self.plugin_action,
                                     &mut self.plugin_choice,
-                                    &mut self.textures_asked,
+                                    &mut self.asked,
                                     &mut remove,
                                     &mut update,
-                                    &mut can_do,
                                     &extra,
                                 )
                             })
@@ -1432,9 +1611,6 @@ impl Actions {
         }
         if let Some(id) = update {
             self.store.update(ui.ctx(), &plugins, id);
-        }
-        if let Some(id) = can_do {
-            self.store.show_can_do(&plugins, id);
         }
         if self.plugin_action.is_some() {
             return Some(Tapped::Act(Act::PluginAction));
@@ -1695,13 +1871,20 @@ fn feature_head_height(painter: &Painter, feature: &procraft_core::PluginFeature
     2.0 * FEATURE_PAD + FEATURE_NAME + said
 }
 
+/// A colour row's round swatch, on its row `cell`.
+fn colour_swatch(cell: Rect) -> Rect {
+    const RADIUS: f32 = 14.0;
+    Rect::from_center_size(pos2(cell.right() - 16.0 - RADIUS, cell.center().y), vec2(RADIUS, RADIUS) * 2.0)
+}
+
 /// How tall `control` is as a card's row, its line above it with it.
 fn control_height(control: &PluginControl) -> f32 {
     match control {
         PluginControl::Switch { .. }
         | PluginControl::File { .. }
         | PluginControl::Texture { .. }
-        | PluginControl::Folder { .. } => 1.0 + ROW_HEIGHT,
+        | PluginControl::Folder { .. }
+        | PluginControl::Colour { .. } => 1.0 + ROW_HEIGHT,
         PluginControl::Slider { control } if !plugin_slider_choices(control.clone()).is_empty() => 1.0 + ROW_HEIGHT,
         PluginControl::Slider { .. } => 1.0 + SLIDE_HEIGHT,
     }
@@ -1716,8 +1899,6 @@ enum CardRow {
     Update,
     TurnOn,
     TurnOff,
-    /// What it can do, shown under this row or no more.
-    CanDo,
     Remove,
 }
 
@@ -1733,14 +1914,10 @@ fn card_rows(plugin: &PluginInfo, update: bool) -> Vec<CardRow> {
     }
     rows.push(if plugin.on { CardRow::TurnOff } else { CardRow::TurnOn });
     if plugin.source == PluginSource::File {
-        rows.push(CardRow::CanDo);
         rows.push(CardRow::Remove);
     }
     rows
 }
-
-/// The room under what a plugin can do, on its card.
-const CAN_DO_FOOT: f32 = 12.0;
 
 /// How tall `plugin`'s card is, `width` wide.
 fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32, extra: &store_pages::CardExtra) -> f32 {
@@ -1765,10 +1942,7 @@ fn plugin_height(painter: &Painter, plugin: &PluginInfo, width: f32, extra: &sto
         top + plugin.features.iter().map(|f| 1.0 + feature_head_height(painter, f, width) + under(f)).sum::<f32>()
     };
     let rows = card_rows(plugin, extra.update).len() as f32 * (1.0 + ROW_HEIGHT);
-    let can_do = extra.can_do.as_ref().map_or(0.0, |words| {
-        wrapped(painter, words, 14.0, Weight::Regular, Color32::WHITE, inside).size().y + CAN_DO_FOOT
-    });
-    PLUGIN_HEAD + said.size().y + store_pages::PLUGIN_BYLINE + note + problem + PLUGIN_FOOT + controls + rows + can_do
+    PLUGIN_HEAD + said.size().y + store_pages::PLUGIN_BYLINE + note + problem + PLUGIN_FOOT + controls + rows
 }
 
 /// `plugin` as a card: its name and tag, what it does, what is the matter with it, its controls
@@ -1829,10 +2003,9 @@ fn plugin_card(
     moved: &mut Option<(String, f32)>,
     action: &mut Option<String>,
     choice: &mut Option<PluginChoice>,
-    textures: &mut Option<String>,
+    asked: &mut Asked,
     remove: &mut Option<PluginInfo>,
     update: &mut Option<String>,
-    can_do: &mut Option<String>,
     extra: &store_pages::CardExtra,
 ) -> (bool, egui::Response, Rect) {
     let width = ui.available_width();
@@ -1872,7 +2045,7 @@ fn plugin_card(
         for (i, control) in plugin.top.iter().enumerate() {
             painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
             y += 1.0;
-            changed |= card_control(ui, &painter, area, &mut y, (g, 90 + i), control, plugins, moved, choice, textures);
+            changed |= card_control(ui, &painter, area, &mut y, (g, 90 + i), control, plugins, moved, choice, asked);
         }
         // made of features: each a heading with its switch, what comes under it while it is on
         for (f, feature) in plugin.features.iter().enumerate() {
@@ -1912,7 +2085,7 @@ fn plugin_card(
                 painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
                 y += 1.0;
                 let at = (g, (f + 1) * 100 + i);
-                changed |= card_control(ui, &painter, area, &mut y, at, control, plugins, moved, choice, textures);
+                changed |= card_control(ui, &painter, area, &mut y, at, control, plugins, moved, choice, asked);
             }
             for (a, act) in feature.actions.iter().enumerate() {
                 painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
@@ -1929,7 +2102,7 @@ fn plugin_card(
         for (i, control) in plugin.controls.iter().enumerate().filter(|_| controls_show(plugin)) {
             painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
             y += 1.0;
-            changed |= card_control(ui, &painter, area, &mut y, (g, i), control, plugins, moved, choice, textures);
+            changed |= card_control(ui, &painter, area, &mut y, (g, i), control, plugins, moved, choice, asked);
         }
     }
     for (r, row) in card_rows(plugin, extra.update).into_iter().enumerate() {
@@ -1941,7 +2114,6 @@ fn plugin_card(
             CardRow::Update => (tr("Update"), argb(pc::ACCENT)),
             CardRow::TurnOn => (tr("Turn on"), argb(ACTIONS_ROW)),
             CardRow::TurnOff => (tr("Turn off"), argb(ACTIONS_ROW)),
-            CardRow::CanDo => (tr("What it can do"), argb(ACTIONS_ROW)),
             CardRow::Remove => (tr("Remove"), argb(ACTIONS_ROW)),
         };
         let at = pos2(cell.left() + 16.0, cell.center().y);
@@ -1957,17 +2129,10 @@ fn plugin_card(
                 CardRow::TurnOn | CardRow::TurnOff => {
                     changed |= plugins.set_on(plugin.id.clone(), !plugin.on);
                 }
-                CardRow::CanDo => *can_do = Some(plugin.id.clone()),
                 CardRow::Remove => *remove = Some(plugin.clone()),
             }
         }
         y += 1.0 + ROW_HEIGHT;
-        if let (CardRow::CanDo, Some(words)) = (row, &extra.can_do) {
-            let said = wrapped(&painter, words, 14.0, Weight::Regular, argb(ACTIONS_ROW), inside);
-            let height = said.size().y;
-            crate::look::draw_layout(&painter, pos2(left, y), said, argb(ACTIONS_ROW));
-            y += height + CAN_DO_FOOT;
-        }
     }
     (changed, head, area)
 }
@@ -1985,7 +2150,7 @@ fn card_control(
     plugins: &Plugins,
     moved: &mut Option<(String, f32)>,
     choice: &mut Option<PluginChoice>,
-    textures: &mut Option<String>,
+    asked: &mut Asked,
 ) -> bool {
     let width = area.width();
     let mut changed = false;
@@ -2016,6 +2181,25 @@ fn card_control(
             }
             *y += ROW_HEIGHT;
         }
+        PluginControl::Slider { control } if control.live => {
+            // shown where it was taken while it is held, not here
+            let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, SLIDE_HEIGHT));
+            let set = slide_touch(ui, cell, (g, i));
+            if asked.hold.as_ref().is_none_or(|h| h.slider.key != control.key) {
+                let shown = plugin_slider_shown(control.clone(), control.value);
+                slide_look(painter, cell, &control.label, &shown, plugin_slider_along(control.clone(), control.value));
+                if let Some(at) = set {
+                    let to = plugin_slider_at(control.clone(), at);
+                    if ui.input(|i| i.pointer.any_down()) {
+                        asked.hold = Some(HeldSlide::new(ui.ctx(), control.clone(), cell, to));
+                    } else {
+                        // pressed and let go within a frame
+                        changed |= plugins.set_slider(control.key.clone(), to).is_some();
+                    }
+                }
+            }
+            *y += SLIDE_HEIGHT;
+        }
         PluginControl::Slider { control } => {
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, SLIDE_HEIGHT));
             let held = moved.as_ref().filter(|(key, _)| *key == control.key).map(|(_, value)| *value);
@@ -2023,14 +2207,23 @@ fn card_control(
             let shown = plugin_slider_shown(control.clone(), value);
             let along = plugin_slider_along(control.clone(), value);
             if let Some(at) = slide_row(ui, cell, &control.label, &shown, along, (g, i)) {
-                let to = plugin_slider_at(control.clone(), at);
-                if control.live {
-                    changed |= plugins.set_slider(control.key.clone(), to).is_some();
-                } else {
-                    *moved = Some((control.key.clone(), to));
-                }
+                *moved = Some((control.key.clone(), plugin_slider_at(control.clone(), at)));
             }
             *y += SLIDE_HEIGHT;
+        }
+        PluginControl::Colour { control } => {
+            // its label, a round swatch of the colour; a click opens the colour wheel
+            let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, ROW_HEIGHT));
+            let at = pos2(cell.left() + 16.0, cell.center().y);
+            text(painter, at, Align2::LEFT_CENTER, &control.label, 17.0, Weight::Regular, argb(ACTIONS_ROW));
+            let swatch = colour_swatch(cell);
+            let fill = crate::colours::srgb(crate::colours::of_hex(plugin_colour_rgb((**control).clone())));
+            painter.circle(swatch.center(), swatch.width() / 2.0, fill, egui::Stroke::new(1.0, argb(SWATCH_EDGE)));
+            if ui.interact(cell, ui.scope_id().with(("plugin colour", g, i)), Sense::click()).clicked() {
+                // i18n: literal
+                asked.colour = Some(((**control).clone(), crate::panel::to_window(ui.ctx()).mul_rect(swatch)));
+            }
+            *y += ROW_HEIGHT;
         }
         PluginControl::Texture { control } => {
             // its label, the texture chosen in blue; a click opens the Textures sheet
@@ -2041,7 +2234,7 @@ fn card_control(
             let shown = crate::textures::chosen_name(plugins, control);
             text(painter, right, Align2::RIGHT_CENTER, &shown, 17.0, Weight::Regular, argb(pc::ACCENT));
             if ui.interact(cell, ui.scope_id().with(("plugin texture", g, i)), Sense::click()).clicked() {
-                *textures = Some(control.key.clone());
+                asked.texture = Some(control.key.clone());
             }
             *y += ROW_HEIGHT;
         }
@@ -2514,7 +2707,7 @@ pub fn plugin_panel(
                                         painter.circle_filled(centre, 12.0, fill);
                                     }
                                     let spot = Rect::from_center_size(centre, vec2(SWATCH_STEP, cell.height()));
-                                    let id = ui.scope_id().with(("plugin colour", i, at));
+                                    let id = ui.scope_id().with(("plugin colour", i, at)); // i18n: literal
                                     if ui.interact(spot, id, Sense::click()).clicked() {
                                         asked = Some(PanelTouch::Touch(row_at, at as f32));
                                     }
@@ -2865,13 +3058,29 @@ fn group_height_of(rows: &[&Row]) -> f32 {
 /// A slider row at `cell`: the name and value on top, the bar under them, blue up to a small white
 /// knob; dragged or tapped along, it goes there. Returns where it was set (0..1), while held.
 fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (usize, usize)) -> Option<f32> {
-    let inset = 16.0;
+    let set = slide_touch(ui, cell, id);
+    slide_look(ui.painter(), cell, label, value, fraction);
+    set
+}
+
+/// How far in from its row's sides a slider's track runs.
+const SLIDE_INSET: f32 = 16.0;
+
+/// How far along the slider row `cell`'s track (0..1) `at` is.
+fn slide_along(cell: Rect, at: Pos2) -> f32 {
+    ((at.x - cell.left() - SLIDE_INSET) / (cell.width() - 2.0 * SLIDE_INSET)).clamp(0.0, 1.0)
+}
+
+/// Where the slider row at `cell` was set (0..1), while held.
+fn slide_touch(ui: &Ui, cell: Rect, id: (usize, usize)) -> Option<f32> {
     let response = ui.interact(cell, ui.scope_id().with(("slide", id)), Sense::click_and_drag());
-    let set = (response.is_pointer_button_down_on() || response.clicked())
-        .then(|| response.interact_pointer_pos())
-        .flatten()
-        .map(|p| ((p.x - cell.left() - inset) / (cell.width() - 2.0 * inset)).clamp(0.0, 1.0));
-    let painter = ui.painter();
+    let held = response.is_pointer_button_down_on() || response.clicked();
+    held.then(|| response.interact_pointer_pos()).flatten().map(|p| slide_along(cell, p))
+}
+
+/// A slider row as it looks at `cell`, `fraction` along.
+fn slide_look(painter: &Painter, cell: Rect, label: &str, value: &str, fraction: f32) {
+    let inset = SLIDE_INSET;
     let (name_at, value_at) = (pos2(cell.left() + 16.0, cell.top() + 9.0), pos2(cell.right() - 19.0, cell.top() + 9.0));
     let shown = text(painter, value_at, Align2::RIGHT_TOP, value, 17.0, Weight::Regular, argb(SLIDE_VALUE));
     let room = shown.left() - LABEL_GAP - name_at.x;
@@ -2882,7 +3091,6 @@ fn slide_row(ui: &Ui, cell: Rect, label: &str, value: &str, fraction: f32, id: (
     painter.rect_filled(Rect::from_min_max(pos2(from, y - 1.5), pos2(to, y + 1.5)), 0, argb(SLIDE_TRACK));
     painter.rect_filled(Rect::from_min_max(pos2(from, y - 1.5), pos2(x, y + 1.5)), 0, argb(pc::ACCENT));
     painter.rect_filled(Rect::from_center_size(pos2(x, y), vec2(16.0, 10.0)), 5, Color32::WHITE);
-    set
 }
 
 /// A plugin panel's row of keys in `cell`: `keys` whole at its end, and `label` in the room they
@@ -3682,8 +3890,8 @@ mod tests {
         assert!(page.prefs.plugins.set_on("org.example.plugin".to_owned(), true));
         page.frame(Vec::new());
         page.frame(Vec::new());
-        // a row above Turn off, What it can do and Remove, not a slider: a click opens the menu and sets nothing
-        let row = page.on_row(0, 3.0);
+        // a row above Turn off and Remove, not a slider: a click opens the menu and sets nothing
+        let row = page.on_row(0, 2.0);
         assert!(!page.tap(row));
         assert!(page.actions.plugin_menu.is_open());
         assert_eq!(page.slider_value(), 0.0);
@@ -3717,7 +3925,7 @@ mod tests {
         assert_eq!(page.cards().len(), 1);
         assert!(page.list()[0].on);
         assert_eq!(page.prefs.plugins.filters().len(), 1);
-        let at = page.on_row(0, 2.0);
+        let at = page.on_row(0, 1.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         assert!(page.prefs.plugins.filters().is_empty(), "off, it isn't under Adjustments");
@@ -3735,11 +3943,11 @@ mod tests {
         page.frame(Vec::new());
         assert_eq!(page.cards().len(), 1);
         assert!(!page.list()[0].on);
-        let at = page.on_row(0, 2.0);
+        let at = page.on_row(0, 1.0);
         assert!(page.tap(at));
         assert!(page.list()[0].on);
         // on, its slider shows over the same two rows
-        let at = page.on_row(0, 2.0);
+        let at = page.on_row(0, 1.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         page.remove(0);
@@ -3759,17 +3967,13 @@ mod tests {
         assert!(list.len() >= 8, "{list:?}");
         for plugin in &list {
             assert!(plugin.source == PluginSource::File && !plugin.on, "{plugin:?}");
-            assert!(
-                matches!(card_rows(plugin, false)[..], [CardRow::TurnOn, CardRow::CanDo, CardRow::Remove]),
-                "{}",
-                plugin.name
-            );
+            assert!(matches!(card_rows(plugin, false)[..], [CardRow::TurnOn, CardRow::Remove]), "{}", plugin.name);
         }
         // its first row turns it on, and off again
-        let at = page.on_row(0, 2.0);
+        let at = page.on_row(0, 1.0);
         assert!(page.tap(at));
         assert!(page.list()[0].on);
-        let at = page.on_row(0, 2.0);
+        let at = page.on_row(0, 1.0);
         assert!(page.tap(at));
         assert!(!page.list()[0].on);
         // its last removes it, and it isn't added again on the next start
@@ -4127,7 +4331,7 @@ mod tests {
                         moved,
                         &mut None,
                         &mut None,
-                        &mut None,
+                        &mut Asked::default(),
                         &mut None,
                         &mut None,
                         &mut None,
@@ -4667,16 +4871,10 @@ mod tests {
         for gone in ["Install", "Update", "Turn on", "What's new", "What it can do"] {
             assert!(drawn(&shapes, gone).is_none(), "{gone}");
         }
-        // what it can do: on its card on the Plugins page, once its row is clicked, until it is again
+        // nor on its card on the Plugins page
         page.actions.store.close_window();
-        let says = page.prefs.plugins.what_it_can_do("org.example.plugin".to_owned()).unwrap();
-        for shown in [true, false] {
-            let shapes = run_shown(&mut page, Vec::new()).1;
-            let row = drawn(&shapes, "What it can do").expect("its row");
-            tap_shown(&mut page, row);
-            let shapes = run_shown(&mut page, Vec::new()).1;
-            assert_eq!(drawn(&shapes, &says).is_some(), shown);
-        }
+        let shapes = run_shown(&mut page, Vec::new()).1;
+        assert!(drawn(&shapes, "Remove").is_some() && drawn(&shapes, "What it can do").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4802,10 +5000,424 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    const LOOK: &str = "io.github.artcraftandroid.interface-look";
+
+    /// The Plugins tab with Interface look on, first, its Interface colour shown, and the palettes the
+    /// wheel has; all kept in the folder given back.
+    fn with_look(name: &str) -> (Page, Arc<procraft_core::Palettes>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("procraft-actions-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut page = Page::new();
+        page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
+        let plugins = &page.prefs.plugins;
+        assert_eq!(plugins.move_plugin(LOOK.to_owned(), 0), None);
+        assert!(plugins.set_on(LOOK.to_owned(), true));
+        for switch in ["interface", "colour"] {
+            assert!(plugins.set_switch(format!("{LOOK}.{switch}"), true), "{switch}");
+        }
+        let palettes = procraft_core::Palettes::open(dir.join("palettes.json").to_string_lossy().into_owned());
+        (page, palettes, dir)
+    }
+
+    /// A frame of the Plugins tab's list `up` points further up than the tests' own in a window `screen`
+    /// big, the colour wheel over it, on `ctx`: whether the wheel changed a colour, and what was drawn.
+    fn wheel_frame(
+        page: &mut Page,
+        ctx: &egui::Context,
+        palettes: &procraft_core::Palettes,
+        (screen, up): (egui::Vec2, f32),
+        events: Vec<Event>,
+    ) -> (bool, egui::FullOutput) {
+        page.time += 1.0 / 60.0;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+            time: Some(page.time),
+            events,
+            ..RawInput::default()
+        };
+        let Page { look, actions, prefs, .. } = page;
+        let mut changed = false;
+        let output = ctx.clone().run_ui(raw, |ui| {
+            let _ = actions.plugins_list(ui, look, plugin_list().translate(vec2(0.0, -up)), prefs);
+            let harmony = crate::colours::HarmonyKind::Complementary;
+            changed |= actions.colour_wheel(&ui.ctx().clone(), look, prefs, (palettes, harmony, false));
+        });
+        (changed, output)
+    }
+
+    #[test]
+    fn a_colour_row_opens_the_wheel_which_sets_the_colour_as_it_is_dragged() {
+        let (mut page, palettes, dir) = with_look("wheel");
+        let ctx = page.ctx.clone();
+        let window = (vec2(1200.0, 1600.0), 0.0);
+        let frame = |page: &mut Page, events| wheel_frame(page, &ctx, &palettes, window, events);
+        frame(&mut page, Vec::new());
+        let shapes = frame(&mut page, Vec::new()).1.shapes;
+        assert!(drawn_all(&shapes, "Hue").is_empty() && drawn_all(&shapes, "Saturation").is_empty());
+        let row = drawn_all(&shapes, "Colour")[0];
+        let first = page.prefs.plugins.accent_colour().unwrap();
+        for events in [vec![Event::PointerMoved(row)], vec![press(row, true)], vec![press(row, false)], Vec::new()] {
+            assert!(!frame(&mut page, events).0);
+        }
+        let open = page.actions.colouring.as_ref().expect("the wheel is open");
+        assert!(page.actions.modal(), "what is under it takes no click");
+        assert_eq!(open.wheel.before, Some(open.wheel.hsv));
+        let (rect, _, below) = wheel_place(open.swatch, open.wheel.size(), Rect::from_min_size(Pos2::ZERO, window.0));
+        // the disc's middle: half as strong and half as bright as it goes
+        let top = rect.top() + if below { 0.0 } else { panel::ARROW_HEIGHT };
+        let middle = pos2(rect.center().x, top + crate::compact_colours::TITLE + 4.0 + 120.0);
+        let brightness = |page: &Page| {
+            let card = page.list().into_iter().find(|p| p.id == LOOK).unwrap();
+            let found = card.controls.iter().find_map(|c| match c {
+                PluginControl::Colour { control } => Some(control.brightness.value),
+                _ => None,
+            });
+            found.unwrap()
+        };
+        frame(&mut page, vec![Event::PointerMoved(middle)]);
+        frame(&mut page, vec![press(middle, true)]);
+        let mut live = Vec::new();
+        for down in [8.0, 16.0, 30.0, 50.0, 70.0] {
+            let at = middle + vec2(0.0, down);
+            assert!(frame(&mut page, vec![Event::PointerMoved(at)]).0, "{down}: told at each step");
+            live.push(page.prefs.plugins.accent_colour().unwrap());
+        }
+        assert!(live[0] != first && live.windows(2).any(|w| w[0] != w[1]), "{live:x?}");
+        // down to black, the knob and the interface with it
+        assert_eq!(brightness(&page), 0.0);
+        assert_eq!(page.actions.colouring.as_ref().unwrap().wheel.hsv[2], 0.0);
+        assert_eq!(page.prefs.plugins.accent_colour(), Some(0));
+        frame(&mut page, vec![press(middle + vec2(0.0, 70.0), false)]);
+        // the colour it had, at the title's right: a click goes back to it
+        let was = pos2(rect.right() - 16.0 - 32.0, top + 22.0);
+        for events in [vec![Event::PointerMoved(was)], vec![press(was, true)], vec![press(was, false)], Vec::new()] {
+            frame(&mut page, events);
+        }
+        assert_eq!(page.prefs.plugins.accent_colour(), Some(first));
+        // a click beside it closes it, and nothing under it takes that
+        let on = page.list();
+        let off = pos2(row.x, plugin_list().top() + 20.0);
+        assert!(!rect.contains(off));
+        for events in [vec![Event::PointerMoved(off)], vec![press(off, true)], vec![press(off, false)], Vec::new()] {
+            frame(&mut page, events);
+        }
+        assert!(page.actions.colouring.is_none() && !page.actions.modal());
+        assert_eq!(page.list(), on);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The colour `key` of Interface look's card, as it is now.
+    fn look_colour(page: &Page, key: &str) -> PluginColour {
+        let card = page.list().into_iter().find(|p| p.id == LOOK).unwrap();
+        let found = card.controls.into_iter().find_map(|c| match c {
+            PluginControl::Colour { control } if control.key == format!("{LOOK}.{key}") => Some(*control),
+            _ => None,
+        });
+        found.unwrap()
+    }
+
+    #[test]
+    fn the_brightness_slider_under_the_disc_goes_to_black_and_back_and_the_disc_with_it() {
+        let (mut page, palettes, dir) = with_look("wheel-brightness");
+        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.canvas_surround"), true));
+        for key in ["accent", "surround"] {
+            let ctx = page.ctx.clone();
+            let window = (vec2(1200.0, 1600.0), 0.0);
+            let frame = |page: &mut Page, events| wheel_frame(page, &ctx, &palettes, window, events).0;
+            page.prefs.plugins.set_colour(format!("{LOOK}.{key}"), 0.25, 0.6, 0.8);
+            let swatch = Rect::from_center_size(pos2(600.0, 800.0), vec2(28.0, 28.0));
+            page.actions.asked.colour = Some((look_colour(&page, key), swatch));
+            frame(&mut page, Vec::new());
+            let hsv = |page: &Page| page.actions.colouring.as_ref().unwrap().wheel.hsv;
+            let set = |page: &Page| {
+                let c = look_colour(page, key);
+                [c.hue.value / 360.0, c.saturation.value, c.brightness.value]
+            };
+            let first = hsv(&page);
+            assert_eq!(first, set(&page));
+            let size = page.actions.colouring.as_ref().unwrap().wheel.size();
+            let (rect, _, below) = wheel_place(swatch, size, Rect::from_min_size(Pos2::ZERO, window.0));
+            let top = rect.top() + if below { 0.0 } else { panel::ARROW_HEIGHT } + crate::compact_colours::TITLE;
+            // the slider is the disc's width, in the 36 under its 250
+            let at = |v: f32| pos2(rect.left() + 10.0 + 240.0 * v, top + 250.0 + 18.0);
+            let go = |page: &mut Page, to: Pos2| {
+                frame(page, vec![Event::PointerMoved(to)]);
+                (hsv(page), set(page))
+            };
+            go(&mut page, at(0.8));
+            frame(&mut page, vec![press(at(0.8), true)]);
+            for v in [0.5, 0.2, 0.0, -0.1, 0.0, 0.3, 0.9] {
+                let (shown, kept) = go(&mut page, at(v));
+                assert_eq!(shown[..2], first[..2], "{key} {v}: its hue and saturation stay");
+                assert!((shown[2] - v.max(0.0)).abs() < 0.006, "{key} {v}: {shown:?}");
+                assert_eq!(kept[..2], first[..2], "{key} {v}");
+                assert!((kept[2] - v.max(0.0)).abs() < 0.006, "{key} {v}: {kept:?}");
+                if v <= 0.0 {
+                    assert_eq!(plugin_colour_rgb(look_colour(&page, key)), 0, "{key}: black");
+                }
+            }
+            frame(&mut page, vec![press(at(0.9), false)]);
+            // the disc's middle: half as bright as it goes, and the slider's knob goes there
+            let middle = pos2(rect.center().x, top + 4.0 + 120.0);
+            go(&mut page, middle);
+            frame(&mut page, vec![press(middle, true)]);
+            frame(&mut page, vec![Event::PointerMoved(middle + vec2(0.0, 1.0))]);
+            let now = hsv(&page);
+            assert!((now[2] - 0.5).abs() < 0.03, "{now:?}");
+            let shapes = wheel_frame(&mut page, &ctx, &palettes, window, Vec::new()).1.shapes;
+            let knob = shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Rect(r) => {
+                    r.rect.size() == vec2(16.0, 10.0) && (r.rect.center() - at(now[2])).length() < 1.0
+                }
+                _ => false,
+            });
+            assert!(knob, "{key}: the knob is where the disc is");
+            frame(&mut page, vec![press(middle, false)]);
+            page.actions.colouring = None;
+        }
+        // the pickers other screens open have none, and are as tall as they were
+        let own = CompactColours::new(0x33_6699, 0.0);
+        assert!(!own.brightness_slider);
+        assert_eq!(own.size(), vec2(260.0, crate::compact_colours::TITLE + 250.0 + 52.0 + panel::ARROW_HEIGHT));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A frame of the Plugins tab's list in an interface as big as its plugin says, `events` in the
+    /// window's pixels (as many as points at 100 %): what holding a slider said, and what was drawn,
+    /// each label's middle in pixels.
+    fn held_frame(page: &mut Page, events: impl Fn(f32) -> Vec<Event>) -> (Option<bool>, HashMap<String, Pos2>) {
+        page.time += 1.0 / 60.0;
+        let (ctx, window) = (page.ctx.clone(), vec2(1200.0, 1600.0));
+        // as the window does it before the frame's input is read
+        let zoom = page.prefs.plugins.interface_scale(window.x, window.y);
+        if page.actions.holds_slider() || !ctx.input(|i| i.pointer.any_down()) {
+            ctx.options_mut(|o| o.zoom_factor = zoom);
+        }
+        let zoom = ctx.zoom_factor();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window / zoom)),
+            time: Some(page.time),
+            events: events(zoom),
+            ..RawInput::default()
+        };
+        let Page { look, actions, prefs, .. } = page;
+        let mut said = None;
+        let output = ctx.clone().run_ui(raw, |ui| {
+            let _ = actions.plugins_list(ui, look, plugin_list(), prefs);
+            said = said.or(actions.hold_slider(&ui.ctx().clone(), prefs));
+        });
+        let labels = ["Size", "Interface size", "Interface colour"].into_iter().filter_map(|label| {
+            let at = drawn_all(&output.shapes, label);
+            assert!(at.len() < 2, "{label} is drawn once");
+            Some((label.to_owned(), (at.first()?.to_vec2() * zoom).to_pos2()))
+        });
+        (said, labels.collect())
+    }
+
+    #[test]
+    fn the_interface_sizes_as_its_slider_is_dragged_and_the_slider_once_it_is_let_go() {
+        let (mut page, _, dir) = with_look("size-held");
+        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.size_on"), true));
+        let size = |page: &Page| page.prefs.plugins.interface_scale(1200.0, 1600.0);
+        held_frame(&mut page, |_| Vec::new());
+        let first = held_frame(&mut page, |_| Vec::new()).1;
+        let (slider, rest) = (first["Size"], first["Interface size"]);
+        // the track, from 75 to 125 %, runs from where the label starts to as far in at the right
+        let cell_left = plugin_list().left();
+        let along = |percent: f32| {
+            let width = plugin_list().width();
+            pos2(cell_left + 16.0 + (width - 32.0) * (percent - 75.0) / 50.0, slider.y + 26.0)
+        };
+        let moved = |to: Pos2| move |zoom: f32| vec![Event::PointerMoved((to.to_vec2() / zoom).to_pos2())];
+        let pressed = |to: Pos2, down| move |zoom: f32| vec![press((to.to_vec2() / zoom).to_pos2(), down)];
+        held_frame(&mut page, moved(along(100.0)));
+        let mut said = vec![held_frame(&mut page, pressed(along(100.0), true)).0];
+        assert!(page.actions.holds_slider() && page.actions.modal());
+        for percent in [96.0, 90.0, 82.0, 75.0, 75.0, 80.0, 100.0, 113.0, 125.0, 100.0, 88.0] {
+            said.push(held_frame(&mut page, moved(along(percent))).0);
+            // by the pointer alone: nothing it moved feeds back into it, and a frame more changes nothing
+            assert!((size(&page) * 100.0 - percent).abs() < 0.6, "{percent}: {}", size(&page));
+            let (more, now) = held_frame(&mut page, |_| Vec::new());
+            assert_eq!(more, None, "{percent}");
+            assert!((size(&page) * 100.0 - percent).abs() < 0.6, "{percent}: {}", size(&page));
+            assert!((now["Size"] - slider).length() < 0.6, "{percent}: the slider stays, {:?}", now["Size"]);
+            let there = (rest.to_vec2() * size(&page)).to_pos2();
+            assert!((now["Interface size"] - there).length() < 1.5, "{percent}: the rest goes with it");
+        }
+        assert!(!said.contains(&Some(true)), "nothing kept while it is held");
+        assert_eq!(held_frame(&mut page, pressed(along(88.0), false)).0, Some(true), "kept as it is let go");
+        // then it is as big as the rest
+        for _ in 0..2 {
+            assert_eq!(held_frame(&mut page, |_| Vec::new()).0, None);
+        }
+        let now = held_frame(&mut page, |_| Vec::new()).1;
+        assert!((now["Size"] - (slider.to_vec2() * size(&page)).to_pos2()).length() < 1.5, "{:?}", now["Size"]);
+        assert!(!page.actions.modal());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_touch_taken_away_puts_a_held_slider_back_and_keeps_nothing() {
+        let (mut page, _, dir) = with_look("size-cancelled");
+        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.size_on"), true));
+        held_frame(&mut page, |_| Vec::new());
+        let at = held_frame(&mut page, |_| Vec::new()).1["Size"] + vec2(0.0, 26.0);
+        held_frame(&mut page, |_| vec![Event::PointerMoved(at)]);
+        held_frame(&mut page, |_| vec![press(at, true)]);
+        assert!(page.prefs.plugins.interface_scale(1200.0, 1600.0) < 0.9);
+        let cancel = |_| {
+            vec![Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase: egui::TouchPhase::Cancel,
+                pos: at,
+                force: None,
+            }]
+        };
+        assert_eq!(held_frame(&mut page, cancel).0, Some(false));
+        assert_eq!(page.prefs.plugins.interface_scale(1200.0, 1600.0), 1.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_colour_wheel_stays_in_the_window_and_points_at_its_swatch() {
+        let size = vec2(260.0, 367.0);
+        for screen in [vec2(480.0, 480.0), vec2(640.0, 480.0), vec2(1440.0, 900.0)] {
+            // (a window whose content starts under a title bar of its own)
+            let screen = Rect::from_min_size(pos2(0.0, 32.0), screen);
+            for x in [60.0, 240.0, screen.right() - 40.0] {
+                for y in [60.0, screen.center().y, screen.bottom() - 40.0] {
+                    let swatch = Rect::from_center_size(pos2(x, y), vec2(28.0, 28.0));
+                    let (rect, tip, below) = wheel_place(swatch, size, screen);
+                    assert!(screen.contains_rect(rect), "{screen:?} {swatch:?} {rect:?}");
+                    if tip.is_finite() {
+                        assert!(!rect.intersects(swatch.shrink(0.5)), "{swatch:?} {rect:?}");
+                        assert!((tip - swatch.center().x).abs() < 30.0, "{swatch:?} {tip}");
+                        let edge = if below { rect.bottom() - swatch.top() } else { rect.top() - swatch.bottom() };
+                        assert!(edge.abs() < 0.5, "{swatch:?} {rect:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Interface look's card and the colour wheel over it, as pictures (`PROCRAFT_DUMP`, a folder):
+    /// dark, light and in the smallest window, `PROCRAFT_DUMP_NAME` before each one's name.
+    #[test]
+    #[ignore]
+    fn dump_interface_look_colours() {
+        let Ok(out) = std::env::var("PROCRAFT_DUMP") else { return };
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        let first = std::env::var("PROCRAFT_DUMP_NAME").unwrap_or_default();
+        let (mut page, palettes, dir) = with_look("wheel-dump");
+        for switch in ["slider_look", "canvas_surround", "coloured_previews", "own_colour", "slider_coloured"] {
+            page.prefs.plugins.set_switch(format!("{LOOK}.{switch}"), true);
+        }
+        let card = ("card", vec2(ACTIONS_WIDTH + 200.0, 1500.0), 0.0, None);
+        let wide = ("wheel", vec2(1000.0, 900.0), 180.0, Some("Colour"));
+        let narrow = ("wheel-narrow", vec2(ACTIONS_WIDTH + 110.0, 480.0), 260.0, Some("Colour"));
+        for (look, light) in [("dark", false), ("light", true)] {
+            for (name, screen, up, opened) in [card, wide, narrow] {
+                crate::look::set_light(light);
+                page.look = Look::default();
+                page.actions.colouring = None;
+                let ctx = egui::Context::default();
+                crate::look::install_fonts(&ctx);
+                ctx.set_pixels_per_point(2.0);
+                let (mut textures, mut shapes) = (Textures::new(), Vec::new());
+                let mut steps = vec![Vec::new(), Vec::new()];
+                let mut asked = opened;
+                while !steps.is_empty() {
+                    let (_, mut output) = wheel_frame(&mut page, &ctx, &palettes, (screen, up), steps.remove(0));
+                    keep_textures(&mut textures, &mut output);
+                    shapes = output.shapes;
+                    if steps.is_empty()
+                        && let Some(at) = asked.take().and_then(|words| drawn_all(&shapes, words).first().copied())
+                    {
+                        steps.extend([vec![Event::PointerMoved(at)], vec![press(at, true)], vec![press(at, false)]]);
+                        steps.extend([Vec::new(), Vec::new(), Vec::new()]);
+                    }
+                }
+                let path = std::path::Path::new(&out).join(format!("{first}desktop-{name}-{look}.png"));
+                drawn_picture(&gpu, &ctx, shapes, &textures, screen, light).save(&path).unwrap();
+                println!("{}", path.display());
+            }
+        }
+        crate::look::set_light(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The textures the frames of a context made, in their order.
+    type Textures = Vec<(egui::TextureId, egui::epaint::ImageDelta)>;
+
+    /// `textures` with those the frame of `output` made.
+    fn keep_textures(textures: &mut Textures, output: &mut egui::FullOutput) {
+        for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
+            textures.extend(deltas.into_iter().map(|delta| (id, delta)));
+        }
+    }
+
+    /// What `ctx` drew (`shapes`, with every texture its frames made) as a picture of a window `screen`
+    /// big, on a panel's own fill.
+    fn drawn_picture(
+        gpu: &procraft_gpu::Gpu,
+        ctx: &egui::Context,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        textures: &Textures,
+        screen: egui::Vec2,
+        light: bool,
+    ) -> image::RgbaImage {
+        use procraft_gpu::wgpu;
+        let scale = ctx.pixels_per_point();
+        // on a panel's own fill
+        let grey = if light { 0.9 } else { 0.118 };
+        let panel = wgpu::Color { r: grey, g: grey, b: grey, a: 1.0 };
+        let size = [(screen.x * scale) as u32, (screen.y * scale) as u32];
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("store"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
+        for (id, delta) in textures {
+            renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+        }
+        let jobs = ctx.tessellate(shapes, scale);
+        let target_size = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: scale };
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("store") });
+        let uploads = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &target_size);
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("store"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(panel), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            renderer.render(&mut pass.forget_lifetime(), &jobs, &target_size);
+        }
+        gpu.queue.submit(uploads.into_iter().chain([encoder.finish()]));
+        let pixels = procraft_gpu::read_texture(gpu, &target, size[0], size[1]).unwrap();
+        image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap()
+    }
+
     #[test]
     #[ignore]
     fn dump_plugin_store_pages() {
-        use procraft_gpu::wgpu;
         #[derive(Clone, Copy, PartialEq)]
         enum Shot {
             Tab,
@@ -4953,7 +5565,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::look::install_fonts(&ctx);
             ctx.set_pixels_per_point(scale);
-            let (mut textures, mut shapes) = (Vec::new(), Vec::new());
+            let (mut textures, mut shapes) = (Textures::new(), Vec::new());
             // (its pictures too, read again for this context)
             page.actions.store.pictures = Default::default();
             let started = Instant::now();
@@ -4976,57 +5588,12 @@ mod tests {
                     }
                     actions.store_window(&ui.ctx().clone(), look, &plugins, false, &mut Vec::new());
                 });
-                textures.extend(std::mem::take(&mut output.textures_delta.set));
+                keep_textures(&mut textures, &mut output);
                 shapes = output.shapes;
             }
             // (whole: contrast is judged by these)
             assert!(shown == Shot::Tab || page.actions.store.window_whole(), "{name}");
-            // on a panel's own fill
-            let grey = if light { 0.9 } else { 0.118 };
-            let panel = wgpu::Color { r: grey, g: grey, b: grey, a: 1.0 };
-            let size = [(screen.x * scale) as u32, (screen.y * scale) as u32];
-            let format = wgpu::TextureFormat::Rgba8Unorm;
-            let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("store"),
-                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-            let mut renderer = egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
-            for (id, deltas) in &textures {
-                for delta in deltas {
-                    renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
-                }
-            }
-            let jobs = ctx.tessellate(shapes, scale);
-            let target_size = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: scale };
-            let mut encoder =
-                gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("store") });
-            let uploads = renderer.update_buffers(&gpu.device, &gpu.queue, &mut encoder, &jobs, &target_size);
-            {
-                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("store"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(panel), store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                renderer.render(&mut pass.forget_lifetime(), &jobs, &target_size);
-            }
-            gpu.queue.submit(uploads.into_iter().chain([encoder.finish()]));
-            let pixels = procraft_gpu::read_texture(&gpu, &target, size[0], size[1]).unwrap();
-            let picture = image::RgbaImage::from_raw(size[0], size[1], pixels).unwrap();
+            let picture = drawn_picture(&gpu, &ctx, shapes, &textures, screen, light);
             let (x, y) = (((body().left() - 8.0) * scale) as u32, ((body().top() - 8.0) * scale) as u32);
             let (w, h) = (((ACTIONS_WIDTH + 16.0) * scale) as u32, (1500.0 * scale) as u32);
             let shot =

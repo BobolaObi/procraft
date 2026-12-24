@@ -2062,7 +2062,6 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Wet mix", "गीले रंगों का मिश्रण"),
     ("Wetness jitter", "गीलेपन में बदलाव"),
     ("What came back can't be read.", "मिला हुआ जवाब पढ़ा नहीं जा सकता."),
-    ("What it can do", "यह क्या कर सकता है"),
     ("What's new", "नया क्या है"),
     (
         "While the pen hovers, drag a finger for opacity and pinch for size",

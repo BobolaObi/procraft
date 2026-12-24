@@ -534,16 +534,18 @@ const SLIDER_PANEL_RISE: f32 = 10.0;
 const SLIDER_PANEL_FILL: Themed = Themed(0xC93E3E3E, 0xFFE7E7E7);
 const SLIDER_PANEL_INK: Themed = Themed(0xFFF0F0F0, 0xFF393939);
 
-/// The slider tracks' fill: the interface's own, or as see-through as a plugin says (`opacity`, 0 to 1).
-fn track_colour(opacity: Option<f32>) -> Color32 {
+/// The slider tracks' fill: the interface's own, or as see-through as a plugin says (`opacity`, 0 to
+/// 1) and in the colour it gives them (`colour`, 0xRRGGBB).
+fn track_colour(opacity: Option<f32>, colour: Option<u32>) -> Color32 {
     let ink = argb(pc::SLIDER_TRACK);
-    match opacity.filter(|a| a.is_finite()) {
-        Some(a) => {
-            let [r, g, b, _] = ink.to_srgba_unmultiplied();
-            Color32::from_rgba_unmultiplied(r, g, b, (a.clamp(0.0, 1.0) * 255.0).round() as u8)
-        }
-        None => ink,
+    let opacity = opacity.filter(|a| a.is_finite());
+    if opacity.is_none() && colour.is_none() {
+        return ink;
     }
+    let [r, g, b, own] = ink.to_srgba_unmultiplied();
+    let [r, g, b] = colour.map_or([r, g, b], |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    let a = opacity.map_or(own, |a| (a.clamp(0.0, 1.0) * 255.0).round() as u8);
+    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 impl SideBar {
@@ -927,7 +929,7 @@ impl SideBar {
             Slider::Opacity => "opacity slider",
         };
         // the track as a plugin has it see-through, else as the interface has it
-        let track_ink = track_colour(self.slider_look.track_opacity);
+        let track_ink = track_colour(self.slider_look.track_opacity, self.slider_look.track_colour);
         let key = (
             (value * 10_000.0).round() as i32,
             notches.iter().map(|n| (n * 10_000.0) as i32).collect::<Vec<_>>(),
@@ -1297,20 +1299,26 @@ mod tests {
         // as the app has them: the bar's frost and each track's thin glass over it
         let (frost, windows) = hand.glass();
         assert_eq!((frost.len(), windows.len()), (6, 12));
-        assert_eq!(super::track_colour(None), crate::look::argb(pc::SLIDER_TRACK));
+        assert_eq!(super::track_colour(None, None), crate::look::argb(pc::SLIDER_TRACK));
         // frosted: the bar's frost goes on under them, and no thin glass
-        hand.side.slider_look = procraft_core::SliderLook { track_opacity: Some(0.25), frosted: Some(true) };
+        hand.side.slider_look =
+            procraft_core::SliderLook { track_opacity: Some(0.25), frosted: Some(true), track_colour: None };
         let (frost, windows) = hand.glass();
         assert_eq!((frost.len(), windows.len()), (6, 0));
         // see-through as it says, the colour kept
-        let [r, g, b, a] = super::track_colour(Some(0.25)).to_srgba_unmultiplied();
+        let [r, g, b, a] = super::track_colour(Some(0.25), None).to_srgba_unmultiplied();
         let [r0, g0, b0, _] = crate::look::argb(pc::SLIDER_TRACK).to_srgba_unmultiplied();
         // (kept premultiplied: a channel comes back within a few levels)
         assert_eq!(a, 64);
         for (c, c0) in [(r, r0), (g, g0), (b, b0)] {
             assert!(c.abs_diff(c0) <= 3, "{c} {c0}");
         }
-        assert_eq!(super::track_colour(Some(f32::NAN)), crate::look::argb(pc::SLIDER_TRACK));
+        assert_eq!(super::track_colour(Some(f32::NAN), None), crate::look::argb(pc::SLIDER_TRACK));
+        // in a colour of their own: as opaque as the app has them, or as it says
+        let own = crate::look::argb(pc::SLIDER_TRACK).a();
+        let red = |a: u8| egui::Color32::from_rgba_unmultiplied(255, 0, 0, a);
+        assert_eq!(super::track_colour(None, Some(0xFF_0000)), red(own));
+        assert_eq!(super::track_colour(Some(1.0), Some(0xFF_0000)), red(255));
     }
 
     /// The side sliders go by the core's rules, as the tablet apps do: a press landing well off the

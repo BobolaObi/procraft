@@ -146,8 +146,8 @@ private struct PluginFilterPanel: View {
             .padding(.leading, 10)
             .padding(.trailing, 15)
             .frame(width: 500, height: 54)
-        case .file, .texture, .folder:
-            // a file, a texture or a folder is picked on the plugin's card, not on its filter's panel
+        case .file, .texture, .folder, .colour:
+            // a file, a texture, a folder or a colour is picked on the plugin's card, not on its filter's panel
             EmptyView()
         }
     }
