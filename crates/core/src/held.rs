@@ -28,8 +28,9 @@ std::thread_local! {
 /// with those its thread makes right after (see [`Holder::others_due`]).
 const LONG_TURN: Duration = Duration::from_millis(30);
 
-/// How soon after its last a thread's next call counts as right after it.
-const NEXT_CALL: Duration = Duration::from_millis(4);
+/// How soon after its last a thread's next call counts as right after it (a weak tablet is some
+/// milliseconds at what each gave).
+const NEXT_CALL: Duration = Duration::from_millis(8);
 
 /// Where a lock was last taken, on which thread, and when; and which calls wait for it.
 #[derive(Default)]
@@ -47,11 +48,12 @@ struct Taken {
 }
 
 /// Since when each of the interface's calls waiting for the lock waits, and the thread whose call
-/// last had it after a long wait ([`LONG_TURN`]).
+/// last had it after a long wait ([`LONG_TURN`]), with when that thread last took it (whoever took
+/// it since: the frames' loop does between any two frames).
 #[derive(Default)]
 struct Turns {
     waiting: Vec<Instant>,
-    had: Option<std::thread::ThreadId>,
+    had: Option<(std::thread::ThreadId, Instant)>,
 }
 
 impl Holder {
@@ -60,7 +62,11 @@ impl Holder {
         #[cfg(test)]
         TAKEN_HERE.with(|n| n.set(n.get() + 1));
         let thread = THREAD.with(Arc::clone);
-        *self.last.lock() = Some(Taken { at, thread, id: std::thread::current().id(), since: Instant::now() });
+        let (id, since) = (std::thread::current().id(), Instant::now());
+        *self.last.lock() = Some(Taken { at, thread, id, since });
+        if let Some((_, last)) = self.turns.lock().had.as_mut().filter(|(had, _)| *had == id) {
+            *last = since;
+        }
     }
 
     /// `take` waits for the lock and has it: known meanwhile to [`Holder::others_due`], if the
@@ -77,7 +83,7 @@ impl Holder {
             turns.waiting.swap_remove(at);
         }
         if since.elapsed() >= LONG_TURN {
-            turns.had = Some(std::thread::current().id());
+            turns.had = Some((std::thread::current().id(), Instant::now()));
         }
         taken
     }
@@ -90,9 +96,8 @@ impl Holder {
         if turns.waiting.iter().any(|since| since.elapsed() >= LONG_TURN) {
             return true;
         }
-        let Some(had) = turns.had else { return false };
-        let last = self.last.lock().as_ref().map(|t| (t.id, t.since.elapsed()));
-        let still = had != std::thread::current().id() && last.is_some_and(|(id, ago)| id == had && ago < NEXT_CALL);
+        let Some((had, last)) = turns.had else { return false };
+        let still = had != std::thread::current().id() && last.elapsed() < NEXT_CALL;
         if !still {
             turns.had = None;
         }
@@ -323,8 +328,10 @@ mod tests {
     /// weak tablet's do while its layers' cached pictures are made again: 200 to 700 ms each in the
     /// log of #644, where such reads kept the app from its input for 1 to 1.6 s and a second tap
     /// closed what the first had opened). They wait for the frame under way, not for one frame more
-    /// at each read. Printed: how long the reads took. Bound: half of the rounds within two frames
-    /// and a half (a round may begin as one frame ends and have the next begin before its first).
+    /// at each read. Printed: how long the reads took, the frames meanwhile and the looks those were
+    /// held back for. Bounds: half of the rounds within two frames and a half (a round may begin as
+    /// one frame ends and have the next begin before its first), and at most three frames a round,
+    /// not twelve.
     #[test]
     fn reads_one_after_another_wait_for_one_long_frame_not_one_each() {
         use std::sync::atomic::Ordering::Relaxed;
@@ -337,6 +344,7 @@ mod tests {
         s.shared.wake.notify_all();
         std::thread::sleep(Duration::from_millis(3 * FRAME));
         let before = s.activity().frames;
+        s.shared.frames_held_back.store(0, Relaxed);
         let reads = |s: &crate::CanvasSession| {
             let pause = || std::thread::sleep(Duration::from_micros(300));
             let began = Instant::now();
@@ -357,12 +365,16 @@ mod tests {
         // (on a thread with no name, as the tablets' own is to Rust)
         let app = std::thread::scope(|threads| threads.spawn(|| (0..9).map(|_| reads(&s)).collect()).join());
         let mut rounds: Vec<Duration> = app.unwrap();
-        let frames = s.activity().frames - before;
+        let (frames, looks) = (s.activity().frames - before, s.shared.frames_held_back.load(Relaxed));
         s.shared.frames_hold_ms.store(0, Relaxed);
         drop(running);
         rounds.sort();
-        println!("12 reads while each frame holds the canvas {FRAME} ms: {rounds:?}; {frames} frames meanwhile");
+        println!(
+            "12 reads while each frame holds the canvas {FRAME} ms: {rounds:?}; {frames} frames meanwhile, held back \
+             for {looks} looks"
+        );
         assert!(frames >= 5, "{frames} frames: the frames stopped");
+        assert!(frames <= 9 * 3, "{frames} frames in 9 rounds of 12 reads");
         let middle = rounds[rounds.len() / 2];
         assert!(middle < Duration::from_millis(FRAME * 5 / 2), "{middle:?} for 12 reads");
     }
