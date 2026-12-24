@@ -323,6 +323,11 @@ impl HostShared {
         })
     }
 
+    /// Whether its start is done: what it puts in the app as it starts is there.
+    pub(crate) fn has_started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+
     /// Whether it started, and has no message waiting or on: what it does as it starts, or for
     /// what was posted to it, is done.
     pub(crate) fn idle(&self) -> bool {
@@ -937,7 +942,10 @@ pub(crate) fn run(shared: Arc<HostShared>, bytes: Vec<u8>, ended: Box<dyn FnOnce
     let spawned = std::thread::Builder::new().name(name).stack_size(8 << 20).spawn(move || {
         let outcome = (|| {
             let mut running = guarded(|| Running::start(&bytes, Arc::clone(&shared)))?;
+            crate::plugin_api::keep_items(&shared);
             shared.started.store(true, Ordering::Release);
+            // (its card showed what it last gave until now)
+            shared.mark_dirty();
             shared.wake_if_dirty();
             while let Some(text) = shared.next_message() {
                 shared.message_begins(&text);

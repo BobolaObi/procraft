@@ -753,8 +753,11 @@ fn the_example_plugin_runs_a_command_edits_pixels_shows_a_panel_and_is_told_even
     assert!(plugins.set_on(EXAMPLE.into(), false));
     assert!(!runs(&plugins, EXAMPLE));
     assert!(plugins.actions_in(PluginPlace::Layers).is_empty());
-    // its settings stay on its card, as it last gave them, to set while it is off
-    assert_eq!(card(&plugins, EXAMPLE).controls.len(), 2);
+    // its settings stay on its card, as it last gave them, to set while it is off, and its menu
+    // items, which do nothing until it is on
+    let off = card(&plugins, EXAMPLE);
+    assert_eq!((off.controls.len(), off.actions), (2, shown.actions));
+    assert!(!plugins.run_action("example.hello-panel.hello".into(), Arc::clone(&session)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

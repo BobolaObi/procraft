@@ -1,10 +1,13 @@
 package io.github.artcraftandroid.procraftpocket
 
+import io.github.artcraftandroid.procraft.core.PluginAction
 import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.PluginInfo
+import io.github.artcraftandroid.procraft.core.PluginPlace
 import io.github.artcraftandroid.procraft.core.PluginSource
 import io.github.artcraftandroid.procraft.core.PluginSwitch
 import io.github.artcraftandroid.procraft.ui.PluginFolds
+import io.github.artcraftandroid.procraft.ui.pluginActs
 import io.github.artcraftandroid.procraft.ui.pluginHasSettings
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -96,7 +99,7 @@ class PocketActionsPluginsTest {
         permissions = emptyList(), features = emptyList(), top = emptyList(), api = 0u,
     )
 
-    /** Folded as the list opens and after its switch is flipped, unfolded by its gear alone, and only while it is on and well. */
+    /** Folded as the list opens, unfolded by its gear alone, on or off or with something the matter with it; its switch leaves them as they are. */
     @Test
     fun aPluginsSettingsAreFoldedUntilItsGearIsTapped() {
         val folds = PluginFolds()
@@ -104,18 +107,30 @@ class PocketActionsPluginsTest {
         assertFalse(folds.shows(on))
         folds.flip(on)
         assertTrue(folds.shows(on))
-        assertFalse(folds.shows(plugin(on = false)))
-        assertFalse(folds.shows(plugin(on = true, problem = "stopped")))
-        folds.flip(on)
-        assertFalse(folds.shows(on))
-        folds.flip(on)
-        folds.fold("one")
-        assertFalse(folds.shows(on))
-        // nothing to unfold: off, or with no settings
+        assertTrue(folds.shows(plugin(on = false)))
+        assertTrue(folds.shows(plugin(on = true, problem = "stopped")))
         folds.flip(plugin(on = false))
         assertFalse(folds.shows(on))
+        folds.flip(plugin(on = false))
+        assertTrue(folds.shows(on))
+        // nothing to unfold: with no settings
+        assertFalse(folds.shows(plugin(on = true, settings = false)))
         assertFalse(pluginHasSettings(plugin(on = true, settings = false)))
         assertTrue(pluginHasSettings(plugin(on = false)))
+    }
+
+    /** What a plugin does when tapped is on its card on or off, and runs only while it is on and well. */
+    @Test
+    fun aPluginsActionsAreFaintUntilItIsOn() {
+        val go = PluginAction("one.go", "Go", PluginPlace.CARD)
+        for (on in listOf(true, false)) {
+            val info = plugin(on = on).copy(actions = listOf(go))
+            assertEquals(listOf(go), cardActions(info))
+            assertEquals(on, pluginActs(info))
+        }
+        assertFalse(pluginActs(plugin(on = true, problem = "stopped")))
+        val card = source("PocketPluginsUi.kt").substringAfter("private fun PluginCard(").substringBefore("\n}\n")
+        assertTrue(card, card.contains("GroupRow(a.label, enabled = pluginActs(shown), onClick = { vm.runPluginAction(a.key) }) {}"))
     }
 
     /** The card's foot has a trash button that asks, a switch and a gear, no word buttons. */

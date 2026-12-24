@@ -14,7 +14,7 @@
 A plugin is a `.procraft-plugin` file. Someone imports it on the Plugins page, or installs it from
 the plugin store there ([`plugin-store.md`](plugin-store.md)), and it has a card there, at
 whose foot are a trash button (it asks, then removes it), its switch, and a gear that unfolds its
-settings while it is on. With none on, the app is as it always was. The plugins the app comes with are in
+settings, which can be set while it is off too and wait for it to be turned on. With none on, the app is as it always was. The plugins the app comes with are in
 the same list and can be removed too; the store has them to install again, offline as well.
 
 Making one doesn't change the app or its code here, and needs no access to this repository: you

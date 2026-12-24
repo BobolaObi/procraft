@@ -908,7 +908,7 @@ private fun PluginHead(plugin: PluginInfo, modifier: Modifier = Modifier, lifted
     }
 }
 
-/** A plugin's card ([PluginCardFrame]): its head ([head] where it is held to drag it), its foot, and its controls and what it does when tapped while they are unfolded ([folds]). */
+/** A plugin's card ([PluginCardFrame]): its head ([head] where it is held to drag it), its foot, and its controls and what it does when tapped while they are unfolded ([folds]): on or off, but for what it does, which waits until it is on. */
 @Composable
 private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, folds: PluginFolds, modifier: Modifier, head: Modifier, onRemove: () -> Unit) {
     PluginCardFrame(
@@ -925,16 +925,17 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, folds: PluginFol
             }
         },
     ) { shown ->
+        val acts = pluginActs(shown)
         if (shown.features.isEmpty()) {
-            PluginCardRows(shown.controls, shown.actions, vm)
+            PluginCardRows(shown.controls, shown.actions, acts, vm)
         } else {
             // its own, under none of its features (a folder of the whole plugin's)
-            PluginCardRows(shown.top, emptyList(), vm)
+            PluginCardRows(shown.top, emptyList(), acts, vm)
             // made of features: each a heading with its switch, what comes under it while it is on
             for (feature in shown.features) key(feature.control.key) {
                 PluginCardLine()
                 PluginFeatureHead(feature, vm)
-                Folding(feature.control.on, feature) { PluginCardRows(it.controls, it.actions, vm) }
+                Folding(feature.control.on, feature) { PluginCardRows(it.controls, it.actions, acts, vm) }
             }
         }
     }
@@ -943,16 +944,16 @@ private fun PluginCard(plugin: PluginInfo, vm: CanvasViewModel, folds: PluginFol
 @Composable
 private fun PluginCardLine() = Box(Modifier.fillMaxWidth().height(1.dp).background(Pc.ActionsSeparator))
 
-/** [controls], then [actions], each under a line. */
+/** [controls], then [actions], each under a line; the actions faint while the plugin doesn't run ([acts]). */
 @Composable
-private fun PluginCardRows(controls: List<PluginControl>, actions: List<io.github.artcraftandroid.procraft.core.PluginAction>, vm: CanvasViewModel) {
+private fun PluginCardRows(controls: List<PluginControl>, actions: List<io.github.artcraftandroid.procraft.core.PluginAction>, acts: Boolean, vm: CanvasViewModel) {
     for (control in controls) {
         PluginCardLine()
         PluginControlRow(control, vm)
     }
     for (action in actions) {
         PluginCardLine()
-        PluginActionRow(action.label) { vm.runPluginAction(action.key) }
+        PluginActionRow(action.label, acts) { vm.runPluginAction(action.key) }
     }
 }
 
@@ -1217,14 +1218,6 @@ private fun PanelKeysRow(row: PanelRow.Keys, onClick: () -> Unit) {
 internal fun keysRowPlaces(width: Int, keys: Int, gap: Int): Pair<Int, Int> {
     val keysAt = (width - keys).coerceAtLeast(0)
     return (keysAt - gap).coerceAtLeast(0) to keysAt
-}
-
-/** One of a plugin's actions on its card: its words in blue, run when tapped. */
-@Composable
-private fun PluginActionRow(label: String, onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(44.dp).clickable(onClick = onClick).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-        Text(label, color = Pc.Accent, fontSize = 17.sp, maxLines = 1)
-    }
 }
 
 /** A file control on a card (a sound or a picture): its label, then the name of what was picked and Clear, or Import; a tap on the row picks another. */

@@ -89,7 +89,7 @@ private struct RestrictedModeCard: View {
 private struct PluginCard: View {
     let model: CanvasModel
     let plugin: PluginInfo
-    /// Its settings show: not as the list opens, nor once its switch is flipped.
+    /// Its settings show, whether it is on or off: not as the list opens.
     @State private var unfolded = false
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -126,9 +126,13 @@ private struct PluginCard: View {
         PluginControlView(model: model, control: control)
     }
 
-    /// What it does when tapped, under its controls.
+    /// What it does when tapped, under its controls: faint, and not to be tapped, until it is on.
     private func action(_ action: PluginAction) -> some View {
-        PluginActionRow(label: action.label) { model.runPluginAction(action.key) }
+        let acts = plugin.on && plugin.problem == nil
+        return PluginActionRow(label: action.label) { model.runPluginAction(action.key) }
+            .opacity(acts ? 1 : 0.4)
+            .disabled(!acts)
+            .allowsHitTesting(acts)
     }
 
     /// One of its features (interface 16): its name and words, and the switch that turns it on.
@@ -204,7 +208,6 @@ private struct PluginCard: View {
     /// settings under them.
     private var foot: some View {
         let plugins = PluginsModel.shared
-        let has = !plugin.controls.isEmpty || !plugin.top.isEmpty || !plugin.features.isEmpty || !plugin.actions.isEmpty
         return HStack(spacing: 0) {
             // one of the app's own parts can't go
             if plugin.source == .file {
@@ -225,39 +228,40 @@ private struct PluginCard: View {
                 .accessibilityAction { flip() }
                 .disabled(plugin.heldBack)
             // (its place kept where a plugin has none, so the cards' switches stand in line)
-            if has {
-                footButton(PcIcons.gear, label: tr("Settings"), enabled: canOpen, chosen: unfolded && canOpen) { unfolded.toggle() }
+            if hasSettings {
+                footButton(PcIcons.gear, label: tr("Settings"), chosen: unfolded) { unfolded.toggle() }
             } else {
                 Color.clear.frame(width: 44, height: 44)
             }
         }
-        .padding(.horizontal, 6)
+        // the bin's picture (its ink 3 into its 24, 10 into its button) starts where the card's
+        // words do, 16 in; the gear's (2.5 from its end) ends as far from the other edge
+        .padding(.leading, 3)
+        .padding(.trailing, 3.5)
         .padding(.bottom, 6)
     }
 
-    /// Whether its settings can be unfolded now: while it is on, and nothing is the matter with it.
-    private var canOpen: Bool { plugin.on && plugin.problem == nil }
+    /// Whether it has anything of its own to unfold: settings, or something it does when tapped.
+    private var hasSettings: Bool {
+        !plugin.controls.isEmpty || !plugin.top.isEmpty || !plugin.features.isEmpty || !plugin.actions.isEmpty
+    }
 
     /// How its rows fold and unfold; at once where the system asks for less motion.
     private var folding: Animation? { still ? nil : .easeInOut(duration: 0.3) }
 
     private func flip() {
         guard !plugin.heldBack else { return }
-        unfolded = false
         PluginsModel.shared.setOn(plugin, !plugin.on)
     }
 
-    /// A button at the foot, 44 across: `icon` in the accent while what it opens is `chosen`, faint
-    /// while it does nothing.
-    private func footButton(_ icon: PcIcon, label: String, enabled: Bool = true, chosen: Bool = false, act: @escaping () -> Void) -> some View {
+    /// A button at the foot, 44 across: `icon` in the accent while what it opens is `chosen`.
+    private func footButton(_ icon: PcIcon, label: String, chosen: Bool = false, act: @escaping () -> Void) -> some View {
         Button(action: act) {
             PcIconView(icon, size: 24, color: chosen ? Pc.accent : Pc.actionsRow)
-                .opacity(enabled ? 1 : 0.4)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -267,7 +271,7 @@ private struct PluginCard: View {
         VStack(spacing: 0) {
             about
             foot
-            if unfolded, canOpen {
+            if unfolded, hasSettings {
                 settings
                     .transition(.opacity)
             }

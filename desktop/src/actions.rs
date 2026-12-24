@@ -1567,6 +1567,7 @@ impl Actions {
         self.plugin_menu.close();
         self.colouring = None;
         self.asked = Asked::default();
+        self.folds.close();
         self.curve.close();
         self.swipes.clear();
         self.card_press = None;
@@ -2329,7 +2330,8 @@ fn restricted_card(ui: &mut Ui, plugins: &Plugins) -> bool {
 /// slider goes in as it moves, another leaves where it has gone in `moved`; a slider named at every
 /// step is a row whose click leaves it in `choice` for its menu (as does its row while that is
 /// open); an action tapped leaves its key in `action`, and the trash the plugin in `remove`, to be
-/// asked about. Returns whether a value changed, its head (its name and words, held to lift the
+/// asked about. While the plugin is off its settings are set all the same, its actions faint and doing
+/// nothing. Returns whether a value changed, its head (its name and words, held to lift the
 /// card) and where it is.
 #[allow(clippy::too_many_arguments)]
 fn plugin_card(
@@ -2399,7 +2401,6 @@ fn plugin_card(
     match card_foot(ui, look, foot, g, plugin, folds.shows(plugin)) {
         Some(Foot::Remove) => *remove = Some(plugin.clone()),
         Some(Foot::Switch) => {
-            folds.fold(&plugin.id);
             changed |= plugins.set_on(plugin.id.clone(), !plugin.on);
         }
         Some(Foot::Gear) => {
@@ -2412,6 +2413,8 @@ fn plugin_card(
     if area.bottom() - y < 0.5 {
         return (changed, head, area);
     }
+    let acts = folds::acts(plugin);
+    let ink = argb(pc::ACCENT).gamma_multiply(if acts { 1.0 } else { 0.4 });
     // what is unfolded, no further than the card goes meanwhile
     let id = ("plugin settings", g); // i18n: literal
     changed |= clipped(ui, id, Rect::from_min_max(pos2(area.left(), y), area.max), |ui| {
@@ -2426,7 +2429,7 @@ fn plugin_card(
             for (a, act) in plugin.actions.iter().enumerate() {
                 painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
                 let id = ("plugin action", g, a); // i18n: literal
-                if card_action(ui, &painter, area, y + 1.0, id, &act.label, argb(pc::ACCENT)) {
+                if card_action(ui, &painter, area, y + 1.0, id, &act.label, ink) && acts {
                     *action = Some(act.key.clone());
                 }
                 y += 1.0 + ROW_HEIGHT;
@@ -2463,7 +2466,7 @@ fn plugin_card(
                 for (a, act) in under.actions.iter().enumerate() {
                     painter.rect_filled(line(y), 0, argb(ACTIONS_SEPARATOR));
                     let id = ("plugin feature action", g, f, a); // i18n: literal
-                    if card_action(ui, &painter, area, y + 1.0, id, &act.label, argb(pc::ACCENT)) {
+                    if card_action(ui, &painter, area, y + 1.0, id, &act.label, ink) && acts {
                         *action = Some(act.key.clone());
                     }
                     y += 1.0 + ROW_HEIGHT;
@@ -4088,7 +4091,8 @@ mod tests {
         (page, dir)
     }
 
-    /// Folded until its gear is tapped, whatever it was before: as the list opens and once it is on.
+    /// Folded until its gear is tapped, on or off; flipping its switch leaves them as they are, and the
+    /// panel closing folds them.
     #[test]
     fn a_plugin_s_settings_are_folded_until_its_gear_is_tapped() {
         let (mut page, dir) = with_store("folded");
@@ -4097,12 +4101,10 @@ mod tests {
         let folded = page.cards()[0].1;
         let slider = "Cut";
         let shows = |page: &mut Page| drawn(&page.run(Vec::new()).1, slider).is_some();
-        // off, its gear unfolds nothing
         let [_, switch, gear] = page.on_foot(0);
-        page.tap(gear);
-        assert!(!shows(&mut page) && page.cards()[0].1 == folded);
+        assert!(!shows(&mut page));
         assert!(page.tap(switch));
-        assert!(page.list()[0].on && !shows(&mut page), "folded as it is turned on");
+        assert!(page.list()[0].on && !shows(&mut page), "still folded as it is turned on");
         assert_eq!(page.on_foot(0), [page.on_foot(0)[0], switch, gear], "nothing moved");
         // its gear unfolds them, and folds them again: no setting changed by it
         assert!(!page.tap(gear));
@@ -4117,15 +4119,98 @@ mod tests {
             page.frame(Vec::new());
         }
         assert!(!shows(&mut page) && page.cards()[0].1 == folded);
-        // off and on again while they show: folded once more
+        // off, its gear unfolds them too; on and off again, they stay
+        assert!(page.tap(switch));
+        assert!(!page.list()[0].on);
         page.tap(gear);
-        page.tap(switch);
-        page.tap(switch);
-        assert!(page.list()[0].on);
-        for _ in 0..40 {
-            page.frame(Vec::new());
+        for on in [false, true, false] {
+            if page.list()[0].on != on {
+                assert!(page.tap(switch));
+            }
+            for _ in 0..40 {
+                page.frame(Vec::new());
+            }
+            assert!(page.list()[0].on == on && shows(&mut page), "{on}");
+            assert_eq!(page.cards()[0].1, open, "{on}");
         }
-        assert_eq!(page.cards()[0].1, folded);
+        page.actions.closed();
+        assert!(!shows(&mut page), "folded as the panel opens again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Off, or kept off by Restricted mode, a plugin's slider is set on its card, there once it is on;
+    /// what it does when tapped does nothing until then, in the same place.
+    #[test]
+    fn a_plugin_s_settings_are_set_while_it_is_off_but_its_actions_do_nothing() {
+        let (mut page, dir) = with_slider("off");
+        let plugins = Arc::clone(&page.prefs.plugins);
+        assert!(plugins.set_on("org.example.plugin".to_owned(), false));
+        page.frame(Vec::new());
+        let at = page.on_slider(0.5);
+        page.tap(at);
+        let half = page.slider_value();
+        plugins.set_restricted(true);
+        page.frame(Vec::new());
+        assert!(page.list()[0].held_back);
+        let at = page.on_slider(0.9);
+        page.tap(at);
+        let set = page.slider_value();
+        assert!(set > half, "{half} {set}");
+        plugins.set_restricted(false);
+        assert!(plugins.set_on("org.example.plugin".to_owned(), true));
+        assert_eq!(page.slider_value(), set);
+        // one with an action, last on its card
+        let mut plugin = page.list()[0].clone();
+        plugin.actions = vec![procraft_core::PluginAction {
+            key: "org.example.plugin.go".to_owned(),
+            label: "Go".to_owned(),
+            place: procraft_core::PluginPlace::Card,
+        }];
+        let mut tapped = |plugin: &PluginInfo| {
+            let Page { ctx, look, time, .. } = &mut page;
+            let (mut folds, mut action, mut card) = (Folds::default(), None, Rect::NOTHING);
+            folds.unfold(&plugin.id);
+            let mut frame = |events: Vec<Event>| {
+                *time += 1.0 / 60.0;
+                let raw = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 600.0))),
+                    time: Some(*time),
+                    events,
+                    ..RawInput::default()
+                };
+                let mut output = ctx.clone().run_ui(raw, |ui| {
+                    card = plugin_card(
+                        ui,
+                        look,
+                        &mut folds,
+                        plugin,
+                        0,
+                        &plugins,
+                        &mut None,
+                        &mut action,
+                        &mut None,
+                        &mut Asked::default(),
+                        &mut None,
+                        &mut None,
+                        &Default::default(),
+                    )
+                    .2;
+                });
+                output.textures_delta.clear();
+                card
+            };
+            frame(Vec::new());
+            let card = frame(Vec::new());
+            let at = pos2(card.center().x, card.bottom() - ROW_HEIGHT / 2.0);
+            for events in [vec![Event::PointerMoved(at)], vec![press(at, true)], vec![press(at, false)], Vec::new()] {
+                frame(events);
+            }
+            (action, card.height())
+        };
+        let (on, tall) = tapped(&plugin);
+        assert_eq!(on.as_deref(), Some("org.example.plugin.go"));
+        plugin.on = false;
+        assert_eq!(tapped(&plugin), (None, tall));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4563,10 +4648,10 @@ mod tests {
         assert!(page.list().iter().any(|p| p.id == ID && !p.on), "it comes with the app, off");
         let shapes = page.run(Vec::new()).1;
         assert!(drawn(&shapes, "Brush extras").is_some());
-        assert!(drawn(&shapes, "Finger pressure").is_none(), "off, its features don't show");
+        assert!(drawn(&shapes, "Finger pressure").is_none(), "folded, its features don't show");
         assert!(page.prefs.plugins.set_on(ID.to_owned(), true));
         page.frame(Vec::new());
-        assert!(drawn(&page.run(Vec::new()).1, "Finger pressure").is_none(), "folded as it is turned on");
+        assert!(drawn(&page.run(Vec::new()).1, "Finger pressure").is_none(), "still folded as it is turned on");
         page.actions.folds.unfold(ID);
         page.frame(Vec::new());
         // on: a heading for each feature, Finger pressure's sliders once it is on

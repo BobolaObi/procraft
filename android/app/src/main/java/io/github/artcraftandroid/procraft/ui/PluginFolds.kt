@@ -18,32 +18,39 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import io.github.artcraftandroid.procraft.core.PluginInfo
 
 /** Whether plugin [p] has anything of its own to unfold on its card: settings, or something it does when tapped. */
 fun pluginHasSettings(p: PluginInfo): Boolean = p.controls.isNotEmpty() || p.top.isNotEmpty() || p.features.isNotEmpty() || p.actions.isNotEmpty()
 
-/** Whether they can be unfolded now: while it is on, and nothing is the matter with it. */
-fun pluginSettingsOpen(p: PluginInfo): Boolean = p.on && p.problem == null && pluginHasSettings(p)
+/** Whether what plugin [p] does when tapped can be: while it is on, and nothing is the matter with it. Its settings can be unfolded and set all the same. */
+fun pluginActs(p: PluginInfo): Boolean = p.on && p.problem == null
 
-/** Which plugins' settings are unfolded on their cards: none as the list opens, nor one just switched on. */
+/** Which plugins' settings are unfolded on their cards: none as the list opens. One switched on or off leaves its own as they are. */
 @Stable
 class PluginFolds {
     private var unfolded by mutableStateOf(emptySet<String>())
 
     /** Whether plugin [p]'s settings show. */
-    fun shows(p: PluginInfo): Boolean = p.id in unfolded && pluginSettingsOpen(p)
+    fun shows(p: PluginInfo): Boolean = p.id in unfolded && pluginHasSettings(p)
 
-    /** Its settings unfolded, or folded again; nothing while they can't be. */
+    /** Its settings unfolded, or folded again; nothing for one with none. */
     fun flip(p: PluginInfo) {
-        if (pluginSettingsOpen(p)) unfolded = if (p.id in unfolded) unfolded - p.id else unfolded + p.id
-    }
-
-    /** Folded: as its switch is flipped, or it goes. */
-    fun fold(id: String) {
-        unfolded = unfolded - id
+        if (pluginHasSettings(p)) unfolded = if (p.id in unfolded) unfolded - p.id else unfolded + p.id
     }
 }
+
+/** How far in from a card's edges its words are, and how much of a foot's button is around its picture on each side. */
+private val CardInset = 16.dp
+private val AroundPicture = 10.dp
+
+/**
+ * How far in from a card's edges its foot starts and ends, on the tablet's cards and the phone's: the bin's picture (its
+ * ink 3 into its 24) starting where the card's words do, the gear's (2.5 from its end) ending as far from the other edge.
+ */
+internal val FootStart = CardInset - AroundPicture - 3.dp
+internal val FootEnd = CardInset - AroundPicture - 2.5.dp
 
 /** How long a card's rows take to fold or unfold (ms), easing in and out: as the bars do to hide and show. */
 internal const val FOLD_MS = 300

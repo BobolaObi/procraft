@@ -73,6 +73,8 @@ pub(crate) struct Kept {
     pub settings: Map<String, Value>,
     pub storage: Map<String, Value>,
     pub rows: Vec<Value>,
+    /// The menu items it last had once it had started, for its card while it is off.
+    pub items: Vec<Value>,
 }
 
 /// The most bytes of all a plugin stores.
@@ -81,6 +83,8 @@ const MOST_KEPT: usize = 1 << 20;
 const MOST_FILE: usize = 32 << 20;
 /// The most files and folders deep a plugin's folder holds, as listed.
 const MOST_LISTED: usize = 10_000;
+/// The most menu items kept for a plugin's card while it is off.
+const MOST_ITEMS: usize = 32;
 /// The shortest time a timer waits.
 const LEAST_TIMER: Duration = Duration::from_millis(10);
 
@@ -114,8 +118,8 @@ impl Kept {
         let read = store.and_then(|store| crate::plugin_file::read_capped(&storage_path(store, id), MOST_KEPT * 2));
         let value: Value = read.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null);
         let part = |name: &str| value.get(name).and_then(Value::as_object).cloned().unwrap_or_default();
-        let rows = value.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
-        Kept { settings: part("settings"), storage: part("storage"), rows }
+        let list = |name: &str| value.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
+        Kept { settings: part("settings"), storage: part("storage"), rows: list("rows"), items: list("items") }
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -125,12 +129,45 @@ impl Kept {
         if !self.rows.is_empty() {
             all.insert("rows".into(), Value::Array(self.rows.clone()));
         }
+        if !self.items.is_empty() {
+            all.insert("items".into(), Value::Array(self.items.clone()));
+        }
         serde_json::to_vec(&Value::Object(all)).unwrap_or_default()
     }
 
     /// Plugin `id`'s settings as its card shows them, of the rows it last gave, at the values kept.
     pub(crate) fn controls(&self, id: &str) -> Vec<PluginControl> {
         self.rows.iter().filter_map(|row| setting_row(id, row, &self.rows, &self.settings).ok()).collect()
+    }
+
+    /// Plugin `id`'s menu items, as it last had them once it had started.
+    pub(crate) fn actions(&self, id: &str) -> Vec<PluginAction> {
+        let field = |item: &Value, name: &str| item.get(name).and_then(Value::as_str).map(str::to_owned);
+        let action = |item: &Value| {
+            let short = field(item, "key").filter(|key| valid_key(key))?;
+            let label = field(item, "label").filter(|label| !label.is_empty())?;
+            let place = PluginPlace::named(&field(item, "place")?)?;
+            Some(PluginAction { key: format!("{id}.{short}"), label, place })
+        };
+        self.items.iter().filter_map(action).collect()
+    }
+
+    /// Plugin `id`'s setting `key` set to `value`, as its rows say it goes: the value it is set to;
+    /// none if it isn't one of its settings or not of its kind.
+    fn set(&mut self, id: &str, key: &str, value: &Value) -> Option<Value> {
+        let short = key.strip_prefix(id)?.strip_prefix('.')?;
+        let row = self.rows.iter().find(|row| row.get("key").and_then(Value::as_str) == Some(short))?;
+        let mut control = setting_control(id, row, &self.settings).ok()?;
+        match (&mut control, value) {
+            (PluginControl::Switch { control }, Value::Bool(on)) => control.on = *on,
+            (PluginControl::Slider { control }, Value::Number(n)) => {
+                control.value = control.stepped(n.as_f64().unwrap_or(f64::from(control.value)) as f32);
+            }
+            _ => return None,
+        }
+        let set = setting_value(&control);
+        self.settings.insert(short.to_owned(), set.clone());
+        Some(set)
     }
 
     /// Kept whole in `store` for `id`; false if it couldn't be.
@@ -1268,20 +1305,30 @@ pub(crate) fn setting_control(id: &str, row: &Value, kept: &Map<String, Value>) 
 /// runs: kept in `store` for it, to read as it next starts. The value it is set to; none if it isn't
 /// one of its settings or not of its kind.
 pub(crate) fn set_kept_setting(store: Option<&Path>, id: &str, key: &str, value: Value) -> Option<Value> {
-    let short = key.strip_prefix(id)?.strip_prefix('.')?;
     let mut kept = Kept::read(store, id);
-    let row = kept.rows.iter().find(|row| row.get("key").and_then(Value::as_str) == Some(short))?.clone();
-    let mut control = setting_control(id, &row, &kept.settings).ok()?;
-    match (&mut control, &value) {
-        (PluginControl::Switch { control }, Value::Bool(on)) => control.on = *on,
-        (PluginControl::Slider { control }, Value::Number(n)) => {
-            control.value = control.stepped(n.as_f64().unwrap_or(f64::from(control.value)) as f32);
-        }
-        _ => return None,
-    }
-    let set = setting_value(&control);
-    kept.settings.insert(short.to_owned(), set.clone());
+    let set = kept.set(id, key, &value)?;
     kept.write(store, id).then_some(set)
+}
+
+/// The same for plugin `shared` turned on and still starting, its settings not given yet: it reads
+/// the value as it gives them.
+pub(crate) fn set_starting_setting(shared: &HostShared, key: &str, value: &Value) -> Option<Value> {
+    let mut kept = shared.kept.lock().ok()?;
+    let set = kept.set(&shared.id, key, value)?;
+    kept.write(shared.store.as_deref(), &shared.id).then_some(set)
+}
+
+/// The menu items plugin `shared` has now that it has started, kept for its card while it is off.
+pub(crate) fn keep_items(shared: &HostShared) {
+    let short = |key: &str| key.rsplit('.').next().unwrap_or_default().to_owned();
+    let item = |a: &PluginAction| json!({ "key": short(&a.key), "label": a.label, "place": a.place.name() });
+    let items: Vec<Value> = shared.registry().menu_items.iter().take(MOST_ITEMS).map(|m| item(&m.action)).collect();
+    if let Ok(mut kept) = shared.kept.lock()
+        && kept.items != items
+    {
+        kept.items = items;
+        kept.write(shared.store.as_deref(), &shared.id);
+    }
 }
 
 /// A setting of plugin `shared` set from its card (kept under `key`): kept, and the plugin told.

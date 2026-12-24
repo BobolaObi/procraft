@@ -31,6 +31,8 @@ mod moved_tests;
 #[cfg(test)]
 mod moved_toolbox_tests;
 #[cfg(test)]
+mod off_tests;
+#[cfg(test)]
 mod pieces_tests;
 #[cfg(test)]
 mod reach_tests;

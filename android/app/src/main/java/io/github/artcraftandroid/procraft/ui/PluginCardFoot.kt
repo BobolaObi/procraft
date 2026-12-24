@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.artcraftandroid.procraft.core.PluginInfo
 import io.github.artcraftandroid.procraft.core.PluginSource
 import io.github.artcraftandroid.procraft.tr
@@ -32,7 +34,7 @@ import io.github.artcraftandroid.procraft.tr
 /**
  * A plugin's card: its [head] (its name and words), what else it has to say ([more]: a known update), then its foot, a
  * trash button that removes it ([onRemove], which asks), its switch ([onSwitch]) and a gear that unfolds its [settings]
- * under them ([folds]). They are folded until asked for, and again whenever the switch is flipped.
+ * under them ([folds]). They are folded until asked for, on or off; flipping the switch leaves them as they are.
  */
 @Composable
 internal fun PluginCardFrame(
@@ -49,7 +51,7 @@ internal fun PluginCardFrame(
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Pc.ActionsGroup)) {
         head()
         more()
-        Row(Modifier.fillMaxWidth().height(FootHeight).padding(start = 6.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(FootHeight).padding(start = FootStart, end = FootEnd, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // one of the app's own parts can't go
             if (plugin.source == PluginSource.FILE) FootButton(PcIcons.Trash, tr("Remove"), onClick = onRemove)
             Spacer(Modifier.weight(1f))
@@ -57,14 +59,11 @@ internal fun PluginCardFrame(
             val able = !plugin.heldBack
             Box(
                 Modifier.size(75.dp, 44.dp).semantics { contentDescription = plugin.name }
-                    .toggleable(plugin.on, enabled = able, role = Role.Switch) { on ->
-                        folds.fold(plugin.id)
-                        onSwitch(on)
-                    },
+                    .toggleable(plugin.on, enabled = able, role = Role.Switch, onValueChange = onSwitch),
                 contentAlignment = Alignment.Center,
             ) { Switch(plugin.on, able) }
             // (its place kept where a plugin has none, so the cards' switches stand in line)
-            if (pluginHasSettings(plugin)) FootButton(PcIcons.Gear, tr("Settings"), enabled = pluginSettingsOpen(plugin), chosen = shown) { folds.flip(plugin) }
+            if (pluginHasSettings(plugin)) FootButton(PcIcons.Gear, tr("Settings"), chosen = shown) { folds.flip(plugin) }
             else Spacer(Modifier.size(44.dp))
         }
         Folding(shown, plugin, settings)
@@ -73,17 +72,28 @@ internal fun PluginCardFrame(
 
 private val FootHeight = 50.dp
 
-/** A button at a card's foot, 44 across: [icon] in the accent while what it opens is [chosen] (null: it opens nothing), faint while it does nothing. */
+/** A button at a card's foot, 44 across: [icon] in the accent while what it opens is [chosen] (null: it opens nothing). */
 @Composable
-private fun FootButton(icon: ImageVector, label: String, enabled: Boolean = true, chosen: Boolean? = null, onClick: () -> Unit) {
+private fun FootButton(icon: ImageVector, label: String, chosen: Boolean? = null, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).semantics {
             // said as open or closed by a screen reader
-            if (enabled && chosen == true) collapse { onClick(); true }
-            if (enabled && chosen == false) expand { onClick(); true }
-        }.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            if (chosen == true) collapse { onClick(); true }
+            if (chosen == false) expand { onClick(); true }
+        }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = if (chosen == true) Pc.Accent else if (enabled) Pc.ActionsRow else Pc.Disabled, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = label, tint = if (chosen == true) Pc.Accent else Pc.ActionsRow, modifier = Modifier.size(24.dp))
+    }
+}
+
+/** One of a plugin's actions on its card: its words in blue, run when tapped; faint and not to be tapped while its plugin doesn't run ([enabled]). */
+@Composable
+internal fun PluginActionRow(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(44.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, color = if (enabled) Pc.Accent else Pc.Accent.copy(alpha = 0.4f), fontSize = 17.sp, maxLines = 1)
     }
 }

@@ -1195,6 +1195,12 @@ pub fn icon_ink(texture: egui::TextureId) -> Option<Rect> {
     ICON_INK.with(|icons| icons.borrow().get(&texture).copied())
 }
 
+/// Where `icon`'s ink is, in parts of its width and height.
+#[cfg(test)]
+pub fn ink_of(icon: &Icon) -> Rect {
+    picture_ink(&raster_icon(icon, 24 * 8))
+}
+
 /// Where a picture's ink is, in parts of its width and height.
 #[cfg(test)]
 fn picture_ink(image: &egui::ColorImage) -> Rect {

@@ -831,8 +831,8 @@ impl Plugins {
         ran
     }
 
-    /// `value` set for a version 2 plugin's setting `key` while it isn't running, kept for it: the
-    /// value it is set to, if `key` is one of a version 2 plugin's settings.
+    /// `value` set for a version 2 plugin's setting `key` while it isn't running, or is still
+    /// starting, kept for it: the value it is set to, if `key` is one of a version 2 plugin's settings.
     pub(crate) fn set_off_v2_setting(&self, key: &str, value: Value) -> Option<Value> {
         let id = {
             let list = self.listed();
@@ -841,8 +841,11 @@ impl Plugins {
                 list.files.iter().find(|p| p.api > 0 && key.strip_prefix(&p.id).is_some_and(|k| k.starts_with('.')));
             plugin.map(|p| p.id.clone())?
         };
-        if self.hooks.v2_host(&id).is_some() {
-            return None;
+        if let Some(host) = self.hooks.v2_host(&id) {
+            if host.has_started() {
+                return None;
+            }
+            return crate::plugin_api::set_starting_setting(&host, key, &value);
         }
         crate::plugin_api::set_kept_setting(self.store.as_deref(), &id, key, value)
     }
@@ -869,22 +872,20 @@ impl Plugins {
             // switch, last
             let shape = cards.get(&plugin.id);
             let card = shape.is_some_and(|(card, _, _)| *card);
-            match self.hooks.v2_host(&plugin.id).filter(|_| plugin.on) {
-                Some(host) => {
-                    let registry = host.registry();
-                    let items = registry.menu_items.iter().map(|m| m.action.clone());
-                    if card {
-                        plugin.controls.extend(registry.settings.iter().cloned());
-                        plugin.actions.extend(items);
-                    } else {
-                        plugin.controls = registry.settings.clone();
-                        plugin.actions = items.collect();
-                    }
-                }
-                None => {
-                    // off: its settings as it last gave them, at the values kept
-                    let kept = crate::plugin_api::Kept::read(self.store.as_deref(), &plugin.id);
-                    let mut settings = kept.controls(&plugin.id);
+            let host = self.hooks.v2_host(&plugin.id).filter(|_| plugin.on);
+            let (mut settings, mut items) = (Vec::new(), Vec::new());
+            if let Some(host) = &host {
+                let registry = host.registry();
+                settings.clone_from(&registry.settings);
+                items.extend(registry.menu_items.iter().map(|m| m.action.clone()));
+            }
+            // off, or on and still starting (so nothing on its card goes and comes back as it is
+            // turned on): its settings as it last gave them, at the values kept, and its menu items,
+            // which do nothing until it runs
+            if host.is_none_or(|host| !host.has_started()) {
+                let kept = crate::plugin_api::Kept::read(self.store.as_deref(), &plugin.id);
+                if settings.is_empty() {
+                    settings = kept.controls(&plugin.id);
                     if let Some((_, _, messages)) = shape {
                         crate::i18n::with_languages(|languages| {
                             for control in &mut settings {
@@ -892,13 +893,18 @@ impl Plugins {
                             }
                         });
                     }
-                    if card {
-                        plugin.controls.extend(settings);
-                    } else {
-                        plugin.controls = settings;
-                        plugin.actions.clear();
-                    }
                 }
+                let last = kept.actions(&plugin.id);
+                if !last.is_empty() {
+                    items = last;
+                }
+            }
+            if card {
+                plugin.controls.extend(settings);
+                plugin.actions.extend(items);
+            } else {
+                plugin.controls = settings;
+                plugin.actions = items;
             }
             let granted = self.granted_rows(&plugin.id);
             plugin.controls.extend(granted);

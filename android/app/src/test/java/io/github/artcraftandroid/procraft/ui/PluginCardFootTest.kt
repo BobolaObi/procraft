@@ -2,6 +2,7 @@ package io.github.artcraftandroid.procraft.ui
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -11,12 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -58,13 +61,16 @@ class PluginCardFootTest {
     private fun show() = compose.setContent {
         val folds = androidx.compose.runtime.remember { PluginFolds() }
         ProCraftTheme {
-            Box(Modifier.width(400.dp)) {
+            Box(Modifier.width(400.dp).testTag("card")) {
                 PluginCardFrame(
                     info, folds,
                     onSwitch = { told += "on $it"; info = plugin(it) },
                     onRemove = { told += "remove" },
                     head = { Text(info.name, Modifier.height(40.dp)) },
-                ) { Text("its settings", Modifier.height(100.dp)) }
+                ) { shown ->
+                    Text("its settings", Modifier.height(100.dp).clickable { told += "set" })
+                    PluginActionRow("Go", pluginActs(shown)) { told += "go" }
+                }
             }
         }
     }
@@ -100,18 +106,54 @@ class PluginCardFootTest {
     }
 
     @Test
-    fun turnedOnItStartsFolded() {
+    fun itsSwitchLeavesItsSettingsAsTheyAre() {
+        info = plugin(on = false)
+        show()
+        // folded, it stays folded; off, its gear unfolds them all the same
+        for (n in 0..1) {
+            switch().performClick()
+            compose.onNodeWithText("its settings").assertDoesNotExist()
+        }
+        switch().assertIsOff()
+        gear().assertIsEnabled().performClick()
+        compose.onNodeWithText("its settings").assertExists()
+        for (n in 0..1) {
+            switch().performClick()
+            compose.onNodeWithText("its settings").assertExists()
+        }
+        gear().performClick()
+        compose.onNodeWithText("its settings").assertDoesNotExist()
+        assertEquals(listOf("on true", "on false", "on true", "on false"), told)
+    }
+
+    /** Off, what keeps a setting works and what the plugin does when tapped doesn't, in the same place as when it is on. */
+    @Test
+    fun offItsSettingsAreSetButItsActionsDoNothing() {
+        info = plugin(on = false)
         show()
         gear().performClick()
+        val go = compose.onNodeWithText("Go")
+        val place = go.fetchSemanticsNode().boundsInWindow
+        go.assertIsNotEnabled().performClick()
+        compose.onNodeWithText("its settings").performClick()
+        assertEquals(listOf("set"), told)
         switch().performClick()
-        switch().assertIsOff()
-        compose.onNodeWithText("its settings").assertDoesNotExist()
-        // off, there is nothing to unfold
-        gear().assertIsNotEnabled()
-        switch().performClick()
-        assertEquals(listOf("on false", "on true"), told)
-        compose.onNodeWithText("its settings").assertDoesNotExist()
-        gear().assertIsEnabled()
+        assertEquals(place, go.fetchSemanticsNode().boundsInWindow)
+        go.assertIsEnabled().performClick()
+        assertEquals(listOf("set", "on true", "go"), told)
+    }
+
+    /** The bin's picture starts where the card's words do (16 in) and the gear's ends as far from the other edge, each in a button of 44. */
+    @Test
+    fun itsPicturesLineUpWithItsWords() {
+        show()
+        val card = compose.onNodeWithTag("card").fetchSemanticsNode().boundsInWindow
+        val bin = compose.onNodeWithContentDescription("Remove").fetchSemanticsNode().boundsInWindow
+        val gear = gear().fetchSemanticsNode().boundsInWindow
+        assertEquals(listOf(44f, 44f, 44f, 44f), listOf(bin.width, bin.height, gear.width, gear.height))
+        // (its ink 3 into its picture, the gear's 2.5 from its end; laid out on whole pixels)
+        assertEquals(16f, bin.left - card.left + 10f + 3f, 0.51f)
+        assertEquals(16f, card.right - gear.right + 10f + 2.5f, 0.51f)
     }
 
     @Test
@@ -130,11 +172,13 @@ class PluginCardFootTest {
     }
 
     @Test
-    fun keptOffByRestrictedModeItsSwitchDoesNothing() {
+    fun keptOffByRestrictedModeItsSwitchDoesNothingButItsGearOpens() {
         info = plugin(on = false, held = true)
         show()
         switch().assertIsNotEnabled()
-        gear().assertIsNotEnabled()
+        gear().assertIsEnabled().performClick()
+        compose.onNodeWithText("its settings").assertExists()
+        compose.onNodeWithText("Go").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Remove").assertIsEnabled()
     }
 }

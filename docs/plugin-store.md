@@ -53,7 +53,8 @@ over them and list the rest.
 From the top: Restricted mode, the store's card (**Browse plugins**, with the updates known, and
 **Check for updates**), then **Installed plugins**: one list of every plugin here, each on its card
 in the order they are kept in (a new one at the end; a card held and dragged moves). At a card's foot
-are a trash button, its switch, and a gear that unfolds its settings while it is on: each starts folded.
+are a trash button, its switch, and a gear that unfolds its settings, on or off: each starts folded, and
+the switch leaves it as it is. What a plugin does when tapped is faint there until it is on.
 
 The plugins the app comes with are in that list like any other, off as they come, and the trash takes
 one with its folder and settings. It stays removed when the app starts again and when the app
