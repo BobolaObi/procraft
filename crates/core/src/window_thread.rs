@@ -48,7 +48,7 @@ impl Shared {
         }
         let gone = Arc::new(AtomicBool::new(false));
         let (shared, let_go) = (Arc::clone(self), Arc::clone(&gone));
-        let handle = std::thread::Builder::new().name("procraft-render".to_owned()).spawn(move || {
+        let handle = std::thread::Builder::new().name(crate::held::FRAME_THREAD.to_owned()).spawn(move || {
             if let Some(before) = before {
                 let _ = before.join();
                 let mut st = shared.lock();

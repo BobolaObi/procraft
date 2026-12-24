@@ -43,6 +43,7 @@ impl CanvasSession {
     ) -> Option<Duration> {
         let began = Instant::now();
         let mut st = self.shared.lock();
+        let held = Instant::now();
         // being redrawn a stroke at a time: the picture as it was until that is done
         if st.holding_frames {
             return None;
@@ -61,6 +62,8 @@ impl CanvasSession {
         let ended = {
             let mut lag = self.shared.stroke_lag.lock();
             lag.drawn(st.canvas.as_deref());
+            // (the caller hands it over)
+            lag.frame_took(held.elapsed(), None);
             lag.shown(Instant::now(), waited, None)
         };
         self.shared.tell_strokes(ended, &mut st);

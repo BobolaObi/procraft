@@ -120,6 +120,10 @@ written as "a step".
 
 - **Brush chosen:** name, tool, size on the canvas, dual, wet, how its stamps are laid, and its
   streamline, stabilisation and motion filtering where 5% or more.
+- **Where a frame's time went**, in each stroke's line (`target: strokes`): how long its frames
+  held the canvas (what they laid recorded and sent), how long handing them to the screen took, and
+  how long they had waited for the screen's image before, the median and the most of each. The
+  desktop's window hands its frames over itself, so there only the first is told.
 - **Canvas made:** time, size, dpi, layers, those kept compressed. Then what the canvas holds on
   the GPU against its layers' budget, and how much its undo history may take.
 - **Slow frame** (a frame holding the canvas 200 ms or more): what held it (the GPU wait, what it
@@ -167,7 +171,9 @@ written as "a step".
   - iPad: a watch thread asks every 100 ms while the app is in front;
   - desktop: each window event and frame is timed.
 
-  "What it was doing" is the desktop's event kind, or else the last action in the trail.
+  "What it was doing" is the desktop's event kind, or else the last action in the trail. Then how
+  many of them were mostly waiting for the canvas (half the time or more), how many of those with a
+  frame holding it, the time in all, and the longest wait: where, and who had taken the canvas.
 - **Android only:** a stall of 2 s or more is told with the main thread's stack, and again once it
   answers.
 

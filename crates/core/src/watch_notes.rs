@@ -9,9 +9,11 @@
 //!
 //! See `docs/logging.md` for every kind of line the log holds.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
+
+use crate::held::CanvasWait;
 
 /// The least time between two lines of one kind of state.
 pub(crate) const STATE_EVERY: Duration = Duration::from_secs(2);
@@ -181,17 +183,82 @@ pub(crate) const WAIT_TOLD_MS: u64 = 250;
 /// The least time between two lines telling such waits.
 pub(crate) const WAITS_EVERY: Duration = Duration::from_secs(60);
 
+/// The most waits for the canvas kept until the platform's watch tells of the freeze they were in.
+const CANVAS_WAITS_KEPT: usize = 64;
+
+/// How long after the app's thread answered again its watch may tell of the wait (Android's looks
+/// every 100 ms).
+const TOLD_LATE: Duration = Duration::from_millis(150);
+
 /// The waits of the app's own thread since the last line: how many, the longest, and what was last
-/// done before it.
+/// done before it; and what of them was waiting for the canvas.
 #[derive(Default)]
 pub(crate) struct Waits {
     count: u32,
     longest: u64,
     doing: String,
     told: Option<Instant>,
+    /// The thread's latest waits for the canvas, in no freeze told of yet.
+    canvas: VecDeque<CanvasWait>,
+    /// How many of the freezes were mostly waits for the canvas, how many of those with a frame
+    /// holding it at the longest, the time all of them waited for it (ms) and the longest wait.
+    mostly: u32,
+    by_frames: u32,
+    canvas_ms: u64,
+    canvas_longest: Option<CanvasWait>,
 }
 
 impl Waits {
+    /// The app's thread waited for the canvas (told as the wait ends: the freeze it is in, if it is
+    /// in one, is told of after).
+    fn canvas_waited(&mut self, wait: CanvasWait) {
+        if self.canvas.len() >= CANVAS_WAITS_KEPT {
+            self.canvas.pop_front();
+        }
+        self.canvas.push_back(wait);
+    }
+
+    /// How much of a freeze of `ms` told at `now` went on waiting for the canvas (ms), and the
+    /// longest of its waits.
+    fn canvas_in(&self, ms: u64, now: Instant) -> (u64, Option<&CanvasWait>) {
+        let over = Duration::from_millis(ms).saturating_add(TOLD_LATE);
+        let mut waited = Duration::ZERO;
+        let mut longest: Option<&CanvasWait> = None;
+        for wait in &self.canvas {
+            // (one begun before the freeze counts from the freeze's start)
+            let within = wait.long.min(over.saturating_sub(now.saturating_duration_since(wait.ended)));
+            if !within.is_zero() {
+                waited = waited.saturating_add(within);
+                longest = longest.filter(|l| l.long >= wait.long).or(Some(wait));
+            }
+        }
+        (u64::try_from(waited.as_millis()).unwrap_or(u64::MAX).min(ms), longest)
+    }
+
+    /// What one freeze of `ms` told at `now` waited for of the canvas, for the run's worst moments.
+    fn canvas_said_of(&self, ms: u64, now: Instant) -> String {
+        match self.canvas_in(ms, now) {
+            (waited, Some(longest)) => {
+                format!("; {waited} ms of it waiting for the canvas, the longest wait {}", longest.said())
+            }
+            _ => "; none of it waiting for the canvas".to_owned(),
+        }
+    }
+
+    /// What of the freezes counted was waiting for the canvas, and who had it, for their line.
+    fn canvas_said(&self) -> String {
+        let Some(longest) = &self.canvas_longest else { return "; none of them waiting for the canvas".to_owned() };
+        let (mostly, by_frames) = match self.mostly {
+            0 => ("none".to_owned(), String::new()),
+            n => (n.to_string(), format!(", {} of those held by a frame", self.by_frames)),
+        };
+        format!(
+            "; {mostly} of them mostly waiting for the canvas ({} ms in all){by_frames}, the longest wait {}",
+            self.canvas_ms,
+            longest.said()
+        )
+    }
+
     /// The app's thread kept from answering `ms`, doing `doing` (what the platform could tell: its
     /// stack, the event it was handling; else what was last done), at `now`: the line to log, the
     /// first at once and then at most once each [`WAITS_EVERY`] for all since.
@@ -203,6 +270,20 @@ impl Waits {
         if ms >= self.longest {
             self.longest = ms;
             doing.clone_into(&mut self.doing);
+        }
+        let (waited, longest) = self.canvas_in(ms, now);
+        let longest = longest.cloned();
+        // (those kept were this freeze's or before it: the watch asks again only once it has told)
+        self.canvas.clear();
+        if let Some(longest) = longest {
+            self.canvas_ms = self.canvas_ms.saturating_add(waited);
+            if waited.saturating_mul(2) >= ms {
+                self.mostly += 1;
+                self.by_frames += u32::from(longest.behind_a_frame());
+            }
+            if self.canvas_longest.as_ref().is_none_or(|l| longest.long > l.long) {
+                self.canvas_longest = Some(longest);
+            }
         }
         self.due(now, false)
     }
@@ -220,21 +301,37 @@ impl Waits {
         let over = since.map_or_else(|| "so far".to_owned(), |s| format!("in the last {} s", s.as_secs()));
         let doing = if self.doing.is_empty() { String::new() } else { format!("; the longest while {}", self.doing) };
         let line = format!(
-            "the app's thread kept the input waiting {WAIT_TOLD_MS} ms or more {} times {over}, the longest {} ms{doing}",
-            self.count, self.longest
+            "the app's thread kept the input waiting {WAIT_TOLD_MS} ms or more {} times {over}, the longest {} ms{doing}{}",
+            self.count,
+            self.longest,
+            self.canvas_said()
         );
-        *self = Waits { told: Some(now), ..Waits::default() };
+        let canvas = std::mem::take(&mut self.canvas);
+        *self = Waits { told: Some(now), canvas, ..Waits::default() };
         Some(line)
     }
 }
 
 static WAITS: Mutex<Option<Waits>> = Mutex::new(None);
 
+/// The app's own thread waited for the canvas (see `held::note_wait`, which tells it): kept for the
+/// line of the freeze it was in. Never waited for in turn: the watch holds the waits only while it
+/// makes its line, and one that ends just then goes uncounted.
+pub(crate) fn canvas_waited(wait: CanvasWait) {
+    let mut waits = match WAITS.try_lock() {
+        Ok(waits) => waits,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    waits.get_or_insert_with(Waits::default).canvas_waited(wait);
+}
+
 /// The app's own thread (Android's main looper, the iPad's main thread, the desktop's event loop)
 /// kept from answering for `ms`, doing `doing` (its stack or the event it handled, where the
 /// platform can tell cheaply; empty for none, and the last action noted is said instead): told
-/// from [`WAIT_TOLD_MS`] up, the first at once, then at most once a minute for all since. Called
-/// from the platform's watch, off the app's thread.
+/// from [`WAIT_TOLD_MS`] up, the first at once, then at most once a minute for all since, with what
+/// of them was waiting for the canvas and who had it. Called from the platform's watch, off the
+/// app's thread (the desktop's from its event loop, as the event ends).
 #[uniffi::export]
 pub fn log_main_thread_wait(ms: u64, doing: String) {
     if ms < WAIT_TOLD_MS {
@@ -245,14 +342,17 @@ pub fn log_main_thread_wait(ms: u64, doing: String) {
     } else {
         doing
     };
+    let (line, canvas) = {
+        let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
+        let waits = waits.get_or_insert_with(Waits::default);
+        let now = Instant::now();
+        let canvas = waits.canvas_said_of(ms, now);
+        (waits.waited(ms, &doing, now), canvas)
+    };
     // among the run's worst moments, if it is one (see `worst.rs`)
     crate::worst::offer(Duration::from_millis(ms), "the app's thread kept from input", || {
-        if doing.is_empty() { String::new() } else { format!("; {doing}") }
+        if doing.is_empty() { canvas } else { format!("; {doing}{canvas}") }
     });
-    let line = {
-        let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
-        waits.get_or_insert_with(Waits::default).waited(ms, &doing, Instant::now())
-    };
     if let Some(line) = line {
         log::warn!(target: "freeze", "{line}");
     }
@@ -320,6 +420,7 @@ pub(crate) fn plugin_took(id: &str, what: &str, took: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::held::FRAME_THREAD;
 
     /// A state is told as it starts and as it changes, never again unchanged; changes in a burst
     /// wait for the latest, told with how many there were, or as the log is shared.
@@ -409,7 +510,7 @@ mod tests {
         assert_eq!(
             waits.waited(400, "the last action noted: touch: undo", at(1)).as_deref(),
             Some(
-                "the app's thread kept the input waiting 250 ms or more 1 times so far, the longest 400 ms; the longest while the last action noted: touch: undo"
+                "the app's thread kept the input waiting 250 ms or more 1 times so far, the longest 400 ms; the longest while the last action noted: touch: undo; none of them waiting for the canvas"
             )
         );
         for i in 0..30 {
@@ -418,7 +519,7 @@ mod tests {
         assert_eq!(
             waits.waited(260, "", at(62)).as_deref(),
             Some(
-                "the app's thread kept the input waiting 250 ms or more 31 times in the last 61 s, the longest 590 ms"
+                "the app's thread kept the input waiting 250 ms or more 31 times in the last 61 s, the longest 590 ms; none of them waiting for the canvas"
             )
         );
         let _ = waits.waited(1200, "at Layers.drop", at(70));
@@ -428,6 +529,137 @@ mod tests {
                 .is_some_and(|l| l.contains("the longest 1200 ms; the longest while at Layers.drop"))
         );
         assert_eq!(waits.due(at(200), true), None, "nothing since");
+    }
+
+    /// The freezes' line says how many of them were waits for the canvas, how many of those a frame
+    /// held it for, the time in all and the longest wait, with who had the canvas (#632: a log said
+    /// the thread was kept 9 times and not by what): many short waits in one freeze add up, a wait
+    /// from before the freeze or after another's end counts in neither, and one short beside its
+    /// freeze doesn't make it the canvas's.
+    #[test]
+    fn a_freeze_says_whether_it_was_waiting_for_the_canvas_and_who_had_it() {
+        let mut waits = Waits::default();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let ms = Duration::from_millis;
+        let place = |line: u32| format!("watch_notes.rs:{line}");
+        // the first, told at once: 260 of its 300 ms behind a frame, told 80 ms after it ended; a
+        // wait long before isn't its
+        waits.canvas_waited(CanvasWait::made_up(ms(240), at(1000), "autosave", ms(240)));
+        let line = line!() + 1;
+        waits.canvas_waited(CanvasWait::made_up(ms(260), at(9900), FRAME_THREAD, ms(330)));
+        let first = at(9980);
+        assert_eq!(
+            waits.canvas_said_of(300, first),
+            format!(
+                "; 260 ms of it waiting for the canvas, the longest wait 260 ms at {}: taken at {} on procraft-render \
+                 330 ms before",
+                place(line),
+                place(line)
+            )
+        );
+        assert_eq!(
+            waits.waited(300, "", first).unwrap(),
+            format!(
+                "the app's thread kept the input waiting 250 ms or more 1 times so far, the longest 300 ms; 1 of them \
+                 mostly waiting for the canvas (260 ms in all), 1 of those held by a frame, the longest wait 260 ms \
+                 at {}: taken at {} on procraft-render 330 ms before",
+                place(line),
+                place(line)
+            )
+        );
+        // the same wait isn't the next one's as well
+        assert_eq!(waits.waited(250, "", at(9990)), None);
+        // five waits of 60 ms make most of a freeze of 400
+        for i in 0..5 {
+            waits.canvas_waited(CanvasWait::made_up(ms(60), at(20_070 + i * 70), FRAME_THREAD, ms(55)));
+        }
+        assert_eq!(waits.waited(400, "", at(20_400)), None);
+        // another thread's hold, the longest wait of them all
+        let line = line!() + 1;
+        waits.canvas_waited(CanvasWait::made_up(ms(480), at(30_490), "autosave", ms(900)));
+        assert_eq!(waits.waited(500, "the last action noted: touch: undo", at(30_500)), None);
+        // 20 ms of a second's freeze
+        waits.canvas_waited(CanvasWait::made_up(ms(20), at(40_000), FRAME_THREAD, ms(25)));
+        assert_eq!(waits.waited(450, "", at(40_100)), None);
+        assert_eq!(
+            waits.due(at(69_980), false).unwrap(),
+            format!(
+                "the app's thread kept the input waiting 250 ms or more 4 times in the last 60 s, the longest 500 ms; \
+                 the longest while the last action noted: touch: undo; 2 of them mostly waiting for the canvas (800 ms \
+                 in all), 1 of those held by a frame, the longest wait 480 ms at {}: taken at {} on autosave 900 ms \
+                 before",
+                place(line),
+                place(line)
+            )
+        );
+        // some of it, and never most
+        waits.canvas_waited(CanvasWait::made_up(ms(20), at(80_000), FRAME_THREAD, ms(25)));
+        assert_eq!(waits.waited(450, "", at(80_100)), None);
+        assert!(waits.due(at(80_200), true).unwrap().contains(
+            "the longest 450 ms; none of them mostly waiting for the canvas (20 ms in all), the longest wait 20 ms at "
+        ));
+        // however many come and no freeze is told, those kept stay bounded
+        for i in 0..1000 {
+            waits.canvas_waited(CanvasWait::made_up(ms(3), at(90_000 + i), FRAME_THREAD, ms(3)));
+        }
+        assert_eq!(waits.canvas.len(), CANVAS_WAITS_KEPT);
+    }
+
+    /// The app's own thread kept from the canvas by a frame, through the session's lock: the wait is
+    /// kept with where it waited and who held it, as is one of the waits that give up after a
+    /// while; another thread's isn't.
+    #[test]
+    fn the_app_s_thread_kept_from_the_canvas_is_noted_and_no_other_is() {
+        let Some(s) = crate::tests::session(64, 64) else { return };
+        // the canvas held by a frame's thread and asked for meanwhile on a thread `name`
+        let asked = |name: &str, ask: fn(&crate::Shared) -> u32| {
+            let (holds, held) = std::sync::mpsc::channel();
+            let (asks, asking) = std::sync::mpsc::channel();
+            let frame = std::thread::Builder::new().name(FRAME_THREAD.to_owned());
+            let shared = std::sync::Arc::clone(&s.shared);
+            let frame = frame
+                .spawn(move || {
+                    let guard = shared.lock();
+                    holds.send(()).unwrap();
+                    asking.recv().unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                    drop(guard);
+                })
+                .unwrap();
+            held.recv().unwrap();
+            let shared = std::sync::Arc::clone(&s.shared);
+            let app = std::thread::Builder::new().name(name.to_owned());
+            let app = app
+                .spawn(move || {
+                    asks.send(()).unwrap();
+                    ask(&shared)
+                })
+                .unwrap();
+            let line = app.join().unwrap();
+            frame.join().unwrap();
+            // the waits kept from that line of this file, taken out (the next asks from it too)
+            let at = format!(" ms at watch_notes.rs:{line}: taken at watch_notes.rs:");
+            let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
+            let kept = std::mem::take(&mut waits.get_or_insert_with(Waits::default).canvas);
+            let (asked, others): (VecDeque<_>, VecDeque<_>) =
+                kept.into_iter().partition(|w| w.said().contains(&at) && w.behind_a_frame());
+            waits.get_or_insert_with(Waits::default).canvas = others;
+            asked
+        };
+        let lock = |shared: &crate::Shared| {
+            drop(shared.lock());
+            line!() - 1
+        };
+        let soon = |shared: &crate::Shared| {
+            assert!(shared.free_soon(Duration::from_secs(60)), "let go long before");
+            line!() - 1
+        };
+        let waited = asked("main", lock);
+        assert_eq!(waited.len(), 1, "{waited:?}");
+        assert!(waited[0].said().contains(" on procraft-render "), "{waited:?}");
+        assert_eq!(asked("main", soon).len(), 1);
+        assert_eq!(asked("thumbnails", lock).len(), 0);
     }
 
     /// A plugin slow to start or to answer a hook is told; one quick isn't; a run of slow ones

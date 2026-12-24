@@ -567,6 +567,7 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             // next frame
             parking_lot::MutexGuard::unlock_fair(guard);
         }
+        let drawn = Instant::now();
         screen.laid(laid_light);
         screen.present(image);
         crate::log_notes::frame_shown(inked);
@@ -575,7 +576,12 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let shows_after = screen.shows_after();
         let told = planned.map(|(t, _)| t).or_else(|| screen.refreshes(false).filter(|t| t.fresh(handed)));
         let shows = on_screen(told, planned.map(|(_, p)| p.taken), handed, shows_after);
-        let ended = shared.stroke_lag.lock().shown(handed, gpu_waited, shows);
+        let ended = {
+            let mut lag = shared.stroke_lag.lock();
+            // (where its time went: a driver behind keeps the call handing it over)
+            lag.frame_took(took, Some(handed.saturating_duration_since(drawn)));
+            lag.shown(handed, gpu_waited, shows)
+        };
         if !ended.is_empty() {
             shared.tell_strokes(ended, &mut shared.lock());
         }

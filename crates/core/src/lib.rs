@@ -2734,7 +2734,11 @@ impl Shared {
                 if held >= wait {
                     return None;
                 }
-                self.state.try_lock_for(wait - held)?
+                let began = std::time::Instant::now();
+                let guard = self.state.try_lock_for(wait - held);
+                // (many short ones make a freeze too)
+                held::note_wait(at, began.elapsed(), &self.holder);
+                guard?
             }
         };
         self.holder.took(at);
@@ -2978,7 +2982,10 @@ impl Shared {
     /// the log with what held it (the app's own thread waiting that long freezes the interface).
     #[cold]
     fn wait_for(&self, at: &'static std::panic::Location<'static>) -> parking_lot::MutexGuard<'_, State> {
+        let began = std::time::Instant::now();
         if let Some(guard) = self.state.try_lock_for(held::LONG_WAIT) {
+            // (the app's own thread's, for a freeze's line)
+            held::note_wait(at, began.elapsed(), &self.holder);
             return guard;
         }
         let waiter = held::thread_name();
@@ -2992,6 +2999,7 @@ impl Shared {
         touch_ring::write("as a call waited long for the canvas");
         let started = std::time::Instant::now();
         let guard = self.state.lock();
+        held::note_wait(at, began.elapsed(), &self.holder);
         log::warn!(
             "{waiter} had the canvas at {} {} ms later",
             held::place(at),

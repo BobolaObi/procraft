@@ -7,7 +7,10 @@
 //! frames drawn until the lift (how many, the median and the slowest, each from taking its input to
 //! its being shown); the most samples waiting at once for a frame to take them, and the samples a
 //! frame painted; and the time the stroke's stamps took to make on the processor, against the time
-//! its frames waited for the GPU. Then the two ends the app doesn't see itself: from each input event
+//! its frames waited for the GPU; and where a frame's time went: how long it held the canvas (what it
+//! laid recorded and sent), how long handing it to the screen took and how long it had waited for the
+//! screen's image before, the median and the most of each (a tablet's frames of a plain pen took 35
+//! ms each, and nothing said which of these it was: #632). Then the two ends the app doesn't see itself: from each input event
 //! (the pen's or the finger's, as the system timed it) to the app's taking it, and from each
 //! frame's being handed over to its showing on the screen, with the whole way from the pen to the
 //! screen; where the platform can't tell either, the line says so.
@@ -227,8 +230,14 @@ struct Stroke {
     waiting_most: usize,
     stamps: Duration,
     gpu: Duration,
-    /// How long its frames waited for the window's image before they took their input.
+    /// How long its frames waited for the window's image before they took their input, in all and
+    /// each.
     image: Duration,
+    images: Times,
+    /// How long each of its frames held the canvas, and how long handing each to the screen took
+    /// (where the core hands them over: the desktop's window does so itself).
+    held: Times,
+    handing: Times,
     /// One in how many of its stamps its end was shown with at the fewest, the GPU behind (0, 1: all).
     thinned: usize,
     /// From each input event to the app's taking it, while the stroke was laid (and since the touch
@@ -341,6 +350,19 @@ impl StrokeLag {
     pub(crate) fn image_waited(&mut self, waited: Duration) {
         if let Some(stroke) = self.stroke.as_mut() {
             stroke.image = stroke.image.saturating_add(waited);
+            stroke.images.add(ms_of(waited));
+        }
+    }
+
+    /// The frame being drawn held the canvas for `held`, and handing it to the screen took `handing`
+    /// (none: whoever called for it does that): told before it is [`StrokeLag::shown`], and counted
+    /// for the open stroke if the frame is one of its.
+    pub(crate) fn frame_took(&mut self, held: Duration, handing: Option<Duration>) {
+        if let Some(stroke) = self.stroke.as_mut().filter(|s| s.frame_began.is_some()) {
+            stroke.held.add(ms_of(held));
+            if let Some(handing) = handing {
+                stroke.handing.add(ms_of(handing));
+            }
         }
     }
 
@@ -517,6 +539,7 @@ impl Stroke {
             if ms_of(self.image) / frames as f32 >= IMAGE_WAIT_SAID {
                 line.push_str(&format!(", {} ms for the window's image", each(self.image)));
             }
+            line.push_str(&self.parts_said());
         }
         if self.thinned > 1 {
             line.push_str(&format!(
@@ -526,6 +549,25 @@ impl Stroke {
         }
         line.push_str(&self.ends_said());
         line
+    }
+
+    /// What the line says of where its frames' time went (see [`StrokeLag::frame_took`]): under the
+    /// canvas's lock, handing them to the screen, and before them waiting for the screen's image.
+    fn parts_said(&self) -> String {
+        if self.held.count == 0 {
+            return String::new();
+        }
+        let part = |times: &Times| format!("{} ms median, {} ms at most", ms(times.median_and_p95().0), ms(times.most));
+        let mut said = format!("; a frame held the canvas {}", part(&self.held));
+        if self.handing.count > 0 {
+            said.push_str(&format!(", was handed to the screen in {}", part(&self.handing)));
+        } else {
+            said.push_str(", handing it to the screen not timed here");
+        }
+        if self.images.count > 0 {
+            said.push_str(&format!(", and had waited for the screen's image {}", part(&self.images)));
+        }
+        said
     }
 
     /// What the line says of the stroke from its lift on: how much of it was still to be laid then,
@@ -657,6 +699,56 @@ mod tests {
         );
         let free = line(Duration::from_micros(300));
         assert!(free.contains("frames waiting 0.0 ms for the GPU; event to app"), "{free}");
+    }
+
+    /// The line says where a frame's time went, the median and the most of each part: holding the
+    /// canvas, being handed to the screen, and waiting for the screen's image before (a weak
+    /// tablet's frames of 35 ms, which nothing told apart: #632). A frame drawn before the stroke
+    /// began or after it lifted counts in none; where the caller hands frames over, it says so.
+    #[test]
+    fn a_stroke_s_line_says_where_its_frames_time_went() {
+        let ms = Duration::from_millis;
+        let line = |handed_here: bool| {
+            let t0 = Instant::now();
+            let mut lag = StrokeLag::default();
+            lag.frame_took(ms(900), Some(ms(900)));
+            lag.began("\"Ink\" (paint) 12 px".to_owned(), untimed(1), t0, None);
+            // (one that took its input before the stroke began)
+            lag.frame_took(ms(800), Some(ms(800)));
+            for (i, (held, handing)) in [(4, 30), (5, 29), (22, 31), (4, 90)].into_iter().enumerate() {
+                let began = after(t0, i as u64 * 120);
+                if handed_here {
+                    lag.image_waited(ms(if i == 3 { 12 } else { 0 }));
+                }
+                lag.gathered(began);
+                lag.drawn_as(|_| Some(Laid::default()));
+                lag.frame_took(ms(held), handed_here.then_some(ms(handing)));
+                assert!(lag.shown(began + ms(held + handing), Duration::ZERO, None).is_empty());
+            }
+            assert!(lag.lifted(after(t0, 500), Lifted::default()).is_none());
+            lag.gathered(after(t0, 501));
+            lag.drawn_as(|_| None);
+            lag.frame_took(ms(700), Some(ms(700)));
+            lag.shown(after(t0, 505), Duration::ZERO, None).pop().unwrap().line
+        };
+        let tablet = line(true);
+        assert!(
+            tablet.contains(
+                "; 4 frames, 34 ms median, 94 ms slowest; at most 0 samples waiting at once, 0.2 a frame; stamps made \
+                 in 0.0 ms a frame on the processor, frames waiting 0.0 ms for the GPU, 3.0 ms for the window's image; \
+                 a frame held the canvas 4.0 ms median, 22 ms at most, was handed to the screen in 30 ms median, 90 ms \
+                 at most, and had waited for the screen's image 0.0 ms median, 12 ms at most; event to app"
+            ),
+            "{tablet}"
+        );
+        let desktop = line(false);
+        assert!(
+            desktop.contains(
+                "frames waiting 0.0 ms for the GPU; a frame held the canvas 4.0 ms median, 22 ms at most, handing it to \
+                 the screen not timed here; event to app"
+            ),
+            "{desktop}"
+        );
     }
 
     /// `n` samples' times, none on the event clock.
@@ -974,6 +1066,9 @@ mod tests {
         assert!(line.contains("; 3 frames, "), "{line}");
         assert!(line.contains("all laid ") && line.contains(" ms after the lift, in 1 frame; "), "{line}");
         assert!(line.contains("; at most 8 samples waiting at once, 6.5 a frame; "), "{line}");
+        // (drawn here for the caller to present, as the desktop's window does)
+        assert!(line.contains("; a frame held the canvas "), "{line}");
+        assert!(line.contains(" ms at most, handing it to the screen not timed here; event to app"), "{line}");
         let most: f32 = line
             .split("ms p95, ")
             .nth(1)
@@ -1141,6 +1236,10 @@ mod tests {
             let line = TOLD.with(|told| told.borrow_mut().take()).unwrap();
             println!("{line}");
             assert!(line.contains("; event to app 3.0 ms median, 3.0 ms p95, 3.0 ms at most;"), "{line}");
+            // (the frame loop's own frames: each part of their time told)
+            for part in ["; a frame held the canvas ", ", was handed to the screen in ", "the screen's image "] {
+                assert!(line.contains(part), "{part}: {line}");
+            }
             if !refreshes {
                 assert!(line.ends_with("; on screen: no refresh times here"), "{line}");
                 continue;
