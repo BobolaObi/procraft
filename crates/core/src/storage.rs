@@ -169,6 +169,8 @@ pub(crate) fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Resu
 pub(crate) fn flush(path: &Path) -> io::Result<()> {
     #[cfg(test)]
     FLUSHED.with_borrow_mut(|f| f.push(path.to_path_buf()));
+    #[cfg(test)]
+    simulated::stall(path);
     let flushed = std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.sync_all());
     match flushed.map_err(noted) {
         Err(e) if says_full(&e.to_string()) => Err(e),
@@ -202,6 +204,8 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
 /// The file at `path` made to be written (cut to nothing if it is there), as `File::create`
 /// makes it; a full storage noted as its writes meet it.
 pub(crate) fn create(path: &Path) -> io::Result<File> {
+    #[cfg(test)]
+    simulated::stall(path);
     let file = std::fs::File::create(path).map_err(noted)?;
     Ok(File {
         file,
@@ -336,6 +340,48 @@ pub(crate) mod simulated {
     impl Drop for FullDisk {
         fn drop(&mut self) {
             DISKS.lock().unwrap_or_else(PoisonError::into_inner).retain(|d| !Arc::ptr_eq(d, &self.0));
+        }
+    }
+
+    /// A disk that stands still now and then, as a tablet's storage or a busy PC's disk does: once in
+    /// each of so many files made or flushed, as long as `stalls` says, over and over.
+    struct Slow {
+        root: PathBuf,
+        stalls: Vec<std::time::Duration>,
+        each: usize,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    static SLOW: Mutex<Vec<Arc<Slow>>> = Mutex::new(Vec::new());
+
+    /// Waits where the disk `path` is on stands still.
+    pub(crate) fn stall(path: &Path) {
+        let slow = SLOW.lock().unwrap_or_else(PoisonError::into_inner);
+        let slow = slow.iter().find(|d| path.starts_with(&d.root)).cloned();
+        let Some(slow) = slow else { return };
+        let n = slow.asked.fetch_add(1, Ordering::Relaxed);
+        if n.is_multiple_of(slow.each)
+            && let Some(long) = slow.stalls.get(n / slow.each % slow.stalls.len())
+        {
+            std::thread::sleep(*long);
+        }
+    }
+
+    /// Such a disk at a folder (and in it), while this is held.
+    pub(crate) struct SlowDisk(Arc<Slow>);
+
+    impl SlowDisk {
+        pub(crate) fn at(root: &Path, each: usize, stalls: Vec<std::time::Duration>) -> SlowDisk {
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            let slow = Arc::new(Slow { root: root.to_path_buf(), stalls, each, asked });
+            SLOW.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&slow));
+            SlowDisk(slow)
+        }
+    }
+
+    impl Drop for SlowDisk {
+        fn drop(&mut self) {
+            SLOW.lock().unwrap_or_else(PoisonError::into_inner).retain(|d| !Arc::ptr_eq(d, &self.0));
         }
     }
 

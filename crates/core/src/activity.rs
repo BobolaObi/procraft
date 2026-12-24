@@ -42,9 +42,26 @@ pub(crate) struct Counts {
     pub(crate) retries: AtomicU64,
     pub(crate) autosave_looks: AtomicU64,
     pub(crate) coalesced: AtomicU64,
+    /// What the autosave waited for or did, one after another, and since when: for a test to say.
+    #[cfg(test)]
+    saver: std::sync::Mutex<Vec<(&'static str, std::time::Instant)>>,
 }
 
 impl Counts {
+    #[cfg(test)]
+    pub(crate) fn saver_at(&self, what: &'static str) {
+        let mut steps = self.saver.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        steps.push((what, std::time::Instant::now()));
+    }
+
+    /// What the autosave has been at: each step, when it began and ended (the last, now).
+    #[cfg(test)]
+    pub(crate) fn saver_steps(&self) -> Vec<(&'static str, std::time::Instant, std::time::Instant)> {
+        let steps = self.saver.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let ends = steps.iter().skip(1).map(|s| s.1).chain([std::time::Instant::now()]);
+        steps.iter().zip(ends).map(|(&(what, began), ended)| (what, began, ended)).collect()
+    }
+
     pub(crate) fn add(counter: &AtomicU64) {
         counter.fetch_add(1, Ordering::Relaxed);
     }

@@ -55,12 +55,16 @@ const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_millis(if 
 /// How soon it looks again when something under way kept it from saving: fast painting leaves
 /// only short gaps between strokes, and what isn't saved is gone if the GPU's device goes.
 const AUTOSAVE_AGAIN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 5 } else { 250 });
-/// After a save, the autosave waits this many times as long as it took before it looks again (or
-/// its usual time, if that is longer): each save reads the changed layers back from the GPU and
-/// makes PNGs of them on the CPU, which on a slow device can take a second or more, so saving
-/// takes at most a fifth of the time while painting goes on. Never longer apart than
-/// [`AUTOSAVE_LONGEST`], so little is ever left unsaved.
+/// After a save, the autosave waits this many times as long as it was in the painting's way (the
+/// canvas held, the changed layers read back from the GPU) before it looks again, or its usual time
+/// if that is longer, so a slow GPU gives the saves a fifth of its time at most. Never longer than
+/// [`AUTOSAVE_PAUSE_MOST`], and not for the time its files took: a slow disk would push the next
+/// save far off with nobody the better for it.
 const AUTOSAVE_SPACING: u32 = 4;
+const AUTOSAVE_PAUSE_MOST: std::time::Duration = std::time::Duration::from_secs(5);
+/// The longest it waits after a save that failed (the storage full: reading and encoding as much as
+/// one that works, for nothing), spaced by all the time it took; and between looks that find a tool
+/// left open.
 const AUTOSAVE_LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Changes the autosave has found no moment to save for this long (strokes drawn one after another
@@ -69,8 +73,13 @@ const AUTOSAVE_LONGEST: std::time::Duration = std::time::Duration::from_secs(30)
 /// system ending the app losing all since the last.
 const AUTOSAVE_OVERDUE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 20 });
 
-/// How long the autosave waits, looking `every` so long, after a save that took `took` (see
-/// [`AUTOSAVE_SPACING`]).
+/// How long the autosave waits, looking `every` so long, after a save that was in the painting's way
+/// for `slowed` (see [`AUTOSAVE_SPACING`]).
+fn autosave_pause(every: std::time::Duration, slowed: std::time::Duration) -> std::time::Duration {
+    slowed.saturating_mul(AUTOSAVE_SPACING).min(AUTOSAVE_PAUSE_MOST).max(every)
+}
+
+/// How long it waits after a save that failed, having taken `took`.
 fn autosave_wait(every: std::time::Duration, took: std::time::Duration) -> std::time::Duration {
     took.saturating_mul(AUTOSAVE_SPACING).min(AUTOSAVE_LONGEST).max(every)
 }
@@ -576,9 +585,6 @@ pub(crate) struct Saved {
     files_opened: Option<Arc<history_file::HistoryReading>>,
     /// The artwork apart from any tool open as last saved (see [`State::apart_from_tool`]).
     apart: Option<(Document, u64)>,
-    /// How long each autosave wrote its files for.
-    #[cfg(test)]
-    pub(crate) writing: Vec<std::time::Duration>,
 }
 
 impl Saved {
@@ -1192,8 +1198,10 @@ impl CanvasSession {
             // how long it waits for a change before it looks again anyway, while something it
             // couldn't save yet waits (a tool left open): longer each time, none once all is saved
             let mut unsaved: Option<std::time::Duration> = None;
-            // since when there were changes it found no moment to save (see `AUTOSAVE_OVERDUE`)
+            // since when there are changes no save has (see `AUTOSAVE_OVERDUE`)
             let mut due: Option<std::time::Instant> = None;
+            // the last save had to make its moment, the strokes leaving none
+            let mut pressed = false;
             loop {
                 // nothing is looked for until something changes (or, the app away, it shows again)
                 let Some(now) = nudge.wait_past(seen, unsaved) else { return };
@@ -1206,6 +1214,7 @@ impl CanvasSession {
                     }
                     if session.shared.lock().hidden {
                         unsaved = None;
+                        due = None;
                         continue;
                     }
                 }
@@ -1218,10 +1227,23 @@ impl CanvasSession {
                 }
                 wait = every;
                 let Some(session) = session.upgrade() else { return };
+                let overdue = |since: std::time::Instant| since.elapsed() >= AUTOSAVE_OVERDUE;
+                // drawn on since a save that had to make its moment: a look for one would read the
+                // layers ahead for nothing, so none is made until the drawing stops or the next is
+                // overdue, which makes its own
+                if pressed && due.is_some_and(|since| !overdue(since)) && !session.shared.quiet() {
+                    #[cfg(test)]
+                    session.shared.counts.saver_at("the drawing to stop, or the next save to be overdue");
+                    wait = again;
+                    unsaved = Some(again);
+                    continue;
+                }
                 // (in the gap after a stroke: once the frames have laid its end, which reading the
                 // layers would otherwise lay at once, touches and frames waiting on it; one long
                 // overdue makes its moment, so it doesn't wait for one here)
-                if due.is_none_or(|since| since.elapsed() < AUTOSAVE_OVERDUE) {
+                if !due.is_some_and(overdue) {
+                    #[cfg(test)]
+                    session.shared.counts.saver_at("the frames to lay what strokes left");
                     let _ = session.shared.await_frames_laid();
                 }
                 let mut saved = session.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
@@ -1232,6 +1254,7 @@ impl CanvasSession {
                 let now = session.edits();
                 if now == kept {
                     unsaved = None;
+                    due = None;
                     continue;
                 }
                 // a device lost holds nothing to save: the last save stands, and the autosave waits for
@@ -1245,21 +1268,33 @@ impl CanvasSession {
                 // (strokes, which come and go, the save waits for itself, reading ahead meanwhile)
                 // a tool open: the artwork as it was before it, once, the tool left open
                 if !session.shared.lock().settled() {
-                    if let Err(e) = session.save_before_tool(&mut saved, &dir)
-                        && !lost()
-                    {
-                        log::error!("keeping the artwork saved, a tool open: {e}");
+                    match session.save_before_tool(&mut saved, &dir) {
+                        Ok(true) => due = None,
+                        Err(e) if !lost() => log::error!("keeping the artwork saved, a tool open: {e}"),
+                        _ => {}
                     }
                     wait = again;
                     unsaved = Some(unsaved.map_or(again, |w| (w * 2).min(AUTOSAVE_LONGEST)));
                     continue;
                 }
                 let started = std::time::Instant::now();
-                let overdue = due.get_or_insert(started).elapsed() >= AUTOSAVE_OVERDUE;
-                let result = session.save_if_idle_with(&mut saved, &dir, overdue);
-                // (saved, or the touches waited for it in vain: none waits again for as long)
-                if overdue || matches!(result, Ok(true)) {
-                    due = None;
+                let since = *due.get_or_insert(started);
+                let overdue = overdue(since);
+                let result = session.save_if_idle_with(&mut saved, &dir, Some(since + AUTOSAVE_OVERDUE));
+                #[cfg(test)]
+                session.shared.counts.saver_at("the time to pass that it leaves after a look");
+                match &result {
+                    // (what was painted since its snapshot is unsaved from then)
+                    Ok(Some(took)) => {
+                        pressed = overdue;
+                        let snapshot = std::time::Instant::now().checked_sub(took.writing).unwrap_or(started);
+                        due = (session.edits_saved() != Some(session.edits())).then_some(snapshot);
+                    }
+                    // (a touch waited for it in vain, or it failed: none waits again for as long; with
+                    // one long stroke all through, none waited, and it is tried again as that ends)
+                    Ok(None) if !(overdue && session.shared.moment.kept_a_touch()) => {}
+                    _ if overdue => due = Some(std::time::Instant::now()),
+                    _ => {}
                 }
                 // lost during the save: that is what failed it, and it tells of itself
                 if result.is_err() && lost() {
@@ -1268,14 +1303,14 @@ impl CanvasSession {
                 }
                 let mut failure = session.shared.save_failure.lock().unwrap_or_else(|e| e.into_inner());
                 match result {
-                    Ok(true) => {
+                    Ok(Some(took)) => {
                         kept = now;
                         failure.1 = false;
                         unsaved = None;
-                        // a slow save, a longer wait before the next
-                        wait = autosave_wait(every, started.elapsed());
+                        // one that slowed the painting, a longer wait before the next
+                        wait = autosave_pause(every, took.reading + took.held);
                     }
-                    Ok(false) => {
+                    Ok(None) => {
                         wait = again;
                         unsaved = Some(unsaved.map_or(again, |w| (w * 2).min(AUTOSAVE_LONGEST)));
                     }
@@ -1334,11 +1369,17 @@ impl CanvasSession {
     /// a short hold and waited for once it is let go, strokes going on meanwhile; then, at a
     /// moment with nothing under way, the snapshot takes the document and those read as they
     /// still are, and starts back the few that changed since. Nothing is waited for under a hold,
-    /// however many layers changed. False if no such moment came within [`SNAPSHOT_WAIT`] (looked
-    /// for again later). `overdue`: such moments haven't come for long, so one is made, the next
-    /// touch waiting until the strokes before it are laid and the snapshot taken (see
-    /// [`crate::touch::mail::Moment`]).
-    fn save_if_idle_with(&self, saved: &mut Saved, dir: &str, overdue: bool) -> Result<bool, MobileError> {
+    /// however many layers changed. Where its time went; None if no such moment came within
+    /// [`SNAPSHOT_WAIT`] (looked for again later), or before `due`, when the save is overdue. Past
+    /// it one is made, the next touch waiting until the strokes before it are laid and the snapshot
+    /// taken (see [`crate::touch::mail::Moment`]).
+    fn save_if_idle_with(
+        &self,
+        saved: &mut Saved,
+        dir: &str,
+        due: Option<std::time::Instant>,
+    ) -> Result<Option<SaveTook>, MobileError> {
+        let overdue = due.is_some_and(|due| due <= std::time::Instant::now());
         let dir = Path::new(dir);
         let known = saved.known(dir);
         let mut ahead = LayersAhead::new(dir, saved);
@@ -1359,13 +1400,17 @@ impl CanvasSession {
         // changing them (read beside strokes that never stop, they were read again and again)
         let moment = overdue.then(|| (self.shared.moment.want(), self.shared.beside_makes_way()));
         if moment.is_some() {
+            #[cfg(test)]
+            self.shared.counts.saver_at("the stroke under way to end");
             let until = std::time::Instant::now() + SNAPSHOT_WAIT;
             while !self.shared.lock().idle() {
                 if std::time::Instant::now() >= until {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 std::thread::sleep(SNAPSHOT_LOOK);
             }
+            #[cfg(test)]
+            self.shared.counts.saver_at("what the strokes left to be laid");
             self.shared.finish_caches();
         }
         loop {
@@ -1373,13 +1418,20 @@ impl CanvasSession {
             let flat = self.shared.lock().scene.is_none();
             if read {
                 if flat {
+                    #[cfg(test)]
+                    self.shared.counts.saver_at("the layers that changed to be read");
                     let t = std::time::Instant::now();
                     self.read_layers_ahead(&mut ahead, dir, &known)?;
                     self.read_history_ahead(&mut ahead);
                     reading += t.elapsed();
                 }
                 read = false;
+                #[cfg(test)]
+                self.shared.counts.saver_at("the canvas, to see what is under way");
                 until = std::time::Instant::now() + SNAPSHOT_WAIT;
+                if let Some(due) = due.filter(|_| !overdue) {
+                    until = until.min(due);
+                }
             }
             // a moment with nothing under way, and nothing the frames lay a share at a time (which
             // the snapshot's render would lay at once, the frames and touches waiting on it)
@@ -1401,28 +1453,33 @@ impl CanvasSession {
                             let held = snapped.elapsed();
                             drop(guard);
                             drop(moment);
+                            #[cfg(test)]
+                            self.shared.counts.saver_at(WRITING);
                             let t = std::time::Instant::now();
                             write_or_keep_changed(self, saved, dir, snapshot, edits)?;
                             saved.apart = apart;
                             self.shared.edits_saved.store(edits, std::sync::atomic::Ordering::Relaxed);
                             let took = SaveTook { all: began.elapsed(), reading, held, writing: t.elapsed() };
                             #[cfg(test)]
-                            {
-                                tests_took::note(took);
-                                saved.writing.push(took.writing);
-                            }
+                            tests_took::note(took);
                             took.tell(read_ahead, read_ahead as u64 * layer_mb);
-                            return Ok(true);
+                            return Ok(Some(took));
                         }
                         // more changed since the look ahead than may come back after the hold
                         None => read = true,
                     }
                 }
             }
+            #[cfg(test)]
+            self.shared.counts.saver_at("a moment between two strokes");
             if !read && std::time::Instant::now() >= until {
-                return Ok(false);
+                #[cfg(test)]
+                self.shared.counts.saver_at(GAVE_UP);
+                return Ok(None);
             }
             std::thread::sleep(SNAPSHOT_LOOK);
+            #[cfg(test)]
+            self.shared.counts.saver_at("the canvas, to see what is under way");
         }
     }
 
@@ -1439,8 +1496,12 @@ impl CanvasSession {
         known: &std::collections::HashMap<LayerId, u64>,
     ) -> Result<(), MobileError> {
         // which layer files there are, looked at once outside the holds
+        #[cfg(test)]
+        self.shared.counts.saver_at(LISTING);
         let there: std::collections::HashSet<LayerId> =
             known.keys().copied().filter(|&id| layer_path(dir, id).exists()).collect();
+        #[cfg(test)]
+        self.shared.counts.saver_at("the layers that changed to be read");
         // what to read, as the canvas is now
         let (gpu, bytes, ids) = {
             let st = self.shared.lock();
@@ -1570,6 +1631,15 @@ impl SaveTook {
         log::info!("{line}");
     }
 }
+
+/// What the autosave is at while it writes a save, looks which files are there, and gives a look up
+/// (see [`crate::activity::Counts::saver_at`]).
+#[cfg(test)]
+pub(crate) const WRITING: &str = "its files to be written";
+#[cfg(test)]
+pub(crate) const LISTING: &str = "its folder to be looked at";
+#[cfg(test)]
+pub(crate) const GAVE_UP: &str = "the look given up";
 
 /// Where this thread's last autosave's time went, and how much of its hold of the canvas was the
 /// undo history's, for the tests that measure it.
@@ -2296,7 +2366,7 @@ impl CanvasSession {
     /// would end (a stroke, a transform, an adjustment, text being edited...); false if it didn't.
     pub fn save_if_idle(&self, dir: String) -> Result<bool, MobileError> {
         let mut saved = self.shared.saving.lock().unwrap_or_else(|e| e.into_inner());
-        self.save_if_idle_with(&mut saved, &dir, false)
+        Ok(self.save_if_idle_with(&mut saved, &dir, None)?.is_some())
     }
 
     /// A number that changes whenever the artwork does (new steps, undo and redo, layer
@@ -4464,9 +4534,14 @@ mod signature_tests {
         use std::time::Duration;
         let every = Duration::from_secs(3);
         // a quick save: its usual time
+        assert_eq!(autosave_pause(every, Duration::from_millis(200)), every);
+        assert_eq!(autosave_pause(every, Duration::ZERO), every);
+        // one in the painting's way for long: four times as long, at most a few seconds
+        assert_eq!(autosave_pause(every, Duration::from_millis(1100)), Duration::from_millis(4400));
+        assert_eq!(autosave_pause(every, Duration::from_secs(20)), AUTOSAVE_PAUSE_MOST);
+        assert_eq!(autosave_pause(every, Duration::MAX), AUTOSAVE_PAUSE_MOST);
+        // one that failed: four times as long as it took, at most half a minute
         assert_eq!(autosave_wait(every, Duration::from_millis(200)), every);
-        assert_eq!(autosave_wait(every, Duration::ZERO), every);
-        // a slow one: four times as long as it took, at most half a minute
         assert_eq!(autosave_wait(every, Duration::from_millis(1500)), Duration::from_secs(6));
         assert_eq!(autosave_wait(every, Duration::from_secs(20)), AUTOSAVE_LONGEST);
         assert_eq!(autosave_wait(every, Duration::MAX), AUTOSAVE_LONGEST);

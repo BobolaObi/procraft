@@ -48,6 +48,11 @@ impl Moment {
         MomentWanted(self)
     }
 
+    /// Whether the save that wanted its moment last kept a touch waiting.
+    pub(crate) fn kept_a_touch(&self) -> bool {
+        self.since.lock().is_some()
+    }
+
     /// Whether a touch beginning now (the first down) is kept for the save that wants its moment.
     fn keeps_touch(&self) -> bool {
         self.wanted.load(std::sync::atomic::Ordering::Acquire)

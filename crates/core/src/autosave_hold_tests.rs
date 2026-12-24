@@ -369,6 +369,143 @@ fn an_autosave_with_strokes_left_to_lay_never_holds_up_the_brush_studio() {
     assert!(now.saved_after <= was.saved_after * 3 / 2 + Duration::from_secs(1), "the save came late");
 }
 
+/// A GPU modelled that three fifths of the drawing's time go into the strokes of, 300 ms long and 40 ms
+/// apart, besides its frames: it trails the pen, its work never done between two, and never falls far
+/// behind. Measured by one such `stroke`.
+fn trailing(p: &Painted, stroke: impl Fn()) {
+    let laid = || p.s.shared.lock().canvas.as_deref().map(|c| c.work_laid().1).unwrap_or_default();
+    let before = laid();
+    stroke();
+    crate::tests::settled(&p.s);
+    let work = laid() - before;
+    let dry_rate = work as f64 / (0.6 * 340.0);
+    println!("a stroke's work is {:.1}M: the GPU modelled at {:.0}k a ms", work as f64 / 1e6, dry_rate / 1e3);
+    procraft_gpu::model_slow_by_piece(&p.gpu.device, SlowModel { dry_rate, ..xclipse_540() });
+}
+
+/// How the autosave kept up with a drawing going on: its saves; the longest something drawn went
+/// unsaved; the longest the autosave let pass of that, its files' time left out (a disk's own, which it
+/// can't help, but not what it waits after a slow one), with what it waited for; and the looks for a
+/// moment it gave up once a save had to make its own.
+struct Kept {
+    saves: usize,
+    unsaved: Duration,
+    let_pass: Duration,
+    waited_for: String,
+    gave_up: usize,
+}
+
+/// What came of the autosave of `s` since `began`, the drawing going on until now.
+fn kept_up(s: &CanvasSession, began: Instant) -> Kept {
+    use crate::project::{GAVE_UP, LISTING, WRITING};
+    let steps = s.shared.counts.saver_steps();
+    let mut kept =
+        Kept { saves: 0, unsaved: Duration::ZERO, let_pass: Duration::ZERO, waited_for: String::new(), gave_up: 0 };
+    // since when what was drawn is in no save, and what passed since the last
+    let (mut since, mut passed) = (began, BTreeMap::<&str, Duration>::new());
+    let now = steps.last().map_or(began, |s| s.2);
+    let mut span = |since: Instant, until: Instant, passed: &mut BTreeMap<&str, Duration>| {
+        kept.unsaved = kept.unsaved.max(until - since);
+        let all: Duration = passed.values().sum();
+        if all > kept.let_pass {
+            let mut parts: Vec<_> = passed.iter().map(|(what, d)| (*d, *what)).collect();
+            parts.sort_unstable_by(|a, b| b.cmp(a));
+            let parts: Vec<_> = parts.iter().take(4).map(|(d, what)| format!("{:.0} ms for {what}", ms(*d))).collect();
+            (kept.let_pass, kept.waited_for) = (all, parts.join(", "));
+        }
+        passed.clear();
+    };
+    for &(what, from, to) in steps.iter().filter(|s| s.2 > began) {
+        let from = from.max(began);
+        match what {
+            // (one still being written counts for what passed before it)
+            WRITING => {
+                span(since, to, &mut passed);
+                since = from;
+                kept.saves += usize::from(to < now);
+            }
+            LISTING => {}
+            _ => *passed.entry(what).or_default() += to - from,
+        }
+        kept.gave_up += usize::from(what == GAVE_UP && kept.saves > 0);
+    }
+    span(since, now, &mut passed);
+    kept
+}
+
+/// The longest the autosave lets pass, its files' time left out, with something drawn unsaved: overdue
+/// after 1 s in the tests (20 s in the app), then a stroke's end and the reads.
+const LETS_PASS: Duration = Duration::from_secs(5);
+
+/// Drawn on without a pause on a GPU that trails the pen, into a folder on a disk that stands still for
+/// half a second to five in each save, the artwork is saved again as soon as after a quick one: the
+/// autosave neither waits longer after a slow disk nor looks first for a moment that such strokes never
+/// leave. So what is drawn goes unsaved for no more than two saves' files and [`LETS_PASS`]. The pen
+/// waits for none of the disk's time.
+#[test]
+fn a_disk_that_stands_still_doesnt_push_the_next_save_off() {
+    const SAVES: usize = 6;
+    let Some(p) = Painted::new((1600, 1600), "Ironwood", 110.0) else { return eprintln!("skipped: no GPU") };
+    let s = Arc::clone(&p.s);
+    let row = |k: usize| move |t: f32| (100.0 + 1400.0 * t, 100.0 + 170.0 * (k % 9) as f32 + 10.0 * (t * 12.0).sin());
+    crate::tests::settled(&s);
+    trailing(&p, || {
+        p.stroke(40_000.0, 300.0, row(0));
+    });
+    let (dir, path) = folder("autosave-stalls");
+    s.save(path.clone()).unwrap();
+    // (the same each run)
+    let mut seed = 20_261_223u64;
+    let stalls: Vec<Duration> = std::iter::repeat_with(|| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        Duration::from_millis(500 + (seed >> 33) % 4500)
+    })
+    .take(SAVES)
+    .collect();
+    let disk = crate::storage::simulated::SlowDisk::at(&dir, 9, stalls.clone());
+    let stop = Arc::new(AtomicBool::new(false));
+    let holds = watch_holds(&s, &stop);
+    Arc::clone(&s).keep_saved(path, Duration::from_millis(300), Duration::from_millis(50));
+    let (mut call, mut late, mut k) = (Duration::ZERO, Duration::ZERO, 0);
+    let began = Instant::now();
+    let kept = loop {
+        let took = p.stroke(50_000.0 + 1_000.0 * k as f64, 300.0, row(k));
+        (call, late, k) = (call.max(took.0), late.max(took.1), k + 1);
+        std::thread::sleep(Duration::from_millis(40));
+        let kept = kept_up(&s, began);
+        if kept.saves >= SAVES || began.elapsed() > Duration::from_secs(120) {
+            break kept;
+        }
+    };
+    let drew = began.elapsed();
+    s.stop_autosave();
+    stop.store(true, Ordering::Relaxed);
+    let held = holds.join().unwrap().get("autosave").map(|h| h.0).unwrap_or_default();
+    drop(disk);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!(
+        "{} saves in {:.1} s over {k} strokes, the disk standing still {stalls:?}; unsaved for {:.0} \
+         ms at most, {:.0} ms of the autosave's letting pass ({}); {} looks given up; the \
+         canvas held {:.1} ms at most by a save; a touch's call took {:.1} ms at most, a stroke's input was kept {:.0} ms at most after it lifted",
+        kept.saves,
+        drew.as_secs_f64(),
+        ms(kept.unsaved),
+        ms(kept.let_pass),
+        kept.waited_for,
+        kept.gave_up,
+        ms(held),
+        ms(call),
+        ms(late)
+    );
+    assert!(kept.saves >= SAVES, "{} saves in {:.0} s of drawing", kept.saves, drew.as_secs_f64());
+    let waited = &kept.waited_for;
+    assert!(kept.let_pass <= LETS_PASS, "the autosave let {:.0} ms pass: {waited}", ms(kept.let_pass));
+    assert_eq!(kept.gave_up, 0, "looks for a moment that never comes");
+    assert!(held <= HOLD_MOST, "a save held the canvas {:.0} ms", ms(held));
+    assert!(call <= STUDIO_MOST, "a touch's call took {:.0} ms", ms(call));
+    assert_eq!(p.gpu.errors(), 0);
+}
+
 /// A save made while heavy strokes are drawn one after another on a slow GPU is one moment of the
 /// picture: across three layers each stroke goes to the next layer, and in each save every stroke is
 /// there whole, as the finished layer has it to the bit, or not at all, the ones drawn before it all
@@ -390,33 +527,22 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     crate::tests::settled(&s);
     let (dir, path) = folder("autosave-moment");
     let band = |r: usize| (r * 190 + 10) as u32;
-    // a GPU that three fifths of the drawing's time go into the strokes of, besides its frames: it
-    // trails the pen, its work never done between two, and never falls far behind (measured by one
-    // stroke below the rest)
-    let laid = || s.shared.lock().canvas.as_deref().map(|c| c.work_laid().1).unwrap_or_default();
-    let before = laid();
-    p.stroke(40_000.0, 300.0, |t| (100.0 + 1400.0 * t, band(ROWS) as f32 + 85.0 + 10.0 * (t * 12.0).sin()));
-    crate::tests::settled(&s);
-    let work = laid() - before;
-    let dry_rate = work as f64 / (0.6 * 340.0);
-    println!("a stroke's work is {:.1}M: the GPU modelled at {:.0}k a ms", work as f64 / 1e6, dry_rate / 1e3);
-    procraft_gpu::model_slow_by_piece(&p.gpu.device, SlowModel { dry_rate, ..xclipse_540() });
+    trailing(&p, || {
+        p.stroke(40_000.0, 300.0, |t| (100.0 + 1400.0 * t, band(ROWS) as f32 + 85.0 + 10.0 * (t * 12.0).sin()));
+    });
     // saved once, blank (what a first save makes on the GPU isn't what is timed)
     s.save(path.clone()).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let holds = watch_holds(&s, &stop);
     let drawn = Arc::new(AtomicBool::new(false));
     Arc::clone(&s).keep_saved(path.clone(), Duration::from_millis(300), Duration::from_millis(50));
-    // each save's layers as its files have them, read before the next begins, and the longest time with
-    // none: but for what the disk took to write one, and the longer wait after it that this brings (four
-    // times as long). A disk busy with other work took 8 s over one, and no other came while drawing
+    // each save's layers as its files have them, read before the next begins
     let reader = {
         let (s, path, dir, ids, drawn) = (Arc::clone(&s), path.clone(), dir.clone(), ids.clone(), Arc::clone(&drawn));
         std::thread::spawn(move || {
             let (mut saves, mut times): (Vec<Vec<Vec<u8>>>, Vec<f64>) = Default::default();
             let began = Instant::now();
-            let (mut last, mut apart, mut seen) = (Instant::now(), Duration::ZERO, s.edits_saved());
-            let (mut wrote, mut spaced) = (Duration::ZERO, Duration::ZERO);
+            let mut seen = s.edits_saved();
             while !drawn.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(5));
                 if s.edits_saved() == seen {
@@ -424,10 +550,6 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
                 }
                 let saving = s.shared.saving.lock().unwrap();
                 seen = s.edits_saved();
-                let writing = saving.writing.last().copied().unwrap_or_default();
-                apart = apart.max(last.elapsed().saturating_sub(writing + spaced));
-                last = Instant::now();
-                (wrote, spaced) = (wrote + writing, writing * 4);
                 times.push((ms(began.elapsed())).round());
                 let read = |id: &u64| {
                     let file = std::fs::read(dir.join("layers").join(format!("{id}.png"))).unwrap();
@@ -437,7 +559,7 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
                 assert_eq!(CanvasSession::open(path.clone()).unwrap().layers().len(), LAYERS);
                 drop(saving);
             }
-            (saves, times, apart.max(last.elapsed().saturating_sub(spaced)), wrote)
+            (saves, times)
         })
     };
     // the app's thread: a stroke 300 ms long, 40 ms between, each on the layer after the last's
@@ -454,8 +576,9 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
         }
     }
     let drew = began.elapsed();
+    let kept = kept_up(&s, began);
     drawn.store(true, Ordering::Relaxed);
-    let (saves, times, apart, wrote) = reader.join().unwrap();
+    let (saves, times) = reader.join().unwrap();
     s.stop_autosave();
     stop.store(true, Ordering::Relaxed);
     let holds = holds.join().unwrap();
@@ -493,14 +616,16 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     }
     let (held, said) = holds.get("autosave").cloned().unwrap_or_default();
     println!(
-        "{} saves while {} strokes were drawn in {:.1} s, {:.0} ms apart at most, {:.0} ms writing, at {times:?} ms: strokes {counts:?}; the canvas held \
-         {:.1} ms at most by a save ({said}); a touch's call took {:.1} ms at most, and a stroke's input was kept {:.0} \
+        "{} saves while {} strokes were drawn in {:.1} s, at {times:?} ms: strokes {counts:?}; unsaved for \
+         {:.0} ms at most, {:.0} ms of the autosave's letting pass ({}); the canvas held {:.1} ms at most \
+         by a save ({said}); a touch's call took {:.1} ms at most, and a stroke's input was kept {:.0} \
          ms at most after it lifted",
         saves.len(),
         ROWS * LAYERS,
         drew.as_secs_f64(),
-        ms(apart),
-        ms(wrote),
+        ms(kept.unsaved),
+        ms(kept.let_pass),
+        kept.waited_for,
         ms(held),
         ms(call),
         ms(late)
@@ -508,10 +633,14 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     let _ = std::fs::remove_dir_all(&dir);
     assert!(held <= HOLD_MOST, "a save held the canvas {:.0} ms ({said})", ms(held));
     assert!(call <= STUDIO_MOST, "a touch's call took {:.0} ms", ms(call));
-    let wanted = (drew.saturating_sub(wrote * 5).as_secs_f64() / 7.0) as usize;
-    assert!(saves.len() >= wanted, "{} saves while drawing, not {wanted}", saves.len());
-    assert!(apart <= Duration::from_secs(10), "no save for {:.0} ms of drawing", ms(apart));
-    assert!(counts.iter().any(|c| c[0] > 0 && c[0] < ROWS), "none made mid-way: {counts:?}");
+    // (that much counted: how many saves come of it is the disk's to say, down to none)
+    let waited = &kept.waited_for;
+    assert!(kept.let_pass <= LETS_PASS, "the autosave let {:.0} ms pass: {waited}", ms(kept.let_pass));
+    if saves.is_empty() {
+        eprintln!("nothing to look at: the first save's files took all of the drawing ({:.0} ms)", ms(kept.unsaved));
+    } else {
+        assert!(counts.iter().any(|c| c[0] > 0 && c[0] < ROWS), "none made mid-way: {counts:?}");
+    }
     assert_eq!(p.gpu.errors(), 0);
 }
 
