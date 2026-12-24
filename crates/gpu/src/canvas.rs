@@ -26,6 +26,7 @@ mod display_check;
 pub(crate) mod filter_layers;
 mod fragments;
 pub(crate) mod history_file;
+mod kept_view;
 mod outside;
 mod place_check;
 pub(crate) mod plugin_compute;
@@ -48,6 +49,8 @@ pub(crate) use carry_check::CarryCheck;
 pub use carry_check::CarryFault;
 use copies::Copies;
 pub use display_check::DisplayCheck;
+#[doc(hidden)]
+pub use kept_view::ShownCost;
 pub use outside::OutsideTransform;
 #[cfg(all(test, not(target_vendor = "apple")))]
 pub(crate) use outside::outside_transform_source;
@@ -2766,7 +2769,6 @@ impl Average {
     }
 
     /// The taps a target pixel takes with it.
-    #[cfg(test)]
     fn taps(self) -> u32 {
         match self {
             Average::One => 1,
@@ -4957,6 +4959,9 @@ struct ScreenPipelines {
     cursor: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     /// Copies of the composite made smaller (see [`Copies`]).
     reduce: Option<wgpu::RenderPipeline>,
+    /// The canvas kept as the screen shows it, and the surround's colour under it (see
+    /// `kept_view.rs`).
+    kept: HashMap<wgpu::TextureFormat, [wgpu::RenderPipeline; 2]>,
 }
 
 pub struct Canvas {
@@ -5629,6 +5634,8 @@ pub struct Canvas {
     frosts: u64,
     /// Smaller copies of the composite, shown from zoomed out on OpenGL ES (see [`Copies`]).
     copies: Copies,
+    /// The canvas zoomed out as the screen shows it, while the view stands still.
+    kept_view: kept_view::KeptView,
 }
 
 const PREMULTIPLIED_OVER: wgpu::BlendState = wgpu::BlendState {
@@ -6168,6 +6175,7 @@ impl Canvas {
             frost_stale: IRect::from_size(width, height),
             frosts: 0,
             copies: Copies::new(Copies::wanted(gpu.is_gl(), gpu.is_weak())),
+            kept_view: kept_view::KeptView::new(),
             shapes,
             grains,
             brush_images: images,
@@ -12868,6 +12876,7 @@ impl Canvas {
                 self.last_composited = dirty;
                 self.frost_stale = self.frost_stale.union(dirty);
                 self.copies.changed(dirty);
+                self.kept_view.changed(dirty);
             }
             self.dirty = IRect::EMPTY;
             // and where stamps laid from scratch changed it, a part at a time
@@ -12882,6 +12891,7 @@ impl Canvas {
                 self.last_composited = self.last_composited.union(part);
                 self.frost_stale = self.frost_stale.union(part);
                 self.copies.changed(part);
+                self.kept_view.changed(part);
             }
             let dirty = parts.iter().fold(dirty, |all, part| all.union(*part));
             self.pass_is(&mut encoder, crate::pass_times::Pass::Other);
@@ -12957,7 +12967,7 @@ impl Canvas {
                 self.copy_for(&shown, traced).filter(|&c| self.copies_ready(gpu, &mut encoder, &mut uniforms, c));
             self.copies.read(copy);
             self.board_ready(gpu, board::Where::Display, &target, target.to_screen, target.size);
-            self.display(device, &mut encoder, &mut uniforms, &target, predicted, glass, copy);
+            self.display(gpu, &mut encoder, &mut uniforms, &target, predicted, glass, copy);
         }
         self.write_uniforms(gpu, &uniforms);
         let at = std::time::Instant::now();
@@ -17116,7 +17126,7 @@ impl Canvas {
 
     fn display(
         &mut self,
-        device: &wgpu::Device,
+        gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         uniforms: &mut UniformData,
         target: &Target<'_>,
@@ -17124,6 +17134,7 @@ impl Canvas {
         glass: Option<(Backdrop<'_>, GlassReady)>,
         copy: Option<(u8, bool)>,
     ) {
+        let device = &gpu.device;
         let srgb = target.format.is_srgb();
         let Pipelines {
             display_module,
@@ -17152,6 +17163,7 @@ impl Canvas {
             veil: veil_pipelines,
             border: border_pipelines,
             cursor: cursor_pipelines,
+            kept: kept_pipelines,
             ..
         } = &mut self.screen;
         let (w, h) = (target.size.0.max(1) as f32, target.size.1.max(1) as f32);
@@ -17227,19 +17239,6 @@ impl Canvas {
             });
             (&*pipeline, offset)
         });
-        let mut pass = render_pass(encoder, "display", target.view, wgpu::LoadOp::Clear(clear));
-        if let Some((picture_pipeline, bind, offset)) = picture {
-            pass.set_pipeline(picture_pipeline);
-            pass.set_bind_group(0, bind, &[]);
-            pass.set_bind_group(1, &self.uniform_bind, &[offset]);
-            pass.draw(0..3, 0..1);
-        }
-        if let Some((grid_pipeline, offset)) = grid {
-            pass.set_pipeline(grid_pipeline);
-            pass.set_bind_group(0, &self.uniform_bind, &[offset]);
-            pass.draw(0..3, 0..1);
-        }
-        pass.set_pipeline(pipeline);
         // (the brush cursor's outline reads the canvas as this shows it)
         let canvas_offset = offset;
         // a little short of the mark still counts, for a zoom that lands just under it
@@ -17249,15 +17248,91 @@ impl Canvas {
             Some(t) => (&t.display_bind, &t.crisp_bind),
             None => (&self.display_bind, &self.crisp_bind),
         };
-        match copies {
-            Some((_, bind)) => pass.set_bind_group(0, bind, &[]),
-            None => pass.set_bind_group(0, if crisp { crisp_bind } else { smooth_bind }, &[]),
+        let canvas_set = |pass: &mut wgpu::RenderPass<'_>| {
+            pass.set_pipeline(pipeline);
+            match copies {
+                Some((_, bind)) => pass.set_bind_group(0, bind, &[]),
+                None => pass.set_bind_group(0, if crisp { crisp_bind } else { smooth_bind }, &[]),
+            }
+            pass.set_bind_group(1, display_bind, &[offset]);
+            if let Some(lut) = target.lut {
+                pass.set_bind_group(2, &lut.bind, &[]);
+            }
+        };
+        // the surround's picture or grid, and the canvas over it
+        let canvas_drawn = |pass: &mut wgpu::RenderPass<'_>| {
+            if let Some((picture_pipeline, bind, offset)) = picture {
+                pass.set_pipeline(picture_pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.set_bind_group(1, &self.uniform_bind, &[offset]);
+                pass.draw(0..3, 0..1);
+            }
+            if let Some((grid_pipeline, offset)) = grid {
+                pass.set_pipeline(grid_pipeline);
+                pass.set_bind_group(0, &self.uniform_bind, &[offset]);
+                pass.draw(0..3, 0..1);
+            }
+            canvas_set(pass);
+            pass.draw(0..6, 0..1);
+        };
+        // zoomed out and the view at rest, those are kept as the target shows them (see
+        // `kept_view.rs`): read from there but where the canvas changed since
+        let through = kept_view::Through {
+            uniform: display_uniform,
+            average,
+            format: target.format,
+            size: target.size,
+            lut: target.lut.map(|l| l.id),
+            surround: target.surround,
+            grid: target.grid,
+        };
+        let ours = target.traced && self.trace.is_none() && !crisp;
+        let plan = self
+            .kept_view
+            .plan(through, size, target.to_screen, ours)
+            .filter(|_| self.kept_view.picture_ready(gpu, &self.pipelines, &self.sampler));
+        let from_kept = if let Some((plan, (view, bind))) = plan.zip(self.kept_view.picture()) {
+            let [shows, plain] = kept_view::kept_pipelines(kept_pipelines, device, &self.pipelines, target.format);
+            let offset = uniforms.push(&kept_view::plain_uniform(surround));
+            match plan.making {
+                kept_view::Making::Nothing => {}
+                kept_view::Making::Whole => {
+                    canvas_drawn(&mut render_pass(encoder, "kept view", view, wgpu::LoadOp::Clear(clear)));
+                }
+                kept_view::Making::Part(part) => {
+                    let mut pass = render_pass(encoder, "kept view", view, wgpu::LoadOp::Load);
+                    scissor(&mut pass, part);
+                    pass.set_pipeline(plain);
+                    pass.set_bind_group(0, &self.display_bind, &[]);
+                    pass.set_bind_group(1, &self.uniform_bind, &[offset]);
+                    pass.draw(0..3, 0..1);
+                    canvas_drawn(&mut pass);
+                }
+            }
+            Some((plan.direct, shows, bind, offset))
+        } else {
+            None
+        };
+        let mut pass = render_pass(encoder, "display", target.view, wgpu::LoadOp::Clear(clear));
+        match from_kept {
+            None => canvas_drawn(&mut pass),
+            Some((direct, shows, bind, offset)) => {
+                pass.set_pipeline(shows);
+                pass.set_bind_group(0, bind, &[]);
+                pass.set_bind_group(1, &self.uniform_bind, &[offset]);
+                for part in kept_view::round(direct, target.size) {
+                    scissor(&mut pass, part);
+                    pass.draw(0..3, 0..1);
+                }
+                if !direct.is_empty() {
+                    scissor(&mut pass, direct);
+                    canvas_drawn(&mut pass);
+                }
+                scissor(&mut pass, IRect::from_size(target.size.0, target.size.1));
+                // (what follows takes the canvas's own pipeline and groups for set)
+                canvas_set(&mut pass);
+            }
         }
-        pass.set_bind_group(1, display_bind, &[offset]);
-        if let Some(lut) = target.lut {
-            pass.set_bind_group(2, &lut.bind, &[]);
-        }
-        pass.draw(0..6, 0..1);
         // (drawn from copies: what follows takes the display's first group as the composite's, and
         // the sharper part the pipeline that reads it)
         if copies.is_some() {
@@ -17540,6 +17615,7 @@ impl Canvas {
     /// `width` × `height` straight sRGB RGBA8 rows from the top, known by `id` (none takes it away).
     /// One bigger than the GPU takes is left out.
     pub fn set_surround_picture(&mut self, gpu: &Gpu, id: u64, picture: Option<(u32, u32, &[u8])>) {
+        self.kept_view.forget();
         self.surround_picture = None;
         let Some((width, height, rgba)) = picture else { return };
         let most = gpu.device.limits().max_texture_dimension_2d;
@@ -18978,6 +19054,7 @@ impl Canvas {
         all.extend(self.backdrop.iter().flat_map(|b| b.views.iter().map(wgpu::TextureView::texture)));
         all.extend(self.windows_glass.iter().flat_map(|w| w.small.views.iter().map(wgpu::TextureView::texture)));
         all.extend(self.copies.textures());
+        all.extend(self.kept_view.texture());
         let mut out: Vec<wgpu::Texture> = Vec::with_capacity(all.len());
         for t in all {
             if !out.contains(t) {

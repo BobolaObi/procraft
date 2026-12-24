@@ -320,6 +320,21 @@ fn fs_reduce(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return sum / f32(taps * taps);
 }
 
+// ---- the canvas kept as the screen shows it (see `kept_view.rs`) ------------------------------
+// The texture bound as `composite` is a picture of the target's own size and format, holding what
+// the target shows of the canvas and the surround: read texel for pixel, one read and no filter.
+
+@fragment
+fn fs_kept(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(composite, vec2<i32>(pos.xy), 0);
+}
+
+// The surround's colour (du.l0, as the target takes it) under a part of that picture drawn again.
+@fragment
+fn fs_plain() -> @location(0) vec4<f32> {
+    return vec4<f32>(du.l0.rgb, 1.0);
+}
+
 // ---- a line round the canvas, just outside its edge ------------------------------------------
 // The quad reaches past each side as far as the line goes (du.edge); the line's colour (sRGB) and
 // width in target pixels are in du.l0.

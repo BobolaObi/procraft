@@ -37,13 +37,13 @@ pub enum DisplayCheck {
 
 /// The stand-in canvas's colour (straight RGBA, opaque): far from the colour the picture is
 /// cleared to ([`CLEARED`]) in every channel but alpha.
-const STAND_IN: [u8; 4] = [64, 200, 128, 255];
+pub(super) const STAND_IN: [u8; 4] = [64, 200, 128, 255];
 
 /// The colour the picture is cleared to before the canvas is drawn on it, as the surround is.
-const CLEARED: [u8; 4] = [0, 0, 0, 255];
+pub(super) const CLEARED: [u8; 4] = [0, 0, 0, 255];
 
 /// The side of the picture, in pixels; the canvas covers its middle half each way.
-const SIDE: u32 = 32;
+pub(super) const SIDE: u32 = 32;
 
 /// How far a channel read back may be from the stand-in's and still count as it.
 const NEAR: u8 = 8;
@@ -72,7 +72,7 @@ fn stand_in_map() -> Affine {
 
 /// What the pixel `rgba` read back from a picture of `format` (its channels in its own order) says
 /// of the stand-in drawn on it.
-fn found(format: wgpu::TextureFormat, pixel: [u8; 4]) -> DisplayCheck {
+pub(super) fn found(format: wgpu::TextureFormat, pixel: [u8; 4]) -> DisplayCheck {
     let rgba = match format {
         wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
             [pixel[2], pixel[1], pixel[0], pixel[3]]
@@ -147,6 +147,7 @@ impl Canvas {
             let average = shown.average((self.width, self.height));
             self.display_check = Some(self.checked(gpu, target, average));
         }
+        self.check_kept_view(gpu, target, shown.average((self.width, self.height)));
     }
 
     /// The check of [`Canvas::check_display`] through the pipeline `average` takes, what it found

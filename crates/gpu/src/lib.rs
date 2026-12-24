@@ -67,6 +67,8 @@ pub use canvas::{BoardMark, BoardQuad, BoardShown, BoardTexture, board_texture_b
 pub use canvas::{
     CanvasPaper, CarryFault, DisplayCheck, GREY_LOOK, PYRAMID_LEVELS, STROKES_AT_ONCE, ViewLook, pyramid_levels,
 };
+#[doc(hidden)]
+pub use canvas::ShownCost;
 pub use canvas::{PlaceFault, RuleFault, SecondWaited, WaitsFault, WindowFault, WindowStep, Windows};
 pub use choice::{
     GpuMemory, best_gpu, choose_gpu, gpu_memory, gpus_to_choose, know_gpu_memory, passed_over, prefer_gpu,
