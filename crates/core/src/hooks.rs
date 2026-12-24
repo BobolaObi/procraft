@@ -2763,6 +2763,7 @@ pub(crate) mod tests {
         let (_, file) = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "layer-toolbox").unwrap();
         assert_eq!(plugins.install(file.to_vec()), None);
         let id = "io.github.artcraftandroid.layer-toolbox";
+        s.use_plugins(Arc::clone(&plugins));
         assert!(plugins.set_on(id.to_owned(), true));
         assert!(plugins.set_switch(format!("{id}.layer_fills"), true));
         // there while its switch is on

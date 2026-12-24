@@ -595,7 +595,7 @@ impl Plugins {
             return crate::plugin_api::set_setting_told(host, &format!("{}.{short}", host.id), value.clone(), false);
         };
         let mut set = None;
-        self.change_told(&key, false, |control| {
+        let changed = self.change_told(&key, false, |control| {
             let was = control.clone();
             match (&mut *control, value) {
                 (PluginControl::Switch { control }, Value::Bool(on)) => control.on = *on,
@@ -608,11 +608,14 @@ impl Plugins {
                 _ => return None,
             }
             set = Some(control.clone());
-            // (set as it is already: nothing for its doors or the interface to follow)
+            // (set as it is already: nothing for its doors or the interface to follow, or to keep)
             (*control != was).then_some(())
         });
         let set = set?;
         let value = crate::plugin_api::setting_value(&set);
+        if changed.is_none() {
+            return Some(value);
+        }
         let mut kept = self.controls_set.lock().unwrap_or_else(|e| e.into_inner());
         kept.retain(|c| c.key() != key);
         kept.push(set);
@@ -926,13 +929,20 @@ impl Plugins {
 
     /// A version 2 plugin's card's action `key`, run: sent to it as a command of its action's key
     /// (with where it came from, window pixels); false if `key` is no action of a version 2 plugin
-    /// running.
+    /// running, or one under a switch that is off, which isn't there.
     pub(crate) fn run_card_action(&self, key: &str, at: Option<crate::PanelPoint>) -> bool {
         let Some((id, short)) = key.rsplit_once('.') else { return false };
         let Some(host) = self.hooks.v2_host(id) else { return false };
-        let card =
-            self.listed().files.iter().any(|p| p.id == id && p.api > 0 && p.actions.iter().any(|a| a.key == key));
-        if !card {
+        let there = {
+            let list = self.listed();
+            list.files.iter().filter(|p| p.id == id && p.api > 0).any(|p| {
+                let Some(at) = p.actions.iter().position(|a| a.key == key) else { return false };
+                list.shapes
+                    .get(&p.id)
+                    .is_none_or(|shape| shape.shows(shape.action_under.get(at).copied().flatten(), &p.controls))
+            })
+        };
+        if !there {
             return false;
         }
         host.registry().at = at;

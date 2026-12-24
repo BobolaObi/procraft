@@ -86,8 +86,8 @@ fn on(dir: &str, module: &[u8], more: &Value, files: &[(&str, &[u8])]) -> (Arc<P
 /// `method` called as the plugin's own code calls it; the error's code if it is refused.
 fn call(host: &Arc<HostShared>, method: &str, args: Value) -> Result<Value, String> {
     let mut state = crate::plugin_host::tests::state_of(Arc::clone(host));
-    let refused = |e: &crate::plugin_api::ApiError| e.to_json()["error"]["code"].as_str().unwrap_or("?").to_owned();
-    crate::plugin_api::call(&mut state, method, args).map_err(|e| refused(&e))
+    crate::plugin_api::call(&mut state, method, args)
+        .map_err(|e| e.to_json()["error"].as_str().unwrap_or("?").to_owned())
 }
 
 fn door(host: &Arc<HostShared>, door: &str) -> Result<Value, String> {
@@ -394,7 +394,8 @@ fn marks_are_kept_with_layers_under_the_id_of_the_plugin_it_takes_the_place_of()
     for (more, owner) in [(json!({}), ID), (more, "jane.before")] {
         let (plugins, host) = on(&dir, &module(label), &more, &[]);
         assert_eq!(call(&host, "layers.mark", json!({ "id": 1 })), Err("no_document".to_owned()));
-        let s = crate::CanvasSession::new(10, 10);
+        // (the canvas keeps the steps to undo)
+        let Some(s) = crate::tests::session(40, 40) else { return };
         s.use_plugins(Arc::clone(&plugins));
         let layer = s.layers()[0].id;
         let mark = |id: u64| call(&host, "layers.mark", json!({ "id": id }));
@@ -485,13 +486,17 @@ fn a_panel_shows_a_texture_of_the_plugin_s_card_and_no_other_control() {
 
 // ---- G: what it gives its doors, the shortcuts, its controls, and what version 1 kept
 
-/// A door's copy saying how much it was given last, and the first byte of it.
+/// A door's copy saying how much it was given last (what is over whole thousands of it: a sample may
+/// move only so far), and the first byte of it.
 fn given() -> Vec<u8> {
     let kept = r#"(global $len (mut i32) (i32.const -1))
         (func (export "procraft_kept_buffer") (param i32) (result i32) (i32.const 1024))
         (func (export "procraft_kept") (param i32) (global.set $len (local.get 0))
             (if (i32.eq (i32.load8_u (i32.const 1024)) (i32.const 33)) (then unreachable)))"#;
-    module(&format!("{kept}{}", says("(global.get $len)", "(i32.load8_u (i32.const 1024))")))
+    module(&format!(
+        "{kept}{}",
+        says("(i32.rem_u (global.get $len) (i32.const 1000))", "(i32.load8_u (i32.const 1024))")
+    ))
 }
 
 #[test]
@@ -520,7 +525,7 @@ fn a_door_s_copy_is_handed_what_the_plugin_gives_it_now_and_each_time_it_starts(
     assert_eq!(give_any(json!("not base64!")), Err("bad_arguments".to_owned()));
     assert_eq!(give_any(json!(3)), Err("bad_arguments".to_owned()));
     assert!(give(base64(&vec![65; most])).is_ok());
-    assert_eq!(hooks.position(0.0, 0.0), (most as f32, 65.0));
+    assert_eq!(hooks.position(0.0, 0.0), ((most % 1000) as f32, 65.0));
     // a copy that breaks on it stops the plugin whole, as any door that breaks
     let _ = give(base64(b"!"));
     assert!(!card(&plugins).on && card(&plugins).problem.is_some());
