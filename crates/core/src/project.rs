@@ -576,6 +576,9 @@ pub(crate) struct Saved {
     files_opened: Option<Arc<history_file::HistoryReading>>,
     /// The artwork apart from any tool open as last saved (see [`State::apart_from_tool`]).
     apart: Option<(Document, u64)>,
+    /// How long each autosave wrote its files for.
+    #[cfg(test)]
+    pub(crate) writing: Vec<std::time::Duration>,
 }
 
 impl Saved {
@@ -1404,7 +1407,10 @@ impl CanvasSession {
                             self.shared.edits_saved.store(edits, std::sync::atomic::Ordering::Relaxed);
                             let took = SaveTook { all: began.elapsed(), reading, held, writing: t.elapsed() };
                             #[cfg(test)]
-                            tests_took::note(took);
+                            {
+                                tests_took::note(took);
+                                saved.writing.push(took.writing);
+                            }
                             took.tell(read_ahead, read_ahead as u64 * layer_mb);
                             return Ok(true);
                         }

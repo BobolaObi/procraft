@@ -407,13 +407,16 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     let holds = watch_holds(&s, &stop);
     let drawn = Arc::new(AtomicBool::new(false));
     Arc::clone(&s).keep_saved(path.clone(), Duration::from_millis(300), Duration::from_millis(50));
-    // each save's layers as its files have them, read before the next begins; the longest time with none
+    // each save's layers as its files have them, read before the next begins, and the longest time with
+    // none: but for what the disk took to write one, and the longer wait after it that this brings (four
+    // times as long). A disk busy with other work took 8 s over one, and no other came while drawing
     let reader = {
         let (s, path, dir, ids, drawn) = (Arc::clone(&s), path.clone(), dir.clone(), ids.clone(), Arc::clone(&drawn));
         std::thread::spawn(move || {
             let (mut saves, mut times): (Vec<Vec<Vec<u8>>>, Vec<f64>) = Default::default();
             let began = Instant::now();
             let (mut last, mut apart, mut seen) = (Instant::now(), Duration::ZERO, s.edits_saved());
+            let (mut wrote, mut spaced) = (Duration::ZERO, Duration::ZERO);
             while !drawn.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(5));
                 if s.edits_saved() == seen {
@@ -421,8 +424,10 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
                 }
                 let saving = s.shared.saving.lock().unwrap();
                 seen = s.edits_saved();
-                apart = apart.max(last.elapsed());
+                let writing = saving.writing.last().copied().unwrap_or_default();
+                apart = apart.max(last.elapsed().saturating_sub(writing + spaced));
                 last = Instant::now();
+                (wrote, spaced) = (wrote + writing, writing * 4);
                 times.push((ms(began.elapsed())).round());
                 let read = |id: &u64| {
                     let file = std::fs::read(dir.join("layers").join(format!("{id}.png"))).unwrap();
@@ -432,7 +437,7 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
                 assert_eq!(CanvasSession::open(path.clone()).unwrap().layers().len(), LAYERS);
                 drop(saving);
             }
-            (saves, times, apart.max(last.elapsed()))
+            (saves, times, apart.max(last.elapsed().saturating_sub(spaced)), wrote)
         })
     };
     // the app's thread: a stroke 300 ms long, 40 ms between, each on the layer after the last's
@@ -450,7 +455,7 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     }
     let drew = began.elapsed();
     drawn.store(true, Ordering::Relaxed);
-    let (saves, times, apart) = reader.join().unwrap();
+    let (saves, times, apart, wrote) = reader.join().unwrap();
     s.stop_autosave();
     stop.store(true, Ordering::Relaxed);
     let holds = holds.join().unwrap();
@@ -488,13 +493,14 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     }
     let (held, said) = holds.get("autosave").cloned().unwrap_or_default();
     println!(
-        "{} saves while {} strokes were drawn in {:.1} s, {:.0} ms apart at most, at {times:?} ms: strokes {counts:?}; the canvas held \
+        "{} saves while {} strokes were drawn in {:.1} s, {:.0} ms apart at most, {:.0} ms writing, at {times:?} ms: strokes {counts:?}; the canvas held \
          {:.1} ms at most by a save ({said}); a touch's call took {:.1} ms at most, and a stroke's input was kept {:.0} \
          ms at most after it lifted",
         saves.len(),
         ROWS * LAYERS,
         drew.as_secs_f64(),
         ms(apart),
+        ms(wrote),
         ms(held),
         ms(call),
         ms(late)
@@ -502,7 +508,8 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     let _ = std::fs::remove_dir_all(&dir);
     assert!(held <= HOLD_MOST, "a save held the canvas {:.0} ms ({said})", ms(held));
     assert!(call <= STUDIO_MOST, "a touch's call took {:.0} ms", ms(call));
-    assert!(saves.len() >= 2, "{} saves while drawing", saves.len());
+    let wanted = (drew.saturating_sub(wrote * 5).as_secs_f64() / 7.0) as usize;
+    assert!(saves.len() >= wanted, "{} saves while drawing, not {wanted}", saves.len());
     assert!(apart <= Duration::from_secs(10), "no save for {:.0} ms of drawing", ms(apart));
     assert!(counts.iter().any(|c| c[0] > 0 && c[0] < ROWS), "none made mid-way: {counts:?}");
     assert_eq!(p.gpu.errors(), 0);
