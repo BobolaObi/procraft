@@ -891,7 +891,7 @@ const MOST_PLUGIN_ROW_KEY: usize = 256;
 const OWN_ROWS: [&str; 5] = ["wet_body", "wet_thins", "speed_straight", "speed_from", "speed_full"];
 /// The most one of [`OWN_ROWS`] may be: a speed, screen points a second; any other, 1.
 fn own_row_most(key: &str) -> f32 {
-    if matches!(key, "speed_from" | "speed_full") { 100_000.0 } else { 1.0 }
+    if matches!(key, "speed_from" | "speed_full") { crate::studio::MOST_SPEED } else { 1.0 }
 }
 
 /// The plugins' rows in `text` (see [`PLUGIN_ROWS`]), as many as hold up: a key of a plugin's row,
@@ -1486,6 +1486,49 @@ mod tests {
             let mut again = Brush::round_pen();
             again.set_setting(key, mode.unwrap());
             assert_eq!(again.setting(key), BRUSH_BEHIND as f32, "{key}");
+        }
+    }
+
+    /// A brush read from another app's file keeps its own speed range and its speed amounts past 1
+    /// when they are set and through our file (every setting without a range of its own was kept
+    /// to -1..1: a range of 500 to 2500 came out as 1 to 1, and the brush drew by the usual
+    /// rule); and no wild number gets in.
+    #[test]
+    fn a_brush_keeps_its_own_speed_range_through_its_file_and_wild_numbers_are_held() {
+        const KEYS: [&str; 5] = ["speed_size", "speed_opacity", "speed_straight", "speed_from", "speed_full"];
+        let set = [1.04, -1.5, 1.0, 500.0, 2500.0];
+        let near = |b: &Brush| KEYS.iter().zip(set).all(|(k, v)| (b.setting(k) - v).abs() < 1e-5);
+        let mut brush = Brush::round_pen();
+        for (key, value) in KEYS.iter().zip(set) {
+            brush.set_setting(key, value);
+        }
+        assert!(near(&brush), "{:?}", KEYS.map(|k| brush.setting(k)));
+        let pictures = Pictures {
+            shape_png: b"s",
+            grain_png: None,
+            metallic_png: None,
+            roughness_png: None,
+            thumbnail_png: b"t",
+            author_png: None,
+            signature_png: None,
+            secondary: None,
+        };
+        let back = read(&write(&brush, "", &pictures)).unwrap();
+        let mut again = Brush::round_pen();
+        for (key, value) in &back.settings {
+            again.set_setting(key, *value);
+        }
+        assert!(near(&again), "{:?}", KEYS.map(|k| again.setting(k)));
+        for (key, value, kept) in [
+            ("speed_from", 1e9, crate::studio::MOST_SPEED),
+            ("speed_full", -3.0, 0.0),
+            ("speed_size", 7.0, 2.0),
+            ("speed_opacity", -7.0, -2.0),
+            ("speed_straight", 7.0, 1.0),
+            ("a_key_of_no_control", -7.0, -1.0),
+        ] {
+            again.set_setting(key, value);
+            assert_eq!(again.setting(key), kept, "{key}");
         }
     }
 

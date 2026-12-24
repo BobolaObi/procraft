@@ -107,6 +107,10 @@ fn why_a_file_cant_be_read_is_told_apart() {
 fn a_library_that_cant_be_read_just_now_is_never_moved_nor_kept_over() {
     let dir = folder("library-shut");
     library_of_mine(&dir);
+    // (longer than when it was kept: as it was then, the app holds it still and needn't read it)
+    let library = dir.join("library.json");
+    let longer = [std::fs::read(&library).unwrap(), b"\n".to_vec()].concat();
+    std::fs::write(&library, longer).unwrap();
     let before = files_in(&dir);
     let Some(shut) = Shut::at(&dir.join("library.json")) else { return };
     let s = CanvasSession::new(32, 32);

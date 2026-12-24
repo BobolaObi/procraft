@@ -108,6 +108,9 @@ pub(crate) const SPACING_FLOOR: f32 = 0.0083;
 pub(crate) const SPACING_SPAN: f32 = 2.0 * std::f32::consts::SQRT_2;
 const SPACING_CURVE: f32 = 2.2;
 
+/// The quickest a brush's own speed range may say, screen points a second (no hand comes near it).
+pub const MOST_SPEED: f32 = 100_000.0;
+
 impl Brush {
     /// `spacing` (stamp diameters, as another app's file has it) within what the studio's control
     /// reaches.
@@ -267,6 +270,8 @@ impl Brush {
     }
 
     /// Sets the control `key` to `value` (kept to the control's range); not a number does nothing.
+    /// A speed amount past 1 is the straight rule's: the usual rule draws it as 1, and the studio
+    /// shows it as its slider's end.
     pub fn set_setting(&mut self, key: &str, value: f32) {
         if !value.is_finite() {
             return;
@@ -352,6 +357,15 @@ impl Brush {
             // a plugin's row: a choice, by its place
             _ if key.starts_with("plugin:") => {
                 self.extra.insert(key.to_owned(), value.round().clamp(0.0, 255.0));
+            }
+            // a brush's own speed range (the stroke's straight rule), screen points a second, and
+            // the speed amounts, which reach twice as far by that rule: brushes read from other
+            // apps' files set them (kept to -1..1 like any other, a range came out as 1 to 1)
+            "speed_from" | "speed_full" => {
+                self.extra.insert(key.to_owned(), value.clamp(0.0, MOST_SPEED));
+            }
+            "speed_size" | "speed_opacity" => {
+                self.extra.insert(key.to_owned(), value.clamp(-2.0, 2.0));
             }
             _ => {
                 self.extra.insert(key.to_owned(), both);
