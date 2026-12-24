@@ -239,7 +239,7 @@ private struct PluginCard: View {
     private var canOpen: Bool { plugin.on && plugin.problem == nil }
 
     /// How its rows fold and unfold; at once where the system asks for less motion.
-    private var folding: Animation? { still ? nil : .easeInOut(0.3) }
+    private var folding: Animation? { still ? nil : .easeInOut(duration: 0.3) }
 
     private func flip() {
         guard !plugin.heldBack else { return }

@@ -307,7 +307,7 @@ struct HeldSliderOverlay: View {
             let whole = Interface.shared
             let screen = CGSize(width: whole.window.width, height: whole.window.height)
             let window = HeldPluginSlider.window(held.frame, held.scale, screen)
-            let out = 1 - (1 - held.lift) * (1 - held.lift)
+            let out = CGFloat(1 - (1 - held.lift) * (1 - held.lift))
             // the slider in it, between its row, where that is by now, and there (on the window)
             let there = CGPoint(x: window.minX + heldRoom * held.scale, y: window.minY + heldRoom * held.scale)
             let home = held.over ? held.home : held.from
@@ -342,7 +342,7 @@ struct HeldSliderOverlay: View {
                         }
                         .clipShape(shape)
                     }
-                    .opacity(out)
+                    .opacity(Double(out))
                 }
                 .offset(x: -heldRoom * out, y: -heldRoom * out)
                 .scaleEffect(k / whole.scale, anchor: .topLeading)
