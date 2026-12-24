@@ -97,14 +97,26 @@ class SaveToGalleryActivity : ComponentActivity() {
             put(MediaStore.MediaColumns.RELATIVE_PATH, "${sharedFolder(video)}/$FOLDER")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = contentResolver.insert(collection, values) ?: return false
+        val stamp = nameStamp()
+        val uri = underAFreeName(file.name, stamp) { name ->
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            contentResolver.insert(collection, values)
+        } ?: return false
         val written = runCatching { write(app, file, uri) }.getOrDefault(false)
         if (!written) {
             runCatching { contentResolver.delete(uri, null, null) }
             return false
         }
         // one that can't be shown stays pending, hidden: taken out rather than left half there
-        val shown = runCatching { contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) > 0 }
+        val shown = runCatching {
+            underAFreeName(file.name, stamp) { name ->
+                val show = ContentValues().apply {
+                    if (name != file.name) put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                contentResolver.update(uri, show, null, null) > 0
+            }
+        }
             .onFailure { AppLog.e("ProCraft", "showing ${file.name} in the gallery", it) }
             .getOrDefault(false)
         if (!shown) runCatching { contentResolver.delete(uri, null, null) }
@@ -195,6 +207,26 @@ internal fun exportedFile(exports: File, path: String?): File? {
 internal fun describeAsk(intent: Intent): String =
     "action ${intent.action}, type ${intent.type}, extras ${runCatching { intent.extras?.keySet()?.sorted() }.getOrNull()}, " +
         "clip items ${intent.clipData?.itemCount ?: 0}"
+
+/**
+ * [attempt] with [name], and if the media store has no place left for it with [name] dated: from the
+ * 33rd file of one name on (every "Untitled Artwork.png"), it refuses to number another.
+ */
+internal fun <T> underAFreeName(name: String, stamp: String, attempt: (String) -> T): T = try {
+    attempt(name)
+} catch (_: IllegalStateException) {
+    attempt(datedName(name, stamp))
+}
+
+/** [name] with [stamp] before its extension. */
+internal fun datedName(name: String, stamp: String): String {
+    val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    return "${name.substring(0, dot)} $stamp${name.substring(dot)}"
+}
+
+/** Now as a file name takes it: "2026-01-31 09.05.00". */
+internal fun nameStamp(): String =
+    java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT))
 
 /** What is said once [saved] of [of] files have gone to the gallery. */
 internal fun gallerySavedNote(saved: Int, of: Int): String = when {

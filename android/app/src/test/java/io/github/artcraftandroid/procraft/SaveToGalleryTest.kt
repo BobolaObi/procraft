@@ -77,4 +77,22 @@ class SaveToGalleryTest {
             dir.deleteRecursively()
         }
     }
+
+    /** The media store numbers a name up to 32 files, then throws: the next goes in under its date. */
+    @Test
+    fun aNameTheGalleryHasTooManyOfIsDated() {
+        val taken = mutableSetOf<String>()
+        fun store(name: String): String {
+            val (stem, ext) = name.substringBeforeLast('.') to name.substringAfterLast('.')
+            val free = (0 until 32).map { if (it == 0) name else "$stem ($it).$ext" }.firstOrNull { it !in taken }
+            return (free ?: throw IllegalStateException("Failed to build unique file")).also { taken += it }
+        }
+        val names = (1..70).map { underAFreeName("Untitled Artwork.png", "2026-01-31 09.05.%02d".format(it % 60), ::store) }
+        assertEquals("Untitled Artwork.png", names[0])
+        assertEquals("Untitled Artwork (31).png", names[31])
+        assertEquals("Untitled Artwork 2026-01-31 09.05.33.png", names[32])
+        assertEquals(70, names.toSet().size)
+        assertEquals("notes 1", datedName("notes", "1"))
+        assertTrue(nameStamp(), Regex("""\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d""").matches(nameStamp()))
+    }
 }
