@@ -20,6 +20,50 @@ thread_local! {
     static SENT_HERE: Cell<u64> = const { Cell::new(0) };
 }
 
+thread_local! {
+    /// Whether this thread is kept from waiting for the GPU (see [`waits_for_none`]), and since how
+    /// many submissions of its own.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static WAITS_FOR_NONE: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// This thread kept from waiting for the GPU (see [`waits_for_none`]).
+#[must_use]
+pub struct WaitsForNone(Option<u64>);
+
+/// Keeps this thread from waiting for the GPU to get through work sent before, until what is returned
+/// goes: for work sent with the canvas held, the touches waiting behind it (a frame's, a save's share).
+/// A share begun with the GPU far behind waited for that up to two seconds, a piece of it sending more
+/// than the queue had room for. Whoever took it waits once the canvas is let go
+/// ([`Queue::within_most`]).
+///
+/// What it adds to what is on its way to a GPU however far behind: the submissions of one hold, whose
+/// strokes end at as many as [`MOST_IN_FLIGHT`] (see [`sent_its_most`]) or once its rule's lists come
+/// to 32 MB, so these stay within the 64 MB they were waited for at; and upload buffers made rather
+/// than waited for only within the 96 MB that are kept (past them it waits all the same).
+pub fn waits_for_none() -> WaitsForNone {
+    let was = WAITS_FOR_NONE.get();
+    WAITS_FOR_NONE.set(was.or_else(|| Some(crate::work_here().submissions)));
+    WaitsForNone(was)
+}
+
+/// Whether this thread is to wait for none of the GPU's work now.
+pub(crate) fn waits_none() -> bool {
+    WAITS_FOR_NONE.get().is_some()
+}
+
+/// Whether this thread, waiting for none, has sent as much as it may before it waits: no more is
+/// begun then.
+pub(crate) fn sent_its_most() -> bool {
+    WAITS_FOR_NONE.get().is_some_and(|from| crate::work_here().submissions.wrapping_sub(from) >= MOST_IN_FLIGHT as u64)
+}
+
+impl Drop for WaitsForNone {
+    fn drop(&mut self) {
+        WAITS_FOR_NONE.set(self.0);
+    }
+}
+
 fn sent_here() {
     SENT_HERE.with(|sent| sent.set(sent.get().wrapping_add(1)));
 }
@@ -152,7 +196,8 @@ impl Queue {
 
     /// [`wgpu::Queue::submit`], counted; past [`MOST_IN_FLIGHT`] submissions not known to be done,
     /// it waits for all but the newest half of them first (the GPU finishes them in order), so
-    /// that a burst waits every so often rather than at each.
+    /// that a burst waits every so often rather than at each. Not on a thread that is to wait for
+    /// none now (see [`waits_for_none`]).
     #[track_caller]
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, command_buffers: I) -> wgpu::SubmissionIndex {
         sent_here();
@@ -171,7 +216,9 @@ impl Queue {
             in_flight.len()
         };
         self.notes.most.fetch_max(in_flight, Ordering::Relaxed);
-        if let Some(waited) = self.wait_past(MOST_IN_FLIGHT) {
+        if !waits_none()
+            && let Some(waited) = self.wait_past(MOST_IN_FLIGHT)
+        {
             self.notes.waited(waited);
         }
         index
@@ -183,6 +230,12 @@ impl Queue {
         let notes = &self.notes;
         let (most, waits) = (notes.most.swap(0, Ordering::Relaxed), notes.waits.swap(0, Ordering::Relaxed));
         (most, waits, ms(&notes.longest_us), ms(&notes.summed_us))
+    }
+
+    /// Waits as a submission past [`MOST_IN_FLIGHT`] does, if there are more: for a thread that sent
+    /// some while it was to wait for none (see [`waits_for_none`]), once it holds nothing.
+    pub fn within_most(&self) {
+        self.wait_past(MOST_IN_FLIGHT);
     }
 
     /// Waits for all but the newest half of [`MOST_IN_FLIGHT`] submissions not known to be done,

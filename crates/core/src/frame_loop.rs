@@ -473,6 +473,8 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
         let laid_light;
         // how long the frame held the canvas
         let took;
+        // the GPU it was sent to
+        let sent_to;
         {
             let mut guard = shared.lock();
             // frames held since the image was asked for (the brush studio's pad being drawn again
@@ -525,7 +527,12 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             let waited = procraft_gpu::gpu_waited_here();
             #[cfg(test)]
             let draw_began = Instant::now();
+            // (what it sends waits for none of the GPU's work before it, the touches waiting on the
+            // canvas: that is waited for below, once it is let go)
+            let waits_for_none = procraft_gpu::waits_for_none();
+            sent_to = st.gpu.clone();
             st.draw_frame(&view, format, size, profile, started);
+            drop(waits_for_none);
             left = unshown(st);
             // (a layer laid whole again is something to save, though nothing else changed)
             if std::mem::take(&mut st.laid_beside.to_save) {
@@ -593,6 +600,10 @@ pub(crate) fn draw_loop<S: Screen>(shared: &Shared, screen: &mut S, mut presente
             None => pacer.sent_untimed(Instant::now()),
         }
         Counts::add(&shared.counts.frames);
+        // (a GPU far behind what frames send it is let catch up here, nothing held)
+        if let Some(gpu) = sent_to {
+            gpu.queue.within_most();
+        }
         // what the frame laid (a stroke committed) may be new to save
         shared.nudge.nudge();
         presented();

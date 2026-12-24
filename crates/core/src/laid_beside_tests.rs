@@ -456,9 +456,13 @@ fn an_autosave_comes_while_a_turned_layer_is_drawn_on() {
     procraft_gpu::model_slow_by_piece(&d.gpu.device, weak());
     let path = format!("{}/art", d.dir);
     d.s.save(path.clone()).unwrap();
+    // (none of it laid before the drawing begins, however long this thread is kept from going on)
+    let shared = Arc::clone(&d.s.shared);
+    let way = shared.beside_makes_way();
     d.transformed(20.0);
     assert!(d.s.shared.lock().laid_beside.waiting(), "still being laid");
     d.s.shared.set_touch_mail_on(true);
+    drop(way);
     let before = d.s.edits_saved();
     Arc::clone(&d.s).keep_saved(path.clone(), Duration::from_millis(300), Duration::from_millis(50));
     let (t, mut k) = (Instant::now(), 0);

@@ -56,7 +56,11 @@ impl CanvasSession {
         // see `stroke_lag.rs`)
         self.shared.stroke_lag.lock().gathered(Instant::now());
         let waited = procraft_gpu::gpu_waited_here();
+        // (what it sends waits for none of the GPU's work before it with the canvas held: below)
+        let waits_for_none = procraft_gpu::waits_for_none();
         st.draw_frame(view, format, size, screen, started);
+        drop(waits_for_none);
+        let sent_to = st.gpu.clone();
         let waited = procraft_gpu::gpu_waited_here().saturating_sub(waited);
         // (when it shows on the screen isn't told here: see `stroke_lag.rs`)
         let ended = {
@@ -82,6 +86,10 @@ impl CanvasSession {
             st.frame_due.into_iter().chain(st.pack_look).min().map(|at| at.saturating_duration_since(Instant::now()))
         };
         drop(st);
+        // a GPU far behind what frames send it is let catch up here, nothing held
+        if let Some(gpu) = sent_to {
+            gpu.queue.within_most();
+        }
         // with the canvas let go (the system may take its time: see `FrameNotes::look`): the app's
         // memory looked at where that is due, and the frame among the run's worst moments, if it
         // is one (see `worst.rs`)

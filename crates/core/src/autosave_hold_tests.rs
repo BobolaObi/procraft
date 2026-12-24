@@ -644,6 +644,109 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     assert_eq!(p.gpu.errors(), 0);
 }
 
+/// A save's share laid with the GPU far behind, the canvas held, waits for none of it: neither for room
+/// in the queue, nor for the lists of the rule's tiles that earlier pieces took. Each other share is
+/// begun as the queue has just the room left that one is begun with, behind slow work. (A share
+/// waited there up to two seconds.) Counted, not timed.
+#[test]
+fn a_share_waits_for_none_of_the_gpu_s_work() {
+    for (brush, diameter) in [("Grey Heron", 160.0), ("Ironwood", 260.0), ("Watercolor", 260.0)] {
+        let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        let s = CanvasSession::new(1600, 1200);
+        {
+            let mut st = s.shared.lock();
+            st.window_size = (1600, 1200);
+            st.view = Some(View::fit((1600, 1200), (1600, 1200)));
+            st.gpu = Some(gpu.clone());
+            st.ensure_canvas();
+        }
+        let (set, index) = find_brush(&s, brush);
+        assert!(s.select_brush(set, index));
+        crate::big_pictures::wait_for_big_pictures(Duration::from_secs(60));
+        s.shared.lock().load_brush_pictures();
+        size_brush(&s, diameter);
+        crate::tests::settled(&s);
+        // (new textures cleared as they are made, as on many GPUs)
+        gpu.emulate_stale_textures(procraft_gpu::StaleTextures::Cleared);
+        for k in 0..4u32 {
+            let at = |i: u32| {
+                let t = i as f32 / 60.0;
+                let (x, y) = (150.0 + 1300.0 * t, 150.0 + 290.0 * k as f32 + 100.0 * (t * 9.0 + k as f32).sin());
+                let time_ms = f64::from(k * 2000 + i * 8);
+                PenSample { x, y, pressure: 0.4 + 0.5 * t, tilt: 0.0, orientation: 0.0, time_ms, roll: 0.0 }
+            };
+            s.stroke_begin(PointerKind::Stylus, vec![at(0)]);
+            s.stroke_add((1..60).map(at).collect());
+            s.stroke_end(vec![at(60)]);
+        }
+        gpu.wait().unwrap();
+        gpu.queue.seen_idle();
+        procraft_gpu::model_slow_by_piece(&gpu.device, SlowModel { dry_rate: 200_000.0, ..xclipse_540() });
+        let mut guard = s.shared.lock();
+        let st = &mut *guard;
+        let canvas = st.canvas.as_mut().unwrap();
+        // (a list or two is all that may be on its way)
+        canvas.set_rule_lists_at_once(64 << 10);
+        let (mut shares, mut most) = (0, procraft_gpu::WorkHere::default());
+        loop {
+            let from = procraft_gpu::work_here();
+            let more = canvas.render_share(&gpu, &mut st.doc);
+            // (the least room a share is begun with: 23 of 32 on their way)
+            while more && procraft_gpu::work_here().since(from).submissions < 23 {
+                gpu.queue.submit(std::iter::empty());
+            }
+            let from = procraft_gpu::work_here();
+            let more = more && canvas.render_share(&gpu, &mut st.doc);
+            let did = procraft_gpu::work_here().since(from);
+            shares += 1;
+            if (did.waits, did.submissions) > (most.waits, most.submissions) {
+                most = did;
+            }
+            gpu.wait().unwrap();
+            gpu.queue.seen_idle();
+            if !more {
+                break;
+            }
+            assert!(shares < 2_000, "{brush}: never all laid");
+        }
+        drop(guard);
+        procraft_gpu::model_slow(&gpu.device, None);
+        println!("{brush}: {shares} pairs of shares, the most of one begun with the GPU behind {most:?}");
+        assert!(shares > 1, "{brush}: laid in one share");
+        assert_eq!(most.waits, 0, "{brush}: a share waited for the GPU with the canvas held: {most:?}");
+        assert_eq!(gpu.errors(), 0);
+    }
+}
+
+/// Nor does a frame, drawn on a GPU that trails heavy strokes: what it sends goes behind the rest, and
+/// it is waited for with the canvas let go.
+#[test]
+fn a_frame_waits_for_none_of_the_gpu_s_work_with_the_canvas_held() {
+    let Some(p) = Painted::new((1600, 1600), "Ironwood", 260.0) else { return eprintln!("skipped: no GPU") };
+    p.gpu.emulate_stale_textures(procraft_gpu::StaleTextures::Cleared);
+    procraft_gpu::model_slow_by_piece(&p.gpu.device, xclipse_540());
+    {
+        let mut st = p.s.shared.lock();
+        st.canvas.as_mut().unwrap().set_rule_lists_at_once(64 << 10);
+        st.laid_beside.frames = Some(Vec::new());
+    }
+    for k in 0..4 {
+        let y = 200.0 + 380.0 * k as f32;
+        p.stroke(50_000.0 + 1_000.0 * f64::from(k), 500.0, |t| (100.0 + 1400.0 * t, y + 90.0 * (t * 12.0).sin()));
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let until = Instant::now() + Duration::from_secs(60);
+    while p.s.shared.lock().canvas.as_deref().is_some_and(procraft_gpu::Canvas::lays_over_frames) {
+        assert!(Instant::now() < until, "never all laid");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let frames = p.s.shared.lock().laid_beside.frames.take().unwrap();
+    let most = frames.iter().max_by_key(|(did, _)| (did.waits, did.submissions)).unwrap();
+    println!("{} frames, the most of one {most:?}", frames.len());
+    assert_eq!(most.0.waits, 0, "a frame waited for the GPU with the canvas held: {most:?}");
+    assert_eq!(p.gpu.errors(), 0);
+}
+
 /// Strokes laid a share at a time with nothing shown (see `Canvas::render_share`) come out as laid
 /// by one render, to the bit: wet, wet dual, dual built up by its rule, and dry brushes; in more than
 /// one share, each of few pieces.

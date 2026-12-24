@@ -79,7 +79,7 @@ pub use lighting::Lighting;
 pub use scene::{
     GrainLook, Light, MOST_LIGHTS, MaterialLook, MeshView, Orbit, ShownSelection, SurfaceMap, material_source,
 };
-pub use sent::{Queue, work_sent_here};
+pub use sent::{Queue, WaitsForNone, waits_for_none, work_sent_here};
 pub use sphere::{SphereLook, SpherePreview, preview_environment};
 pub use stale::{STALE, StaleTextures, clears_new_textures, draws_copies, starts_stale};
 pub use wgpu;

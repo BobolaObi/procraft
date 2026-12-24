@@ -11074,6 +11074,8 @@ impl Canvas {
         (self.render_laid, self.render_sent) = ((0, 0), 0);
         self.a_share = true;
         self.share_from = crate::work_here().submissions;
+        // (nothing waited for with the canvas held: whoever lays it waits after)
+        let _waits = crate::sent::waits_for_none();
         // (what it held back is the next share's, not a render's of its own after it)
         let more = self.render_piece(gpu, doc, None);
         self.a_share = false;
@@ -11531,12 +11533,16 @@ impl Canvas {
                 relay_laid = relay_laid.saturating_add(work);
             }
             // (a share laid with nothing shown ends before any piece of it would wait for another:
-            // see `send_piece`, and `sent::MOST_IN_FLIGHT`)
+            // see `send_piece`, and `sent::MOST_IN_FLIGHT`; so does a render that is to wait for none
+            // as its lists or submissions come to their most)
+            let lists_over = || {
+                lists_in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() >= self.rule_lists_at_once
+                    && (self.a_share || crate::sent::waits_none())
+            };
             let share_over = self.a_share
-                && (started.elapsed() >= SHARE_RECORD
-                    || self.share_sent_all(pieces_before)
-                    || gpu.queue.nearly_full()
-                    || lists_in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() >= self.rule_lists_at_once);
+                && (started.elapsed() >= SHARE_RECORD || self.share_sent_all(pieces_before) || gpu.queue.nearly_full())
+                || lists_over()
+                || crate::sent::sent_its_most();
             if target_shown
                 && recorded_stamps
                 && matches!(&op, Op::Stamps { tip: false, .. } | Op::ReachSecond { .. })
@@ -16606,7 +16612,8 @@ impl Canvas {
             in_flight.push_back((sent.clone(), taken));
         }
         let room = self.rule_lists_at_once.saturating_mul(2);
-        while in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() > room {
+        // (a render that is to wait for none ends with the lists it has come to instead)
+        while !crate::sent::waits_none() && in_flight.iter().map(|(_, bytes)| bytes).sum::<u64>() > room {
             let Some((index, _)) = in_flight.pop_front() else { break };
             // (a wait that fails, the device lost, is said once by the poll)
             let _ = crate::poll(&gpu.device, wgpu::PollType::Wait { submission_index: Some(index), timeout: None });
@@ -21428,7 +21435,10 @@ impl Uploads {
         };
         let _ = crate::poll(device, wgpu::PollType::Poll);
         let mut found = fits(&kept);
-        if found.is_none() && kept.iter().any(|(b, _)| b.size() >= size) {
+        // (where nothing is to be waited for, another is made while it can be kept with the rest)
+        let another = crate::sent::waits_none()
+            && kept.iter().map(|(b, _)| b.size()).sum::<u64>().saturating_add(size) <= UPLOADS_KEPT;
+        if found.is_none() && !another && kept.iter().any(|(b, _)| b.size() >= size) {
             // one on its way back: waited for rather than another as big made
             let _ = crate::poll(device, wgpu::PollType::wait_indefinitely());
             found = fits(&kept);
@@ -26187,6 +26197,52 @@ mod tests {
         let waits = canvas.rule_lists_held().0;
         let times = [median(render), median(whole), median(held), median(held_whole)];
         Some((times, waits, canvas.read_layer(&gpu, id).ok()?))
+    }
+
+    /// An upload buffer still on its way back from a GPU behind is waited for, but not on a thread that
+    /// is to wait for none (the canvas held): another is made, while it can be kept with the rest.
+    #[test]
+    fn an_upload_waits_for_no_buffer_where_nothing_is_to_be_waited_for() {
+        let Ok(gpu) = Gpu::headless() else { return };
+        const SIZE: u64 = 1 << 20;
+        // (`kept` bytes on their way, never back while this looks)
+        let waits = |kept: u64, none: bool| {
+            let uploads = Uploads::default();
+            let mut left = kept;
+            while left > 0 {
+                let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("on its way"),
+                    size: left.min(32 << 20),
+                    usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                left -= buffer.size();
+                let mut all = uploads.kept.lock().unwrap();
+                all.push((buffer, Arc::new(AtomicU8::new(UPLOAD_WAITING))));
+            }
+            let model = crate::SlowModel {
+                in_place_rate: 1.0,
+                dry_rate: 1.0,
+                render_ms: 0.0,
+                pass_rate: f64::INFINITY,
+                queue_ms: None,
+            };
+            crate::model_slow(&gpu.device, Some(model));
+            crate::slow_model::laid(&gpu.device, (0, 300, 0), false);
+            gpu.queue.submit(std::iter::empty());
+            let held = none.then(crate::waits_for_none);
+            let before = crate::work_here();
+            let taken = uploads.take(&gpu.device, SIZE);
+            let did = crate::work_here().since(before);
+            drop(held);
+            crate::model_slow(&gpu.device, None);
+            assert!(taken.size() >= SIZE);
+            did.waits
+        };
+        assert_eq!(waits(SIZE, false), 1, "one on its way is waited for");
+        assert_eq!(waits(SIZE, true), 0, "waited for with the canvas held");
+        assert_eq!(waits(UPLOADS_KEPT, true), 1, "made without end, a GPU far behind");
+        assert_eq!(gpu.errors(), 0);
     }
 
     /// A glaze's tip, the pen held still (no new stamps, the same tip), isn't laid again by rule:
