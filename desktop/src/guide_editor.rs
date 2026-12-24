@@ -213,7 +213,8 @@ impl GuideEditor {
         self.node_menu = None;
     }
 
-    fn end(&mut self, session: &CanvasSession, keep: bool) {
+    /// Closes the editor, keeping what was changed or (`keep` false) putting the guide back.
+    pub fn end(&mut self, session: &CanvasSession, keep: bool) {
         session.set_touch_guide_editing(false);
         session.guide_edit_end(keep);
         self.open = false;

@@ -530,6 +530,16 @@ impl Interface {
     /// in from files are waited for, Recolor ends keeping what it filled, Layer Opacity ends, and
     /// the selection tool closes (Color Fill filling what is selected).
     pub fn closing(&mut self, session: &CanvasSession) {
+        // what is open over the whole canvas ends with its artwork (another file, read meanwhile, comes in
+        // whatever is open): the brush studio and the guide's editor keep what was done, a crop is let
+        // go. They stood over the next artwork, where the guide's changed that one's guide, Cancel too late
+        if self.studio.open {
+            self.studio.close(session, true);
+        }
+        if self.guide_editor.open {
+            self.guide_editor.end(session, true);
+        }
+        self.crop.let_go(session);
         // a plugin's panel goes with the artwork it was open over
         self.prefs.plugins.close_panel();
         self.plugin_panel_held = None;
@@ -6541,6 +6551,27 @@ mod tests {
         w.key_with(Key::Escape, Modifiers::NONE);
         w.frame();
         assert_eq!(w.ui.open, None, "Escape is the panel's again");
+    }
+
+    /// The brush studio, the guide's editor and a crop end with the artwork they were opened on: another
+    /// one coming in (Open's, read meanwhile) had them over it, the guide's editor changing its guide.
+    #[test]
+    fn what_is_open_over_the_canvas_ends_with_its_artwork() {
+        let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+        let ctx = w.ctx.clone();
+        w.ui.studio.begin(&ctx, &w.session, None);
+        w.ui.closing(&w.session);
+        assert!(!w.ui.studio.open, "the brush studio");
+        w.ui.guide_editor.begin(&w.session);
+        w.ui.closing(&w.session);
+        assert!(!w.ui.guide_editor.open, "the guide's editor");
+        assert!(w.session.guide().on, "its guide kept");
+        w.ui.crop.begin(&w.session);
+        assert!(w.session.crop_shown().is_some());
+        w.ui.closing(&w.session);
+        assert!(!w.ui.crop.open && w.session.crop_shown().is_none(), "the crop");
+        w.frame();
+        assert!(w.ui.canvas_shown());
     }
 
     /// A save that fails under the brush studio, where no notice shows, is told once it closes: told

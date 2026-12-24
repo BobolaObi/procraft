@@ -7941,7 +7941,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
     /** Brushes read from files, waiting to join the library. */
     private val brushesRead = mutableListOf<io.github.artcraftandroid.procraft.core.BrushesRead>()
 
-    /** The library's Delete question is up (it holds a brush or set by its place). */
+    /** The library holds a brush or set by its place: its Delete question, a menu, a name being typed, a drag. */
     var brushQuestionOpen = false
         set(open) {
             field = open
@@ -7950,8 +7950,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Brushes read meanwhile join the library (a set of their own at the top, or a brush at the
-     * top of a set), that set shown; not while the studio or the Delete question holds a brush
-     * by its place, which they would move: then once that ends.
+     * top of a set), that set shown; not while the studio or the open library ([brushQuestionOpen])
+     * holds a brush or set by its place, which they would move: then once that ends.
      */
     fun addBrushesRead() {
         val s = session ?: return

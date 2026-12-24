@@ -1141,8 +1141,11 @@ impl State {
     }
 
     /// The tools on the first brush, and no set's choice, brush's sliders, Recent brush or QuickMenu
-    /// brush: for a library brought into use, before its own choices (places in another library).
+    /// brush: for a library brought into use, before its own choices (places in another library). A
+    /// studio open has no brush any more: its edits and Cancel would reach the one at its place there.
     pub(crate) fn reset_brush_choices(&mut self) {
+        self.studio = None;
+        self.engine_studio = None;
         self.set_choices.clear();
         self.sliders.clear();
         self.recent_brushes.clear();
@@ -1559,6 +1562,10 @@ impl State {
         for r in [&mut self.paint_brush, &mut self.erase_brush, &mut self.smudge_brush] {
             *r = f(*r).unwrap_or(first);
         }
+        // the brush open in the studio follows it too: its edits and its Cancel go by its place, and
+        // would reach the brush that took it (a set joining above: brushes from a file, a plugin's)
+        self.studio = self.studio.take().and_then(|(at, before)| f(at).map(|at| (at, before)));
+        self.engine_studio = self.engine_studio.and_then(&f);
         self.sliders = std::mem::take(&mut self.sliders)
             .into_iter()
             .filter_map(|((tool, s, i), v)| f((s, i)).map(|(s, i)| ((tool, s, i), v)))
@@ -1896,6 +1903,13 @@ impl CanvasSession {
         st.quick_brushes.retain(|q| q.1 != (s, i));
         st.recent_brushes.retain(|&p| p != (s, i));
         st.pinned_brushes.retain(|&p| p != (s, i));
+        // the studio open on it has no brush any more: it never goes on to the one in its place
+        if st.studio_at() == Some((s, i)) {
+            st.studio = None;
+        }
+        if st.engine_studio == Some((s, i)) {
+            st.engine_studio = None;
+        }
         st.move_brush_refs(|(rs, ri)| match (rs == s, ri.cmp(&i)) {
             (true, std::cmp::Ordering::Greater) => Some((rs, ri - 1)),
             // the brush below moves up into its place, or the one above when it was last
@@ -3294,6 +3308,58 @@ mod keeping {
         });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(flushed, "the library written beside its place wasn't flushed");
+    }
+
+    /// The brush open in the studio is still the one its edits and its Cancel reach once a set joins
+    /// the library above it (brushes from a file, a plugin's set): Cancel wrote its settings as it
+    /// was opened over the brush that had taken its place.
+    #[test]
+    fn the_studio_follows_its_brush_when_a_set_joins_above_it() {
+        let s = CanvasSession::new(32, 32);
+        s.studio_begin();
+        let named = |place: (usize, usize)| {
+            s.shared.lock().library.get(place.0).and_then(|set| set.brushes.get(place.1)).map(|b| b.name.clone())
+        };
+        let at = s.shared.lock().studio_at().unwrap();
+        let open = named(at);
+        assert!(open.is_some());
+        s.new_brush_set();
+        let now = s.shared.lock().studio_at().unwrap();
+        assert_eq!(now, (at.0 + 1, at.1), "the studio stayed on the place another brush now has");
+        assert_eq!(named(now), open);
+        // and Cancel leaves the brush now at the old place as it is
+        let other = named(at);
+        s.studio_end(false);
+        assert_eq!(named(at), other);
+    }
+
+    /// The brush open in the studio deleted, or another library brought into use: the studio has no
+    /// brush, and its edits and Cancel change none (they went to the brush at its place then).
+    #[test]
+    fn the_studio_whose_brush_is_gone_changes_no_other() {
+        let dir = std::env::temp_dir().join(format!("procraft-studio-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = CanvasSession::new(32, 32);
+        s.open_brushes(dir.to_string_lossy().into_owned());
+        let library = || s.saved_brush_library();
+        s.studio_begin();
+        let at = s.shared.lock().studio_at().unwrap();
+        assert!(s.delete_brush(at.0 as u32, at.1 as u32));
+        let without = library();
+        assert_eq!(s.shared.lock().studio_at(), None, "on to the brush in its place");
+        s.set_studio_name("Changed".into());
+        s.studio_end(false);
+        assert!(library() == without, "deleted: another brush changed");
+        // another library (the one as it ships) in use under it
+        let other = s.restore_stock_brush_library().unwrap();
+        s.studio_begin();
+        assert!(s.open_brush_library(other));
+        let brought = library();
+        s.set_studio_name("Changed".into());
+        s.studio_end(false);
+        let same = library() == brought;
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(same, "another library in use: a brush of its changed");
     }
 
     #[test]

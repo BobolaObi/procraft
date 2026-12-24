@@ -1124,7 +1124,7 @@ impl Studio {
 
     /// Closes the studio: `keep` keeps the edits, otherwise the brush goes back to how it opened
     /// (a new brush cancelled goes).
-    fn close(&mut self, session: &CanvasSession, keep: bool) {
+    pub fn close(&mut self, session: &CanvasSession, keep: bool) {
         session.studio_end(keep);
         if !keep && let Some((set, index)) = self.new_brush {
             session.delete_brush(set, index);

@@ -343,6 +343,7 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
         onDispose {
             vm.pickedBrushes.clear()
             vm.renamingBrush = null
+            vm.brushQuestionOpen = false
         }
     }
     // a brush held and dragged: which, where the finger is and where on the brush it took hold
@@ -1115,8 +1116,12 @@ fun BrushLibrary(vm: CanvasViewModel, arrowX: Dp, modifier: Modifier = Modifier,
         }
     }
 
-    // while the question is up, brushes read from a file wait to join the library
-    LaunchedEffect(deleting != null || resetting != null) { vm.brushQuestionOpen = deleting != null || resetting != null }
+    // meanwhile brushes read from a file wait to join the library
+    val held = libraryHoldsPlace(
+        question = deleting != null || resetting != null, menu = brushMenu != null || setMenu != null,
+        renaming = vm.renamingBrush != null || vm.renamingSet != null, dragging = dragged != null || draggedSet != null,
+    )
+    LaunchedEffect(held) { vm.brushQuestionOpen = held }
     Alert(
         resetting,
         title = { tr("Reset brush?") },
@@ -1721,6 +1726,14 @@ private suspend fun AwaitPointerEventScope.awaitBrushHold(down: PointerInputChan
     }
     return last
 }
+
+/**
+ * Whether the open library holds a brush or a set by its place: a [question] about one is up, its [menu] open, its name
+ * being typed ([renaming]) or it is dragged ([dragging]). Brushes read from a file, a set of their own at the top, moved
+ * every set one down under an open menu: its Delete then asked about, and took, the set above the one tapped.
+ */
+internal fun libraryHoldsPlace(question: Boolean, menu: Boolean, renaming: Boolean, dragging: Boolean): Boolean =
+    question || menu || renaming || dragging
 
 /**
  * What brushes dragged in the library are over at [at] (window pixels), for the core to say where

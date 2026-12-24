@@ -3,6 +3,7 @@ package io.github.artcraftandroid.procraftpocket
 import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.ui.PcIcons
+import kotlinx.coroutines.delay
 
 /**
  * The library page's "+" menu (glass, from its round button), as the tablet's library "+" has it:
@@ -61,6 +62,23 @@ class LibraryAdding {
         studioNew = false
     }
 }
+
+/**
+ * Waits while something holds a brush by its place in the library ([held]: the brush studio, a question about deleting one).
+ * Brushes read from a file go in above the others and move them: joined with the studio open, its Cancel put the brush back
+ * in its old place, over another set's brush. Free twice in a row: the studio ends a frame after its panel goes.
+ */
+suspend fun untilPlacesFree(held: () -> Boolean) {
+    var free = 0
+    while (true) {
+        free = if (held()) 0 else free + 1
+        if (free == 2) return
+        delay(PLACES_FREE_MS)
+    }
+}
+
+/** How often [untilPlacesFree] looks. */
+private const val PLACES_FREE_MS = 100L
 
 /** The studio on [session]'s brush ends, its settings and the name [typed] over [name] kept ([keep], Done) or not (Cancel). */
 fun endStudio(session: CanvasSessionInterface, adding: LibraryAdding, keep: Boolean, name: String, typed: String) {

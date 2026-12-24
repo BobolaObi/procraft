@@ -86,6 +86,7 @@ fun PocketCanvas(vm: PocketViewModel) {
                 factory = { ctx ->
                     PocketCanvasView(ctx, session).also { v ->
                         canvas[0] = v
+                        vm.canvasTaken()
                         v.onStep = { name, verb -> vm.step(name, verb) }
                         v.onUndo = { vm.undo() }
                         v.onChanged = { vm.changed(lapse = !v.touching) }

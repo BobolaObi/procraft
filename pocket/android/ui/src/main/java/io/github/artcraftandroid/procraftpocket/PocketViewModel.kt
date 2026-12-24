@@ -2158,9 +2158,21 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                     if (read != null) {
                         // plugins' brush engines make theirs of the file too, as the Full interface's import has them
                         withContext(Dispatchers.Default) { runCatching { s.makeEngineBrushes(read, null) }.onFailure { Log.e(TAG, "a plugin's brushes of a file", it) } }
+                        // the brush studio and a question about a brush hold it by its place, which these would move
+                        untilPlacesFree { session === s && (panel == Panel.Studio || alert != null) }
+                        if (session !== s) {
+                            read.destroy()
+                            break
+                        }
                         val joined = withContext(Dispatchers.IO) { runCatching { s.addBrushesRead(read, 0u) != null }.getOrDefault(false) }
                         read.destroy()
-                        if (joined) added = s else unread = true
+                        if (joined) {
+                            added = s
+                            // the page's rows are where the brushes are now, before the library is written (seconds for a big set)
+                            if (session === s) changed()
+                        } else {
+                            unread = true
+                        }
                     } else {
                         unread = true
                     }
@@ -2171,10 +2183,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
                     if (!done) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { putBackPendingBrushFile(f, name) }
                 }
             }
-            added?.let { s ->
-                keepBrushes.now(s)
-                if (session === s) changed()
-            }
+            added?.let { keepBrushes.now(it) }
             if (unread) tell(tr("A brush file couldn't be read.")) else if (added != null) tell(tr("Brushes added to the library."))
         }
     }
@@ -2553,6 +2562,15 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         keptColours.keep(hsv, keptColours.mask())
     }
 
+    /**
+     * A canvas view is made for the open session: leaving it waits for this one to let the window go. The activity made
+     * again (another language or text size picked) had let it go with its last view, and leaving then closed the session
+     * under the view still standing, which ended the app.
+     */
+    fun canvasTaken() {
+        released = heldAgain(released)
+    }
+
     /** The canvas's view let the session's window go. */
     fun canvasReleased() {
         canvasHover = null
@@ -2607,6 +2625,9 @@ class SaveFailures(private val words: (String) -> String?) {
         return words(reason)
     }
 }
+
+/** What completes once the canvas's view made now lets the window go: [last], or a new one if a view before it completed that. */
+fun heldAgain(last: CompletableDeferred<Unit>): CompletableDeferred<Unit> = if (last.isCompleted) CompletableDeferred() else last
 
 private val textFontsLock = Any()
 private var textFontsAdded = false

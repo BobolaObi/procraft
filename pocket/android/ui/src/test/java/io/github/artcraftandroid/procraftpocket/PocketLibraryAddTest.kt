@@ -4,6 +4,9 @@ import io.github.artcraftandroid.procraft.core.BrushInfo
 import io.github.artcraftandroid.procraft.core.CanvasSessionInterface
 import java.io.File
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -143,6 +146,30 @@ class PocketLibraryAddTest {
         assertTrue(adding.newBrush(lib.session, libraryShownSet(adding.takeShown(), 7, lib.sets.size), lib.sets.size, { told += it }) { opened = true })
         assertTrue(opened)
         assertEquals(listOf(listOf("Untitled Brush")), lib.sets)
+    }
+
+    @Test
+    fun brushesFromAFileJoinOnceNothingHoldsABrushByItsPlace() {
+        var held = true
+        var looked = 0
+        runBlocking {
+            val joins = launch {
+                untilPlacesFree {
+                    looked++
+                    held
+                }
+            }
+            delay(350)
+            assertTrue(joins.isActive)
+            held = false
+            looked = 0
+            joins.join()
+        }
+        // free twice: the studio ends a frame after its panel goes
+        assertEquals(2, looked)
+        val vm = File("$dir/PocketViewModel.kt").readText()
+        val before = vm.substringAfter("private fun addPendingBrushes()").substringBefore("s.addBrushesRead(")
+        assertTrue(before.contains("untilPlacesFree { session === s && (panel == Panel.Studio || alert != null) }"))
     }
 
     @Test

@@ -2,7 +2,10 @@ package io.github.artcraftandroid.procraftpocket
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.artcraftandroid.procraft.gallery.PALETTE_SLOTS
+import io.github.artcraftandroid.procraft.gallery.Palette
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** The Palettes page, its menus and the Delete alert, as measured on a 390 × 844-pt phone. */
@@ -130,5 +133,21 @@ class PocketPalettesTest {
         // Create new palette: "Untitled" at the top of the list, the card from 501.5, checked
         assertEquals(0, NEW_PALETTE_PLACE)
         near("new card top", 501.5f, s.SheetTop + s.ListTop + s.CardPitch * NEW_PALETTE_PLACE)
+    }
+
+    private fun palette(name: String, rgb: Int) = Palette(name, List(PALETTE_SLOTS) { if (it == 0) rgb else null })
+
+    @Test
+    fun aPaletteReadWhileAQuestionIsOpenLeavesTheOneAskedAbout() {
+        // "Delete Palette" asked about Sea, the second; a photo's palette is read meanwhile and joins at the top
+        val (sky, sea, sand) = Triple(palette("Sky", 0x2288FF), palette("Sea", 0x004466), palette("Sand", 0xEECC88))
+        val now = listOf(palette("Photo", 0x123456), sky, sea, sand)
+        assertEquals("Sea goes, not Sky", 2, paletteNow(now, 1, sea))
+        // nothing came in: where it was, also with another just like it above
+        assertEquals(1, paletteNow(listOf(sky, sea, sand), 1, sea))
+        assertEquals(2, paletteNow(listOf(sea, sky, sea), 2, sea))
+        // gone meanwhile, or none there as it was asked: nothing is done
+        assertNull(paletteNow(listOf(sky, sand), 1, sea))
+        assertNull(paletteNow(now, 9, null))
     }
 }

@@ -57,6 +57,15 @@ impl Crop {
         (self.readout, self.readout_gone) = (None, None);
     }
 
+    /// Lets the crop go, if it is open: the canvas stays as it was.
+    pub fn let_go(&mut self, session: &CanvasSession) {
+        if self.open {
+            session.crop_end(false);
+            session.set_touch_cropping(false);
+            self.open = false;
+        }
+    }
+
     /// The settings shown, on a window `screen`: where the turn's bar is.
     #[cfg(test)]
     pub fn settings_shown(&mut self, screen: Rect) -> Rect {

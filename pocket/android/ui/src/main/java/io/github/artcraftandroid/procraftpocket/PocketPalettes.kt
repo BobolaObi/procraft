@@ -139,6 +139,15 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
         refresh()
     }
 
+    /**
+     * [change] done to the palette that stood [i]th as [was] when it was asked for (from a menu, a
+     * question, a name being typed), where it stands now: a palette read from a file or a photo
+     * meanwhile joins at the top and moves every other down one. Nothing if it is there no more.
+     */
+    fun onPalette(i: Int, was: Palette?, change: (Int) -> Unit) {
+        paletteNow(palettes, i, was)?.let(change)
+    }
+
     /** Puts 0xRRGGBB in palette [i]'s [slot], or empties it when null. */
     fun setSwatch(i: Int, slot: Int, rgb: Int?) {
         store.setSwatch(i.toUInt(), slot.toUInt(), rgb?.toUInt())
@@ -201,12 +210,21 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
         store.movePalette((store.list().size - 1).toUInt(), NEW_PALETTE_PLACE.toUInt())
         store.chooseDefault(NEW_PALETTE_PLACE.toUInt())
         added = NEW_PALETTE_PLACE
+        // the palette whose name is being typed moved down with the others
+        renaming = renaming?.plus(1)
         refresh()
     }
 }
 
 /** Where a new palette goes in the list: the top. */
 const val NEW_PALETTE_PLACE = 0
+
+/** Where the palette that stood [i]th as [was] stands in [palettes] now; none if it is there no more. */
+fun paletteNow(palettes: List<Palette>, i: Int, was: Palette?): Int? = when {
+    was == null -> null
+    palettes.getOrNull(i) == was -> i
+    else -> palettes.indexOf(was).takeIf { it >= 0 }
+}
 
 /** What a new palette is called. */
 val NEW_PALETTE_NAME get() = tr("Untitled")
@@ -461,7 +479,7 @@ private fun PaletteCard(vm: PocketViewModel, i: Int, p: Palette, active: Boolean
         // a tap on the name renames it: typed afresh over the old name, kept at Return
         val nameAt = Modifier.offset(if (active) s.NameX else s.NameXUnchecked, s.NameBaseline - 14.dp).width(stretched(260.dp, extra))
         if (store.renaming == i) {
-            PaletteNameField(p.name, k, nameAt) { store.rename(i, it) }
+            PaletteNameField(p.name, k, nameAt) { typed -> store.onPalette(i, p) { store.rename(it, typed) } }
         } else {
             Text(
                 p.name, nameAt.clickable { store.renaming = i }, color = k.name,
@@ -525,13 +543,14 @@ private fun PaletteNameField(old: String, k: PaletteColors, modifier: Modifier, 
 /** The "…" menu: Set as active (unless it is), Duplicate, Share | Delete, which asks first. */
 private fun paletteMenu(vm: PocketViewModel, context: Context, i: Int, active: Boolean): List<List<MenuItem>> {
     val store = vm.palettes
+    val was = store.palettes.getOrNull(i)
     val first = buildList {
-        if (!active) add(MenuItem(tr("Set as active"), PcIcons.MenuCheckCircle) { store.makeActive(i) })
-        add(MenuItem(tr("Duplicate"), PcIcons.MenuDuplicate) { store.duplicate(i) })
-        add(MenuItem(tr("Share"), PcIcons.MenuShare) { store.share(context, i) })
+        if (!active) add(MenuItem(tr("Set as active"), PcIcons.MenuCheckCircle) { store.onPalette(i, was) { store.makeActive(it) } })
+        add(MenuItem(tr("Duplicate"), PcIcons.MenuDuplicate) { store.onPalette(i, was) { store.duplicate(it) } })
+        add(MenuItem(tr("Share"), PcIcons.MenuShare) { store.onPalette(i, was) { store.share(context, it) } })
     }
     val delete = MenuItem(tr("Delete"), PcIcons.MenuTrash, danger = true) {
-        vm.alert = deleteAlert(tr("Delete Palette"), tr("Do you want to delete this palette? You can't undo this.")) { store.delete(i) }
+        vm.alert = deleteAlert(tr("Delete Palette"), tr("Do you want to delete this palette? You can't undo this.")) { store.onPalette(i, was) { store.delete(it) } }
     }
     return listOf(first, listOf(delete))
 }
@@ -565,7 +584,7 @@ private fun CompactGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColor
                     val (x, y) = paletteCell(slot, extra)
                     val cell = Anchor(grid.left + x - s.GridX, grid.top + y - s.GridTop, grid.left + x - s.GridX + paletteCellWidth(extra), grid.top + y - s.GridTop + s.Cell)
                     val (mx, my) = swatchMenuOrigin(cell, screenWidth)
-                    vm.menu = MenuShown(listOf(listOf(MenuItem(tr("Clear swatch"), PcIcons.MenuTrash, danger = true) { vm.palettes.setSwatch(i, slot, null) })), mx, my)
+                    vm.menu = MenuShown(listOf(listOf(MenuItem(tr("Clear swatch"), PcIcons.MenuTrash, danger = true) { vm.palettes.onPalette(i, p) { vm.palettes.setSwatch(it, slot, null) } })), mx, my)
                 },
             )
         },
@@ -611,13 +630,13 @@ private fun CardsGrid(vm: PocketViewModel, i: Int, p: Palette, k: PaletteColors,
             val rgb = p.colors[slot] ?: return@forEachIndexed
             val at = remember { AnchorBox() }
             Box(
-                Modifier.offset(cell * (n % s.CARD_COLUMNS), cell * (n / s.CARD_COLUMNS)).size(cell).anchored(at, density).background(rgbColour(rgb)).pointerInput(i, slot, rgb) {
+                Modifier.offset(cell * (n % s.CARD_COLUMNS), cell * (n / s.CARD_COLUMNS)).size(cell).anchored(at, density).background(rgbColour(rgb)).pointerInput(i, p, slot) {
                     detectTapGestures(
                         onTap = { pick(rgb) },
                         onLongPress = {
                             val a = at.at ?: return@detectTapGestures
                             val (mx, my) = swatchMenuOrigin(a, screenWidth)
-                            vm.menu = MenuShown(listOf(listOf(MenuItem(tr("Clear swatch"), PcIcons.MenuTrash, danger = true) { vm.palettes.setSwatch(i, slot, null) })), mx, my)
+                            vm.menu = MenuShown(listOf(listOf(MenuItem(tr("Clear swatch"), PcIcons.MenuTrash, danger = true) { vm.palettes.onPalette(i, p) { vm.palettes.setSwatch(it, slot, null) } })), mx, my)
                         },
                     )
                 },
