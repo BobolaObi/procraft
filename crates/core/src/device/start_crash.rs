@@ -46,7 +46,7 @@ pub(crate) fn key_of(build: &str, commit: &str) -> String {
 }
 
 /// The build the note in `dir` names, if there is one.
-fn noted_in(dir: &Path) -> Option<String> {
+pub(super) fn noted_in(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join(NOTE)).ok()?;
     let mut lines = text.lines();
     (lines.next()?.trim() == SAYS).then(|| lines.next().unwrap_or_default().trim().to_owned())

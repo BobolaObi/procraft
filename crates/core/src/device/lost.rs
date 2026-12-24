@@ -54,6 +54,9 @@ const FAILED_SAYS: &str = "vulkan made no canvas";
 /// later build that no longer knows it tries Vulkan again (see [`start_for`]).
 const KNOWN_SAYS: &str = "vulkan known to lose";
 
+/// What [`LOST_RECORD`] says first where Vulkan lost the app's device.
+const LOST_SAYS: &str = "vulkan lost";
+
 /// The most devices a run loses before an artwork whose device was lost isn't reopened on another
 /// (it stays as last saved until it is opened again): a GPU that loses every one draws nothing
 /// either way, and each try costs a device and its pipelines.
@@ -330,7 +333,7 @@ pub(crate) fn left_vulkan(order: &[wgpu::Backends]) -> Option<usize> {
 /// Records in `dir`, for `build`, that the app left Vulkan for OpenGL ES (index `opengl`) after
 /// Vulkan lost its device: the record starts there, and [`LOST_RECORD`] says why.
 fn left_in(dir: &Path, build: &str, opengl: usize) {
-    left_saying(dir, build, opengl, "vulkan lost");
+    left_saying(dir, build, opengl, LOST_SAYS);
 }
 
 /// [`left_in`], [`LOST_RECORD`] saying `why` Vulkan was left.
@@ -431,6 +434,41 @@ pub(crate) fn start_known(
     opengl
 }
 
+/// Why the app isn't on Vulkan, by all that is noted of it in `dir`, for the head of the log shared:
+/// whether it was never tried here, lost the device, made no canvas or crashed, and in which build.
+/// (The start record's own line says only that OpenGL ES drew: a tablet's log left open which of
+/// these had sent it there, #632.)
+pub(crate) fn vulkan_noted(dir: &Path) -> String {
+    use super::{driver_crashes, start_crash};
+    let text = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let mut noted = Vec::new();
+    let lost = text(LOST_RECORD);
+    let first = lost.lines().next().unwrap_or_default().trim();
+    if !first.is_empty() {
+        let what = match first {
+            KNOWN_SAYS => "never tried, the GPU's driver known to lose the app's device",
+            LOST_SAYS => "tried, and lost the app's device",
+            FAILED_SAYS => "tried, and couldn't make a canvas",
+            other => other,
+        };
+        noted.push(match built_by(&lost) {
+            "" => what.to_owned(),
+            build => format!("{what}, in the build {build}"),
+        });
+    }
+    if let Some(build) = start_crash::noted_in(dir) {
+        noted.push(format!("its driver crashed the app as it started, last tried in the build {build}"));
+    }
+    // (how many crashes, and under which system, the start record's line says)
+    let saved = text(RECORD);
+    if driver_crashes::settled_on_opengl(&saved) {
+        noted.push("its driver crashed the app more than OpenGL ES's did, by the crashes counted above".to_owned());
+    } else if driver_crashes::vulkan_crashed(&saved) {
+        noted.push("its driver crashed the app, by the crashes counted above".to_owned());
+    }
+    if noted.is_empty() { "nothing noted".to_owned() } else { noted.join("; ") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::start_in;
@@ -448,6 +486,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The shared log's head tells each way off Vulkan apart, by the notes the app itself makes
+    /// as it leaves it, with the build it was in; several where several are noted, and nothing
+    /// noted where nothing is.
+    #[test]
+    fn the_way_off_vulkan_is_told_from_the_notes_with_its_build() {
+        use super::super::start_crash;
+        let dir = folder("noted");
+        assert_eq!(vulkan_noted(&dir), "nothing noted");
+        // OpenGL ES drew, and no note says why it was tried
+        std::fs::write(dir.join(RECORD), format!("1 drew\n{BUILD}")).unwrap();
+        assert_eq!(vulkan_noted(&dir), "nothing noted");
+
+        left_known(&dir, BUILD);
+        let known = format!("never tried, the GPU's driver known to lose the app's device, in the build {BUILD}");
+        assert_eq!(vulkan_noted(&dir), known);
+        left_in(&dir, HOTFIX, 1);
+        assert_eq!(vulkan_noted(&dir), format!("tried, and lost the app's device, in the build {HOTFIX}"));
+        left_saying(&dir, BUILD, 1, FAILED_SAYS);
+        assert_eq!(vulkan_noted(&dir), format!("tried, and couldn't make a canvas, in the build {BUILD}"));
+
+        // a try of Vulkan that never finished: the app crashed in it
+        std::fs::remove_file(dir.join(LOST_RECORD)).unwrap();
+        std::fs::write(dir.join(RECORD), format!("0 trying\n{BUILD}")).unwrap();
+        let key = start_crash::key_of(BUILD, "b06e51f85");
+        start_crash::note_unfinished(&dir, &key, &TWO);
+        let crashed = format!("its driver crashed the app as it started, last tried in the build {key}");
+        assert!(key.starts_with("b06e51f85 samsung/"), "{key}");
+        assert_eq!(vulkan_noted(&dir), crashed);
+
+        // its crashes while drawing, counted in the start record, beside what else is noted
+        let counted = |settled: &str| {
+            format!(
+                "1 drew\n{BUILD}\ndriver crashes: vulkan 2, gl 0, settled on {settled}, left vulkan yes, seen 5, by \
+                 frames yes, system {BUILD}"
+            )
+        };
+        std::fs::write(dir.join(RECORD), counted("none")).unwrap();
+        left_known(&dir, BUILD);
+        assert_eq!(
+            vulkan_noted(&dir),
+            format!("{known}; {crashed}; its driver crashed the app, by the crashes counted above")
+        );
+        std::fs::write(dir.join(RECORD), counted("gl")).unwrap();
+        assert!(
+            vulkan_noted(&dir)
+                .ends_with("; its driver crashed the app more than OpenGL ES's did, by the crashes counted above"),
+            "{}",
+            vulkan_noted(&dir)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The tester's run: a Vulkan device lost 280 ms after a canvas opened goes to OpenGL ES at

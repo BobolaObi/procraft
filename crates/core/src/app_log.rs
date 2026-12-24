@@ -314,6 +314,14 @@ fn shared_log(dir: &Path) -> String {
         None => "none".to_owned(),
     };
     let _ = writeln!(out, "GPU start record ({}): {record}", crate::device::RECORD);
+    // (why OpenGL ES drew and not Vulkan is in notes of its own beside the record)
+    let _ = writeln!(
+        out,
+        "Vulkan here ({}, {}): {}",
+        crate::device::lost::LOST_RECORD,
+        crate::device::start_crash::NOTE,
+        crate::device::lost::vulkan_noted(dir)
+    );
     for (run, log) in [("this run", &now), ("the run before", &before)] {
         let _ = writeln!(out, "GPU, {run}: {}", log.as_deref().and_then(gpu_line).unwrap_or("not in its log"));
     }
@@ -1370,6 +1378,7 @@ mod tests {
         log.write("this run\n[     21 ms INFO  procraft_gpu] GPU: Adreno 750 (Gl, driver 3.2), chosen in 4 ms\n");
         drop(log);
         fs::write(dir.join(crate::device::RECORD), "1 drew").unwrap();
+        crate::device::lost::left_known(&dir, "1797956103162 Motorola/XT2575-1");
         // a line from a log written before lines were redacted
         fs::OpenOptions::new()
             .append(true)
@@ -1386,6 +1395,8 @@ mod tests {
             format!(
                 "ProCraft's log\n\n\
                  GPU start record (gpu-start.txt): 1 drew (backend 1 is {backend})\n\
+                 Vulkan here (gpu-lost.txt, gpu-start-crash.txt): never tried, the GPU's driver known to lose the \
+                 app's device, in the build 1797956103162 Motorola/XT2575-1\n\
                  GPU, this run: Adreno 750 (Gl, driver 3.2), chosen in 4 ms\n\
                  GPU, the run before: Adreno 750 (Vulkan, driver 1.3), chosen in 3 ms\n\
                  \n===== This run (procraft.log) =====\n\
@@ -1398,7 +1409,14 @@ mod tests {
         // nothing yet: said so
         let empty = folder("share-empty");
         let text = shared_log(&empty);
-        assert!(text.contains("GPU start record (gpu-start.txt): none\nGPU, this run: not in its log\n"), "{text}");
+        assert!(
+            text.contains(
+                "GPU start record (gpu-start.txt): none\n\
+                 Vulkan here (gpu-lost.txt, gpu-start-crash.txt): nothing noted\n\
+                 GPU, this run: not in its log\n"
+            ),
+            "{text}"
+        );
         assert!(text.ends_with("===== The run before (procraft-previous.log) =====\n(none)\n"), "{text}");
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         fs::remove_dir_all(empty.parent().unwrap()).unwrap();

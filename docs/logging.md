@@ -37,7 +37,9 @@ Every kind of line is bounded, so a session of many hours stays well under the 1
 - **Last runs:** how the last five runs ended (Android's exit reasons, with a native crash's
   signal, frames and last log lines). iPad: the system's crash and hang reports.
 - **GPU:** the adapter, its driver, the backend and the device limits. The GPU start record is
-  added at Share log.
+  added at Share log, and under it why the app isn't on Vulkan where that is noted: never tried
+  (the GPU's driver known to lose the device), the device lost, no canvas made, or a crash, with
+  the build it was in.
 
 ### States (`target: state`), told at the start and on each change
 
