@@ -242,7 +242,15 @@ fn many_strokes_keep_at_most_a_videos_worth_of_time_lapse_pictures() {
         s.stroke_begin(PointerKind::Stylus, vec![sample(x, y, 0.0)]);
         s.stroke_add((1..6).map(|i| sample(x + i as f32 * 3.0, y + i as f32 * 2.0, f64::from(i) * 8.0)).collect());
         s.stroke_end(vec![]);
-        assert!(s.record_time_lapse(Arc::clone(&lapse)), "stroke {k}'s time-lapse frame");
+        // (false also where a busy disk took longer than the app waits: kept later then, not lost)
+        let started = std::time::Instant::now();
+        if !s.record_time_lapse(Arc::clone(&lapse)) {
+            println!("stroke {k}'s time-lapse frame wasn't kept in {:?}", started.elapsed());
+            while lapse.count() <= k && started.elapsed().as_secs() < 60 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        assert_eq!(lapse.count(), k + 1, "stroke {k}'s time-lapse frame, after {:?}", started.elapsed());
         let (n, bytes) = pictures(&dir);
         most = most.max(n);
         most_bytes = most_bytes.max(bytes);
