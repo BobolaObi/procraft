@@ -26,7 +26,8 @@ jobs:
   ipa:
     name: iPadOS (unsigned IPA)
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-15
+    # (an Intel Mac makes the same app, and is free when the Apple silicon ones are all taken)
+    runs-on: macos-15-intel
     env:
       DIST: ${{ github.workspace }}/dist
     steps:

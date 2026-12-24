@@ -294,7 +294,8 @@ jobs:
     # only once the Mac app is to ship: the repository's variable RELEASE_MAC set to true
     if: ${{ !github.event.repository.private && vars.RELEASE_MAC == 'true' }}
     continue-on-error: true
-    runs-on: macos-15
+    # (an Intel Mac makes the same app, and is free when the Apple silicon ones are all taken)
+    runs-on: macos-15-intel
     env:
       DIST: ${{ github.workspace }}/dist
     steps:
@@ -357,7 +358,8 @@ jobs:
     # released once the repository's variable RELEASE_IPAD is true; built on manual runs always
     if: ${{ !github.event.repository.private && (github.event_name == 'workflow_dispatch' || vars.RELEASE_IPAD == 'true') }}
     continue-on-error: true
-    runs-on: macos-15
+    # (an Intel Mac makes the same app, and is free when the Apple silicon ones are all taken)
+    runs-on: macos-15-intel
     env:
       DIST: ${{ github.workspace }}/dist
     steps:
