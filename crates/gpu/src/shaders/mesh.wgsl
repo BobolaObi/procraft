@@ -74,6 +74,9 @@ struct Out {
     @location(0) normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) eye: vec3<f32>,
+    // the same place in the texture, never past the triangle's edge where a pixel's middle is
+    // (its samples being on it): what the textures are read at
+    @location(3) @interpolate(perspective, centroid) inside: vec2<f32>,
 }
 
 @vertex
@@ -84,6 +87,7 @@ fn vs_main(v: In) -> Out {
     // texture rows run down, files' v up
     o.uv = vec2<f32>(v.uv.x, 1.0 - v.uv.y);
     o.eye = (view.view * vec4<f32>(v.position, 1.0)).xyz;
+    o.inside = o.uv;
     return o;
 }
 
@@ -163,14 +167,14 @@ fn fs_main(i: Out) -> @location(0) vec4<f32> {
     let dp2 = -dpdy(i.eye);
     let duv1 = dpdx(file_uv);
     let duv2 = -dpdy(file_uv);
-    let bump = textureSample(normal_map, albedo_smp, i.uv).rgb;
-    let occlusion = textureSample(occlusion_map, albedo_smp, i.uv).r;
-    let painted = textureSample(albedo, albedo_smp, i.uv);
+    let bump = textureSample(normal_map, albedo_smp, i.inside).rgb;
+    let occlusion = textureSample(occlusion_map, albedo_smp, i.inside).r;
+    let painted = textureSample(albedo, albedo_smp, i.inside);
     let color = painted.rgb + part.base.rgb * (1.0 - painted.a);
     let albedo_lin = pow(max(color, vec3<f32>(0.0)), vec3<f32>(2.2));
     // a painted channel's grey over the material's value, as far as it covers
-    let rm = textureSample(roughness_map, albedo_smp, i.uv);
-    let mm = textureSample(metallic_map, albedo_smp, i.uv);
+    let rm = textureSample(roughness_map, albedo_smp, i.inside);
+    let mm = textureSample(metallic_map, albedo_smp, i.inside);
     let grey = vec3<f32>(0.2126, 0.7152, 0.0722);
     let roughness = part.material.x * (1.0 - rm.a) + dot(rm.rgb, grey);
     let metallic = part.material.y * (1.0 - mm.a) + dot(mm.rgb, grey);

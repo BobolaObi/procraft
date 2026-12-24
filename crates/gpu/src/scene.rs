@@ -1,9 +1,10 @@
 //! 3D painting's view of a model: its triangles drawn textured (each part's albedo over its base
 //! colour) and lit, seen by a camera orbiting it, into a target with a depth buffer of its own.
 
-use procraft_engine::geom::IRect;
+use procraft_engine::geom::{IRect, apart};
 use procraft_engine::mesh::Mesh;
 
+use crate::canvas::{draw_within, scissor};
 use crate::lighting::{CUBE_LEVELS, Lighting};
 use crate::{Gpu, GpuError, SelectionLook, SurroundGrid, read_texture};
 use procraft_engine::environment::Equirect;
@@ -29,6 +30,20 @@ const ISLANDS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 const GRAIN: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// How far past its islands a projected stroke is grown (texels; as the shader's `DILATE`).
 const DILATE: i32 = 2;
+/// The samples a pixel of the model as it shows takes, its edges the average of theirs (see
+/// [`live_samples`]).
+const SAMPLES: u32 = 4;
+/// How many texels in a row, at most, a pixel of a slanting surface takes the average of.
+const ANISOTROPY: u16 = 8;
+/// A stroke is carried on again where it reaches in squares of a texture, this many to its side.
+const CARRY_TILES: u32 = 64;
+/// The most parts of a texture a stroke is carried on again in at once, and the most triangles
+/// drawn for them all: past it, once in the rectangle about them.
+const CARRY_PARTS: usize = 16;
+const CARRY_TRIANGLES: usize = 400_000;
+/// How far round what changed on the screen its surfaces are looked for (pixels): what is carried
+/// is read between pixels.
+const CARRY_ROUND: f32 = 2.0;
 /// A stroke's footprint is told in tiles: this many across a texture at most, each a multiple
 /// of 8 texels (as the shader's groups are) and 8 at least.
 const FOOTPRINT_TILES: u32 = 32;
@@ -174,6 +189,49 @@ enum Carried<'a> {
     Laid(&'a wgpu::TextureView),
 }
 
+/// A stroke on the screen to carry onto a model (see [`MeshView::carry_stroke`]).
+#[derive(Clone, Copy, Debug)]
+pub struct StrokeCarry<'a> {
+    /// The part it goes on.
+    pub part: usize,
+    /// The stroke as drawn so far, premultiplied, on a screen of `size`; or with `was`, the
+    /// part's layer as the camera sees it, changed since it was `was` ([`MeshView::draw_seen`]).
+    pub stroke: &'a wgpu::TextureView,
+    pub was: Option<&'a wgpu::TextureView>,
+    pub size: (u32, u32),
+    /// Where all of it lies on the screen.
+    pub bounds: IRect,
+    /// Where it has changed since it was last carried; none for a stroke's first time.
+    pub fresh: Option<IRect>,
+}
+
+/// Where a stroke is carried on, not to all of the texture: `parts` of it (none meeting another),
+/// the rest left as it is, or cleared if it is carried `afresh`.
+#[derive(Clone, Copy)]
+struct Only<'a> {
+    parts: &'a [IRect],
+    afresh: bool,
+}
+
+/// What a camera makes of a model's points: clip space from the model's.
+type Seen = [[f32; 4]; 4];
+/// Vertices as a camera sees them, and runs of indices, with that camera.
+type SeenVertices = (Seen, Vec<[f32; 4]>);
+type SeenRuns = (Seen, Vec<std::ops::Range<u32>>);
+
+/// What decides where a stroke on the screen lands: carried on again where only the stroke has
+/// changed, all of this is as it was.
+#[derive(Clone, PartialEq)]
+struct Landing {
+    view_proj: Seen,
+    size: (u32, u32),
+    part: usize,
+    painted: Vec<std::ops::Range<u32>>,
+    shown: Vec<std::ops::Range<u32>>,
+    through: bool,
+    within: Option<wgpu::TextureView>,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {
@@ -306,7 +364,79 @@ struct PartGpu {
     maps: [Option<wgpu::Texture>; 2],
     /// The albedo with its smaller levels, once given, so a far or slanting surface shows it
     /// filtered rather than speckled.
-    mips: Option<(wgpu::Texture, Vec<wgpu::TextureView>, wgpu::TextureView)>,
+    mips: Option<Levels>,
+}
+
+/// An albedo's copy with its smaller levels: each level's view, all of them, and the albedo they
+/// were last made from.
+struct Levels {
+    each: Vec<wgpu::TextureView>,
+    all: wgpu::TextureView,
+    of: Option<wgpu::TextureView>,
+}
+
+/// What the model is drawn with beside its target, for a size of it: the depth, and the samples
+/// that are averaged into the target (none where a pixel is one sample).
+struct Attachments {
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    samples: Option<wgpu::TextureView>,
+}
+
+/// How many samples a pixel of the model takes drawn into `format` on `gpu`: [`SAMPLES`] where it
+/// draws and averages that many in the format, with depth; else one. A weak GPU's one too, unless
+/// the samples never leave its tiles' own memory: written out and read back, they are four times
+/// a frame's bytes.
+fn live_samples(gpu: &Gpu, format: wgpu::TextureFormat) -> u32 {
+    let flags = |format| gpu.adapter.get_texture_format_features(format).flags;
+    samples_of(flags(format), flags(DEPTH), gpu.is_weak(), stays_in_tiles(gpu))
+}
+
+fn samples_of(
+    colour: wgpu::TextureFormatFeatureFlags,
+    depth: wgpu::TextureFormatFeatureFlags,
+    weak: bool,
+    in_tiles: bool,
+) -> u32 {
+    use wgpu::TextureFormatFeatureFlags as Flags;
+    let drawn = colour.contains(Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE);
+    if drawn && depth.contains(Flags::MULTISAMPLE_X4) && (in_tiles || !weak) { SAMPLES } else { 1 }
+}
+
+/// Whether what a pass alone uses takes no memory on `gpu` (a tablet's, which draws in tiles).
+fn stays_in_tiles(gpu: &Gpu) -> bool {
+    gpu.adapter.get_info().transient_saves_memory == Some(true)
+}
+
+fn multisample(samples: u32) -> wgpu::MultisampleState {
+    wgpu::MultisampleState { count: samples, ..Default::default() }
+}
+
+impl Attachments {
+    fn new(gpu: &Gpu, size: (u32, u32), format: wgpu::TextureFormat, samples: u32) -> Attachments {
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if stays_in_tiles(gpu) {
+            usage |= wgpu::TextureUsages::TRANSIENT_ATTACHMENT;
+        }
+        let make = |label, format| {
+            gpu.texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        Attachments {
+            size,
+            depth: make("mesh depth", DEPTH),
+            samples: (samples > 1).then(|| make("mesh samples", format)),
+        }
+    }
 }
 
 /// A model on the GPU, ready to draw.
@@ -317,9 +447,11 @@ pub struct MeshView {
     pipeline: wgpu::RenderPipeline,
     view_buffer: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
-    /// A depth buffer for each size the model was last drawn at (the window, and small under
-    /// frosted panels).
-    depths: Vec<(wgpu::Texture, wgpu::TextureView)>,
+    /// The samples a pixel of it takes as it shows (see [`live_samples`]).
+    samples: u32,
+    /// The depth and samples for each size the model was last drawn at (the window, and small
+    /// under frosted panels).
+    attachments: Vec<Attachments>,
     texture_size: u32,
     part_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -328,6 +460,16 @@ pub struct MeshView {
     uvs: Vec<[f32; 2]>,
     triangles: Vec<[u32; 3]>,
     projector: Option<Projector>,
+    /// Its vertices as a camera last saw them (clip space), for telling so.
+    on_screen: Option<SeenVertices>,
+    /// How the stroke being carried on was last carried, and the squares it has reached so far (a
+    /// bit each: see [`carry_tiles`]).
+    carried: Option<(Landing, Vec<u32>)>,
+    /// Strokes are carried on whole each time, and an albedo's levels all made again: for tests
+    /// comparing the two.
+    carries_whole: bool,
+    /// The texels drawn as strokes were carried on and levels made, all told.
+    texels_drawn: u64,
     /// What builds the albedos' smaller levels.
     mipper: Option<Mipper>,
     /// What finds which tiles of a texture a stroke reaches.
@@ -394,7 +536,7 @@ struct GridUniform {
 }
 
 impl GridDraw {
-    fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> GridDraw {
+    fn new(gpu: &Gpu, format: wgpu::TextureFormat, samples: u32) -> GridDraw {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mesh surround"),
@@ -446,7 +588,7 @@ impl GridDraw {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: multisample(samples),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_surround"),
@@ -469,7 +611,7 @@ struct StudioDraw {
 }
 
 impl StudioDraw {
-    fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> StudioDraw {
+    fn new(gpu: &Gpu, format: wgpu::TextureFormat, samples: u32) -> StudioDraw {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("studio"),
@@ -522,7 +664,7 @@ impl StudioDraw {
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
-                multisample: wgpu::MultisampleState::default(),
+                multisample: multisample(samples),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fs),
@@ -589,6 +731,10 @@ struct Projector {
     grain_uniform: wgpu::Buffer,
     grain: Option<(wgpu::TextureView, wgpu::TextureView)>,
     screen: Option<(wgpu::Texture, wgpu::TextureView, wgpu::TextureView)>,
+    /// The camera and the runs of indices the screen's distances were last found for.
+    seen: Option<SeenRuns>,
+    /// What clears a part of a projected stroke, before it is projected there again.
+    clear_pipeline: wgpu::RenderPipeline,
     /// The stroke as projected, before it is grown past the islands (the texture's size).
     scratch: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// Each part's islands, once drawn.
@@ -599,6 +745,19 @@ impl MeshView {
     /// `mesh` on the GPU, each part with an albedo texture `texture_size` square (empty: its base
     /// colour shows, white to begin with), to draw into targets of `format`.
     pub fn new(gpu: &Gpu, mesh: &Mesh, texture_size: u32, format: wgpu::TextureFormat) -> MeshView {
+        MeshView::with_samples(gpu, mesh, texture_size, format, live_samples(gpu, format))
+    }
+
+    /// [`MeshView::new`] drawing `samples` (1 or 4) a pixel, whatever the GPU does; with 1, its
+    /// textures read once a pixel however it slants: for tests.
+    #[doc(hidden)]
+    pub fn with_samples(
+        gpu: &Gpu,
+        mesh: &Mesh,
+        texture_size: u32,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> MeshView {
         let device = &gpu.device;
         let vertices: Vec<VertexGpu> =
             mesh.vertices.iter().map(|v| VertexGpu { position: v.position, normal: v.normal, uv: v.uv }).collect();
@@ -729,6 +888,8 @@ impl MeshView {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
+            // (one where the GPU has none: wgpu sees to it)
+            anisotropy_clamp: if samples == 1 || gpu.is_weak() { 1 } else { ANISOTROPY },
             ..Default::default()
         });
         let side = texture_size.clamp(1, gpu.max_texture_size());
@@ -793,7 +954,7 @@ impl MeshView {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: multisample(samples),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_main"),
@@ -807,7 +968,7 @@ impl MeshView {
             cache: None,
         });
         // the environment behind the model: drawn first, over everything, under the model
-        let backdrop = MeshView::backdrop_pipeline(gpu, &view_layout, format);
+        let backdrop = MeshView::backdrop_pipeline(gpu, &view_layout, format, samples);
         MeshView {
             vertices: vertex_buffer,
             indices: index_buffer,
@@ -815,7 +976,8 @@ impl MeshView {
             pipeline,
             view_buffer,
             view_bind,
-            depths: Vec::new(),
+            samples,
+            attachments: Vec::new(),
             texture_size: side,
             part_layout,
             sampler,
@@ -823,6 +985,10 @@ impl MeshView {
             uvs: mesh.vertices.iter().map(|v| v.uv).collect(),
             triangles: mesh.triangles.clone(),
             projector: None,
+            on_screen: None,
+            carried: None,
+            carries_whole: false,
+            texels_drawn: 0,
             mipper: None,
             footprint: None,
             footprint_marks: None,
@@ -974,6 +1140,10 @@ impl MeshView {
         let Some(p) = self.parts.get_mut(part) else { return };
         p.views[0] = albedo.clone();
         p.texture = None;
+        // (its levels no longer kept as the albedo changes)
+        if let Some(levels) = p.mips.as_mut() {
+            levels.of = None;
+        }
         p.bind = part_bind(&gpu.device, &self.part_layout, &self.sampler, &p.views, &p.uniform);
     }
 
@@ -1026,30 +1196,32 @@ impl MeshView {
 
     /// Shows `albedo` (premultiplied RGBA8, the texture size square) on part `part` through
     /// smaller copies of itself made now, so a far or slanting surface shows it filtered. Called
-    /// again whenever the albedo changes.
+    /// again whenever the albedo changes: only within `changed` where that is all that has since
+    /// it was last given, all of them for none (or another albedo than the last).
     pub fn set_albedo_filtered(
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         part: usize,
         albedo: &wgpu::TextureView,
+        changed: Option<&[IRect]>,
     ) {
         let side = self.texture_size;
         let mipper = self.mipper.get_or_insert_with(|| Mipper::new(gpu));
         let Some(p) = self.parts.get_mut(part) else { return };
-        if p.mips.is_none() {
-            let levels = u32::BITS - side.max(1).leading_zeros();
+        let levels = p.mips.get_or_insert_with(|| {
+            let count = u32::BITS - side.max(1).leading_zeros();
             let texture = gpu.texture(&wgpu::TextureDescriptor {
                 label: Some("albedo levels"),
                 size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
-                mip_level_count: levels,
+                mip_level_count: count,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
-            let level_views = (0..levels)
+            let each = (0..count)
                 .map(|level| {
                     texture.create_view(&wgpu::TextureViewDescriptor {
                         base_mip_level: level,
@@ -1058,13 +1230,37 @@ impl MeshView {
                     })
                 })
                 .collect();
-            let all = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            p.mips = Some((texture, level_views, all));
-        }
-        let Some((_, levels, all)) = p.mips.as_ref() else { return };
+            Levels { each, all: texture.create_view(&wgpu::TextureViewDescriptor::default()), of: None }
+        });
+        let shown = levels.of.as_ref() == Some(albedo);
+        let mut rects = match changed.filter(|_| shown && !self.carries_whole) {
+            Some(changed) => changed.to_vec(),
+            None => vec![IRect::from_size(side, side)],
+        };
         // the albedo into the first level, then each level a quarter of the one before
         let mut source = albedo;
-        for target in levels {
+        for (level, target) in levels.each.iter().enumerate() {
+            let size = side.checked_shr(level as u32).unwrap_or(0).max(1);
+            let full = IRect::from_size(size, size);
+            for r in &mut rects {
+                if level > 0 {
+                    // every texel that has one of the changed under it
+                    *r = IRect::new(
+                        r.x0.div_euclid(2),
+                        r.y0.div_euclid(2),
+                        r.x1.saturating_add(1).div_euclid(2),
+                        r.y1.saturating_add(1).div_euclid(2),
+                    );
+                }
+                *r = r.intersect(full);
+            }
+            rects.retain(|r| !r.is_empty());
+            if rects.is_empty() {
+                break;
+            }
+            self.texels_drawn += rects.iter().map(|r| r.area()).sum::<u64>();
+            let load =
+                if rects.contains(&full) { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load };
             let bind = mipper.bind(gpu, source);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("albedo level"),
@@ -1072,23 +1268,24 @@ impl MeshView {
                     view: target,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(if std::ptr::eq(source, albedo) { &mipper.copy } else { &mipper.halve });
+            pass.set_pipeline(if level == 0 { &mipper.copy } else { &mipper.halve });
             pass.set_bind_group(0, &bind, &[]);
-            pass.draw(0..3, 0..1);
+            draw_within(&mut pass, &rects);
             drop(pass);
             source = target;
         }
-        p.views[0] = all.clone();
+        if shown {
+            return;
+        }
+        p.views[0] = levels.all.clone();
+        levels.of = Some(albedo.clone());
         // its own texture, if it had one, is shown no more
         p.texture = None;
         p.bind = part_bind(&gpu.device, &self.part_layout, &self.sampler, &p.views, &p.uniform);
@@ -1140,14 +1337,14 @@ impl MeshView {
             return;
         }
         // made again when wanted: the pipeline is cheap beside the frame
-        self.backdrop =
-            if shown { Some(MeshView::backdrop_pipeline(gpu, &self.view_layout, self.format)) } else { None };
+        self.backdrop = shown.then(|| MeshView::backdrop_pipeline(gpu, &self.view_layout, self.format, self.samples));
     }
 
     fn backdrop_pipeline(
         gpu: &Gpu,
         view_layout: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
+        samples: u32,
     ) -> wgpu::RenderPipeline {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1176,7 +1373,7 @@ impl MeshView {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: multisample(samples),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_backdrop"),
@@ -1296,7 +1493,7 @@ impl MeshView {
         self.orbit = kept.0;
         self.grid = kept.1;
         if kept.2 && self.backdrop.is_none() {
-            self.backdrop = Some(MeshView::backdrop_pipeline(gpu, &self.view_layout, self.format));
+            self.backdrop = Some(MeshView::backdrop_pipeline(gpu, &self.view_layout, self.format, self.samples));
         }
         picture
     }
@@ -1374,28 +1571,16 @@ impl MeshView {
         let light_worlds: Vec<[f32; 3]> = self.lights.iter().take(MOST_LIGHTS).map(|l| self.light_world(l)).collect();
         let shown_by_part: Vec<Vec<std::ops::Range<u32>>> =
             (0..self.parts.len()).map(|i| self.shown_ranges(i)).collect();
-        let found = self.depths.iter().position(|(t, _)| t.width() == width && t.height() == height);
-        let at = if let Some(i) = found {
-            i
-        } else {
-            let texture = gpu.texture(&wgpu::TextureDescriptor {
-                label: Some("mesh depth"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            if self.depths.len() >= 2 {
-                self.depths.remove(0);
+        let samples = self.samples;
+        let found = self.attachments.iter().position(|a| a.size == (width, height));
+        let at = found.unwrap_or_else(|| {
+            if self.attachments.len() >= 2 {
+                self.attachments.remove(0);
             }
-            self.depths.push((texture, view));
-            self.depths.len() - 1
-        };
-        let Some((_, depth_view)) = self.depths.get(at) else { return };
+            self.attachments.push(Attachments::new(gpu, (width, height), self.format, samples));
+            self.attachments.len() - 1
+        });
+        let Some(attached) = self.attachments.get(at) else { return };
         let aspect = width as f32 / height as f32;
         let view = look_at(orbit.eye(), orbit.target, orbit.up());
         // the lights stand about the model, seen as from the studio's camera (itself, in the studio)
@@ -1434,7 +1619,7 @@ impl MeshView {
         let grid = match (self.backdrop.is_none(), self.grid) {
             (true, Some(g)) => {
                 let format = self.format;
-                let draw = self.grid_draw.get_or_insert_with(|| GridDraw::new(gpu, format));
+                let draw = self.grid_draw.get_or_insert_with(|| GridDraw::new(gpu, format, samples));
                 let srgb = if format.is_srgb() { 1.0 } else { 0.0 };
                 let u = GridUniform {
                     v0: [g.spacing, g.origin[0], g.origin[1], g.width],
@@ -1466,7 +1651,7 @@ impl MeshView {
                     colors,
                     target: [if format.is_srgb() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
                 };
-                let draw = self.studio_draw.get_or_insert_with(|| StudioDraw::new(gpu, format));
+                let draw = self.studio_draw.get_or_insert_with(|| StudioDraw::new(gpu, format, samples));
                 gpu.queue.write_buffer(&draw.buffer, 0, bytemuck::bytes_of(&u));
                 Some(&*draw)
             }
@@ -1476,7 +1661,7 @@ impl MeshView {
         let selection_draw = match self.selection.as_ref().filter(|_| studio.is_none()) {
             Some(shown) => {
                 let format = self.format;
-                let draw = self.selection_draw.get_or_insert_with(|| SelectionDraw::new(gpu, format));
+                let draw = self.selection_draw.get_or_insert_with(|| SelectionDraw::new(gpu, format, samples));
                 let bind = draw.bind(gpu, shown, orbit.view_proj(aspect));
                 Some((&*draw, bind, shown.part))
             }
@@ -1485,16 +1670,17 @@ impl MeshView {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mesh"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                // (the samples averaged into the target as the pass ends, and gone)
+                view: attached.samples.as_ref().unwrap_or(target),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: attached.samples.as_ref().map(|_| target),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r: clear[0], g: clear[1], b: clear[2], a: clear[3] }),
-                    store: wgpu::StoreOp::Store,
+                    store: if attached.samples.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
+                view: &attached.depth,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
                 stencil_ops: None,
             }),
@@ -1585,7 +1771,7 @@ struct SelectionDraw {
 }
 
 impl SelectionDraw {
-    fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> SelectionDraw {
+    fn new(gpu: &Gpu, format: wgpu::TextureFormat, samples: u32) -> SelectionDraw {
         let device = &gpu.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("selection on the model"),
@@ -1659,7 +1845,7 @@ impl SelectionDraw {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: multisample(samples),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs_over"),
@@ -1769,12 +1955,12 @@ impl MeshView {
         height: u32,
         target: &wgpu::TextureView,
     ) -> IRect {
-        self.project_into(gpu, encoder, part, stroke, bounds, (width, height), target, Carried::Stroke)
+        self.carry_whole(gpu, encoder, part, stroke, bounds, (width, height), target, Carried::Stroke)
     }
 
     /// Draws a layer of part `part` (`layer`: its texture, premultiplied) as the camera sees it into
     /// `target` (a `width` × `height` RGBA8 texture), clear where it doesn't show: where a stroke
-    /// changing what's under it is drawn, to be carried back with [`MeshView::project_laid`].
+    /// changing what's under it is drawn, to be carried back with [`MeshView::carry_stroke`].
     #[allow(clippy::too_many_arguments)]
     pub fn draw_seen(
         &mut self,
@@ -1850,24 +2036,203 @@ impl MeshView {
         }
     }
 
-    /// Carries a layer as seen on the screen (`now`, drawn there as `was` by
-    /// [`MeshView::draw_seen`] and changed since) back onto part `part`, into `target` (the part's
-    /// stroke texture): the texels where it changed, marked to take the layer's place. Returns the
+    /// Carries a stroke being drawn on the screen (as `carry` tells it) onto its part as the
+    /// camera sees it, into `target` (the part's stroke texture, its size square), as
+    /// [`MeshView::project_stroke`] does; or a layer as seen on the screen (drawn there by
+    /// [`MeshView::draw_seen`] and changed since), the texels where it changed marked to take the
+    /// layer's place. Where only the stroke has changed since it was last carried, only the texels
+    /// under what changed are carried again, the rest of `target` left as it was, which must be as
+    /// that carry left it. Returns the parts of the texture carried again, none meeting another;
+    /// see [`MeshView::carried_parts`] for all the stroke has reached.
+    pub fn carry_stroke(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        carry: &StrokeCarry<'_>,
+        target: &wgpu::TextureView,
+    ) -> Vec<IRect> {
+        let size = (carry.size.0.max(1), carry.size.1.max(1));
+        let carried = carry.was.map_or(Carried::Stroke, Carried::Laid);
+        let part = carry.part;
+        let view_proj = self.orbit.view_proj(size.0 as f32 / size.1 as f32);
+        let landing = Landing {
+            view_proj,
+            size,
+            part,
+            painted: self.painted_ranges(part),
+            shown: (0..self.parts.len()).flat_map(|i| self.shown_ranges(i)).collect(),
+            through: self.paint_through,
+            within: self.within.clone(),
+        };
+        let before = self.carried.take().filter(|_| carry.fresh.is_some());
+        if self.carries_whole {
+            let reach = self.carry_whole(gpu, encoder, part, carry.stroke, carry.bounds, size, target, carried);
+            let mut squares = self.no_squares();
+            self.mark_squares(&mut squares, reach);
+            self.carried = Some((landing, squares));
+            return if reach.is_empty() { Vec::new() } else { vec![reach] };
+        }
+        let (again, all, afresh) = match (carry.fresh, before) {
+            (Some(fresh), Some((was, reached))) if was == landing => {
+                let again = self.squares_under(&landing, fresh);
+                let all = reached.iter().zip(&again).map(|(a, b)| a | b).collect();
+                (again, all, false)
+            }
+            // a stroke's first time; or the model has turned under it, say: all of it as it lands
+            // now, and gone from where it did
+            (_, before) => {
+                let mut all = self.squares_under(&landing, carry.bounds);
+                if let Some((_, reached)) = before.filter(|(was, _)| was.part == part) {
+                    all.iter_mut().zip(&reached).for_each(|(a, b)| *a |= b);
+                }
+                (all.clone(), all, true)
+            }
+        };
+        let parts = self.square_parts(&again);
+        self.carried = Some((landing, all));
+        if afresh || !parts.is_empty() {
+            let only = Only { parts: &parts, afresh };
+            self.project_into(gpu, encoder, part, carry.stroke, size, target, carried, Some(only));
+        }
+        parts
+    }
+
+    /// The parts of its texture the stroke being carried on has reached so far, none meeting
+    /// another (see [`MeshView::carry_stroke`]).
+    pub fn carried_parts(&self) -> Vec<IRect> {
+        self.carried.as_ref().map_or_else(Vec::new, |(_, squares)| self.square_parts(squares))
+    }
+
+    /// Carries strokes on whole each time and makes an albedo's levels all again (`on`), as before
+    /// they were only where something changed: for tests comparing the two.
+    #[doc(hidden)]
+    pub fn carry_whole_each_time(&mut self, on: bool) {
+        self.carries_whole = on;
+    }
+
+    /// The texels drawn as strokes and their materials were carried onto textures and as albedos'
+    /// levels were made, all told: for tests of how much of a texture a change draws again.
+    #[doc(hidden)]
+    pub fn texels_drawn(&self) -> u64 {
+        self.texels_drawn
+    }
+
+    /// The texels of `drawn` (none: all of a texture) drawn once more.
+    fn count_drawn(&mut self, drawn: Option<&[IRect]>) {
+        let side = u64::from(self.texture_size);
+        let texels = drawn.map_or(side * side, |parts| parts.iter().map(|part| part.area()).sum());
+        self.texels_drawn = self.texels_drawn.saturating_add(texels);
+    }
+
+    /// Carries `stroke` onto all of part `part` (see [`MeshView::project_into`]). Returns the
     /// texels it can have reached.
     #[allow(clippy::too_many_arguments)]
-    pub fn project_laid(
+    fn carry_whole(
         &mut self,
         gpu: &Gpu,
         encoder: &mut wgpu::CommandEncoder,
         part: usize,
-        now: &wgpu::TextureView,
-        was: &wgpu::TextureView,
+        stroke: &wgpu::TextureView,
         bounds: IRect,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
         target: &wgpu::TextureView,
+        carried: Carried<'_>,
     ) -> IRect {
-        self.project_into(gpu, encoder, part, now, bounds, (width, height), target, Carried::Laid(was))
+        let (width, height) = (width.max(1), height.max(1));
+        if !self.project_into(gpu, encoder, part, stroke, (width, height), target, carried, None) {
+            return IRect::EMPTY;
+        }
+        let reach = self.reach(part, self.orbit.view_proj(width as f32 / height as f32), bounds, width, height);
+        if reach.is_empty() {
+            return reach;
+        }
+        let grown = IRect::new(reach.x0 - DILATE, reach.y0 - DILATE, reach.x1 + DILATE, reach.y1 + DILATE);
+        grown.intersect(IRect::from_size(self.texture_size, self.texture_size))
+    }
+
+    /// No squares of a texture marked (see [`carry_tiles`]).
+    fn no_squares(&self) -> Vec<u32> {
+        let (_, across) = carry_tiles(self.texture_size);
+        vec![0; (across * across).div_ceil(32) as usize]
+    }
+
+    /// Marks the squares of a texture `area` (texels) lies in.
+    fn mark_squares(&self, squares: &mut [u32], area: IRect) {
+        let (tile, across) = carry_tiles(self.texture_size);
+        let area = area.intersect(IRect::from_size(self.texture_size, self.texture_size));
+        if area.is_empty() {
+            return;
+        }
+        let at = |v: i32| v.max(0) as u32 / tile;
+        for y in at(area.y0)..=at(area.y1 - 1) {
+            for x in at(area.x0)..=at(area.x1 - 1) {
+                let t = y * across + x;
+                if let Some(word) = squares.get_mut((t / 32) as usize) {
+                    *word |= 1 << (t % 32);
+                }
+            }
+        }
+    }
+
+    /// The squares marked, as few parts of the texture as is worth it, none meeting another.
+    fn square_parts(&self, squares: &[u32]) -> Vec<IRect> {
+        let (tile, across) = carry_tiles(self.texture_size);
+        let spare = 2 * u64::from(tile) * u64::from(tile);
+        apart(tile_rects(squares, across, tile, self.texture_size), spare, CARRY_PARTS)
+    }
+
+    /// The squares of the texture that what lies within `area` of the screen lands in, as
+    /// `landing` has it: each triangle that takes strokes cut to `area` on the screen, the texels
+    /// what is left of it covers and those strokes are grown into past them.
+    fn squares_under(&mut self, landing: &Landing, area: IRect) -> Vec<u32> {
+        let mut squares = self.no_squares();
+        if area.is_empty() {
+            return squares;
+        }
+        if self.on_screen.as_ref().is_none_or(|(seen, _)| *seen != landing.view_proj) {
+            let clip = self.positions.iter().map(|p| transform(landing.view_proj, *p)).collect();
+            self.on_screen = Some((landing.view_proj, clip));
+        }
+        let Some((_, clip)) = &self.on_screen else { return squares };
+        let side = self.texture_size as f32;
+        let (width, height) = (landing.size.0 as f32, landing.size.1 as f32);
+        let across = |x: f32| x / width * 2.0 - 1.0;
+        let up = |y: f32| 1.0 - y / height * 2.0;
+        let (left, right) = (across(area.x0 as f32 - CARRY_ROUND), across(area.x1 as f32 + CARRY_ROUND));
+        let (low, high) = (up(area.y1 as f32 + CARRY_ROUND), up(area.y0 as f32 - CARRY_ROUND));
+        // how far inside each edge of the area a point is, and in front of the camera
+        let inside = |c: &[f32; 4]| {
+            let [x, y, _, w] = *c;
+            [x - left * w, right * w - x, y - low * w, high * w - y, w - 1e-6]
+        };
+        let corner = |i: u32| Some(Corner { inside: inside(clip.get(i as usize)?), uv: *self.uvs.get(i as usize)? });
+        for range in &landing.painted {
+            let run = (range.start / 3) as usize..(range.end / 3) as usize;
+            for t in self.triangles.get(run).unwrap_or(&[]) {
+                let [Some(a), Some(b), Some(c)] = t.map(corner) else { continue };
+                let edges = || a.inside.iter().zip(&b.inside).zip(&c.inside);
+                if edges().any(|((a, b), c)| *a < 0.0 && *b < 0.0 && *c < 0.0) {
+                    continue;
+                }
+                let whole = edges().all(|((a, b), c)| *a >= 0.0 && *b >= 0.0 && *c >= 0.0);
+                let cut = if whole { vec![a, b, c] } else { cut_to(vec![a, b, c]) };
+                let reached = cut.iter().fold(IRect::EMPTY, |all, k| {
+                    let [u, v] = k.uv;
+                    all.union(pixels_round(u * side, (1.0 - v) * side))
+                });
+                if !reached.is_empty() {
+                    let grown = |v: i32, by: i32| v.saturating_add(by);
+                    let area = IRect::new(
+                        grown(reached.x0, -DILATE),
+                        grown(reached.y0, -DILATE),
+                        grown(reached.x1, DILATE),
+                        grown(reached.y1, DILATE),
+                    );
+                    self.mark_squares(&mut squares, area);
+                }
+            }
+        }
+        squares
     }
 
     /// Carries `picture` (premultiplied), placed on a `width` × `height` screen by `to_picture`
@@ -1886,7 +2251,7 @@ impl MeshView {
         target: &wgpu::TextureView,
     ) -> IRect {
         let bounds = IRect::from_size(width, height);
-        self.project_into(gpu, encoder, part, picture, bounds, (width, height), target, Carried::Picture(to_picture))
+        self.carry_whole(gpu, encoder, part, picture, bounds, (width, height), target, Carried::Picture(to_picture))
     }
 
     /// Carries `coverage` (a byte a pixel of a `width` × `height` screen, rows top to bottom) onto
@@ -1928,16 +2293,15 @@ impl MeshView {
             (source.create_view(&Default::default()), target.create_view(&Default::default()));
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("project coverage") });
-        let bounds = IRect::from_size(width, height);
         self.project_into(
             gpu,
             &mut encoder,
             part,
             &source_view,
-            bounds,
             (width, height),
             &target_view,
             Carried::Coverage,
+            None,
         );
         gpu.queue.submit([encoder.finish()]);
         let rgba = read_texture(gpu, &target, side, side)?;
@@ -1945,7 +2309,8 @@ impl MeshView {
     }
 
     /// Carries `stroke` onto part `part` into `target`: a stroke's texture, or for
-    /// [`Carried::Coverage`] a texture of the [`COVERAGE`] format.
+    /// [`Carried::Coverage`] a texture of the [`COVERAGE`] format. All of it, or as `only` says.
+    /// Whether it could.
     #[allow(clippy::too_many_arguments)]
     fn project_into(
         &mut self,
@@ -1953,22 +2318,22 @@ impl MeshView {
         encoder: &mut wgpu::CommandEncoder,
         part: usize,
         stroke: &wgpu::TextureView,
-        bounds: IRect,
         (width, height): (u32, u32),
         target: &wgpu::TextureView,
         carried: Carried<'_>,
-    ) -> IRect {
+        only: Option<Only<'_>>,
+    ) -> bool {
         let coverage = matches!(carried, Carried::Coverage);
         let (width, height) = (width.max(1), height.max(1));
         if self.parts.get(part).is_none() {
-            return IRect::EMPTY;
+            return false;
         }
         let view_proj = self.orbit.view_proj(width as f32 / height as f32);
         // what's shown of each part, worked out before the projector is borrowed
-        let shown_by_part: Vec<Vec<std::ops::Range<u32>>> =
-            (0..self.parts.len()).map(|i| self.shown_ranges(i)).collect();
-        let shown = |i: usize| shown_by_part.get(i).cloned().unwrap_or_default();
+        let shown: Vec<std::ops::Range<u32>> = (0..self.parts.len()).flat_map(|i| self.shown_ranges(i)).collect();
         let painted = self.painted_ranges(part);
+        let drawn = only.map(|only| self.drawn_parts(only.parts, &painted));
+        self.count_drawn(drawn.as_deref());
         let projector = self.projector.get_or_insert_with(|| Projector::new(gpu));
         let stale = projector.screen.as_ref().is_none_or(|(t, _, _)| t.width() != width || t.height() != height);
         if stale {
@@ -1993,15 +2358,20 @@ impl MeshView {
             let distance_view = distance.create_view(&wgpu::TextureViewDescriptor::default());
             let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
             projector.screen = Some((distance, distance_view, depth_view));
+            projector.seen = None;
         }
+        // (the distances as they were, where nothing has moved: a stroke going on)
+        let seen = Some((view_proj, shown));
+        let measured = only.is_some() && projector.seen == seen;
+        projector.seen = seen;
         if self.prepare_part(gpu, encoder, part).is_none() {
-            return IRect::EMPTY;
+            return false;
         }
-        let Some(projector) = self.projector.as_ref() else { return IRect::EMPTY };
+        let Some(projector) = self.projector.as_ref() else { return false };
         let (Some((_, distance_view, depth_view)), Some((_, scratch)), Some(Some((_, islands)))) =
             (&projector.screen, &projector.scratch, projector.islands.get(part))
         else {
-            return IRect::EMPTY;
+            return false;
         };
         gpu.queue.write_buffer(
             &projector.uniform,
@@ -2029,7 +2399,7 @@ impl MeshView {
             }),
         );
         // the nearest surface's distance for each screen pixel: the whole model's
-        {
+        if !measured {
             let bind = projector.bind(gpu, stroke, None);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("screen distance"),
@@ -2061,12 +2431,12 @@ impl MeshView {
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for range in (0..self.parts.len()).flat_map(&shown) {
-                pass.draw_indexed(range, 0, 0..1);
+            for range in projector.seen.iter().flat_map(|(_, shown)| shown) {
+                pass.draw_indexed(range.clone(), 0, 0..1);
             }
         }
         // the part in its texture's space, taking the stroke where it is the nearest surface
-        {
+        if drawn.as_ref().is_none_or(|parts| !parts.is_empty()) {
             let was = if let Carried::Laid(was) = carried { Some(was) } else { None };
             let bind = projector.bind_within(gpu, stroke, Some(distance_view), was);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2075,10 +2445,7 @@ impl MeshView {
                     view: scratch,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: load_for(drawn.is_none()), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
@@ -2090,13 +2457,10 @@ impl MeshView {
                 Carried::Laid(_) => &projector.laid_pipeline,
                 _ => &projector.project_pipeline,
             };
-            pass.set_pipeline(carry);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for range in painted {
-                pass.draw_indexed(range, 0, 0..1);
-            }
+            projector.draw_in_parts(&mut pass, carry, &painted, drawn.as_deref(), self.texture_size);
         }
         // grown past the islands' edges into the target, inside what may be reached
         {
@@ -2109,7 +2473,7 @@ impl MeshView {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: load_for(only.is_none_or(|only| only.afresh)),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -2120,14 +2484,22 @@ impl MeshView {
             });
             pass.set_pipeline(if coverage { &projector.coverage_pipeline } else { &projector.dilate_pipeline });
             pass.set_bind_group(0, &bind, &[]);
-            pass.draw(0..3, 0..1);
+            match &drawn {
+                Some(parts) => draw_within(&mut pass, parts),
+                None => pass.draw(0..3, 0..1),
+            }
         }
-        let reach = self.reach(part, view_proj, bounds, width, height);
-        if reach.is_empty() {
-            return reach;
+        true
+    }
+
+    /// `parts` of a texture to draw a part's triangles (its runs of indices `painted`) into, each
+    /// once for each of `parts`: or the rectangle about them, once, where that is too many.
+    fn drawn_parts(&self, parts: &[IRect], painted: &[std::ops::Range<u32>]) -> Vec<IRect> {
+        let triangles: usize = painted.iter().map(|r| r.len() / 3).sum();
+        if parts.len() > 1 && triangles.saturating_mul(parts.len()) > CARRY_TRIANGLES {
+            return vec![parts.iter().fold(IRect::EMPTY, |all, part| all.union(*part))];
         }
-        let grown = IRect::new(reach.x0 - DILATE, reach.y0 - DILATE, reach.x1 + DILATE, reach.y1 + DILATE);
-        grown.intersect(IRect::from_size(self.texture_size, self.texture_size))
+        parts.to_vec()
     }
 
     /// Carries the coverage of a stroke projected onto part `part` (`coverage`: as
@@ -2146,7 +2518,43 @@ impl MeshView {
         look: &MaterialLook<'_>,
         target: &wgpu::TextureView,
     ) {
+        self.material_into(gpu, encoder, part, slot, coverage, look, target, None);
+    }
+
+    /// [`MeshView::project_material`] within `parts` of the texture alone (none meeting another),
+    /// the rest of `target` cleared (`afresh`) or left as it is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_material(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        part: usize,
+        slot: usize,
+        coverage: &wgpu::TextureView,
+        look: &MaterialLook<'_>,
+        target: &wgpu::TextureView,
+        parts: &[IRect],
+        afresh: bool,
+    ) {
+        let only = (!self.carries_whole).then_some(Only { parts, afresh });
+        self.material_into(gpu, encoder, part, slot, coverage, look, target, only);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn material_into(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        part: usize,
+        slot: usize,
+        coverage: &wgpu::TextureView,
+        look: &MaterialLook<'_>,
+        target: &wgpu::TextureView,
+        only: Option<Only<'_>>,
+    ) {
         let shown = self.shown_ranges(part);
+        let drawn = only.map(|only| self.drawn_parts(only.parts, &shown));
+        self.count_drawn(drawn.as_deref());
         let space = self.grain_space(look.follows_camera);
         let Some(projector) = self.projector.as_ref() else { return };
         let (Some((_, scratch)), Some(Some((_, islands))), Some(uniform)) =
@@ -2185,24 +2593,19 @@ impl MeshView {
                     view: scratch,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: wgpu::Operations { load: load_for(drawn.is_none()), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&projector.material_pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_bind_group(1, &look_bind, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            for range in shown {
-                pass.draw_indexed(range, 0, 0..1);
-            }
+            let carry = &projector.material_pipeline;
+            projector.draw_in_parts(&mut pass, carry, &shown, drawn.as_deref(), self.texture_size);
         }
         // grown past the islands' edges into the target, as the colour was
         let bind = projector.bind(gpu, scratch, Some(islands));
@@ -2213,7 +2616,7 @@ impl MeshView {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: load_for(only.is_none_or(|only| only.afresh)),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -2224,7 +2627,10 @@ impl MeshView {
         });
         pass.set_pipeline(&projector.dilate_pipeline);
         pass.set_bind_group(0, &bind, &[]);
-        pass.draw(0..3, 0..1);
+        match &drawn {
+            Some(parts) => draw_within(&mut pass, parts),
+            None => pass.draw(0..3, 0..1),
+        }
     }
 
     /// Whether strokes carried onto the model find the nearest surface in floats (else in a
@@ -3070,7 +3476,33 @@ impl Projector {
             multiview_mask: None,
             cache: None,
         });
-        // the same into bytes, to be read back
+        // nothing, over what was there
+        let clear_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("clear stroke"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_full"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_seen_hiding"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: stroke_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        // the dilation into bytes, to be read back
         let coverage_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dilate coverage"),
             layout: Some(&pipeline_layout),
@@ -3266,8 +3698,43 @@ impl Projector {
             grain_uniform: material_uniform(),
             grain: None,
             screen: None,
+            seen: None,
+            clear_pipeline,
             scratch: None,
             islands: Vec::new(),
+        }
+    }
+
+    /// Draws the runs of indices `runs` with `carry` in the scratch (`side` square), its groups and
+    /// buffers set: all of it, cleared as the pass began, or for `parts` of it to be grown past the
+    /// islands, them and as far round them as they are grown from, cleared first.
+    fn draw_in_parts(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        carry: &wgpu::RenderPipeline,
+        runs: &[std::ops::Range<u32>],
+        parts: Option<&[IRect]>,
+        side: u32,
+    ) {
+        let draw = |pass: &mut wgpu::RenderPass<'_>| {
+            for run in runs {
+                pass.draw_indexed(run.clone(), 0, 0..1);
+            }
+        };
+        let Some(parts) = parts else {
+            pass.set_pipeline(carry);
+            return draw(pass);
+        };
+        let full = IRect::from_size(side, side);
+        let round = |r: &IRect| IRect::new(r.x0 - DILATE, r.y0 - DILATE, r.x1 + DILATE, r.y1 + DILATE).intersect(full);
+        let round: Vec<IRect> = parts.iter().map(round).collect();
+        pass.set_pipeline(&self.clear_pipeline);
+        draw_within(pass, &round);
+        // (where two meet it is drawn twice, keeping the most of the same)
+        pass.set_pipeline(carry);
+        for part in round {
+            scissor(pass, part);
+            draw(pass);
         }
     }
 
@@ -3302,6 +3769,51 @@ impl Projector {
             ],
         })
     }
+}
+
+/// How a pass begins with what it draws into: cleared, or as it is.
+fn load_for(clear: bool) -> wgpu::LoadOp<wgpu::Color> {
+    if clear { wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } else { wgpu::LoadOp::Load }
+}
+
+/// The squares a texture `side` square is carried onto in: how many texels to a side of one, and
+/// how many of them to the texture's.
+fn carry_tiles(side: u32) -> (u32, u32) {
+    let tile = (side / CARRY_TILES).max(8);
+    (tile, side.div_ceil(tile))
+}
+
+/// A corner of a triangle seen on the screen, or of what is left of it: how far inside each of
+/// five edges it is (below 0, outside), and where it lies in the texture. Both run evenly along
+/// the triangle's sides.
+#[derive(Clone, Copy)]
+struct Corner {
+    inside: [f32; 5],
+    uv: [f32; 2],
+}
+
+/// What is left of the polygon `corners` inside all five edges.
+fn cut_to(mut corners: Vec<Corner>) -> Vec<Corner> {
+    for edge in 0..5 {
+        let from = |k: &Corner| k.inside.get(edge).copied().unwrap_or(0.0);
+        let mut left = Vec::with_capacity(corners.len() + 1);
+        for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            let (da, db) = (from(a), from(b));
+            if da >= 0.0 {
+                left.push(*a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                let between = |a: f32, b: f32| a + (b - a) * t;
+                let mut met = *a;
+                met.inside.iter_mut().zip(&b.inside).for_each(|(a, b)| *a = between(*a, *b));
+                met.uv.iter_mut().zip(&b.uv).for_each(|(a, b)| *a = between(*a, *b));
+                left.push(met);
+            }
+        }
+        corners = left;
+    }
+    corners
 }
 
 /// The pixels round a point, one to spare each way (a point past the integers' reach, as texture
@@ -3466,6 +3978,35 @@ mod tests {
         let mut o = at(UNTURNED);
         o.turn(0.0, 0.0, 1.0);
         assert_eq!(o.rotation, UNTURNED);
+    }
+
+    /// A pixel takes four samples where the GPU draws and averages that many in the target's format
+    /// and keeps a depth for each; one where any of it is missing, and on a weak GPU that would
+    /// write them all out.
+    #[test]
+    fn a_gpu_without_the_samples_draws_one_a_pixel() {
+        use wgpu::TextureFormatFeatureFlags as Flags;
+        let (four, averaged) = (Flags::MULTISAMPLE_X4, Flags::MULTISAMPLE_RESOLVE);
+        assert_eq!(samples_of(four | averaged, four, false, false), 4);
+        assert_eq!(samples_of(four, four, false, false), 1);
+        assert_eq!(samples_of(averaged, four, false, false), 1);
+        assert_eq!(samples_of(four | averaged, averaged, false, false), 1);
+        assert_eq!(samples_of(Flags::empty(), Flags::empty(), false, true), 1);
+        assert_eq!(samples_of(four | averaged, four, true, false), 1);
+        assert_eq!(samples_of(four | averaged, four, true, true), 4);
+    }
+
+    /// A triangle cut to the inside of its edges keeps only what lies inside, where it lies in the
+    /// texture going with it.
+    #[test]
+    fn a_triangle_is_cut_to_what_lies_inside() {
+        // x from 0 to 4, inside where x is 1 to 2
+        let at = |x: f32, y: f32| Corner { inside: [x - 1.0, 2.0 - x, 1.0, 1.0, 1.0], uv: [x / 4.0, y] };
+        let left = cut_to(vec![at(0.0, 0.0), at(4.0, 0.0), at(0.0, 1.0)]);
+        let us: Vec<f32> = left.iter().map(|k| k.uv[0]).collect();
+        assert!(left.len() == 4 && us.iter().all(|u| (0.2499..0.5001).contains(u)), "{us:?}");
+        assert!(us.iter().any(|u| *u < 0.2501) && us.iter().any(|u| *u > 0.4999), "{us:?}");
+        assert!(cut_to(vec![at(3.0, 0.0), at(4.0, 0.0), at(3.0, 1.0)]).is_empty());
     }
 
     #[test]

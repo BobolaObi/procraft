@@ -1305,6 +1305,10 @@ fn instance_reach(s: &StampInstance) -> IRect {
     IRect::around(at, s.radius * s.roundness.max(1.0) * std::f32::consts::SQRT_2)
 }
 
+/// How many of the renders that redrew the composite are remembered (see
+/// [`Canvas::composited_since`]): more than there are between two frames of a model.
+const REDRAWS_KEPT: usize = 8;
+
 /// The side of the squares [`stamp_parts`] gathers stamps' reach in (canvas pixels).
 const PART_SIDE: i32 = 256;
 
@@ -5495,6 +5499,9 @@ pub struct Canvas {
     last_composited: IRect,
     /// The rectangles that was made of (see [`Canvas::last_composited_parts`]).
     last_parts: Vec<IRect>,
+    /// The last few renders that redrew the composite, the newest last: how many redraws there had
+    /// been before each, and where it redrew (see [`Canvas::composited_since`]).
+    redrawn: VecDeque<(u64, Vec<IRect>)>,
     active: Option<ActiveStroke>,
     smudge: Option<Smudge>,
     /// The open smudge stroke couldn't be begun (what it takes couldn't be made): it does nothing
@@ -6158,6 +6165,7 @@ impl Canvas {
             left_out_told: AtomicU64::new(0),
             last_composited: IRect::EMPTY,
             last_parts: Vec::new(),
+            redrawn: VecDeque::new(),
             active: None,
             smudge: None,
             smudge_refused: false,
@@ -6952,6 +6960,29 @@ impl Canvas {
         &self.last_parts
     }
 
+    /// Where the composite has been redrawn since there had been `count` redraws of it (see
+    /// [`Canvas::composites`]): nowhere, none; `None` where that is too long ago to tell (or
+    /// another canvas's count). For keeping a picture made from the composite up to date without
+    /// making all of it again.
+    pub fn composited_since(&self, count: u64) -> Option<Vec<IRect>> {
+        if count == self.composites {
+            return Some(Vec::new());
+        }
+        let from = self.redrawn.iter().position(|(before, _)| *before == count)?;
+        Some(self.redrawn.iter().skip(from).flat_map(|(_, parts)| parts.iter().copied()).collect())
+    }
+
+    /// Where work queued, or a change held back, is still to be shown (canvas pixels).
+    pub fn waiting_to_composite(&self) -> IRect {
+        self.parted.iter().fold(self.dirty, |all, part| all.union(*part)).intersect(self.full())
+    }
+
+    /// Whether a change within a part of the picture changes more of it than that part (a filter
+    /// layer reads round each pixel).
+    pub fn spreads_changes(&self, doc: &Document) -> bool {
+        self.filter_reach(doc) != Some(0)
+    }
+
     /// How many times the glass's scene has been drawn and blurred (see [`Canvas::frost_ready`]).
     pub fn frosts(&self) -> u64 {
         self.frosts
@@ -7372,6 +7403,23 @@ impl Canvas {
         active.bounds = active.bounds.union(bounds);
         active.first = active.first.union(bounds);
         self.dirty = self.dirty.union(bounds);
+    }
+
+    /// [`Canvas::stroke_drawn`] within each of `parts` alone, however far apart they lie (a brush
+    /// over a model reaches texels all over its texture): only those are shown again.
+    pub fn stroke_drawn_in(&mut self, parts: &[IRect]) {
+        let full = self.full();
+        let Some(active) = self.active.as_mut() else { return };
+        self.first_parts = None;
+        for part in parts.iter().map(|part| part.intersect(full)).filter(|part| !part.is_empty()) {
+            active.bounds = active.bounds.union(part);
+            active.first = active.first.union(part);
+            if self.parted_on {
+                self.parted.push(part);
+            } else {
+                self.dirty = self.dirty.union(part);
+            }
+        }
     }
 
     /// Draws more of the open stroke.
@@ -13064,6 +13112,7 @@ impl Canvas {
         // as it was, what changed kept for after
         if self.remake.is_none() && !self.relaying {
             self.pass_is(&mut encoder, crate::pass_times::Pass::Composite);
+            let redraws_before = self.composites;
             if !dirty.is_empty() {
                 self.tell_composite_path(gpu);
                 self.composite(gpu, doc, &mut encoder, &mut uniforms, &[dirty]);
@@ -13093,6 +13142,10 @@ impl Canvas {
             if !(dirty.is_empty() && parts.is_empty()) {
                 self.last_parts =
                     std::iter::once(dirty).chain(parts.iter().copied()).filter(|r| !r.is_empty()).collect();
+                if self.redrawn.len() >= REDRAWS_KEPT {
+                    self.redrawn.pop_front();
+                }
+                self.redrawn.push_back((redraws_before, self.last_parts.clone()));
             }
             let dirty = parts.iter().fold(dirty, |all, part| all.union(*part));
             self.pass_is(&mut encoder, crate::pass_times::Pass::Other);
@@ -22588,14 +22641,14 @@ fn liquify_shows(area: IRect, scale: [f32; 2], full: IRect) -> IRect {
 }
 
 /// The whole target drawn (its three vertices) within each of `rects` alone.
-fn draw_within(pass: &mut wgpu::RenderPass<'_>, rects: &[IRect]) {
+pub(crate) fn draw_within(pass: &mut wgpu::RenderPass<'_>, rects: &[IRect]) {
     for rect in rects {
         scissor(pass, *rect);
         pass.draw(0..3, 0..1);
     }
 }
 
-fn scissor(pass: &mut wgpu::RenderPass<'_>, r: IRect) {
+pub(crate) fn scissor(pass: &mut wgpu::RenderPass<'_>, r: IRect) {
     let x = u32::try_from(r.x0).unwrap_or(0);
     let y = u32::try_from(r.y0).unwrap_or(0);
     pass.set_scissor_rect(x, y, r.width(), r.height());

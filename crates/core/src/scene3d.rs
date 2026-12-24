@@ -21,8 +21,8 @@ use procraft_engine::studio::MAX_GRAIN_SCALE;
 use procraft_engine::usd::{read_usd, read_usdc, read_usdz};
 use procraft_engine::view::View;
 use procraft_gpu::{
-    Canvas, Gpu, Light, Lighting, MOST_LIGHTS, MeshView, Orbit, SharedStroke, ShownSelection, StrokeStyle, StrokeTool,
-    wgpu,
+    Canvas, Gpu, Light, Lighting, MOST_LIGHTS, MeshView, Orbit, SharedStroke, ShownSelection, StrokeCarry, StrokeStyle,
+    StrokeTool, wgpu,
 };
 
 use crate::project::{Opened, THUMBNAIL_SIDE, file_error, pixels_hash, read_png, write_atomically, write_png};
@@ -575,6 +575,9 @@ pub(crate) struct Scene {
     /// The stroke as drawn on the screen: a canvas the window's size, and what it covers.
     screen: Option<(Document, Box<Canvas>)>,
     bounds: IRect,
+    /// The redraws of the screen's canvas there had been when the stroke was last carried onto the
+    /// model; none before its first time.
+    carried_at: Option<u64>,
     /// Each set's picture as last shown on the model: its canvas's composite count, and whether
     /// it was the session's canvas then (its levels are made again when either changes).
     filtered: Vec<Option<(u64, bool)>>,
@@ -914,6 +917,7 @@ impl Scene {
             texture_size,
             screen: None,
             bounds: IRect::EMPTY,
+            carried_at: None,
             filtered: Vec::new(),
             paint_through: false,
             flat: false,
@@ -3430,6 +3434,7 @@ impl State {
         screen.begin_stroke(screen_doc.current(), style);
         screen.add_stamps(&stamps);
         scene.bounds = bounds_of(&stamps);
+        scene.carried_at = None;
         scene.stroking = true;
         scene.ending = false;
         if let Some(canvas) = self.canvas.as_mut() {
@@ -3596,35 +3601,30 @@ impl State {
         let mut encoder =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("3D stroke") });
         let seen = screen.layer_view(screen_doc.current());
-        let reach = match (scene.laying.as_ref(), seen) {
-            (Some(was), Some(now)) => view.project_laid(
-                gpu,
-                &mut encoder,
-                scene.current,
-                now,
-                was,
-                scene.bounds,
-                size.0,
-                size.1,
-                canvas.stroke_target(),
-            ),
-            _ => view.project_stroke(
-                gpu,
-                &mut encoder,
-                scene.current,
-                screen.stroke_view(),
-                scene.bounds,
-                size.0,
-                size.1,
-                canvas.stroke_target(),
-            ),
+        let (stroke, was) = match (scene.laying.as_ref(), seen) {
+            (Some(was), Some(now)) => (now, Some(was)),
+            _ => (screen.stroke_view(), None),
         };
+        // only what the screen's stroke has changed since the last frame is carried on again (what it
+        // hasn't shown yet too)
+        let together = |parts: Vec<IRect>| parts.iter().fold(IRect::EMPTY, |all, part| all.union(*part));
+        let waiting = screen.waiting_to_composite();
+        let fresh = scene
+            .carried_at
+            .map(|at| screen.composited_since(at).map_or(scene.bounds, |parts| together(parts).union(waiting)));
+        scene.carried_at = Some(screen.composites());
+        let carry = StrokeCarry { part: scene.current, stroke, was, size, bounds: scene.bounds, fresh };
+        let parts = view.carry_stroke(gpu, &mut encoder, &carry, canvas.stroke_target());
         gpu.queue.submit([encoder.finish()]);
-        canvas.stroke_drawn(reach);
+        canvas.stroke_drawn_in(&parts);
+        if parts.is_empty() && !scene.ending {
+            return;
+        }
         // as the pen lifts, where the stroke really reached in the texture (the colour, roughness
         // and metalness the same): each canvas's undo step keeps only that, not all the texels
         // whose triangles lie under it on the screen (every one of them, where faces share a
         // texture)
+        let reach = together(view.carried_parts());
         let within = if scene.ending { view.footprint(gpu, canvas.stroke_view(), reach) } else { None };
         // each canvas's step made as the pen lifts, to be undone and redone together
         let made = |c: &mut Canvas, doc: &mut Document| {
@@ -3658,11 +3658,21 @@ impl State {
                     tile: look.tile,
                     follows_camera: look.follows_camera,
                 };
+                // the texture they share holds the other's stroke but where this one's is drawn: all of
+                // it as it is kept (or a filter layer reads round each pixel), else all that is
+                // composited now
+                let whole = scene.ending || target.spreads_changes(&set.doc);
+                let parts = if whole {
+                    view.carried_parts()
+                } else {
+                    vec![together(parts.clone()).union(target.waiting_to_composite())]
+                };
                 let mut encoder =
                     gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("3D material") });
-                view.project_material(gpu, &mut encoder, part, k, canvas.stroke_view(), &look, target.stroke_target());
+                let (coverage, into) = (canvas.stroke_view(), target.stroke_target());
+                view.carry_material(gpu, &mut encoder, part, k, coverage, &look, into, &parts, whole);
                 gpu.queue.submit([encoder.finish()]);
-                target.stroke_drawn(reach);
+                target.stroke_drawn_in(&parts);
                 if scene.ending {
                     *step = made(target, &mut set.doc);
                 } else {
@@ -3805,7 +3815,11 @@ impl State {
             if let Some(c) = canvas
                 && *filtered != Some((c.composites(), i == scene.current))
             {
-                view.set_albedo_filtered(gpu, &mut encoder, i, c.composite_view());
+                // (only where it has changed since, on the same canvas)
+                let changed = filtered
+                    .filter(|(_, own)| *own == (i == scene.current))
+                    .and_then(|(count, _)| c.composited_since(count));
+                view.set_albedo_filtered(gpu, &mut encoder, i, c.composite_view(), changed.as_deref());
                 *filtered = Some((c.composites(), i == scene.current));
             }
         }
@@ -4105,6 +4119,10 @@ pub fn model_warning_name(warning: ModelWarning) -> String {
     }
     .to_owned()
 }
+
+#[cfg(test)]
+#[path = "scene3d_smooth_tests.rs"]
+mod smooth_tests;
 
 #[cfg(test)]
 mod tests {

@@ -327,7 +327,7 @@ fn a_far_surface_shows_its_texture_filtered() {
     );
     let albedo = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("levels") });
-    view.set_albedo_filtered(&gpu, &mut encoder, 0, &albedo);
+    view.set_albedo_filtered(&gpu, &mut encoder, 0, &albedo, None);
     gpu.queue.submit([encoder.finish()]);
     // far off: the near square a few pixels across, each pixel over many texels
     view.orbit = Orbit { target: [0.0, 0.0, 0.0], rotation: Orbit::rotation_of(0.0, 0.0), distance: 40.0, fov: 0.9 };
@@ -952,4 +952,272 @@ fn old_gpu_stages() {
             eprintln!("  worst texel ({}, {}): full {a:?}, {name} {b:?}", i % 64, i / 64);
         }
     }
+}
+
+/// A texture of `side` square pixels of `rgba`, to show on a model.
+fn picture_of(gpu: &Gpu, side: u32, rgba: &[u8]) -> wgpu::Texture {
+    gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("test picture"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        rgba,
+    )
+}
+
+/// Shows `texture` on part 0 of `view` through its smaller levels, made again within `changed`.
+fn show(gpu: &Gpu, view: &mut MeshView, texture: &wgpu::TextureView, changed: Option<&[procraft_engine::geom::IRect]>) {
+    let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("levels") });
+    view.set_albedo_filtered(gpu, &mut encoder, 0, texture, changed);
+    gpu.queue.submit([encoder.finish()]);
+}
+
+/// One square facing +z.
+const QUAD: &str = "v -1 -1 0\nv 1 -1 0\nv 1 1 0\nv -1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n\
+f 1/1/1 2/2/1 3/3/1 4/4/1\n";
+
+/// A surface's slanting edge is drawn smoothly: along it pixels take values between the surface's
+/// and the background's. With one sample a pixel (a GPU that draws no more) it is drawn as well,
+/// without them, the surface inside the same.
+#[test]
+fn a_models_edges_are_smooth_where_the_gpu_can() {
+    let Some(gpu) = gpu() else { return };
+    let mesh = read_obj(QUAD, None).unwrap();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let picture = |view: &mut MeshView| {
+        // (turned, so no edge runs along the pixels)
+        view.orbit = Orbit { target: [0.0, 0.0, 0.0], rotation: Orbit::rotation_of(0.7, 0.5), distance: 4.0, fov: 0.9 };
+        draw(&gpu, view)
+    };
+    let four = picture(&mut MeshView::with_samples(&gpu, &mesh, 4, format, 4));
+    let one = picture(&mut MeshView::with_samples(&gpu, &mesh, 4, format, 1));
+    let live = picture(&mut MeshView::new(&gpu, &mesh, 4, format));
+    let inside = pixel(&four, SIDE / 2, SIDE / 2)[1];
+    assert!(inside > 100, "{inside}");
+    // (the surface shades a little across, so well below it)
+    let between = |p: &[u8]| p.chunks(4).filter(|p| p[1] > 12 && p[1] < inside / 5 * 4).count();
+    eprintln!("between the surface and the background: {} pixels, with one sample {}", between(&four), between(&one));
+    assert!(between(&four) > 40, "{}", between(&four));
+    assert_eq!(between(&one), 0);
+    assert!(pixel(&one, SIDE / 2, SIDE / 2)[1].abs_diff(inside) <= 1);
+    // the edge lies where it did
+    let covered = |p: &[u8]| p.chunks(4).map(|p| f64::from(p[1])).sum::<f64>() / f64::from(inside);
+    assert!((covered(&four) / covered(&one) - 1.0).abs() < 0.03, "{} {}", covered(&four), covered(&one));
+    assert!(live == four || live == one);
+    assert_eq!(gpu.errors(), 0);
+}
+
+/// Fine stripes on a surface leaning far away show as an even grey, at rest and once some of them
+/// have been painted over, with no pattern of their own; read a texel a pixel they'd speckle.
+#[test]
+fn fine_stripes_on_a_leaning_surface_show_no_pattern() {
+    use procraft_engine::geom::IRect;
+    const TEXELS: u32 = 1024;
+    let Some(gpu) = gpu() else { return };
+    let mesh = read_obj(QUAD, None).unwrap();
+    let mut view = MeshView::new(&gpu, &mesh, TEXELS, wgpu::TextureFormat::Rgba8Unorm);
+    view.orbit = Orbit { target: [0.0, 0.0, 0.0], rotation: Orbit::rotation_of(1.2, 0.0), distance: 4.0, fov: 0.9 };
+    let stripes = |thick: u32| -> Vec<u8> {
+        (0..TEXELS * TEXELS)
+            .flat_map(|i| if ((i % TEXELS + i / TEXELS) / thick).is_multiple_of(2) { [255; 4] } else { [0, 0, 0, 255] })
+            .collect()
+    };
+    // the surface in an even grey, shaded as it leans, and the most a pixel of a picture is off it
+    let even: Vec<u8> = (0..TEXELS * TEXELS).flat_map(|_| [128, 128, 128, 255]).collect();
+    assert!(view.set_albedo(&gpu, 0, &even));
+    let grey = draw(&gpu, &mut view);
+    let off = |px: &[u8]| {
+        (SIDE / 2 - 12..SIDE / 2 + 12)
+            .flat_map(|y| (SIDE / 2 - 5..SIDE / 2 + 5).map(move |x| (x, y)))
+            .map(|(x, y)| pixel(px, x, y)[1].abs_diff(pixel(&grey, x, y)[1]))
+            .max()
+            .unwrap()
+    };
+    assert!(view.set_albedo(&gpu, 0, &stripes(3)));
+    let speckled = off(&draw(&gpu, &mut view));
+    let texture = picture_of(&gpu, TEXELS, &stripes(3));
+    let albedo = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    show(&gpu, &mut view, &albedo, None);
+    let at_rest = off(&draw(&gpu, &mut view));
+    // while painting: other stripes over the middle half, its levels made again only there
+    let half = IRect::new(256, 256, 768, 768);
+    write_part(&gpu, &texture, TEXELS, &stripes(5), half);
+    show(&gpu, &mut view, &albedo, Some(&[half]));
+    let painting = off(&draw(&gpu, &mut view));
+    eprintln!(
+        "stripes are off an even grey by {speckled} a texel a pixel, {at_rest} filtered, {painting} painted over"
+    );
+    assert!(speckled > 40, "{speckled}");
+    assert!(at_rest <= 8 && painting <= 8, "{at_rest} {painting}");
+    assert_eq!(gpu.errors(), 0);
+}
+
+/// Writes `area` of `rgba` (`side` square) into `texture`.
+fn write_part(gpu: &Gpu, texture: &wgpu::Texture, side: u32, rgba: &[u8], area: procraft_engine::geom::IRect) {
+    let (x, y) = (area.x0 as u32, area.y0 as u32);
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y, z: 0 }, ..texture.as_image_copy() },
+        rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: u64::from((y * side + x) * 4),
+            bytes_per_row: Some(side * 4),
+            rows_per_image: None,
+        },
+        wgpu::Extent3d { width: area.width(), height: area.height(), depth_or_array_layers: 1 },
+    );
+}
+
+/// A texture's smaller levels made again only where it changed come out as all of them made again,
+/// however far off the surface is seen, and draw only so much; another texture has all of them made.
+#[test]
+fn levels_made_where_the_texture_changed_are_as_all_made_again() {
+    use procraft_engine::geom::IRect;
+    const TEXELS: u32 = 512;
+    let Some(gpu) = gpu() else { return };
+    let mesh = read_obj(QUAD, None).unwrap();
+    let noise = |seed: u32| -> Vec<u8> {
+        (0..TEXELS * TEXELS)
+            .flat_map(|i| {
+                let k = ((i / 7) ^ (i / TEXELS / 5) ^ seed).wrapping_mul(0x9e37_79b1);
+                [(k >> 24) as u8, (k >> 16) as u8, (k >> 8) as u8, 255]
+            })
+            .collect()
+    };
+    let view = || MeshView::new(&gpu, &mesh, TEXELS, wgpu::TextureFormat::Rgba8Unorm);
+    let looks = |view: &mut MeshView| -> Vec<Vec<u8>> {
+        [2.5, 5.0, 11.0, 30.0]
+            .into_iter()
+            .map(|distance| {
+                view.orbit =
+                    Orbit { target: [0.0, 0.0, 0.0], rotation: Orbit::rotation_of(0.4, 0.3), distance, fov: 0.9 };
+                draw(&gpu, view)
+            })
+            .collect()
+    };
+    let texture = picture_of(&gpu, TEXELS, &noise(1));
+    let albedo = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let (mut kept, mut anew) = (view(), view());
+    show(&gpu, &mut kept, &albedo, None);
+    let before = looks(&mut kept);
+    // three parts at odd places, one at the edge
+    let parts = [IRect::new(31, 77, 90, 140), IRect::new(301, 5, 302, 6), IRect::new(383, 401, 512, 512)];
+    for part in parts {
+        write_part(&gpu, &texture, TEXELS, &noise(99), part);
+    }
+    let drawn = kept.texels_drawn();
+    show(&gpu, &mut kept, &albedo, Some(&parts));
+    let drawn = kept.texels_drawn() - drawn;
+    show(&gpu, &mut anew, &albedo, None);
+    let (kept, anew) = (looks(&mut kept), looks(&mut anew));
+    for (i, ((kept, anew), before)) in kept.iter().zip(&anew).zip(&before).enumerate() {
+        assert_eq!(differ(kept, anew).0, 0, "look {i}");
+        assert!(differ(kept, before).1 > 0, "look {i} saw the change");
+    }
+    let changed: u64 = parts.iter().map(|p| p.area()).sum();
+    assert!(drawn < changed * 3 / 2, "{drawn} texels drawn for {changed} changed");
+    assert_eq!(gpu.errors(), 0);
+}
+
+/// Pictures of a card seen nearly from the side, painted in fine stripes: with one sample a pixel
+/// and its texture read as it was before edges were smoothed, and as it shows now. Run by hand:
+/// `EDGE_PICTURES` names the folder they go in (PPM).
+#[test]
+#[ignore = "writes pictures to look at"]
+fn pictures_of_a_card_from_the_side() {
+    const SIZE: (u32, u32) = (960, 640);
+    let Some(folder) = std::env::var_os("EDGE_PICTURES") else { return };
+    let gpu = gpu().unwrap();
+    // a thin card, its front and back sharing the texture, its rims a corner of it
+    let card = "v -1 -1.4 0.02\nv 1 -1.4 0.02\nv 1 1.4 0.02\nv -1 1.4 0.02\nv -1 -1.4 -0.02\nv 1 -1.4 -0.02\nv 1 1.4 -0.02\nv -1 1.4 -0.02\n\
+vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.01 0.01\n\
+f 1/1 2/2 3/3 4/4\nf 6/1 5/2 8/3 7/4\nf 2/5 6/5 7/5 3/5\nf 5/5 1/5 4/5 8/5\nf 4/5 3/5 7/5 8/5\nf 5/5 6/5 2/5 1/5\n";
+    let mesh = read_obj(card, None).unwrap();
+    const TEXELS: u32 = 2048;
+    let paint: Vec<u8> = (0..TEXELS * TEXELS)
+        .flat_map(|i| {
+            let (x, y) = (i % TEXELS, i / TEXELS);
+            let (dx, dy) = (x as f32 - 1024.0, y as f32 - 1024.0);
+            let ring = (((dx * dx + dy * dy).sqrt() / 28.0) as u32).is_multiple_of(2);
+            if x < 90 || y < 90 || x > 1958 || y > 1958 {
+                [240, 240, 235, 255]
+            } else if ring {
+                [200, 60, 50, 255]
+            } else {
+                [250, 215, 120, 255]
+            }
+        })
+        .collect();
+    let texture = picture_of(&gpu, TEXELS, &paint);
+    let albedo = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    for (name, samples) in [("before", 1), ("after", 4)] {
+        let mut view = MeshView::with_samples(&gpu, &mesh, TEXELS, wgpu::TextureFormat::Rgba8Unorm, samples);
+        show(&gpu, &mut view, &albedo, None);
+        view.show_environment(&gpu, false);
+        view.orbit =
+            Orbit { target: [0.0, 0.0, 0.0], rotation: Orbit::rotation_of(1.32, 0.18), distance: 3.6, fov: 0.9 };
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test target"),
+            size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let into = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("card") });
+        view.render(&gpu, &mut encoder, &into, SIZE.0, SIZE.1, [0.16, 0.17, 0.19, 1.0]);
+        gpu.queue.submit([encoder.finish()]);
+        let px = read_texture(&gpu, &target, SIZE.0, SIZE.1).unwrap();
+        let mut ppm = format!("P6\n{} {}\n255\n", SIZE.0, SIZE.1).into_bytes();
+        ppm.extend(px.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));
+        std::fs::write(std::path::Path::new(&folder).join(format!("card-{name}.ppm")), ppm).unwrap();
+    }
+    assert_eq!(gpu.errors(), 0);
+}
+
+/// What a frame of a still model costs with one and with four samples a pixel (a 1600 × 1000
+/// window), the GPU kept busy so that it doesn't slow down between them. A bench, run by hand with
+/// `--ignored --nocapture` (`WGPU_POWER_PREF=low` for a built-in GPU).
+#[test]
+#[ignore = "a bench"]
+fn smooth_edges_cost_bench() {
+    const SIZE: (u32, u32) = (1600, 1000);
+    let Some(gpu) = gpu() else { return };
+    let mesh = read_obj(QUAD, None).unwrap();
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("test target"),
+        size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let into = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut views = [1, 4].map(|n| MeshView::with_samples(&gpu, &mesh, 64, wgpu::TextureFormat::Rgba8Unorm, n));
+    for round in 0..3 {
+        let took = views.each_mut().map(|view| {
+            let began = std::time::Instant::now();
+            for _ in 0..200 {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                view.render(&gpu, &mut encoder, &into, SIZE.0, SIZE.1, [0.2, 0.2, 0.2, 1.0]);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            began.elapsed().as_secs_f64() * 1e3 / 200.0
+        });
+        eprintln!("round {round}: a frame {:.3} ms with one sample, {:.3} ms with four", took[0], took[1]);
+    }
+    assert_eq!(gpu.errors(), 0);
 }
