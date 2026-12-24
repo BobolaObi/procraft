@@ -137,7 +137,7 @@ pub(super) fn card_foot(
     let [trash, switch, gear] = foot_places(row);
     let mut clicked = None;
     if plugin.source == PluginSource::File {
-        look.icon(ui, &icons::TRASH, trash.center(), FOOT_ICON, argb(ACTIONS_ROW));
+        look.icon(ui, &icons::CARD_TRASH, trash.center(), FOOT_ICON, argb(ACTIONS_ROW));
         let named = Named { label: tr("Remove"), tip: tr("Remove"), able: true, on: None };
         if named.button(ui, trash, (Foot::Remove, g)) {
             clicked = Some(Foot::Remove);
@@ -213,9 +213,9 @@ mod tests {
                 (crate::look::ink_of(icon), Rect::from_center_size(button.center(), Vec2::splat(FOOT_ICON)));
             (picture.left() + ink.left() * FOOT_ICON, picture.left() + ink.right() * FOOT_ICON)
         };
-        let (left, right) = (ink(&icons::TRASH, trash).0, ink(&icons::GEAR, gear).1);
-        // (the ink is read to an eighth of a point; the bin's may start a little further in)
-        assert!((left - (row.left() + PLUGIN_INSET)).abs() < 0.8, "{left}: TRASH_INK is not the picture's");
+        let (left, right) = (ink(&icons::CARD_TRASH, trash).0, ink(&icons::GEAR, gear).1);
+        // (the ink is read to an eighth of a point)
+        assert!((left - (row.left() + PLUGIN_INSET)).abs() < 0.3, "{left}: TRASH_INK is not the picture's");
         assert!((right - (row.right() - PLUGIN_INSET)).abs() < 0.3, "{right}: GEAR_INK is not the picture's");
         for button in [trash, gear] {
             assert_eq!(button.size(), Vec2::splat(44.0));

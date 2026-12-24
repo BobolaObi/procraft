@@ -212,7 +212,7 @@ private struct PluginCard: View {
             // one of the app's own parts can't go
             if plugin.source == .file {
                 // asked first, as on the other apps: the plugin and its settings go
-                footButton(PcIcons.trash, label: tr("Remove")) { plugins.removing = plugin }
+                footButton(PcIcons.cardTrash, label: tr("Remove")) { plugins.removing = plugin }
             }
             Spacer(minLength: 0)
             // (kept off by Restricted mode, which its card says, it can't be flipped)

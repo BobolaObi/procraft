@@ -142,7 +142,7 @@ class PocketActionsPluginsTest {
         assertTrue(card, card.contains("Folding(folds.shows(info), info)"))
         assertFalse(card, card.contains("tr(\"Remove\")"))
         val foot = ui.substringAfter("internal fun PluginCardFoot(").substringBefore("\n}\n")
-        val order = listOf("FootButton(PcIcons.Trash, tr(\"Remove\")", "PocketSwitch(info.on, enabled = !info.heldBack", "FootButton(PcIcons.Gear, tr(\"Settings\")").map(foot::indexOf)
+        val order = listOf("FootButton(PcIcons.CardTrash, tr(\"Remove\")", "PocketSwitch(info.on, enabled = !info.heldBack", "FootButton(PcIcons.Gear, tr(\"Settings\")").map(foot::indexOf)
         assertTrue("$order", order.all { it >= 0 } && order == order.sorted())
     }
 

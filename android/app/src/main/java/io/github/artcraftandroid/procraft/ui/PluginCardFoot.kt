@@ -53,7 +53,7 @@ internal fun PluginCardFrame(
         more()
         Row(Modifier.fillMaxWidth().height(FootHeight).padding(start = FootStart, end = FootEnd, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // one of the app's own parts can't go
-            if (plugin.source == PluginSource.FILE) FootButton(PcIcons.Trash, tr("Remove"), onClick = onRemove)
+            if (plugin.source == PluginSource.FILE) FootButton(PcIcons.CardTrash, tr("Remove"), onClick = onRemove)
             Spacer(Modifier.weight(1f))
             // (kept off by Restricted mode, which its card says, it can't be flipped)
             val able = !plugin.heldBack

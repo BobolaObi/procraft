@@ -66,6 +66,7 @@ import io.github.artcraftandroid.procraft.core.PluginMenuPlace
 import io.github.artcraftandroid.procraft.tr
 import io.github.artcraftandroid.procraft.core.PluginControl
 import io.github.artcraftandroid.procraft.core.PluginInfo
+import io.github.artcraftandroid.procraft.core.PluginSource
 import io.github.artcraftandroid.procraft.core.PluginKind
 import io.github.artcraftandroid.procraft.core.PluginPanel
 import io.github.artcraftandroid.procraft.core.PluginPicture
@@ -392,7 +393,8 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo, folds: PluginFolds
 @Composable
 internal fun PluginCardFoot(info: PluginInfo, folds: PluginFolds, onSwitch: (Boolean) -> Unit, onRemove: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = FootStart, end = FootEnd, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        FootButton(PcIcons.Trash, tr("Remove"), onClick = onRemove)
+        // one of the app's own parts can't go
+        if (info.source == PluginSource.FILE) FootButton(PcIcons.CardTrash, tr("Remove"), onClick = onRemove)
         Spacer(Modifier.weight(1f))
         // (kept off by Restricted mode, which its card says, it can't be flipped)
         Box(Modifier.padding(horizontal = 6.dp)) {
