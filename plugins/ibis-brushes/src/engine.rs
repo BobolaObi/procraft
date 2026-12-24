@@ -39,9 +39,10 @@ pub const START_RAMP_MS: f32 = 100.0;
 pub const END_RAMP_MS: f32 = 50.0;
 /// How long a ramp is at a duration of 500 %, ms: past 100 % both grow evenly up to it.
 pub const MOST_RAMP_MS: f32 = 500.0;
-/// Speed is measured on the screen: canvas pixels times the view's zoom, in dp. A plugin isn't
-/// told the zoom, so this is the view the captures were drawn in (a 2048 px canvas fit to a 640 dp
-/// wide screen): dp a canvas pixel.
+/// Speed is measured on the screen: canvas pixels times how many dp each spans, which the app tells
+/// as a stroke starts ([`seen_at`]). Where it doesn't (an app older than that, or a stroke drawn on
+/// no view, a brush's sample) this is the view the captures were drawn in (a 2048 px canvas fit to a
+/// 640 dp wide screen): dp a canvas pixel.
 pub const VIEW_SCALE: f32 = 0.3125;
 /// The screen speed (dp a second) where speed starts to tell, and where it tells fully.
 pub const SPEED_FROM: f32 = 500.0;
@@ -69,14 +70,27 @@ pub const TAP_REACH: f32 = 0.1;
 pub const HARD_THRESHOLD: f32 = 0.5;
 pub const HARD_LEAST: f32 = 1.0;
 
-/// What a stroke starts with: the colour, the size the slider asks for (canvas pixels), a seed and
-/// the canvas's width and height (canvas pixels, 0 if not told).
+/// What a stroke starts with: the colour, the size the slider asks for (canvas pixels), a seed, the
+/// canvas's width and height (canvas pixels, 0 if not told) and how many dp of the screen a canvas
+/// pixel spans ([`VIEW_SCALE`] if not told).
 #[derive(Clone, Copy, Debug)]
 pub struct Begin {
     pub colour: [f32; 3],
     pub diameter: f32,
     pub seed: u32,
     pub canvas: [f32; 2],
+    pub seen_at: f32,
+}
+
+impl Default for Begin {
+    fn default() -> Begin {
+        Begin { colour: [0.0; 3], diameter: 1.0, seed: 1, canvas: [0.0; 2], seen_at: VIEW_SCALE }
+    }
+}
+
+/// The dp a canvas pixel spans as the app `told` it; [`VIEW_SCALE`] if it didn't, or told nonsense.
+pub fn seen_at(told: Option<f32>) -> f32 {
+    told.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(VIEW_SCALE)
 }
 
 /// A sample as the app hands it: where, its pressure, and its time since the stroke's first.
@@ -580,7 +594,7 @@ pub struct Stroke {
     curves: [Option<Vec<Xy>>; 2],
     /// The least step for the dabs of the call being made (see [`MOST_DABS_A_CALL`]).
     floor: f32,
-    begin: Begin,
+    pub begin: Begin,
     random: Random,
     points: Vec<Point>,
     /// Where the walk along the path stands: its segment, how far along it, how far to the next dab
@@ -643,7 +657,7 @@ impl Stroke {
     fn segment(&self, k: usize) -> Option<(f32, f32)> {
         let (a, b) = (self.points[k - 1], self.points[k]);
         let dt = (b.t - a.t) / 1000.0;
-        (dt > 0.0).then(|| (VIEW_SCALE * ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt() / dt, dt))
+        (dt > 0.0).then(|| (self.begin.seen_at * ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt() / dt, dt))
     }
 
     /// Speeds once a point came in: the first point takes its segment's speed; the one before the

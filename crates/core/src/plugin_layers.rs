@@ -1711,6 +1711,7 @@ impl State {
             seed: item.seed,
             under_at: None,
             turn: item.rotation,
+            seen_at: Some(item.seen_at),
         };
         let hooks = self.hooks.clone().filter(|_| brush.engine.is_some());
         let (Some(canvas), Some(gpu)) = (self.canvas.as_mut(), self.gpu.as_ref()) else { return (IRect::EMPTY, false) };

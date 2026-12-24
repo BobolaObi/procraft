@@ -120,13 +120,13 @@ pub extern "C" fn craft_brush_load(_engine: i32, len: i32) -> i32 {
     })
 }
 
-/// A stroke starts (a record of the brush's id, the colour, the size and a seed, and the colours
-/// under where it starts if its look asked): its number, or -1 if its brush isn't read yet.
+/// A stroke starts (a record of the brush's id, the colour, the size, a seed, the canvas's size and
+/// how large it shows, and the colours under where it starts if its look asked): its number, or -1 if its brush isn't read yet.
 #[unsafe(no_mangle)]
 pub extern "C" fn craft_brush_begin(len: i32) -> i32 {
     with(|s| {
         let (mut id, mut under) = (None, None);
-        let mut begin = Begin { colour: [0.0; 3], diameter: 1.0, seed: 1, canvas: [0.0; 2] };
+        let mut begin = Begin::default();
         for (field, value) in fields(input(s, len)) {
             match field {
                 1 => id = u64_of(value),
@@ -144,6 +144,7 @@ pub extern "C" fn craft_brush_begin(len: i32) -> i32 {
                         begin.canvas = [f[0], f[1]];
                     }
                 }
+                13 => begin.seen_at = engine::seen_at(f32_of(value)),
                 11 => under = engine::Under::read(value),
                 _ => {}
             }

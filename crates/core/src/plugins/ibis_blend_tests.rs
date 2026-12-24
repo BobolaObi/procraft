@@ -9,17 +9,25 @@ const TEARS: &str = "SVBCWgABrnhjZGBiYmBgVGBgYgDRliDs8ICBwfEDA4P9di5bEHZgYGAAYRC
 /// "Tears" made a Watercolor (1) brush of colour mix `mix`, wetness `wet` and dragging `drag`, in
 /// blend mode normal and built up over its dabs: a picture of its code.
 fn blending(mix: f32, wet: f32, drag: f32) -> Vec<u8> {
+    tears(1, |b, _| {
+        let switches = u32::from_be_bytes(b[0x38..0x3c].try_into().unwrap()) & !(1 << 27);
+        b[0x38..0x3c].copy_from_slice(&switches.to_be_bytes());
+        for (at, v) in [(0x6c, mix), (0x70, wet), (0x74, drag)] {
+            b[at..at + 4].copy_from_slice(&v.to_be_bytes());
+        }
+    })
+}
+
+/// "Tears" made a brush of type `kind` in blend mode normal, its unpacked code (and where in it what
+/// follows its name starts) handed to `change`: a picture of its code.
+pub(super) fn tears(kind: u16, change: impl FnOnce(&mut [u8], usize)) -> Vec<u8> {
     let code = procraft_engine::base64::decode(TEARS).unwrap();
     let mut b = miniz_oxide::inflate::decompress_to_vec(&code[8..]).unwrap();
     let named = usize::from(u16::from_be_bytes([b[0xc4], b[0xc5]]));
     let blend_at = 0xc6 + named + if named > 0 { 2 } else { 0 };
-    b[0x0a..0x0c].copy_from_slice(&1_u16.to_be_bytes());
+    b[0x0a..0x0c].copy_from_slice(&kind.to_be_bytes());
     b[blend_at..blend_at + 2].copy_from_slice(&0_u16.to_be_bytes());
-    let switches = u32::from_be_bytes(b[0x38..0x3c].try_into().unwrap()) & !(1 << 27);
-    b[0x38..0x3c].copy_from_slice(&switches.to_be_bytes());
-    for (at, v) in [(0x6c, mix), (0x70, wet), (0x74, drag)] {
-        b[at..at + 4].copy_from_slice(&v.to_be_bytes());
-    }
+    change(&mut b, blend_at);
     let c = [&code[..8], &miniz_oxide::deflate::compress_to_vec(&b, 6)[..]].concat();
     let q = qrcode::QrCode::with_error_correction_level(&c, qrcode::EcLevel::M).unwrap();
     let (scale, margin) = (4, 16);
@@ -60,7 +68,7 @@ const RED: [u8; 3] = [220, 40, 40];
 const BLUE: [u8; 3] = [40, 60, 220];
 
 /// The brush of `picture` brought in and chosen.
-fn choose(s: &crate::CanvasSession, picture: Vec<u8>) {
+pub(super) fn choose(s: &crate::CanvasSession, picture: Vec<u8>) {
     let read = crate::read_brushes(picture, Some("blending.png".to_owned())).unwrap();
     let set = s.add_brushes_read(read, 0).unwrap();
     assert!(s.select_brush(set, 0));
@@ -149,7 +157,7 @@ fn faults_of(s: &crate::CanvasSession, kind: &str, brush: (f32, f32, f32)) -> Ve
 
 /// The bundled plugin that reads QR code brushes, installed under `name` and off, its folder and its
 /// number.
-fn plugin(name: &str) -> (std::path::PathBuf, Arc<crate::Plugins>, String) {
+pub(super) fn plugin(name: &str) -> (std::path::PathBuf, Arc<crate::Plugins>, String) {
     let dir = std::env::temp_dir().join(format!("procraft-qr-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = crate::Plugins::with_store(dir.to_string_lossy().into_owned());

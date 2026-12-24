@@ -55,7 +55,7 @@ the photo's own size.
 - **Pressure** on thickness, opacity and blur (each taking a share), thickness and opacity through
   their curves when the curves are on: smooth through their points, bending along the circle
   through each point and its neighbours.
-- **Speed** on thickness, opacity and blur: above 0 a slow stroke is thinner or fainter and a fast one fuller, below 0 a fast one thinner. Speed is the hand's on the screen, from 500 to 2500 dp a second, smoothed and changing by at most 24000 dp a second each second; as plugins aren't told the zoom, it is read as on a 2048 px canvas fit to a 640 dp wide screen.
+- **Speed** on thickness, opacity and blur: above 0 a slow stroke is thinner or fainter and a fast one fuller, below 0 a fast one thinner. Speed is the hand's on the screen, from 500 to 2500 dp a second, smoothed and changing by at most 24000 dp a second each second, the same at any zoom. An app too old to tell plugins the zoom has it read as on a 2048 px canvas fit to a 640 dp wide screen.
 - **Jitter**: position (or only across the stroke), thickness, opacity, blur, angle, spacing (each
   dab moved along the path, the step kept), and colour (hue, saturation either way, brightness)
   per dab, per stroke, per endpoint or per particle.
@@ -98,9 +98,9 @@ Seen in pictures users drew in the app, not measured with known settings: a tap 
 brush's strokes, and the square tip.
 
 Our own reading, not measured yet: how a blur shape softens the tip, the pressure curves' ends, and
-speed at other zooms. Not drawn yet: the texture's size relative to the canvas (Absolute Texture
-Size off), its lower limit on the dab's own opacity, and a colour jittered per endpoint fading in
-along the stroke.
+speed at zooms other than the captures' (the hand's on the screen counts the same at each). Not
+drawn yet: the texture's size relative to the canvas (Absolute Texture Size off), its lower limit on
+the dab's own opacity, and a colour jittered per endpoint fading in along the stroke.
 
 ## Where its knowledge comes from
 

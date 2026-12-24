@@ -326,7 +326,7 @@ mod tests {
         let b = Rc::new(b);
         let points: Vec<(f32, f32)> = (0..=20).map(|k| (40.0 + k as f32 * 10.0, 100.0)).collect();
         let mut stroke =
-            Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 40.0, seed: 7, canvas: [0.0; 2] });
+            Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 40.0, seed: 7, ..Begin::default() });
         let samples: Vec<Sample> = (points.iter().enumerate())
             .map(|(k, &(x, y))| Sample { x, y, pressure: 1.0, ms: k as f64 * 1000.0 / 60.0 })
             .collect();

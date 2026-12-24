@@ -3217,6 +3217,8 @@ impl State {
                 seed,
                 under_at: None,
                 turn: 0.0,
+                // (its canvas is the window's own pixels)
+                seen_at: Some(1.0 / self.display_scale),
             };
             (hooks, starting)
         });

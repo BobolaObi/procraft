@@ -1386,6 +1386,7 @@ impl CanvasSession {
             seed: PREVIEW_SEED,
             under_at: None,
             turn: 0.0,
+            seen_at: None,
         };
         // (drawn off the interface's threads, it waits for the look being made, showing none
         // meanwhile)

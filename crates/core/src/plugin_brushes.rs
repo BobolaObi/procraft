@@ -122,6 +122,9 @@ mod field {
     pub const BEGIN_UNDER: u16 = 11;
     /// The canvas's width and height (f32, canvas pixels).
     pub const BEGIN_CANVAS: u16 = 12;
+    /// How many screen points a canvas pixel spans as the stroke starts (f32), for an engine that
+    /// goes by the hand's speed on the screen; left out where a stroke is drawn on no view.
+    pub const BEGIN_SEEN_AT: u16 = 13;
 }
 
 /// A dab's flags.
@@ -977,6 +980,9 @@ pub(crate) struct Starting {
     pub seed: u32,
     /// How far the canvas is turned on screen (radians).
     pub turn: f32,
+    /// How many screen points a canvas pixel spans (the view's zoom over the display's scale), as
+    /// the app's own strokes are told it; none for one drawn on no view (a brush's sample).
+    pub seen_at: Option<f32>,
     /// The layer the stroke is laid on and where it starts (canvas pixels), for an engine that
     /// wants the colours there; none where it isn't a stroke of the pen's.
     pub under_at: Option<(procraft_engine::document::LayerId, f32, f32)>,
@@ -1138,6 +1144,9 @@ pub(crate) fn begin_stroke(
         .field(field::BEGIN_SEED, &starting.seed.to_le_bytes())
         .field(field::BEGIN_TURN, &floats(&[starting.turn]))
         .field(field::BEGIN_CANVAS, &floats(&[width as f32, height as f32]));
+    if let Some(seen_at) = starting.seen_at.filter(|v| v.is_finite() && *v > 0.0) {
+        record.field(field::BEGIN_SEEN_AT, &seen_at.to_le_bytes());
+    }
     if let Some((x0, y0, side, pixels)) = under {
         let mut bytes = Vec::with_capacity(12 + pixels.len());
         bytes.extend_from_slice(&x0.to_le_bytes());
@@ -1761,6 +1770,7 @@ impl crate::State {
             },
             seed,
             turn: self.view.map_or(0.0, |v| v.rotation()),
+            seen_at: Some(self.view.map_or(1.0, |v| v.zoom()) / self.display_scale),
             under_at: first.map(|(x, y)| (layer, x, y)),
         };
         let look = (self.doc.layer(layer).is_some_and(|l| l.alpha_lock), self.pad_strokes.is_some());
@@ -3368,6 +3378,7 @@ pub(crate) mod tests {
             pointer: 1,
             seed: 7,
             turn: 0.0,
+            seen_at: None,
             under_at: None,
         };
         let (mut first, _) = begin_stroke(&hooks, brush, again, data, starting, None, (200, 120)).expect("a stroke");
@@ -3420,6 +3431,7 @@ pub(crate) mod tests {
                 pointer: 1,
                 seed: 7,
                 turn: 0.0,
+                seen_at: None,
                 under_at: None,
             };
             let Some((mut first, _)) = begin_stroke(&hooks, brush, look, id, starting, None, (200, 120)) else {
@@ -3462,12 +3474,85 @@ pub(crate) mod tests {
                 pointer: 1,
                 seed: 7,
                 turn: 0.0,
+                seen_at: None,
                 under_at: None,
             };
             begun += usize::from(begin_stroke(&hooks, brush, look, id, starting, None, (200, 120)).is_some());
         }
         println!("the next start: {begun} looks kept and strokes begun in {:?} (the looks {looking:?})", t.elapsed());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Starts a stroke numbered a thousand times what field 13 of its start says, or 0 without one.
+    const NUMBERS_BY_FIELD_13: &str = "(local.set $at (i32.const 1024))
+        (block $end (loop $next
+            (br_if $end (i32.ge_u (local.get $at) (i32.add (i32.const 1024) (local.get $len))))
+            (if (i32.eq (i32.load16_u (local.get $at)) (i32.const 13))
+                (then (return (i32.trunc_f32_s (f32.nearest (f32.mul
+                    (f32.load (i32.add (local.get $at) (i32.const 6)))
+                    (f32.const 1000)))))))
+            (local.set $at (i32.add (i32.add (local.get $at) (i32.const 6))
+                (i32.load (i32.add (local.get $at) (i32.const 2)))))
+            (br $next)))
+        (i32.const 0)";
+
+    /// A brush of the engine of [`NUMBERS_BY_FIELD_13`], and its hooks.
+    fn numbered_by_field_13() -> (Arc<Hooks>, Brush) {
+        let hooks = pens_of(engine_module_beginning(MAKES, "(i32.const 33)", NUMBERS_BY_FIELD_13));
+        let engine = OutsideBrush { engine: PENS_KEY.to_owned(), data: b"d".to_vec().into() };
+        (hooks, Brush { engine: Some(engine), ..Brush::round_pen() })
+    }
+
+    /// A brush's engine is told how many screen points a canvas pixel spans as its stroke starts, and
+    /// nothing of it where the stroke is drawn on no view.
+    #[test]
+    fn a_stroke_s_start_carries_the_screen_points_a_canvas_pixel_spans() {
+        let (hooks, brush) = numbered_by_field_13();
+        let (look, id) = look_of(&hooks, &brush, true).unwrap();
+        let number = |seen_at: Option<f32>| {
+            let starting = Starting {
+                colour: [0.0; 3],
+                secondary: [1.0; 3],
+                diameter: 1.0,
+                start_diameter: 1.0,
+                opacity: 1.0,
+                tool: 0,
+                pointer: 1,
+                seed: 7,
+                turn: 0.0,
+                seen_at,
+                under_at: None,
+            };
+            let begun = begin_stroke(&hooks, &brush, Arc::clone(&look), id, starting, None, (200, 120));
+            begun.expect("a stroke").0.core().number
+        };
+        assert_eq!([0.125, 0.5, 2.0].map(|v| number(Some(v))), [125, 500, 2000].map(Some));
+        assert_eq!([None, Some(0.0), Some(f32::NAN)].map(number), [Some(0); 3], "not told");
+    }
+
+    /// The pen's strokes are told it as the canvas shows then: the view's zoom over the display's
+    /// scale.
+    #[test]
+    fn a_pen_s_stroke_is_told_the_views_zoom_over_the_displays_scale() {
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return };
+        let (hooks, brush) = numbered_by_field_13();
+        let s = crate::CanvasSession::new(200, 120);
+        let mut st = s.shared.lock();
+        st.window_size = (200, 120);
+        st.gpu = Some(gpu);
+        st.ensure_canvas();
+        st.hooks = Some(Arc::clone(&hooks));
+        look_of(&hooks, &brush, true).unwrap();
+        let layer = st.doc.current();
+        let mut told = |zoom: f32, scale: f32| {
+            st.view = Some(procraft_engine::view::View::from_affine(procraft_engine::geom::Affine::scale(zoom)));
+            st.display_scale = scale;
+            let pen = crate::PointerKind::Stylus;
+            let o = st.outside_stroke(&brush, crate::ToolKind::Paint, layer, pen, 10.0, 7, None).expect("a stroke");
+            o.first.core().number
+        };
+        let got = [(1.0, 2.0), (0.624, 2.0), (4.0, 2.0), (3.0, 3.0)].map(|(zoom, scale)| told(zoom, scale));
+        assert_eq!(got, [500, 312, 2000, 1000].map(Some));
     }
 
     #[test]
@@ -3680,6 +3765,12 @@ pub(crate) mod tests {
     /// N is at 512, what it says of the file after it, a look of one tip a pixel big at 600, what it is handed at 1024: its file's name,
     /// then its bytes).
     fn engine_module(import: &str, load: &str) -> Vec<u8> {
+        engine_module_beginning(import, load, "(i32.const -1)")
+    }
+
+    /// [`engine_module`], `begin` the body of its begin (what it is handed at 1024 too, `$len` bytes
+    /// of it, with a local `$at`).
+    fn engine_module_beginning(import: &str, load: &str, begin: &str) -> Vec<u8> {
         wat::parse_str(format!(
             r#"(module
             (import "procraft" "inflate" (func $inflate (param i32 i32 i32) (result i32)))
@@ -3692,7 +3783,7 @@ pub(crate) mod tests {
             (func (export "procraft_brush_out") (result i32) (global.get $out))
             (func (export "procraft_brush_import") (param i32 i32) (result i32) (global.set $out (i32.const 512)) {import})
             (func (export "procraft_brush_load") (param i32 i32) (result i32) (global.set $out (i32.const 600)) {load})
-            (func (export "procraft_brush_begin") (param i32) (result i32) (i32.const -1))
+            (func (export "procraft_brush_begin") (param $len i32) (result i32) (local $at i32) {begin})
             (func (export "procraft_brush_add") (param i32 i32) (result i32) (i32.const 0))
             (func (export "procraft_brush_end") (param i32) (result i32) (i32.const 0)))"#
         ))
@@ -3720,8 +3811,12 @@ pub(crate) mod tests {
     /// Hooks with an engine of [`engine_module`] on, called Pens and reading `.pens` files, and how a
     /// copy of its code starts.
     fn pens_on(import: &str, load: &str) -> Arc<Hooks> {
+        pens_of(engine_module(import, load))
+    }
+
+    /// [`pens_on`], its code `bytes`.
+    fn pens_of(bytes: Vec<u8>) -> Arc<Hooks> {
         use crate::plugin_run::{Hook, Running};
-        let bytes = engine_module(import, load);
         let hooks = Arc::new(Hooks::default());
         hooks.put_on(PENS.to_owned(), Running::start_on(&bytes, &[], &[Hook::Brushes], &[]).unwrap(), &[Hook::Brushes]);
         let engine = BrushEngine {
@@ -4334,3 +4429,7 @@ mod brush_engine_tests;
 #[cfg(test)]
 #[path = "plugins/ibis_blend_tests.rs"]
 mod ibis_blend_tests;
+
+#[cfg(test)]
+#[path = "plugins/stroke_speed_tests.rs"]
+mod stroke_speed_tests;

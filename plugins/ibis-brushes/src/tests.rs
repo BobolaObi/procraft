@@ -6,7 +6,9 @@
 use std::rc::Rc;
 
 use crate::brush::{Brush, Mask, load};
-use crate::engine::{ASKS, BEHIND, Begin, Dab, MOVES_PAINT, OWN_COLOUR, Sample, Stroke, VIEW_SCALE, speed_share};
+use crate::engine::{
+    ASKS, BEHIND, Begin, Dab, MOVES_PAINT, OWN_COLOUR, Sample, Stroke, VIEW_SCALE, speed_factor, speed_share,
+};
 use crate::format::tests::{FRESH_A, FRESH_B, PEN, chunk, naming};
 use crate::format::{Kind, NO_PICTURE};
 
@@ -32,7 +34,7 @@ fn swipe_in(
     speed: f32,
     mut under: impl FnMut(&[Dab]) -> Vec<[f32; 4]>,
 ) -> Vec<Dab> {
-    let mut s = Stroke::new(Rc::clone(b), Begin { colour, diameter: 30.0, seed: 7, canvas: [0.0; 2] });
+    let mut s = Stroke::new(Rc::clone(b), Begin { colour, diameter: 30.0, seed: 7, ..Begin::default() });
     let ms = length / speed * 1000.0;
     let n = (ms / (1000.0 / 60.0)).ceil() as usize;
     let samples: Vec<Sample> = (0..=n)
@@ -212,7 +214,7 @@ fn speed_takes_opacity_away_as_the_captures_show() {
 
 /// A stroke's dabs from `samples` (x, ms) along y 50, a brush `diameter` across.
 fn stroke_of(b: &Rc<Brush>, diameter: f32, samples: &[(f32, f32)]) -> Vec<Dab> {
-    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, canvas: [0.0; 2] });
+    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, ..Begin::default() });
     let samples: Vec<Sample> =
         samples.iter().map(|&(x, t)| Sample { x, y: 50.0, pressure: 1.0, ms: f64::from(t) }).collect();
     s.add(&samples);
@@ -455,7 +457,7 @@ fn pressure_curves_are_smooth_through_their_points() {
 /// A stroke at `diameter` canvas pixels along `points` (x, y), a sample every 1/60 s at full
 /// pressure: its dabs.
 fn drawn(b: &Rc<Brush>, diameter: f32, points: &[(f32, f32)]) -> Vec<Dab> {
-    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, canvas: [0.0; 2] });
+    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, ..Begin::default() });
     let samples: Vec<Sample> = points
         .iter()
         .enumerate()
@@ -647,7 +649,7 @@ fn without_anti_aliasing_a_blurred_dab_stays_soft() {
 fn an_end_over_a_hundred_percent_lasts_its_time() {
     for (duration, ms) in [(0.5, 25.0), (1.0, 50.0), (3.0, 275.0), (5.0, 500.0)] {
         let b = pen(&[("end_duration", duration)]);
-        let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 30.0, seed: 7, canvas: [0.0; 2] });
+        let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 30.0, seed: 7, ..Begin::default() });
         // 1000 px a second (speed doesn't tell), x = 100 + t
         let samples: Vec<Sample> = (0..=60)
             .map(|k| {
@@ -821,7 +823,7 @@ fn for_design() -> crate::format::Ibis {
 /// (its thickness) in `colour`.
 fn for_design_stroke(ibis: &crate::format::Ibis, points: &[(f32, f32)], colour: [f32; 3]) -> Vec<Dab> {
     let b = Rc::new(load(&crate::brush::data_of(ibis, &[None, None, None])).unwrap());
-    let mut s = Stroke::new(b, Begin { colour, diameter: 9.1, seed: 7, canvas: [0.0; 2] });
+    let mut s = Stroke::new(b, Begin { colour, diameter: 9.1, seed: 7, ..Begin::default() });
     let samples: Vec<Sample> = points
         .iter()
         .enumerate()
@@ -897,7 +899,7 @@ fn the_for_design_brush_s_outline_goes_behind_an_earlier_stroke_s_body() {
 /// A stroke's dabs from `samples` (x, ms) along y 50 at `pressure`, a brush `diameter` across, on a
 /// canvas `canvas` (width, height) across.
 fn stroke_with(b: &Rc<Brush>, diameter: f32, samples: &[(f32, f32)], pressure: f32, canvas: [f32; 2]) -> Vec<Dab> {
-    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, canvas });
+    let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter, seed: 7, canvas, ..Begin::default() });
     let samples: Vec<Sample> =
         samples.iter().map(|&(x, t)| Sample { x, y: 50.0, pressure, ms: f64::from(t) }).collect();
     s.add(&samples);
@@ -1287,7 +1289,7 @@ fn a_square_tip_sweeps_a_stroke_thicker_on_a_slant_with_square_ends() {
 #[test]
 fn a_tap_is_as_thick_as_the_brush_whatever_its_ends() {
     let lay = |b: &Rc<Brush>, samples: &[(f32, f32, f64)]| {
-        let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter: 60.0, seed: 7, canvas: [0.0; 2] });
+        let mut s = Stroke::new(Rc::clone(b), Begin { colour: [0.0; 3], diameter: 60.0, seed: 7, ..Begin::default() });
         for &(x, pressure, ms) in samples {
             s.add(&[Sample { x, y: 50.0, pressure, ms }]);
         }
@@ -1402,7 +1404,7 @@ fn one_call_lays_at_most_its_share_of_dabs_however_fast_and_a_hands_stroke_keeps
     let b = brush(0, &set, thin, FRESH_B);
     // 4 samples a call, a sample every 1/120 s, a light pen
     let calls = |speed: f32| {
-        let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, canvas: [0.0; 2] });
+        let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, ..Begin::default() });
         let mut laid = Vec::new();
         for call in 0..12 {
             let samples: Vec<Sample> = (0..4)
@@ -1430,7 +1432,7 @@ fn one_call_lays_at_most_its_share_of_dabs_however_fast_and_a_hands_stroke_keeps
     // as a hand draws: every step the brush's own (1 % of the dab, counted as 3 px at least; with
     // anti-aliasing and MSAA on and under 48 px, at least 0.45 px)
     let b = brush(0, &set, FRESH_A, FRESH_B);
-    let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, canvas: [0.0; 2] });
+    let mut s = Stroke::new(Rc::clone(&b), Begin { colour: [0.0; 3], diameter: 36.0, seed: 7, ..Begin::default() });
     for call in 0..10 {
         let samples: Vec<Sample> = (0..4)
             .map(|k| {
@@ -1451,4 +1453,78 @@ fn one_call_lays_at_most_its_share_of_dabs_however_fast_and_a_hands_stroke_keeps
             w[1].x - w[0].x
         );
     }
+}
+
+/// A steady stroke of `b`, 30 px across, at `speed` dp a second on the screen for 0.3 s, `rate`
+/// samples a second, on a canvas whose pixels span `seen_at` dp: its dabs from 0.1 s to 0.2 s, how
+/// thick (a share of 30 px) and how opaque they are on average (both 0 where it laid none).
+fn on_screen(b: &Rc<Brush>, speed: f32, rate: f32, begin: Begin, seen_at: f32) -> [f32; 2] {
+    let mut s = Stroke::new(Rc::clone(b), Begin { diameter: 30.0, seed: 7, ..begin });
+    let across = speed / seen_at;
+    let samples: Vec<Sample> = (0..=(rate * 0.3) as usize)
+        .map(|k| k as f32 / rate)
+        .map(|t| Sample { x: 100.0 + across * t, y: 50.0, pressure: 1.0, ms: f64::from(t) * 1000.0 })
+        .collect();
+    let mut dabs = Vec::new();
+    for batch in samples.chunks(4) {
+        s.add(batch);
+        dabs.append(&mut s.out);
+    }
+    s.finish();
+    dabs.append(&mut s.out);
+    let middle = 100.0 + across * 0.1..100.0 + across * 0.2;
+    let laid: Vec<&Dab> = dabs.iter().filter(|d| middle.contains(&d.x)).collect();
+    let mean = |of: fn(&Dab) -> f32| laid.iter().map(|d| of(d)).sum::<f32>() / laid.len().max(1) as f32;
+    [mean(|d| d.diameter) / 30.0, mean(|d| d.opacity)]
+}
+
+/// The hand's speed on the screen thins (-50 %) and fades (-100 %) a stroke as [`speed_factor`]
+/// says, whatever the zoom: canvas pixels spanning 0.125 to 2 dp, 60 to 240 samples a second. Taken
+/// as 0.3125 dp at every zoom, a stroke at 2 dp a pixel hardly thinned at 4000 dp a second, and one
+/// at 0.125 was thin and faint at 1500.
+#[test]
+fn speed_is_the_hands_on_the_screen_at_any_zoom() {
+    let ends = [("start_thickness", 1.0), ("end_thickness", 1.0)];
+    let thins = pen(&[ends[0], ends[1], ("speed_thickness", -0.5)]);
+    let fades = pen(&[ends[0], ends[1], ("speed_opacity", -1.0)]);
+    let mut worst = 0.0_f32;
+    for speed in [300.0, 1500.0, 2500.0, 4000.0] {
+        let want = [speed_factor(-0.5, speed, true), speed_factor(-1.0, speed, false)];
+        for rate in [60.0, 120.0, 240.0] {
+            let got = [0.125, 0.3125, 0.5, 2.0].map(|seen_at| {
+                let begin = Begin { seen_at, ..Begin::default() };
+                [on_screen(&thins, speed, rate, begin, seen_at)[0], on_screen(&fades, speed, rate, begin, seen_at)[1]]
+            });
+            println!(
+                "{speed} dp/s at {rate}/s: thickness, opacity {got:.3?} at 0.125, 0.3125, 0.5, 2 (its rule {want:.3?})"
+            );
+            for g in got {
+                worst = worst.max((g[0] - want[0]).abs()).max((g[1] - want[1]).abs());
+            }
+        }
+    }
+    assert!(worst < 0.01, "off its rule by {worst}");
+}
+
+/// The app tells how many dp a canvas pixel spans in field 13 of a stroke's start; told nothing (an
+/// app older than that) or nonsense, it is taken as before.
+#[test]
+fn a_stroke_s_start_says_how_large_the_canvas_shows() {
+    let b = pen(&[]);
+    crate::with(|s| s.brushes.push((9, Rc::clone(&b))));
+    let begun = |told: Option<f32>| {
+        let mut r = crate::rec::Record::default();
+        r.field(1, &9_u64.to_le_bytes()).real(4, 30.0);
+        if let Some(v) = told {
+            r.real(13, v);
+        }
+        let record = r.bytes();
+        let len = record.len() as i32;
+        crate::with(|s| s.input = record);
+        let number = crate::craft_brush_begin(len);
+        assert!(number >= 0);
+        crate::with(|s| s.strokes.iter().find(|(n, _)| *n == number).unwrap().1.begin.seen_at)
+    };
+    assert_eq!([0.125, 0.5, 2.0].map(|v| begun(Some(v))), [0.125, 0.5, 2.0]);
+    assert_eq!([None, Some(0.0), Some(-1.0), Some(f32::NAN), Some(f32::INFINITY)].map(begun), [VIEW_SCALE; 5]);
 }
