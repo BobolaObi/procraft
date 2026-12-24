@@ -300,6 +300,7 @@ impl Prefs {
         }
         // the interface shows as it was left
         crate::look::set_light(p.light_interface);
+        crate::kept_files::hold_lines("interface", p.kept_text());
         p.tell_changed();
         p
     }
@@ -368,7 +369,7 @@ impl Prefs {
     }
 
     pub fn keep(&self) {
-        crate::kept_files::keep("interface", &self.kept_text());
+        crate::kept_files::keep_lines("interface", &self.kept_text());
     }
 
     /// The settings as [`Prefs::keep`] writes them to the `interface` file, a line each.

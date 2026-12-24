@@ -286,6 +286,7 @@ mod trail_tests;
 mod transform;
 mod turn;
 mod tween;
+mod two_runs;
 #[cfg(test)]
 mod unreadable_tests;
 mod upright;
@@ -540,6 +541,7 @@ pub use transform::{
     GuideSettings, Interpolation, ScreenBox, TransformAction, TransformBox, TransformHandle, TransformKind, handle_at,
     mesh_handle_at, screen_box, shown_mesh_points,
 };
+pub use two_runs::merged_lists;
 pub use upright::{open_upright, picture_on_its_side, picture_upright, read_upright};
 pub use view_look::ViewLook;
 pub use watch_notes::{log_main_thread_wait, log_state};

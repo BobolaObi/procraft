@@ -489,14 +489,22 @@ pub fn kept_gestures() -> KeptGestures {
             kept.switches.insert(name.to_owned(), v);
         }
     }
+    // (every one of them, those never kept as they come: what is changed here is told by it)
+    let all = procraft_core::GestureSettings::new(kept.clone()).kept();
+    crate::kept_files::hold_lines("gestures", gesture_lines(&all));
     kept
 }
 
 pub fn keep_gestures(kept: &KeptGestures) {
+    crate::kept_files::keep_lines("gestures", &gesture_lines(kept));
+}
+
+/// `kept` as the `gestures` file holds them, a line each.
+fn gesture_lines(kept: &KeptGestures) -> String {
     let mut lines: Vec<String> = kept.switches.iter().map(|(name, on)| format!("{name} {on}")).collect();
     lines.extend(kept.delays.iter().map(|(name, s)| format!("{name} {s}")));
     lines.sort();
-    crate::kept_files::keep("gestures", &(lines.join("\n") + "\n"));
+    lines.join("\n") + "\n"
 }
 
 /// The QuickMenu's buttons kept, as the core writes them.

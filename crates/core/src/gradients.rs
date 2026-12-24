@@ -3,7 +3,11 @@
 //! once; with nothing kept yet it holds ours.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
+
+use crate::storage::{self, Unread};
+use crate::two_runs::merged_lists;
 
 /// A gradient's colour stop: where along it (0..1) and its colour, 0xRRGGBB.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -87,6 +91,11 @@ fn read(text: &str) -> Option<Vec<GradientInfo>> {
     (!list.is_empty()).then_some(list)
 }
 
+/// The gradients kept in `file`, or why they can't be had.
+fn read_file(file: &std::path::Path) -> Result<Vec<GradientInfo>, Unread> {
+    read(&storage::read_text(file)?).ok_or(Unread::Damaged)
+}
+
 fn write(list: &[GradientInfo]) -> String {
     let gradients: Vec<serde_json::Value> = list
         .iter()
@@ -102,8 +111,19 @@ fn write(list: &[GradientInfo]) -> String {
 /// The gradient library.
 #[derive(uniffi::Object)]
 pub struct Gradients {
+    library: Arc<Library>,
+}
+
+/// The gradients and the file they are kept in.
+struct Library {
     file: Option<PathBuf>,
-    kept: Mutex<Vec<GradientInfo>>,
+    list: Mutex<Vec<GradientInfo>>,
+    /// What was kept as the file was last read or written: another run of the app (two windows on a
+    /// computer) may have changed it since ([`merged_lists`]).
+    held: Mutex<Vec<GradientInfo>>,
+    /// A stop moved since the file was written last, and a thread is at work writing it out.
+    moved: AtomicBool,
+    keeping: AtomicBool,
 }
 
 #[uniffi::export]
@@ -112,8 +132,13 @@ impl Gradients {
     #[uniffi::constructor]
     pub fn open(path: String) -> Arc<Gradients> {
         let file = PathBuf::from(path);
-        let kept = std::fs::read_to_string(&file).ok().and_then(|t| read(&t)).unwrap_or_else(ours);
-        Arc::new(Gradients { file: Some(file), kept: Mutex::new(kept) })
+        let kept = storage::read_soon(|| read_file(&file));
+        if kept.as_ref().is_err_and(|why| *why == Unread::Damaged) {
+            // set aside before the first change writes ours over it
+            storage::set_unreadable_aside(&file);
+        }
+        let kept = kept.unwrap_or_else(|_| ours());
+        Arc::new(Gradients { library: Library::holding(Some(file), kept) })
     }
 
     pub fn list(&self) -> Vec<GradientInfo> {
@@ -189,11 +214,10 @@ impl Gradients {
     }
 
     pub fn move_stop(&self, index: u32, stop: u32, position: f32) {
-        self.change(|list| {
-            if let Some(s) = list.get_mut(index as usize).and_then(|g| g.stops.get_mut(stop as usize)) {
-                s.position = position.clamp(0.0, 1.0);
-            }
-        });
+        if let Some(s) = self.kept().get_mut(index as usize).and_then(|g| g.stops.get_mut(stop as usize)) {
+            s.position = position.clamp(0.0, 1.0);
+        }
+        self.library.keep_soon();
     }
 
     pub fn set_stop_colour(&self, index: u32, stop: u32, rgb: u32) {
@@ -219,18 +243,13 @@ impl Gradients {
 
 impl Gradients {
     fn kept(&self) -> std::sync::MutexGuard<'_, Vec<GradientInfo>> {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+        self.library.list()
     }
 
     /// Changes the library and writes it out at once.
     fn change(&self, f: impl FnOnce(&mut Vec<GradientInfo>)) {
-        let mut list = self.kept();
-        f(&mut list);
-        let Some(file) = &self.file else { return };
-        let tmp = file.with_extension("tmp");
-        if let Err(e) = crate::storage::write(&tmp, write(&list)).and_then(|()| std::fs::rename(&tmp, file)) {
-            log::warn!("keeping the gradients: {e}");
-        }
+        f(&mut self.kept());
+        self.library.write_out();
     }
 
     /// The gradient's stops as Gradient Map takes them: sorted, (position, r, g, b) each, 0..1.
@@ -247,6 +266,68 @@ impl Gradients {
     }
 }
 
+impl Library {
+    fn holding(file: Option<PathBuf>, list: Vec<GradientInfo>) -> Arc<Library> {
+        let held = Mutex::new(list.clone());
+        Arc::new(Library { file, held, list: Mutex::new(list), moved: false.into(), keeping: false.into() })
+    }
+
+    fn list(&self) -> std::sync::MutexGuard<'_, Vec<GradientInfo>> {
+        self.list.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes the library out on a thread of its own, the last of the moves made meanwhile with it: a stop
+    /// being dragged moves with every touch, and putting each on the disk would hold the drag up.
+    fn keep_soon(self: &Arc<Self>) {
+        self.moved.store(true, SeqCst);
+        if self.keeping.swap(true, SeqCst) {
+            return;
+        }
+        let library = Arc::clone(self);
+        let started = std::thread::Builder::new().name("gradients".into()).spawn(move || {
+            loop {
+                while library.moved.swap(false, SeqCst) {
+                    library.write_out();
+                }
+                library.keeping.store(false, SeqCst);
+                // (one moved since the last look found this thread still at work)
+                if !library.moved.load(SeqCst) || library.keeping.swap(true, SeqCst) {
+                    return;
+                }
+            }
+        });
+        if started.is_err() {
+            self.keeping.store(false, SeqCst);
+            self.write_out();
+        }
+    }
+
+    fn write_out(&self) {
+        let Some(file) = &self.file else { return };
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let list = self.list().clone();
+        // with what another run changed there; not while the file can't be read just now (its gradients
+        // would be gone: ours only stand in for them then)
+        let all = match storage::read_soon(|| read_file(file)) {
+            Ok(theirs) => merged_lists(&held, &list, &theirs),
+            Err(Unread::NotNow) => return,
+            Err(why) => {
+                if why == Unread::Damaged {
+                    storage::set_unreadable_aside(file);
+                }
+                list.clone()
+            }
+        };
+        let tmp = file.with_extension("tmp");
+        // on the disk before they take the last ones' place, as the palettes are
+        let written = storage::write(&tmp, write(&all)).and_then(|()| storage::flush(&tmp));
+        match written.and_then(|()| std::fs::rename(&tmp, file)) {
+            Ok(()) => *held = list,
+            Err(e) => log::warn!("keeping the gradients: {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +340,46 @@ mod tests {
         assert_eq!(list[0].stops[1].rgb, 0xFF0000);
         assert_eq!(read(&write(&list)), Some(list));
         assert_eq!(read("{}"), None);
+    }
+
+    /// Two windows open at once: what each does to the gradients is kept, whichever writes last. A file
+    /// that can't be read is set aside, not written over.
+    #[test]
+    fn gradients_changed_in_two_windows_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("procraft-gradients-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("gradients.json");
+        let open = || Gradients::open(file.to_string_lossy().into_owned());
+        let names = || open().list().into_iter().map(|g| g.name).collect::<Vec<_>>();
+        let (one, two) = (open(), open());
+        one.rename(1, "First's".into());
+        two.delete(0);
+        assert_eq!(names(), ["First's", "Moss", "Citrus", "Graphite", "Lagoon"]);
+        // a stop dragged: the last of its moves is what is kept, once the thread writing them is done
+        for x in 1..9 {
+            one.move_stop(1, 1, x as f32 / 10.0);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while (one.library.moved.load(SeqCst) || one.library.keeping.load(SeqCst)) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        two.rename(4, "Second's".into());
+        assert_eq!(names(), ["First's", "Moss", "Citrus", "Graphite", "Second's"]);
+        let moved = open().list()[0].stops[1].position;
+        assert!((moved - 0.8).abs() < 1e-6, "{moved}");
+
+        // on the disk before it takes the last one's place
+        storage::FLUSHED.with_borrow_mut(Vec::clear);
+        two.rename(4, "Second's".into());
+        assert!(storage::FLUSHED.with_borrow(|files| files.contains(&file.with_extension("tmp"))), "not flushed");
+
+        let cut: &[u8] = b"{\"gradients\":[{\"name\":\"Mi";
+        std::fs::write(&file, cut).unwrap();
+        open().add_first();
+        assert_eq!(std::fs::read(dir.join("gradients.json.unreadable")).unwrap(), cut);
+        assert_eq!(names().len(), ours().len() + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -294,7 +415,7 @@ mod tests {
 
     #[test]
     fn add_first_puts_the_new_gradient_at_the_start_and_add_after_still_after() {
-        let lib = Gradients { file: None, kept: Mutex::new(ours()) };
+        let lib = Gradients { library: Library::holding(None, ours()) };
         let before: Vec<String> = lib.list().iter().map(|g| g.name.clone()).collect();
         assert_eq!(lib.add_first(), 0);
         let list = lib.list();

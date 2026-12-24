@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use procraft_engine::palette::{self, Palette};
 
 use crate::storage::{self, Unread};
+use crate::two_runs::merged_lists;
 use crate::{message, tr, trf};
 
 /// A palette as the panels show it: its name and its thirty swatches (empty slots none).
@@ -28,11 +29,44 @@ fn read_file(file: &std::path::Path) -> Result<(Vec<Palette>, usize), Unread> {
     palette::read_store(&storage::read_text(file)?).ok_or(Unread::Damaged)
 }
 
+/// `ours`, the palettes as this run has them now, as they are written to `file`: with what another run
+/// changed there since this one `held` it (see [`merged_lists`]). Not while the file can't be read just
+/// now: written over, what it holds would be gone.
+fn with_other_runs(
+    file: &std::path::Path,
+    held: &(Vec<Palette>, usize),
+    ours: &(Vec<Palette>, usize),
+) -> std::io::Result<String> {
+    let theirs = match storage::read_soon(|| read_file(file)) {
+        Ok(theirs) => theirs,
+        Err(Unread::NotNow) => return Err(std::io::ErrorKind::PermissionDenied.into()),
+        Err(why) => {
+            if why == Unread::Damaged {
+                storage::set_unreadable_aside(file);
+            }
+            return Ok(palette::write_store(&ours.0, ours.1));
+        }
+    };
+    if theirs == *held {
+        return Ok(palette::write_store(&ours.0, ours.1));
+    }
+    let all = merged_lists(&held.0, &ours.0, &theirs.0);
+    let default_of = |(list, at): &(Vec<Palette>, usize)| list.get(*at).cloned();
+    let place = |of: Option<Palette>| of.and_then(|of| all.iter().position(|p| *p == of));
+    // the default chosen there, unless another was here
+    let chosen_here = ours.1 != held.1 && default_of(ours) != default_of(held);
+    let theirs = if chosen_here { None } else { place(default_of(&theirs)) };
+    Ok(palette::write_store(&all, theirs.or_else(|| place(default_of(ours))).unwrap_or(0)))
+}
+
 /// The palettes and which one is the default.
 #[derive(uniffi::Object)]
 pub struct Palettes {
     file: Option<PathBuf>,
     kept: Mutex<(Vec<Palette>, usize)>,
+    /// What was kept as the file was last read or written: another run of the app (two windows on a
+    /// computer) may have changed it since ([`merged_lists`]).
+    held: Mutex<(Vec<Palette>, usize)>,
     /// Why writing them out failed, not yet asked for, and whether it is failing (told once
     /// until a write works again).
     failure: Mutex<(Option<String>, bool)>,
@@ -59,8 +93,15 @@ impl Palettes {
         }
         // one that can't be read just now may be whole: it stays, and nothing is written over it
         let unread = AtomicBool::new(read.is_err() && storage::holds_something(&file));
-        let kept = Mutex::new(read.unwrap_or_else(|_| (palette::starters(), 0)));
-        Arc::new(Palettes { file: Some(file), kept, failure: Mutex::default(), unread, replaced: damaged.into() })
+        let kept = read.unwrap_or_else(|_| (palette::starters(), 0));
+        Arc::new(Palettes {
+            file: Some(file),
+            held: Mutex::new(kept.clone()),
+            kept: Mutex::new(kept),
+            failure: Mutex::default(),
+            unread,
+            replaced: damaged.into(),
+        })
     }
 
     /// Why writing the palettes out failed, once until a write works and another fails (for the
@@ -297,6 +338,7 @@ impl Palettes {
         Arc::new(Palettes {
             file: None,
             kept: Mutex::new((palette::starters(), 0)),
+            held: Mutex::default(),
             failure: Mutex::default(),
             unread: AtomicBool::new(false),
             replaced: AtomicBool::new(false),
@@ -307,7 +349,10 @@ impl Palettes {
     fn read_again(&self) {
         let Some(file) = self.file.as_deref().filter(|_| self.unread.load(Relaxed)) else { return };
         match read_file(file) {
-            Ok(read) => *self.kept() = read,
+            Ok(read) => {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&read);
+                *self.kept() = read;
+            }
             Err(Unread::Gone) => {}
             Err(_) => return,
         }
@@ -320,12 +365,13 @@ impl Palettes {
 
     /// Changes the palettes and writes them out at once.
     fn change(&self, f: impl FnOnce(&mut Vec<Palette>, &mut usize)) {
-        let text = {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let ours = {
             let mut kept = self.kept();
             let (list, default) = &mut *kept;
             f(list, default);
             *default = (*default).min(list.len().saturating_sub(1));
-            palette::write_store(list, *default)
+            kept.clone()
         };
         if let Some(file) = &self.file {
             if let Some(dir) = file.parent() {
@@ -338,13 +384,18 @@ impl Palettes {
             let written = if stands_in {
                 Err(std::io::ErrorKind::PermissionDenied.into())
             } else {
-                storage::write(&tmp, text)
-                    .and_then(|()| storage::flush(&tmp))
-                    .and_then(|()| std::fs::rename(&tmp, file))
+                with_other_runs(file, &held, &ours).and_then(|text| {
+                    storage::write(&tmp, text)?;
+                    storage::flush(&tmp)?;
+                    std::fs::rename(&tmp, file)
+                })
             };
             let mut failure = self.failure.lock().unwrap_or_else(|e| e.into_inner());
             match written {
-                Ok(()) => failure.1 = false,
+                Ok(()) => {
+                    *held = ours;
+                    failure.1 = false;
+                }
                 Err(e) => {
                     log::error!("saving the palettes: {e}");
                     if !failure.1 {
@@ -415,6 +466,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(kept, "the palettes are kept");
         assert!(flushed, "the palettes written beside their place weren't flushed");
+    }
+
+    /// Two windows open at once: a palette made, renamed or taken out in one is still so once the other
+    /// has written its own change, and again as the first writes its next.
+    #[test]
+    fn palettes_changed_in_two_windows_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("procraft-palettes-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("palettes.json");
+        let open = || Palettes::open(file.to_string_lossy().into_owned());
+        let names = || open().list().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        let starters = names();
+        let (one, two) = (open(), open());
+        one.rename(0, "First's".into());
+        two.rename(1, "Second's".into());
+        two.choose_default(1);
+        assert_eq!(names(), ["First's", "Second's"], "of {starters:?}");
+        one.duplicate(0);
+        one.set_swatch(0, 29, Some(0x123456));
+        let (all, default) = (names(), open().default_palette());
+        assert_eq!((all.len(), all.contains(&"Second's".into())), (3, true), "{all:?}");
+        assert_eq!(all.get(default as usize).map(String::as_str), Some("Second's"), "the default chosen there");
+        two.delete(0);
+        assert_eq!(names().len(), 3, "one deleted there as it was, changed here since: kept as changed");
+        assert_eq!((one.take_failure(), two.take_failure()), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

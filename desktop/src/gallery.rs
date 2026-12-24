@@ -266,6 +266,8 @@ pub struct Gallery {
     clipboard_look: Option<std::sync::mpsc::Receiver<Option<procraft_core::ThumbnailImage>>>,
     clipboard_looked: Option<Instant>,
     presets: Vec<CanvasPreset>,
+    /// The canvas sizes as last read or kept: another window may have changed them since.
+    presets_held: Vec<CanvasPreset>,
     /// The kinds of artwork the plugins on make: the New canvas list's last rows.
     pub kinds: Vec<procraft_core::PluginKind>,
     /// The screen's size, pixels: Screen Size's canvas.
@@ -454,6 +456,7 @@ impl Gallery {
             clipboard_picture: None,
             clipboard_look: None,
             clipboard_looked: None,
+            presets_held: presets.clone(),
             presets,
             kinds: Vec::new(),
             screen_px: (1920, 1080),
@@ -547,8 +550,10 @@ impl Gallery {
         }
     }
 
-    fn keep_presets(&self) {
-        crate::kept_files::keep(PRESETS, &procraft_core::presets_json(self.presets.clone()));
+    /// Keeps the canvas sizes, with what another window changed in them.
+    fn keep_presets(&mut self) {
+        let read = |text| presets_from_json(Some(text));
+        crate::kept_files::keep_list(PRESETS, &mut self.presets_held, &self.presets, read, procraft_core::presets_json);
     }
 
     /// The folder new artworks go in: the stack open's, or the gallery's.
