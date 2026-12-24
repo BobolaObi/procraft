@@ -1664,6 +1664,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "팔레트를 내보낼 수 없습니다."),
     ("The palettes couldn't be kept.", "팔레트를 저장할 수 없습니다."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "팔레트를 읽을 수 없어 ProCraft에 포함된 팔레트로 대신합니다.",
+    ),
     ("The pen is set to erase", "펜이 지우기로 설정되어 있습니다"),
     ("The pen is set to smudge", "펜이 색 혼합으로 설정되어 있습니다"),
     (

@@ -1682,6 +1682,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Palet dışa aktarılamadı."),
     ("The palettes couldn't be kept.", "Paletler saklanamadı."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Paletler okunamadı, bu yüzden yerlerinde ProCraft ile gelen paletler var.",
+    ),
     ("The pen is set to erase", "Kalem silmeye ayarlı"),
     ("The pen is set to smudge", "Kalem renk dağıtmaya ayarlı"),
     (

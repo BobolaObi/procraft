@@ -1754,6 +1754,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Impossibile esportare la palette."),
     ("The palettes couldn't be kept.", "Impossibile salvare le palette."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Non è stato possibile leggere le palette, quindi al loro posto ci sono quelle fornite con ProCraft.",
+    ),
     ("The pen is set to erase", "La penna è impostata per cancellare"),
     ("The pen is set to smudge", "La penna è impostata per sfumare"),
     (

@@ -5049,6 +5049,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         brushSets = brushLibraries.firstOrNull { it.current }?.sets ?: s.brushLibrary()
         currentBrush = s.currentBrush()
         screen = Screen.CANVAS
+        // brushes or palettes of theirs that couldn't be read, the app's own in their place
+        listOfNotNull(s.takeBrushesUnread(), paletteStore.takeUnread()).takeIf { it.isNotEmpty() }?.let { message = it.joinToString("\n\n") }
         // with the canvas shown (before, the sound had no canvas to follow and stayed off until
         // the plugins next changed)
         followStrokeSound()

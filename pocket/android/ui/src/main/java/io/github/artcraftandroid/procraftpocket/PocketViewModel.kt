@@ -2326,6 +2326,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             followStrokeSound()
             then()
             changed()
+            // brushes or palettes of theirs that couldn't be read, the app's own in their place
+            listOfNotNull(made.first.takeBrushesUnread(), palettes.takeUnread()).takeIf { it.isNotEmpty() }?.let { tell(it.joinToString("\n\n")) }
             keepSaved(made.first, made.second)
         }
     }

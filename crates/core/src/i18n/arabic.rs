@@ -1652,6 +1652,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "تعذر تصدير لوحة الألوان."),
     ("The palettes couldn't be kept.", "تعذر حفظ لوحات الألوان."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "تعذرت قراءة لوحات الألوان، لذا حلت محلها اللوحات المرفقة مع ProCraft.",
+    ),
     ("The pen is set to erase", "القلم مضبوط على المحو"),
     ("The pen is set to smudge", "القلم مضبوط على التلطيخ"),
     ("The pen opens the copy and paste menu while □ is held down", "يفتح القلم قائمة النسخ واللصق أثناء الضغط على □"),

@@ -1694,6 +1694,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Не вдалося експортувати палітру."),
     ("The palettes couldn't be kept.", "Не вдалося зберегти палітри."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Не вдалося прочитати палітри, тому замість них використовуються палітри з комплекту ProCraft.",
+    ),
     ("The pen is set to erase", "Перо налаштовано на стирання"),
     ("The pen is set to smudge", "Перо налаштовано на розмазування"),
     (

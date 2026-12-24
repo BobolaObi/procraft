@@ -508,7 +508,9 @@ pub use side_slider::{
     ShadowStep, SideSliderTap, side_slider_carries_on, side_slider_drag_share, side_slider_drags, side_slider_land,
     side_slider_lift, side_slider_shown_percent, side_slider_tap, side_thumb_shadow,
 };
-pub use storage::{NO_ROOM, save_failure_to_tell, storage_full_writes, storage_was_full};
+pub use storage::{
+    NO_ROOM, save_failure_to_tell, set_unreadable_aside, storage_full_writes, storage_was_full, write_whole,
+};
 pub use studio::{
     SliderExtrasInfo, SourceImage, SourceKind, StudioAbout, curve_samples, repeatable_source, slider_extras,
     small_source, source_from_copy, source_from_picture, source_library, source_size, studio_library_image,

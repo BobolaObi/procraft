@@ -1577,6 +1577,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "ส่งออกจานสีไม่ได้"),
     ("The palettes couldn't be kept.", "เก็บจานสีไม่ได้"),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "อ่านจานสีไม่ได้ จึงใช้จานสีที่มากับ ProCraft แทน",
+    ),
     ("The pen is set to erase", "ปากกาตั้งค่าไว้ให้ลบ"),
     ("The pen is set to smudge", "ปากกาตั้งค่าไว้ให้เกลี่ยสี"),
     ("The pen opens the copy and paste menu while □ is held down", "กด □ ค้างแล้วแตะปากกาเพื่อเปิดเมนูคัดลอกและวาง"),

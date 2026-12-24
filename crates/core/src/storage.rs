@@ -188,6 +188,17 @@ std::thread_local! {
     pub(crate) static FLUSHED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Writes `bytes` to the file at `path` whole or not at all: beside it, put on the disk itself, then
+/// renamed over it, so that a write cut short leaves what was there. (Renamed before it was on the
+/// disk, a power cut just after could leave the file blank.)
+pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let next = path.with_extension("next");
+    // (one cut short, the disk full, goes: it would only take room)
+    write(&next, bytes).and_then(|()| flush(&next)).and_then(|()| std::fs::rename(&next, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&next);
+    })
+}
+
 /// Takes away the file at `path`, as `std::fs::remove_file` does: its room is free for what is
 /// written next.
 pub(crate) fn remove(path: &Path) -> io::Result<()> {
@@ -254,7 +265,7 @@ pub(crate) const UNREADABLE: &str = ".unreadable";
 /// ([`UNREADABLE`]) before what is used in its place is written over it: what it held (a library of
 /// brushes, the palettes) can still be got back from it by hand. Where it went; none if no file is
 /// there, it holds nothing, or it couldn't be moved (it stays where it is, said in the log).
-pub(crate) fn set_unreadable_aside(path: &Path) -> Option<std::path::PathBuf> {
+pub fn set_unreadable_aside(path: &Path) -> Option<std::path::PathBuf> {
     let name = path.file_name()?.to_str()?;
     let held = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     if held.len() == 0 {
@@ -494,6 +505,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A small file kept whole is on the disk itself before it takes the last one's place, and one the
+    /// disk has no room for leaves the last one, and nothing beside it.
+    #[test]
+    fn a_file_kept_whole_is_on_the_disk_before_it_takes_the_last_ones_place() {
+        let dir = folder("whole");
+        let file = dir.join("gestures");
+        write_whole(&file, b"first").unwrap();
+        FLUSHED.take();
+        write_whole(&file, b"second").unwrap();
+        assert_eq!(FLUSHED.take(), [dir.join("gestures.next")]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        let full = FullDisk::at(&dir, 3);
+        assert!(write_whole(&file, b"the third").is_err());
+        drop(full);
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A full disk takes what fits and then refuses the rest as a real one does: the file written

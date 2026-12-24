@@ -720,6 +720,10 @@ impl Interface {
         if let Some(said) = self.transform.take_told() {
             self.overlays.notice(said, true);
         }
+        // the brushes' are told as they are opened (`files::open_brushes`)
+        if seen && let Some(said) = self.colours.palettes.take_unread() {
+            self.overlays.notice(said, true);
+        }
         if seen && self.colours.palettes.take_failure().is_some() {
             self.overlays.notice(tr("The palettes couldn't be kept."), true);
         }
@@ -6585,6 +6589,14 @@ mod tests {
         w.ui.colours.palettes.add();
         w.frame();
         assert!(w.ui.colours.palettes.take_failure().is_some(), "taken with nowhere to show it");
+        // palettes that couldn't be read as the app started
+        let damaged = std::env::temp_dir().join(format!("procraft-ui-damaged-{}.json", std::process::id()));
+        std::fs::write(&damaged, b"{\0\0\0").unwrap();
+        let unread = procraft_core::Palettes::open(damaged.to_string_lossy().into_owned());
+        let _ = std::fs::remove_file(damaged.with_extension("json.unreadable"));
+        w.ui.colours.palettes = unread;
+        w.frame();
+        assert!(w.ui.colours.palettes.take_unread().is_some(), "taken with nowhere to show it");
         // the artwork's, a few seconds after it changes: the studio stays open well past that and as
         // long as a notice shows
         Arc::clone(&w.session).start_autosave(blocked.to_string_lossy().into_owned());

@@ -1682,6 +1682,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "நிறத்தட்டை ஏற்றுமதி செய்ய முடியவில்லை."),
     ("The palettes couldn't be kept.", "நிறத்தட்டுகளைச் சேமிக்க முடியவில்லை."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "நிறத்தட்டுகளைப் படிக்க முடியவில்லை, எனவே அவற்றின் இடத்தில் ProCraft உடன் வரும் நிறத்தட்டுகள் உள்ளன.",
+    ),
     ("The pen is set to erase", "பேனா அழிக்கும்படி அமைக்கப்பட்டுள்ளது"),
     ("The pen is set to smudge", "பேனா நிறத்தைப் பரப்பும்படி அமைக்கப்பட்டுள்ளது"),
     (

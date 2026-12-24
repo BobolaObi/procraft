@@ -478,7 +478,7 @@ pub fn brushes_changed() {
 /// delay (`EYEDROPPER.delay 0.4`).
 pub fn kept_gestures() -> KeptGestures {
     let mut kept = KeptGestures::default();
-    let text = std::fs::read_to_string(app_dir().join("gestures")).unwrap_or_default();
+    let text = crate::kept_files::read("gestures").unwrap_or_default();
     for line in text.lines() {
         let Some((name, value)) = line.split_once(' ') else { continue };
         if name.ends_with(".delay") {
@@ -496,43 +496,30 @@ pub fn keep_gestures(kept: &KeptGestures) {
     let mut lines: Vec<String> = kept.switches.iter().map(|(name, on)| format!("{name} {on}")).collect();
     lines.extend(kept.delays.iter().map(|(name, s)| format!("{name} {s}")));
     lines.sort();
-    keep_text("gestures", &(lines.join("\n") + "\n"));
+    crate::kept_files::keep("gestures", &(lines.join("\n") + "\n"));
 }
 
 /// The QuickMenu's buttons kept, as the core writes them.
 pub fn kept_quick_menu() -> Option<String> {
-    std::fs::read_to_string(app_dir().join("quick_menu")).ok().map(|s| s.trim().to_owned())
+    crate::kept_files::read("quick_menu").map(|s| s.trim().to_owned())
 }
 
 /// The QuickMenu's menus and which is active, as the core writes them (with none, the one kept
 /// before there were several, by [`kept_quick_menu`]).
 pub fn kept_quick_menus() -> (Option<String>, usize) {
-    let menus = std::fs::read_to_string(app_dir().join("quick_menus")).ok();
-    let active = std::fs::read_to_string(app_dir().join("quick_menu_active")).ok();
+    let menus = crate::kept_files::read("quick_menus");
+    let active = crate::kept_files::read("quick_menu_active");
     (menus, active.and_then(|s| s.trim().parse().ok()).unwrap_or(0))
 }
 
 pub fn keep_quick_menus(saved: &str, active: usize) {
-    keep_text("quick_menus", saved);
-    keep_text("quick_menu_active", &active.to_string());
+    crate::kept_files::keep("quick_menus", saved);
+    crate::kept_files::keep("quick_menu_active", &active.to_string());
 }
 
-/// A small file of the app's settings written (a failure only logged: the setting holds this run).
-pub fn keep_text(name: &str, text: &str) {
-    let dir = app_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| write_whole(&dir.join(name), text.as_bytes())) {
-        log::warn!("keeping {name}: {e}");
-    }
-}
-
-/// Writes `bytes` to the app's file `path` whole or not at all: into a file beside it, then
-/// renamed over it, so a write cut short leaves the last one.
+/// Writes `bytes` to the file `path` whole or not at all (the core's [`procraft_core::write_whole`]).
 pub fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let next = path.with_extension("next");
-    // (one cut short, the disk full, goes: it would only take room)
-    std::fs::write(&next, bytes).and_then(|()| std::fs::rename(&next, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&next);
-    })
+    procraft_core::write_whole(path, bytes)
 }
 
 /// The file `from` copied to `to` whole or not at all: beside it first, then renamed over it, so

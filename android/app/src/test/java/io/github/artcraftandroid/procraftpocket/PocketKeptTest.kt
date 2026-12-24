@@ -142,6 +142,17 @@ class PocketKeptTest {
         assertTrue("$reads", reads.isNotEmpty() && reads.all { "keepBrushes.reading {" in it })
     }
 
+    /** Both interfaces tell of a library or palettes that couldn't be read, once the canvas shows. */
+    @Test
+    fun brushesAndPalettesThatCouldntBeReadAreToldOf() {
+        val pocket = File("../../pocket/android/ui/src/main/java/io/github/artcraftandroid/procraftpocket/PocketViewModel.kt").readText()
+        val shown = pocket.substringAfter("screen = PocketScreen.Canvas(made.second)").substringBefore("keepSaved(made.first")
+        assertTrue("made.first.takeBrushesUnread(), palettes.takeUnread()" in shown)
+        val full = File("src/main/java/io/github/artcraftandroid/procraft/canvas/CanvasViewModel.kt").readText()
+        val start = full.substringAfter("private fun start(s: CanvasSession").substringBefore("fun select(tool: ToolKind)")
+        assertTrue("s.takeBrushesUnread(), paletteStore.takeUnread()" in start.substringAfter("screen = Screen.CANVAS"))
+    }
+
     @Test
     fun aNameTypedInTheStudioIsKeptAsItCloses() {
         val s = session { if (it == "currentBrush") BrushInfo(1u, 2u, "Ink", 7uL) else if (it == "renameBrushById" || it == "deleteBrushById") true else null }

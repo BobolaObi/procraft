@@ -39,6 +39,9 @@ pub struct Palettes {
     /// The file is there but couldn't be read as it was opened (nor set aside): the palettes here only
     /// stand in for the ones in it, and are never written over them.
     unread: AtomicBool,
+    /// The person's couldn't be read as they were opened, and the starters are in their place: not told
+    /// yet ([`Self::take_unread`]).
+    replaced: AtomicBool,
 }
 
 #[uniffi::export]
@@ -49,20 +52,29 @@ impl Palettes {
     pub fn open(path: String) -> Arc<Palettes> {
         let file = PathBuf::from(path);
         let read = storage::read_soon(|| read_file(&file));
-        if read.as_ref().is_err_and(|why| *why == Unread::Damaged) {
+        let damaged = read.as_ref().is_err_and(|why| *why == Unread::Damaged);
+        if damaged {
             // set aside before the first change writes the starters over it
             storage::set_unreadable_aside(&file);
         }
         // one that can't be read just now may be whole: it stays, and nothing is written over it
         let unread = AtomicBool::new(read.is_err() && storage::holds_something(&file));
         let kept = Mutex::new(read.unwrap_or_else(|_| (palette::starters(), 0)));
-        Arc::new(Palettes { file: Some(file), kept, failure: Mutex::default(), unread })
+        Arc::new(Palettes { file: Some(file), kept, failure: Mutex::default(), unread, replaced: damaged.into() })
     }
 
     /// Why writing the palettes out failed, once until a write works and another fails (for the
     /// app to tell); none if it hasn't.
     pub fn take_failure(&self) -> Option<String> {
         self.failure.lock().unwrap_or_else(|e| e.into_inner()).0.take()
+    }
+
+    /// What to tell, once, of palettes that couldn't be read as they were opened: the ones the app comes
+    /// with are in their place (theirs set aside beside them). None if they were read.
+    pub fn take_unread(&self) -> Option<String> {
+        self.replaced.swap(false, Relaxed).then(|| {
+            tr("The palettes couldn't be read, so the ones ProCraft comes with are in their place.").to_owned()
+        })
     }
 
     pub fn list(&self) -> Vec<PaletteInfo> {
@@ -287,6 +299,7 @@ impl Palettes {
             kept: Mutex::new((palette::starters(), 0)),
             failure: Mutex::default(),
             unread: AtomicBool::new(false),
+            replaced: AtomicBool::new(false),
         })
     }
 
@@ -375,6 +388,9 @@ mod tests {
         let cut: &[u8] = br#"{"default":0,"palettes":[{"name":"Mine","colors":[255,"#;
         std::fs::write(&file, cut).unwrap();
         let p = Palettes::open(file.to_string_lossy().into_owned());
+        let told = p.take_unread().expect("nothing told of palettes that went");
+        assert!(told.starts_with("The palettes couldn't be read"), "{told}");
+        assert_eq!(p.take_unread(), None, "told twice");
         p.add();
         let aside = std::fs::read(dir.join("palettes.json.unreadable")).ok();
         let written = std::fs::read_to_string(&file).ok().and_then(|t| palette::read_store(&t));
@@ -391,6 +407,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("palettes.json");
         let p = Palettes::open(file.to_string_lossy().into_owned());
+        assert_eq!(p.take_unread(), None, "a first start");
         crate::storage::FLUSHED.with_borrow_mut(Vec::clear);
         p.add();
         let flushed = crate::storage::FLUSHED.with_borrow(|files| files.contains(&file.with_extension("json.tmp")));

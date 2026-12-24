@@ -103,7 +103,7 @@ impl CustomCanvas {
         let (editing, p) = match start {
             Some((i, p)) => (Some(i), p),
             // as the last new one made here was
-            None => (None, procraft_core::custom_canvas_start(std::fs::read_to_string(last_made_path()).ok())),
+            None => (None, procraft_core::custom_canvas_start(crate::kept_files::read(LAST_MADE))),
         };
         CustomCanvas {
             editing,
@@ -700,16 +700,10 @@ fn switch_line(ui: &egui::Ui, row: Rect, label: &str, on: bool, id: &str) -> boo
     ui.interact(row, ui.scope_id().with(id), Sense::click()).clicked()
 }
 
-/// Where the last new canvas made in Custom Canvas is kept, for the next to open with.
-fn last_made_path() -> std::path::PathBuf {
-    crate::files::app_dir().join("custom-canvas.json")
-}
+/// The app's file the last new canvas made in Custom Canvas is kept in, for the next to open with.
+const LAST_MADE: &str = "custom-canvas.json";
 
 /// Keeps `made`, a new canvas made in Custom Canvas, for the next one to open with.
 pub fn keep_last_made(made: &CanvasPreset) {
-    if let Err(e) =
-        crate::files::write_whole(&last_made_path(), procraft_core::custom_canvas_kept(made.clone()).as_bytes())
-    {
-        log::warn!("keeping the last custom canvas: {e}");
-    }
+    crate::kept_files::keep(LAST_MADE, &procraft_core::custom_canvas_kept(made.clone()));
 }

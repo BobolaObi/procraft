@@ -13,7 +13,7 @@ use procraft_engine::brush::Brush;
 use crate::brush_library::{LibrarySet, Slot, library_writes, next_number, stamp};
 use crate::layers::ThumbnailImage;
 use crate::storage::Unread;
-use crate::{BrushInfo, BrushSetInfo, CanvasSession};
+use crate::{BrushInfo, BrushSetInfo, CanvasSession, tr};
 
 /// How many libraries not in use are kept as read (or as left): for their cards' previews, and to
 /// bring one into use again without reading it.
@@ -157,7 +157,7 @@ impl Entry {
         if self.stock_name.unwrap_or(self.stock)
             && let Some(suffix) = crate::i18n::default_library_suffix(&self.name)
         {
-            return format!("{}{suffix}", crate::tr(STOCK_NAME));
+            return format!("{}{suffix}", tr(STOCK_NAME));
         }
         self.name.clone()
     }
@@ -201,6 +201,9 @@ pub(crate) struct Libraries {
     /// The sets' file of the library held, if it is there but couldn't be read as this session opened
     /// the libraries (nor set aside): the library held only stands in for it, and is never kept over it.
     unread: Option<PathBuf>,
+    /// What to tell of the library held having come in place of one that couldn't be read, until it is
+    /// told ([`CanvasSession::take_brushes_unread`]).
+    said: Option<&'static str>,
 }
 
 impl Default for Libraries {
@@ -212,6 +215,7 @@ impl Default for Libraries {
             dir: None,
             read: Vec::new(),
             unread: None,
+            said: None,
         }
     }
 }
@@ -324,8 +328,7 @@ fn index_in(text: &str) -> Option<(Vec<Entry>, String)> {
         // an entry whose card can't be read keeps its id and name
         let read = serde_json::from_value::<Entry>(entry.clone()).ok().or_else(|| {
             let id = entry.get("id")?.as_str()?.to_owned();
-            let name =
-                entry.get("name").and_then(serde_json::Value::as_str).unwrap_or_else(|| crate::tr(NEW_NAME)).to_owned();
+            let name = entry.get("name").and_then(serde_json::Value::as_str).unwrap_or_else(|| tr(NEW_NAME)).to_owned();
             let stock = entry.get("stock").and_then(serde_json::Value::as_bool).unwrap_or(false);
             Some(Entry { id, name, stock_name: None, stock, sets: Vec::new() })
         });
@@ -335,7 +338,7 @@ fn index_in(text: &str) -> Option<(Vec<Entry>, String)> {
         }
         read.name = read.name.trim().chars().take(256).collect();
         if read.name.is_empty() {
-            read.name = unique_in(&list, crate::tr(NEW_NAME));
+            read.name = unique_in(&list, tr(NEW_NAME));
         }
         list.push(read);
     }
@@ -369,7 +372,7 @@ fn libraries_in(dir: &Path) -> (Vec<Entry>, String) {
         .collect();
     found.sort_unstable();
     for n in found {
-        let name = unique_in(&list, crate::tr(NEW_NAME));
+        let name = unique_in(&list, tr(NEW_NAME));
         list.push(Entry { id: format!("lib-{n}"), name, stock_name: Some(false), stock: false, sets: Vec::new() });
     }
     (list, FIRST.to_owned())
@@ -498,7 +501,7 @@ impl CanvasSession {
         }
         let entry = Entry {
             id: id.clone(),
-            name: unique_in(&list, crate::tr(NEW_NAME)),
+            name: unique_in(&list, tr(NEW_NAME)),
             stock_name: Some(false),
             stock: false,
             sets: Vec::new(),
@@ -610,13 +613,8 @@ impl CanvasSession {
         }
         let stock = !list.iter().any(|e| e.stock);
         let card = shelf.iter().map(|set| CardSet::of_set(set, &shipped, None)).collect();
-        let entry = Entry {
-            id: id.clone(),
-            name: unique_in(&list, crate::tr(STOCK_NAME)),
-            stock_name: Some(true),
-            stock,
-            sets: card,
-        };
+        let entry =
+            Entry { id: id.clone(), name: unique_in(&list, tr(STOCK_NAME)), stock_name: Some(true), stock, sets: card };
         self.update_index(&dir, |list, _| list.push(entry)).then(|| self.place_of(&id)).flatten()
     }
 }
@@ -857,6 +855,7 @@ impl CanvasSession {
                 dir: Some(dir.to_path_buf()),
                 read: Vec::new(),
                 unread: None,
+                said: None,
             };
         }
         let (mut sets, mut choices) = files(dir, &current);
@@ -874,11 +873,27 @@ impl CanvasSession {
             if why == Unread::Damaged {
                 crate::storage::set_unreadable_aside(&sets);
             }
-            if crate::storage::holds_something(&sets) {
-                self.shared.lock().libraries.unread = Some(sets.clone());
+            let stands_in = crate::storage::holds_something(&sets);
+            let mut st = self.shared.lock();
+            if stands_in {
+                st.libraries.unread = Some(sets.clone());
+                st.libraries.said = Some(tr(
+                    "The brush library can't be read right now, so the one ProCraft comes with is shown. \
+                     Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+                ));
+            } else if why == Unread::Damaged {
+                st.libraries.said =
+                    Some(tr("The brush library couldn't be read, so the one ProCraft comes with is in its place."));
             }
         }
         (sets, choices, read.is_ok())
+    }
+
+    /// What to tell of the brushes just opened ([`CanvasSession::open_brushes`]): the person's own
+    /// library couldn't be read, and the one the app comes with is in its place, or stands in for it.
+    /// Once for each opening, and none if theirs was read, or there was none.
+    pub fn take_brushes_unread(&self) -> Option<String> {
+        self.shared.lock().libraries.said.take().map(str::to_owned)
     }
 
     /// Whether the library in use only stands in for the person's own, there but not readable as the
@@ -928,7 +943,7 @@ impl CanvasSession {
             return None;
         }
         let name = name.trim();
-        let name = unique_in(&list, if name.is_empty() { crate::tr(NEW_NAME) } else { name });
+        let name = unique_in(&list, if name.is_empty() { tr(NEW_NAME) } else { name });
         let card = sets.iter().map(|set| CardSet::of_set(set, &[], None)).collect();
         let entry = Entry { id: id.clone(), name, stock_name: Some(false), stock: false, sets: card };
         (self.update_index(&dir, |list, _| list.push(entry)) && self.bring_into_use(&dir, &id)).then_some(0)

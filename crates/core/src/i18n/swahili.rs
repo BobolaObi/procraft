@@ -1730,6 +1730,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Paleti haikuweza kuhamishwa."),
     ("The palettes couldn't be kept.", "Paleti hazikuweza kuhifadhiwa."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Paleti hazikuweza kusomwa, kwa hiyo zile zinazokuja na ProCraft zimechukua nafasi yake.",
+    ),
     ("The pen is set to erase", "Kalamu imewekwa kufuta"),
     ("The pen is set to smudge", "Kalamu imewekwa kusambaza rangi"),
     (

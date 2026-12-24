@@ -3256,8 +3256,12 @@ mod keeping {
         let cut = &whole[..whole.len() / 2];
         std::fs::write(&file, cut).unwrap();
 
+        assert_eq!(first.take_brushes_unread(), None, "a first start");
         let next = CanvasSession::new(32, 32);
         assert!(!next.open_brushes(path.clone()), "it can't be read");
+        let told = next.take_brushes_unread().expect("nothing told of a library that went");
+        assert!(told.starts_with("The brush library couldn't be read"), "{told}");
+        assert_eq!(next.take_brushes_unread(), None, "told twice");
         next.new_brush_set();
         assert!(next.keep_brushes(path));
         let aside = std::fs::read(dir.join(format!("{}.unreadable", super::LIBRARY_FILE))).ok();

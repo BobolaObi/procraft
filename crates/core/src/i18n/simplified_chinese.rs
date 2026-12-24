@@ -1571,6 +1571,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "无法导出调色板。"),
     ("The palettes couldn't be kept.", "无法保存调色板。"),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "无法读取调色板，因此已由 ProCraft 自带的调色板代替。",
+    ),
     ("The pen is set to erase", "笔已设为擦除"),
     ("The pen is set to smudge", "笔已设为涂抹"),
     ("The pen opens the copy and paste menu while □ is held down", "按住 □ 并用笔轻点可打开复制和粘贴菜单"),

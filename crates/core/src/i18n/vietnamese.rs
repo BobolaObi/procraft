@@ -1673,6 +1673,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Không xuất được bảng màu."),
     ("The palettes couldn't be kept.", "Không lưu được các bảng màu."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Không đọc được các bảng màu, nên các bảng màu đi kèm ProCraft được dùng thay thế.",
+    ),
     ("The pen is set to erase", "Bút đang được đặt để tẩy"),
     ("The pen is set to smudge", "Bút đang được đặt để miết màu"),
     ("The pen opens the copy and paste menu while □ is held down", "Giữ □ rồi chạm bút để mở menu sao chép và dán"),

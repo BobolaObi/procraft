@@ -103,6 +103,9 @@ class PocketPaletteStore(private val scope: CoroutineScope, private val app: App
         if (store.takeFailure() != null) say(tr("Palettes"), tr("couldn't be kept"))
     }
 
+    /** What to tell, once, of palettes that couldn't be read as the app started. */
+    fun takeUnread(): String? = store.takeUnread()
+
     /** Create new palette: an empty one named Untitled at the top of the list, made active. */
     fun createNew() {
         store.add()

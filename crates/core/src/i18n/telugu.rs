@@ -1595,6 +1595,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "ప్యాలెట్‌ను ఎగుమతి చేయలేకపోయాం."),
     ("The palettes couldn't be kept.", "ప్యాలెట్‌లను సేవ్ చేయలేకపోయాం."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "ప్యాలెట్‌లను చదవలేకపోయాం, కాబట్టి వాటి స్థానంలో ProCraft తో వచ్చే ప్యాలెట్‌లు ఉన్నాయి.",
+    ),
     ("The pen is set to erase", "పెన్ తుడిచేలా సెట్ చేయబడింది"),
     ("The pen is set to smudge", "పెన్ రంగు పరిచేలా సెట్ చేయబడింది"),
     ("The pen opens the copy and paste menu while □ is held down", "□ పట్టుకుని పెన్‌తో తాకితే కాపీ, పేస్ట్ మెనూ తెరుచుకుంటుంది"),

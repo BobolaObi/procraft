@@ -430,7 +430,7 @@ impl Gallery {
 
     /// The gallery of the artworks kept in `store`.
     pub(crate) fn with_store(store: Arc<ArtworkStore>) -> Gallery {
-        let presets = presets_from_json(std::fs::read_to_string(presets_path()).ok());
+        let presets = presets_from_json(crate::kept_files::read(PRESETS));
         let mut gallery = Gallery {
             store,
             bringing: None,
@@ -548,11 +548,7 @@ impl Gallery {
     }
 
     fn keep_presets(&self) {
-        if let Err(e) =
-            crate::files::write_whole(&presets_path(), procraft_core::presets_json(self.presets.clone()).as_bytes())
-        {
-            log::warn!("keeping the presets: {e}");
-        }
+        crate::kept_files::keep(PRESETS, &procraft_core::presets_json(self.presets.clone()));
     }
 
     /// The folder new artworks go in: the stack open's, or the gallery's.
@@ -2616,9 +2612,8 @@ fn one_line(
     crate::look::layout_job(ui.painter(), job)
 }
 
-fn presets_path() -> std::path::PathBuf {
-    crate::files::app_dir().join("presets.json")
-}
+/// The app's file the canvas sizes of New Canvas are kept in.
+const PRESETS: &str = "presets.json";
 
 /// The most memory (bytes) an animation's frames take in Preview: past it they are smaller.
 const PLAYED_MOST: f64 = 256e6;

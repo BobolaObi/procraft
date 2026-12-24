@@ -50,6 +50,7 @@ mod icons;
 mod input;
 mod interface_glide;
 mod interface_pass;
+mod kept_files;
 mod last_save;
 mod layer_choice;
 mod layers;

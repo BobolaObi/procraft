@@ -1736,6 +1736,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "Hindi na-export ang paleta."),
     ("The palettes couldn't be kept.", "Hindi na-save ang mga paleta."),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "Hindi mabasa ang mga paleta, kaya ang mga kasama ng ProCraft ang nasa lugar ng mga ito.",
+    ),
     ("The pen is set to erase", "Nakatakda ang pen na magbura"),
     ("The pen is set to smudge", "Nakatakda ang pen na magkalat ng kulay"),
     (

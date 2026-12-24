@@ -1631,6 +1631,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ),
     ("The palette couldn't be exported.", "ਪੈਲੇਟ ਐਕਸਪੋਰਟ ਨਹੀਂ ਹੋ ਸਕੀ।"),
     ("The palettes couldn't be kept.", "ਪੈਲੇਟਾਂ ਸੇਵ ਨਹੀਂ ਹੋ ਸਕੀਆਂ।"),
+    (
+        "The palettes couldn't be read, so the ones ProCraft comes with are in their place.",
+        "ਪੈਲੇਟਾਂ ਪੜ੍ਹੀਆਂ ਨਹੀਂ ਜਾ ਸਕੀਆਂ, ਇਸ ਲਈ ਉਹਨਾਂ ਦੀ ਥਾਂ ProCraft ਨਾਲ ਆਉਣ ਵਾਲੀਆਂ ਪੈਲੇਟਾਂ ਹਨ।",
+    ),
     ("The pen is set to erase", "ਪੈੱਨ ਮਿਟਾਉਣ ਲਈ ਸੈੱਟ ਹੈ"),
     ("The pen is set to smudge", "ਪੈੱਨ ਰੰਗ ਫੈਲਾਉਣ ਲਈ ਸੈੱਟ ਹੈ"),
     ("The pen opens the copy and paste menu while □ is held down", "□ ਦਬਾ ਕੇ ਪੈੱਨ ਨਾਲ ਕਾਪੀ ਅਤੇ ਪੇਸਟ ਮੀਨੂ ਖੋਲ੍ਹੋ"),

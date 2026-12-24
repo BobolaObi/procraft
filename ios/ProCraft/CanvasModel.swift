@@ -498,6 +498,11 @@ final class CanvasModel {
             }
             self?.refreshFlags()
         }
+        // brushes or palettes of theirs that couldn't be read, the app's own in their place
+        let unread = [session.takeBrushesUnread(), Self.paletteStore.takeUnread()].compactMap { $0 }
+        if !unread.isEmpty {
+            showNotice(unread.joined(separator: "\n\n"), warning: true)
+        }
     }
 
     deinit {
