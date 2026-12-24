@@ -1164,28 +1164,56 @@ final class CanvasModel {
         }
     }
 
+    /// What a waiting brush file's name begins with while it is read (its own begins with a UUID), and
+    /// while it is read once more, the app having ended during the first reading.
+    private static let brushFileReading = "reading-"
+    private static let brushFileReadAgain = "again-"
+
+    /// Where the brush files waiting for a canvas are read, one canvas's after another's.
+    private static let brushFiles = DispatchQueue(label: brushFileReading, qos: .userInitiated)
+
     /// Brush files brought in with no artwork open join the library now: off the main thread, each
     /// read a brush at a time (a big set is never held whole), oldest first. A file whose brushes
-    /// haven't joined yet stays for the next canvas if this one closes first.
+    /// haven't joined yet stays for the next canvas if this one closes first. One the app ended during
+    /// the reading of (closed by the person, or the file too big for the memory) is read once more; if
+    /// it ends again, the file is let go and named, not read again at every artwork opened.
     private func addPendingBrushes() {
         let session = session
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        Self.brushFiles.async { [weak self] in
             let manager = FileManager.default
-            let files = ((try? manager.contentsOfDirectory(at: Gallery.pendingBrushes, includingPropertiesForKeys: [.creationDateKey])) ?? [])
+            let waiting = (try? manager.contentsOfDirectory(at: Gallery.pendingBrushes, includingPropertiesForKeys: [.creationDateKey])) ?? []
+            // (no other reading of them goes on: the app ended during that of one still marked)
+            for file in waiting where file.lastPathComponent.hasPrefix(Self.brushFileReadAgain) {
+                try? manager.removeItem(at: file)
+                let name = String(file.lastPathComponent.dropFirst(Self.brushFileReadAgain.count + 37))
+                AppLog.warn("ProCraft", "a brush file let go: the app ended twice as it was read")
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.showNotice(tr("{0}: this file couldn't be read.", name), warning: true)
+                }
+            }
+            let files = waiting.filter { !$0.lastPathComponent.hasPrefix(Self.brushFileReadAgain) }
                 .sorted { a, b in
                     let at = { (u: URL) in (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }
                     return at(a) < at(b)
                 }
-            for file in files {
+            for waits in files {
                 guard self != nil else { return }
+                let again = waits.lastPathComponent.hasPrefix(Self.brushFileReading)
+                let own = String(waits.lastPathComponent.dropFirst(again ? Self.brushFileReading.count : 0))
                 // the name it came with, after what kept it apart
-                let name = String(file.lastPathComponent.dropFirst(37))
+                let name = String(own.dropFirst(37))
+                let folder = waits.deletingLastPathComponent()
+                let file = folder.appendingPathComponent(own)
+                let marked = folder.appendingPathComponent((again ? Self.brushFileReadAgain : Self.brushFileReading) + own)
+                guard (try? manager.moveItem(at: waits, to: marked)) != nil else { continue }
                 let reading = BrushFileReading()
-                let read = readBrushesFile(path: file.path, fileName: name, reading: nil)
+                let read = readBrushesFile(path: marked.path, fileName: name, reading: nil)
                 if let read {
                     DeviceMemory.tell()
                     session.makeEngineBrushes(read: read, reading: reading)
                 }
+                try? manager.moveItem(at: marked, to: file)
                 DispatchQueue.main.async {
                     // the artwork left meanwhile: the file waits for the next one's canvas
                     guard let self, OpenCanvas.shared.model === self else { return }

@@ -61,30 +61,32 @@ enum VideoWriter {
         let layout = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         var whole = true
         for n in 0 ..< count {
-            // an encoder that stops taking frames is given up on, not waited for for good
-            let waitFrom = Date()
-            while !input.isReadyForMoreMediaData, writer.status == .writing, Date().timeIntervalSince(waitFrom) < encoderPatience {
-                Thread.sleep(forTimeInterval: 0.002)
+            // what a frame leaves behind (its picture, read and decoded) goes with it: a video's
+            // thousands kept until the last one is made are more than the iPad has memory for
+            let taken: Bool = autoreleasepool {
+                // an encoder that stops taking frames is given up on, not waited for for good
+                let waitFrom = Date()
+                while !input.isReadyForMoreMediaData, writer.status == .writing, Date().timeIntervalSince(waitFrom) < encoderPatience {
+                    Thread.sleep(forTimeInterval: 0.002)
+                }
+                if !input.isReadyForMoreMediaData {
+                    AppLog.warn("ProCraft", "a \(width)x\(height) video's encoder took no frame for \(Int(encoderPatience)) s at frame \(n) of \(count): given up on")
+                }
+                var made: CVPixelBuffer?
+                guard writer.status == .writing, let pool = adaptor.pixelBufferPool,
+                      CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made
+                else { return false }
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let context = CGContext(
+                    data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space, bitmapInfo: layout
+                )
+                let drawn = context.map { draw(n, $0) } ?? false
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                let at = CMTime(value: Int64(n) * Int64(rate.seconds), timescale: CMTimeScale(max(rate.frames, 1)))
+                return drawn && adaptor.append(buffer, withPresentationTime: at)
             }
-            if !input.isReadyForMoreMediaData {
-                AppLog.warn("ProCraft", "a \(width)x\(height) video's encoder took no frame for \(Int(encoderPatience)) s at frame \(n) of \(count): given up on")
-            }
-            var made: CVPixelBuffer?
-            guard writer.status == .writing, let pool = adaptor.pixelBufferPool,
-                  CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made
-            else {
-                whole = false
-                break
-            }
-            CVPixelBufferLockBaseAddress(buffer, [])
-            let context = CGContext(
-                data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
-                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space, bitmapInfo: layout
-            )
-            let drawn = context.map { draw(n, $0) } ?? false
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            let at = CMTime(value: Int64(n) * Int64(rate.seconds), timescale: CMTimeScale(max(rate.frames, 1)))
-            guard drawn, adaptor.append(buffer, withPresentationTime: at) else {
+            guard taken else {
                 whole = false
                 break
             }

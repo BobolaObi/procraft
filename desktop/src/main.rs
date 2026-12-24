@@ -164,6 +164,22 @@ impl Importing {
         let reading = std::thread::spawn(move || files::open_artwork_files(paths));
         Some(Importing { since: Instant::now(), stage: ImportStage::Reading(reading), folder, rest: artworks })
     }
+
+    /// The files `paths`, picked together, brought in into `folder` after any already coming in: a
+    /// model takes the files picked with it; else each is an artwork of its own, the one before kept
+    /// (closed) as the next comes in.
+    fn add(importing: &mut Option<Importing>, paths: Vec<std::path::PathBuf>, folder: Option<String>) {
+        let artworks: std::collections::VecDeque<Vec<std::path::PathBuf>> =
+            if paths.iter().any(|p| files::is_model_file(p)) {
+                [paths].into()
+            } else {
+                paths.into_iter().map(|p| vec![p]).collect()
+            };
+        match importing {
+            Some(importing) => importing.rest.extend(artworks),
+            None => *importing = Importing::next(artworks, folder),
+        }
+    }
 }
 
 /// On a laptop of two GPUs, the drivers give OpenGL the discrete one when the app says so with these
@@ -1708,19 +1724,7 @@ impl App {
         if !brushes.is_empty() {
             files::keep_pending_brushes(&brushes);
         }
-        // a model takes the files picked with it; else each is an artwork of its own, the one
-        // before kept (closed) as the next comes in
-        let artworks: std::collections::VecDeque<Vec<std::path::PathBuf>> =
-            if paths.iter().any(|p| files::is_model_file(p)) {
-                [paths].into()
-            } else {
-                paths.into_iter().map(|p| vec![p]).collect()
-            };
-        // after any already coming in
-        match &mut self.importing {
-            Some(importing) => importing.rest.extend(artworks),
-            None => self.importing = Importing::next(artworks, folder),
-        }
+        Importing::add(&mut self.importing, paths, folder);
     }
 
     /// Starts reading the artwork in gallery folder `dir` on a thread of its own, to open it (to
@@ -2153,15 +2157,12 @@ impl App {
                 self.ui.started_new();
                 None
             }
-            // one picked, beside it: read on a thread of its own as the gallery's Import does (a
-            // big file takes seconds), this one open meanwhile and kept as that one opens
+            // those picked, beside it: each read on a thread of its own as the gallery's Import
+            // does (a big file takes seconds), this one open meanwhile and kept as the first opens
             Action::Open => {
                 if let Some(paths) = files::pick_artwork_files(&[]) {
                     let folder = self.artwork_folder();
-                    match &mut self.importing {
-                        Some(importing) => importing.rest.push_back(paths),
-                        None => self.importing = Importing::next([paths].into(), folder),
-                    }
+                    Importing::add(&mut self.importing, paths, folder);
                 }
                 None
             }
@@ -2227,6 +2228,32 @@ fn redraw_paced(window: &Window, last_frame: Instant, gap: Duration, later: &mut
 
 #[cfg(test)]
 mod tests {
+    /// Every file picked together comes in, one after another (Open read the first and left the rest out
+    /// with nothing said), after those already coming in; a model still takes the files picked with it.
+    #[test]
+    fn every_file_picked_together_comes_in() {
+        use super::{ImportStage, Importing};
+        let dir = std::env::temp_dir().join(format!("procraft-open-several-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = |name: &str| {
+            let path = dir.join(name);
+            image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 255])).save(&path).unwrap();
+            path
+        };
+        let mut importing = None;
+        Importing::add(&mut importing, vec![picture("a.png"), picture("b.png"), picture("c.png")], None);
+        Importing::add(&mut importing, vec![dir.join("cat.obj"), dir.join("cat.mtl")], None);
+        let Importing { stage, rest, .. } = importing.unwrap();
+        let ImportStage::Reading(reading) = stage else { panic!("the first isn't read") };
+        let (first, _) = reading.join().unwrap().expect("the first picture opens");
+        assert_eq!((first.info().width, first.info().height), (4, 2));
+        let names = |paths: &Vec<std::path::PathBuf>| {
+            paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(rest.iter().map(names).collect::<Vec<_>>(), ["b.png", "c.png", "cat.obj cat.mtl"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The title marks an artwork with changes no save has yet, and is looked at again a second
     /// later until one has them; then not again. Looking at it again only sets the title if it
     /// changed, and asks for nothing to be drawn (no frame comes of it: on OpenGL a frame's swap
