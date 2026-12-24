@@ -1098,6 +1098,28 @@ pub fn screen_box(corners: Vec<f32>, view: Vec<f32>, density: f32) -> Option<Scr
     })
 }
 
+/// Whether (`x`, `y`) is inside the four `corners` (x, y pairs, in order round the box, turned or
+/// distorted as they may be).
+fn inside(corners: &[f32], x: f32, y: f32) -> bool {
+    let (points, _) = corners.as_chunks::<2>();
+    let next = points.iter().cycle().skip(1);
+    // (a line to the right of the point crosses the sides an odd number of times)
+    let crossed = |(a, b): (&[f32; 2], &[f32; 2])| {
+        (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+    };
+    points.iter().zip(next).filter(|sides| crossed(*sides)).count() % 2 == 1
+}
+
+/// How near a corner or an edge's node a touch inside the box must land to take it (window pixels):
+/// as outside, but in a narrow box a third of its shorter side, so its middle still moves it.
+fn reach_inside(shown: &ScreenBox, density: f32) -> f32 {
+    let (points, _) = shown.edges.as_chunks::<2>();
+    let across = |a: usize, b: usize| {
+        points.get(a).zip(points.get(b)).map_or(f32::MAX, |(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+    };
+    (GRAB_RADIUS * density).min(across(0, 2).min(across(1, 3)) / 3.0)
+}
+
 /// The handle a touch at window point (`x`, `y`) takes on the box `shown`: the nearest node within
 /// reach, otherwise a move.
 #[uniffi::export]
@@ -1115,8 +1137,9 @@ pub fn handle_at(shown: ScreenBox, x: f32, y: f32, density: f32) -> TransformHan
         .into_iter()
         .filter_map(|(h, at)| at.map(|(px, py)| (h, (px - x).hypot(py - y))))
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    let reach = if inside(&shown.corners, x, y) { reach_inside(&shown, density) } else { GRAB_RADIUS * density };
     match nearest {
-        Some((h, d)) if d <= GRAB_RADIUS * density => h,
+        Some((h, d)) if d <= reach => h,
         _ => TransformHandle::Move,
     }
 }
@@ -1150,6 +1173,53 @@ mod handles {
     fn transforms_filter_bilinear_until_another_is_chosen() {
         let s = CanvasSession::new(32, 32);
         assert_eq!(s.shared.lock().interpolation, Interpolation::Bilinear);
+    }
+
+    /// The nodes of a box `w` x `h` at (100, 100), turned by `angle` about its middle, two pixels a point.
+    fn shown_box(w: f32, h: f32, angle: f32) -> (ScreenBox, impl Fn(f32, f32) -> (f32, f32)) {
+        let (sin, cos) = angle.sin_cos();
+        let at = move |x: f32, y: f32| {
+            let (dx, dy) = (x - w / 2.0, y - h / 2.0);
+            (100.0 + w / 2.0 + dx * cos - dy * sin, 100.0 + h / 2.0 + dx * sin + dy * cos)
+        };
+        let flat = |points: &[(f32, f32)]| points.iter().flat_map(|p| <[f32; 2]>::from(at(p.0, p.1))).collect();
+        let shown = ScreenBox {
+            corners: flat(&[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]),
+            edges: flat(&[(w / 2.0, 0.0), (w, h / 2.0), (w / 2.0, h), (0.0, h / 2.0)]),
+            rotate: flat(&[(w / 2.0, -ROTATE_LIFT * 2.0)]),
+            turn: flat(&[(w / 2.0, h + TURN_DROP * 2.0)]),
+            up: vec![sin, -cos],
+        };
+        (shown, at)
+    }
+
+    #[test]
+    fn a_narrow_box_is_moved_by_its_inside_and_scaled_by_its_nodes() {
+        for angle in [0.0, 0.5, 2.0] {
+            // 25 x 200 points
+            let (shown, at) = shown_box(50.0, 400.0, angle);
+            let taken = |x: f32, y: f32| {
+                let (x, y) = at(x, y);
+                handle_at(shown.clone(), x, y, 2.0)
+            };
+            for y in [20.0, 100.0, 200.0, 300.0, 380.0] {
+                assert_eq!(taken(25.0, y), TransformHandle::Move, "{angle}: inside at {y}");
+            }
+            assert_eq!(taken(4.0, 4.0), TransformHandle::Corner { index: 0 });
+            assert_eq!(taken(46.0, 200.0), TransformHandle::Edge { index: 1 });
+            // beside it, a node is taken from as far as ever
+            assert_eq!(taken(-60.0, 200.0), TransformHandle::Edge { index: 3 });
+            assert_eq!(taken(110.0, 410.0), TransformHandle::Corner { index: 2 });
+            assert_eq!(taken(25.0, -60.0), TransformHandle::Rotate);
+            // a roomy box's nodes are taken from as far inside as outside
+            let (shown, at) = shown_box(600.0, 600.0, angle);
+            for (x, y) in [(50.0, 50.0), (-50.0, -50.0)] {
+                let (x, y) = at(x, y);
+                assert_eq!(handle_at(shown.clone(), x, y, 2.0), TransformHandle::Corner { index: 0 });
+            }
+            let (x, y) = at(60.0, 60.0);
+            assert_eq!(handle_at(shown.clone(), x, y, 2.0), TransformHandle::Move);
+        }
     }
 
     #[test]
