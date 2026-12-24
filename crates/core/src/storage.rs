@@ -351,6 +351,7 @@ pub(crate) mod simulated {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     pub(crate) struct Disk {
         root: PathBuf,
@@ -441,13 +442,18 @@ pub(crate) mod simulated {
         }
     }
 
-    /// A disk that stands still now and then, as a tablet's storage or a busy PC's disk does: once in
-    /// each of so many files made or flushed, as long as `stalls` says, over and over.
+    /// A disk that stands still now and then, as a tablet's storage or a busy PC's disk does, for all
+    /// that is asked of it (a file made or flushed) meanwhile: as long as `stalls` says, over and over,
+    /// `between` after it last did. (By time, not by files: a drawing's saves write a file for each of
+    /// its strokes, so one that stood still at each ninth file took longer the longer the last had.)
     struct Slow {
         root: PathBuf,
-        stalls: Vec<std::time::Duration>,
-        each: usize,
-        asked: std::sync::atomic::AtomicUsize,
+        stalls: Vec<Duration>,
+        between: Duration,
+        /// How often it stood still, and until when it last did.
+        stood: Mutex<(usize, Option<Instant>)>,
+        /// When each file was made or flushed.
+        asked: Mutex<Vec<Instant>>,
     }
 
     static SLOW: Mutex<Vec<Arc<Slow>>> = Mutex::new(Vec::new());
@@ -457,23 +463,38 @@ pub(crate) mod simulated {
         let slow = SLOW.lock().unwrap_or_else(PoisonError::into_inner);
         let slow = slow.iter().find(|d| path.starts_with(&d.root)).cloned();
         let Some(slow) = slow else { return };
-        let n = slow.asked.fetch_add(1, Ordering::Relaxed);
-        if n.is_multiple_of(slow.each)
-            && let Some(long) = slow.stalls.get(n / slow.each % slow.stalls.len())
-        {
-            std::thread::sleep(*long);
-        }
+        let now = Instant::now();
+        slow.asked.lock().unwrap_or_else(PoisonError::into_inner).push(now);
+        let until = {
+            let mut stood = slow.stood.lock().unwrap_or_else(PoisonError::into_inner);
+            let (n, last) = *stood;
+            match last {
+                Some(until) if now < until + slow.between => until,
+                _ => {
+                    let until = now + slow.stalls.get(n % slow.stalls.len().max(1)).copied().unwrap_or_default();
+                    *stood = (n + 1, Some(until));
+                    until
+                }
+            }
+        };
+        std::thread::sleep(until.saturating_duration_since(now));
     }
 
     /// Such a disk at a folder (and in it), while this is held.
     pub(crate) struct SlowDisk(Arc<Slow>);
 
     impl SlowDisk {
-        pub(crate) fn at(root: &Path, each: usize, stalls: Vec<std::time::Duration>) -> SlowDisk {
-            let asked = std::sync::atomic::AtomicUsize::new(0);
-            let slow = Arc::new(Slow { root: root.to_path_buf(), stalls, each, asked });
+        pub(crate) fn at(root: &Path, between: Duration, stalls: Vec<Duration>) -> SlowDisk {
+            let (stood, asked) = (Mutex::new((0, None)), Mutex::default());
+            let slow = Arc::new(Slow { root: root.to_path_buf(), stalls, between, stood, asked });
             SLOW.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&slow));
             SlowDisk(slow)
+        }
+
+        /// The files made or flushed from `from` to `to`.
+        pub(crate) fn asked(&self, from: Instant, to: Instant) -> usize {
+            let asked = self.0.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            asked.iter().filter(|&&at| at >= from && at < to).count()
         }
     }
 

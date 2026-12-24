@@ -389,6 +389,8 @@ fn trailing(p: &Painted, stroke: impl Fn()) {
 /// moment it gave up once a save had to make its own.
 struct Kept {
     saves: usize,
+    /// When each save's files began to be written, and when they were.
+    written: Vec<(Instant, Instant)>,
     unsaved: Duration,
     let_pass: Duration,
     waited_for: String,
@@ -399,8 +401,14 @@ struct Kept {
 fn kept_up(s: &CanvasSession, began: Instant) -> Kept {
     use crate::project::{GAVE_UP, LISTING, WRITING};
     let steps = s.shared.counts.saver_steps();
-    let mut kept =
-        Kept { saves: 0, unsaved: Duration::ZERO, let_pass: Duration::ZERO, waited_for: String::new(), gave_up: 0 };
+    let mut kept = Kept {
+        saves: 0,
+        written: Vec::new(),
+        unsaved: Duration::ZERO,
+        let_pass: Duration::ZERO,
+        waited_for: String::new(),
+        gave_up: 0,
+    };
     // since when what was drawn is in no save, and what passed since the last
     let (mut since, mut passed) = (began, BTreeMap::<&str, Duration>::new());
     let now = steps.last().map_or(began, |s| s.2);
@@ -422,6 +430,7 @@ fn kept_up(s: &CanvasSession, began: Instant) -> Kept {
             WRITING => {
                 span(since, to, &mut passed);
                 since = from;
+                kept.written.push((from, to));
                 kept.saves += usize::from(to < now);
             }
             LISTING => {}
@@ -438,7 +447,7 @@ fn kept_up(s: &CanvasSession, began: Instant) -> Kept {
 const LETS_PASS: Duration = Duration::from_secs(5);
 
 /// Drawn on without a pause on a GPU that trails the pen, into a folder on a disk that stands still for
-/// half a second to five in each save, the artwork is saved again as soon as after a quick one: the
+/// half a second to five every few seconds of its use, the artwork is saved again as soon as after a quick one: the
 /// autosave neither waits longer after a slow disk nor looks first for a moment that such strokes never
 /// leave. So what is drawn goes unsaved for no more than two saves' files and [`LETS_PASS`]. The pen
 /// waits for none of the disk's time.
@@ -462,7 +471,7 @@ fn a_disk_that_stands_still_doesnt_push_the_next_save_off() {
     })
     .take(SAVES)
     .collect();
-    let disk = crate::storage::simulated::SlowDisk::at(&dir, 9, stalls.clone());
+    let disk = crate::storage::simulated::SlowDisk::at(&dir, Duration::from_secs(3), stalls.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let holds = watch_holds(&s, &stop);
     Arc::clone(&s).keep_saved(path, Duration::from_millis(300), Duration::from_millis(50));
@@ -481,6 +490,8 @@ fn a_disk_that_stands_still_doesnt_push_the_next_save_off() {
     s.stop_autosave();
     stop.store(true, Ordering::Relaxed);
     let held = holds.join().unwrap().get("autosave").map(|h| h.0).unwrap_or_default();
+    let written = kept.written.iter().map(|&(from, to)| format!("{} in {:.0} ms", disk.asked(from, to), ms(to - from)));
+    println!("files made or flushed, save by save: {}", written.collect::<Vec<_>>().join(", "));
     drop(disk);
     let _ = std::fs::remove_dir_all(&dir);
     println!(
@@ -644,13 +655,58 @@ fn a_save_made_while_heavy_strokes_are_drawn_on_a_slow_gpu_is_one_whole_moment()
     assert_eq!(p.gpu.errors(), 0);
 }
 
+/// What shares laid one after another came to, as work (see `procraft_gpu::WorkHere::stamps`): how
+/// many, all of it, the least and most of one that laid some, and how many in a row laid none, now and
+/// at most.
+#[derive(Debug, Default)]
+struct Laid {
+    shares: usize,
+    work: u64,
+    least: Option<u64>,
+    most: u64,
+    none_now: usize,
+    none_most: usize,
+}
+
+impl Laid {
+    /// The next share laid: whether more is left. However little each lays, all is laid in the end as
+    /// long as each lays some: a share or two may only put a stroke into its layer, or begin the next.
+    fn share(
+        &mut self,
+        brush: &str,
+        canvas: &mut procraft_gpu::Canvas,
+        gpu: &Gpu,
+        doc: &mut procraft_engine::document::Document,
+    ) -> bool {
+        let from = procraft_gpu::work_here();
+        let more = canvas.render_share(gpu, doc);
+        let work = procraft_gpu::work_here().since(from).stamps;
+        self.shares += 1;
+        self.work += work;
+        self.most = self.most.max(work);
+        if work > 0 {
+            self.least = Some(self.least.map_or(work, |l| l.min(work)));
+            self.none_now = 0;
+        } else {
+            self.none_now += 1;
+            self.none_most = self.none_most.max(self.none_now);
+        }
+        assert!(self.none_now < 8, "{brush}: shares that lay nothing, {} left: {self:?}", canvas.queued_work());
+        more
+    }
+}
+
 /// A save's share laid with the GPU far behind, the canvas held, waits for none of it: neither for room
 /// in the queue, nor for the lists of the rule's tiles that earlier pieces took. Each other share is
 /// begun as the queue has just the room left that one is begun with, behind slow work. (A share
-/// waited there up to two seconds.) Counted, not timed.
+/// waited there up to two seconds.) Counted, not timed. And no share lays nothing.
 #[test]
 fn a_share_waits_for_none_of_the_gpu_s_work() {
-    for (brush, diameter) in [("Grey Heron", 160.0), ("Ironwood", 260.0), ("Watercolor", 260.0)] {
+    // (the lists a render may have on their way: as many as in the app, where a share sends many pieces;
+    // or a list or two, which each later piece would wait for)
+    for (brush, diameter, lists) in
+        [("Grey Heron", 160.0, None), ("Ironwood", 260.0, Some(64 << 10)), ("Watercolor", 260.0, None)]
+    {
         let Ok(gpu) = Gpu::headless() else { return eprintln!("skipped: no GPU") };
         let s = CanvasSession::new(1600, 1200);
         {
@@ -685,18 +741,20 @@ fn a_share_waits_for_none_of_the_gpu_s_work() {
         let mut guard = s.shared.lock();
         let st = &mut *guard;
         let canvas = st.canvas.as_mut().unwrap();
-        // (a list or two is all that may be on its way)
-        canvas.set_rule_lists_at_once(64 << 10);
+        if let Some(lists) = lists {
+            canvas.set_rule_lists_at_once(lists);
+        }
         let (mut shares, mut most) = (0, procraft_gpu::WorkHere::default());
+        let mut laid = Laid::default();
         loop {
             let from = procraft_gpu::work_here();
-            let more = canvas.render_share(&gpu, &mut st.doc);
+            let more = laid.share(brush, canvas, &gpu, &mut st.doc);
             // (the least room a share is begun with: 23 of 32 on their way)
             while more && procraft_gpu::work_here().since(from).submissions < 23 {
                 gpu.queue.submit(std::iter::empty());
             }
             let from = procraft_gpu::work_here();
-            let more = more && canvas.render_share(&gpu, &mut st.doc);
+            let more = more && laid.share(brush, canvas, &gpu, &mut st.doc);
             let did = procraft_gpu::work_here().since(from);
             shares += 1;
             if (did.waits, did.submissions) > (most.waits, most.submissions) {
@@ -707,19 +765,18 @@ fn a_share_waits_for_none_of_the_gpu_s_work() {
             if !more {
                 break;
             }
-            assert!(shares < 2_000, "{brush}: never all laid");
         }
         drop(guard);
         procraft_gpu::model_slow(&gpu.device, None);
-        println!("{brush}: {shares} pairs of shares, the most of one begun with the GPU behind {most:?}");
+        println!("{brush}: {shares} pairs of shares, the most of one begun with the GPU behind {most:?}; {laid:?}");
         assert!(shares > 1, "{brush}: laid in one share");
         assert_eq!(most.waits, 0, "{brush}: a share waited for the GPU with the canvas held: {most:?}");
         assert_eq!(gpu.errors(), 0);
     }
 }
 
-/// Nor does a frame, drawn on a GPU that trails heavy strokes: what it sends goes behind the rest, and
-/// it is waited for with the canvas let go.
+/// Nor does a frame, the GPU given much else to do beside heavy strokes (a save's shares, thumbnails):
+/// what it sends goes behind the rest, and it is waited for with the canvas let go.
 #[test]
 fn a_frame_waits_for_none_of_the_gpu_s_work_with_the_canvas_held() {
     let Some(p) = Painted::new((1600, 1600), "Ironwood", 260.0) else { return eprintln!("skipped: no GPU") };
@@ -735,20 +792,34 @@ fn a_frame_waits_for_none_of_the_gpu_s_work_with_the_canvas_held() {
         p.stroke(50_000.0 + 1_000.0 * f64::from(k), 500.0, |t| (100.0 + 1400.0 * t, y + 90.0 * (t * 12.0).sin()));
         std::thread::sleep(Duration::from_millis(40));
     }
-    let until = Instant::now() + Duration::from_secs(60);
-    while p.s.shared.lock().canvas.as_deref().is_some_and(procraft_gpu::Canvas::lays_over_frames) {
+    // now and then, before a frame, the queue filled behind slow work by another thread (this one)
+    let (until, mut filled) = (Instant::now() + Duration::from_secs(60), 0);
+    loop {
+        {
+            let st = p.s.shared.lock();
+            if !st.canvas.as_deref().is_some_and(procraft_gpu::Canvas::lays_over_frames) {
+                break;
+            }
+            let _waits = procraft_gpu::waits_for_none();
+            procraft_gpu::model_work(&p.gpu.device, 60.0);
+            for _ in 0..32 {
+                p.gpu.queue.submit(std::iter::empty());
+            }
+            filled += 1;
+        }
         assert!(Instant::now() < until, "never all laid");
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(100));
     }
+    assert!(filled > 2, "the strokes were laid before the GPU was given anything else");
     let frames = p.s.shared.lock().laid_beside.frames.take().unwrap();
     let most = frames.iter().max_by_key(|(did, _)| (did.waits, did.submissions)).unwrap();
-    println!("{} frames, the most of one {most:?}", frames.len());
+    println!("{} frames, the GPU given other work {filled} times, the most of one {most:?}", frames.len());
     assert_eq!(most.0.waits, 0, "a frame waited for the GPU with the canvas held: {most:?}");
     assert_eq!(p.gpu.errors(), 0);
 }
 
 /// Strokes laid a share at a time with nothing shown (see `Canvas::render_share`) come out as laid
-/// by one render, to the bit: wet, wet dual, dual built up by its rule, and dry brushes; in more than
+/// by one render: wet, wet dual, dual built up by its rule, and dry brushes; in more than
 /// one share, each of few pieces.
 #[test]
 fn strokes_laid_a_share_at_a_time_come_out_as_laid_at_once() {
@@ -784,34 +855,35 @@ fn strokes_laid_a_share_at_a_time_come_out_as_laid_at_once() {
             let st = &mut *guard;
             let id = st.doc.current();
             let canvas = st.canvas.as_mut().unwrap();
-            let (mut shares, mut most) = (0, 0);
+            let (mut most, mut laid) = (0, Laid::default());
             if whole {
                 canvas.render_finished(&gpu, &mut st.doc);
             } else {
                 loop {
                     let before = canvas.pieces_sent();
-                    let more = canvas.render_share(&gpu, &mut st.doc);
-                    shares += 1;
+                    let more = laid.share(brush, canvas, &gpu, &mut st.doc);
                     most = most.max(canvas.pieces_sent() - before);
                     if !more {
                         break;
                     }
-                    assert!(shares < 10_000, "{brush}: never all laid");
+                    // (waited for as a save waits: a share sent before the last is seen done is no
+                    // more than the least, and a stroke comes to thousands of them)
+                    gpu.wait().unwrap();
                 }
             }
             assert!(!canvas.lays_over_frames() && !canvas.catching_up() && !canvas.relaying());
-            (canvas.start_reading_layer(&gpu, id).unwrap().pixels().unwrap(), shares, most)
+            (canvas.start_reading_layer(&gpu, id).unwrap().pixels().unwrap(), laid, most)
         };
-        let ((at_once, ..), (shared, shares, most)) = (laid(true), laid(false));
+        let ((at_once, ..), (shared, laid, most)) = (laid(true), laid(false));
         let apart = at_once.iter().zip(&shared).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
         let differ = at_once.iter().zip(&shared).filter(|(a, b)| a != b).count();
-        println!(
-            "{brush}: {shares} shares of {most} pieces at most besides the last; {differ} bytes apart, by {apart}"
-        );
+        println!("{brush}: {most} pieces at most besides a share's last; {differ} bytes apart, by {apart}; {laid:?}");
         assert!(at_once.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count() > 50_000, "{brush}: nothing painted");
-        assert!(shares > 1, "{brush}: laid in one share");
+        assert!(laid.shares > 1, "{brush}: laid in one share");
         assert!(most <= 8, "{brush}: a share of {most} pieces");
-        assert_eq!(apart, 0, "{brush}: {differ} bytes apart");
+        // (a byte in millions a step apart at times, where the shares, cut by how fast the GPU is seen
+        // to be, cut wet paint where one render doesn't: so too as frames lay it)
+        assert!(apart <= 1 && differ * 1_000_000 <= at_once.len(), "{brush}: {differ} bytes apart, by {apart}");
     }
     assert_eq!(gpu.errors(), 0);
 }

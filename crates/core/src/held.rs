@@ -150,7 +150,12 @@ impl CanvasWait {
     #[track_caller]
     pub(crate) fn made_up(long: Duration, ended: Instant, thread: &str, held: Duration) -> CanvasWait {
         let at = Location::caller();
-        CanvasWait { at, long, ended, behind: Some(Taken { at, thread: thread.into(), since: ended - held }) }
+        CanvasWait {
+            at,
+            long,
+            ended,
+            behind: Some(Taken { at, thread: thread.into(), id: std::thread::current().id(), since: ended - held }),
+        }
     }
 }
 

@@ -39,7 +39,8 @@ pub use fresh_check::FreshFound;
 pub use pass_times::PASS_TIMES_BYTES;
 pub use pass_times::{PASSES, Pass, PassTimesSaid};
 pub use slow_model::{
-    PixelRates, SlowModel, model_own_whiles, model_pixels, model_slow, model_slow_by_piece, take_most_behind,
+    PixelRates, SlowModel, model_own_whiles, model_pixels, model_slow, model_slow_by_piece, model_work,
+    take_most_behind,
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -47,6 +48,8 @@ use std::sync::{Arc, OnceLock};
 pub use work_here::{WorkHere, work_here};
 pub use work_said::WorkSaid;
 
+#[doc(hidden)]
+pub use canvas::ShownCost;
 pub use canvas::filter_layers::{FilterReach, FilterTable, LayerFilterProgram, MOST_LAYER_FILTER_VALUES};
 pub use canvas::history_file::{
     HistoryKept, HistoryNow, HistoryPiece, PendingPiece, PiecePixels, PieceReads, StepNow, fresh_history_key,
@@ -69,8 +72,6 @@ pub use canvas::{BoardMark, BoardQuad, BoardShown, BoardTexture, board_texture_b
 pub use canvas::{
     CanvasPaper, CarryFault, DisplayCheck, GREY_LOOK, PYRAMID_LEVELS, STROKES_AT_ONCE, ViewLook, pyramid_levels,
 };
-#[doc(hidden)]
-pub use canvas::ShownCost;
 pub use canvas::{PlaceFault, RuleFault, SecondWaited, WaitsFault, WindowFault, WindowStep, Windows};
 pub use choice::{
     GpuMemory, best_gpu, choose_gpu, gpu_memory, gpus_to_choose, know_gpu_memory, passed_over, prefer_gpu,

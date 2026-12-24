@@ -216,6 +216,13 @@ pub fn model_own_whiles(device: &wgpu::Device, whiles: &[f64]) {
     }
 }
 
+/// The next submission to the modelled `device` takes it `ms` more: other work it is given, for tests.
+pub fn model_work(device: &wgpu::Device, ms: f64) {
+    if let Some(m) = of(device) {
+        lock(&m).pending_ms += ms.max(0.0);
+    }
+}
+
 /// The furthest behind the modelled device was as work was sent to it, ms, since last asked: how long
 /// a frame sent right after would have waited for it. By the work sent and what of it was waited
 /// for: a computer busy with other things only lets the GPU catch up meanwhile.
