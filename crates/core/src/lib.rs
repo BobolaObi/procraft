@@ -2450,7 +2450,7 @@ pub(crate) struct Shared {
     /// while the frames take it (see [`Shared::pen_waits_for_frames`]), and whether there is any:
     /// taken by the next frame or the next input, never waited for (see
     /// [`CanvasSession::stroke_add`]).
-    queued: parking_lot::Mutex<QueuedInput>,
+    queued: Box<parking_lot::Mutex<QueuedInput>>,
     input_queued: std::sync::atomic::AtomicBool,
     /// The lag of the stroke being drawn, told in its line of the log as it ends (see
     /// `stroke_lag.rs`). Taken after `state` where both are held, never before it.
@@ -2499,7 +2499,7 @@ pub(crate) struct Shared {
     pub(crate) lands_on: pour::LandsOn,
     /// What the last frame was drawn with, for a slow frame's line in the log (read without the
     /// canvas's lock: see `log_notes.rs`).
-    pub(crate) frame_notes: log_notes::FrameNotes,
+    pub(crate) frame_notes: Box<log_notes::FrameNotes>,
     /// What the stroke's sound last went by, for its thread to go on with while a frame holds the
     /// canvas (see [`CanvasSession::stroke_sound`]).
     pub(crate) sound_read: parking_lot::Mutex<Option<stroke_sound::SoundRead>>,
@@ -4077,7 +4077,7 @@ impl CanvasSession {
                 lays_whole: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 studio_waits: std::sync::atomic::AtomicBool::new(false),
-                queued: parking_lot::Mutex::new(QueuedInput::default()),
+                queued: Box::default(),
                 input_queued: std::sync::atomic::AtomicBool::new(false),
                 stroke_lag: Box::default(),
                 frames_take_pen: std::sync::atomic::AtomicBool::new(false),
@@ -4101,7 +4101,7 @@ impl CanvasSession {
                 ),
                 cursor: cursor_turn::CursorTurns::default(),
                 lands_on: pour::LandsOn::default(),
-                frame_notes: log_notes::FrameNotes::default(),
+                frame_notes: Box::default(),
                 sound_read: parking_lot::Mutex::new(None),
                 _alive: activity::Alive::new(),
                 folders: Mutex::new(None),

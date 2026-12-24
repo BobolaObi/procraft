@@ -460,8 +460,11 @@ pub(crate) mod simulated {
 
     /// Waits where the disk `path` is on stands still.
     pub(crate) fn stall(path: &Path) {
-        let slow = SLOW.lock().unwrap_or_else(PoisonError::into_inner);
-        let slow = slow.iter().find(|d| path.starts_with(&d.root)).cloned();
+        // (the list let go before the wait: other tests' files aren't on this disk)
+        let slow = {
+            let all = SLOW.lock().unwrap_or_else(PoisonError::into_inner);
+            all.iter().find(|d| path.starts_with(&d.root)).cloned()
+        };
         let Some(slow) = slow else { return };
         let now = Instant::now();
         slow.asked.lock().unwrap_or_else(PoisonError::into_inner).push(now);
