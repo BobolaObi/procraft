@@ -1360,7 +1360,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R halten und ziehen"),
     ("RGB", "RGB"),
     ("Radial", "Radial"),
-    ("Randomise", "Zufallseinstellungen"),
+    ("Randomize", "Zufallseinstellungen"),
     ("Randomized", "Zufällig"),
     ("Rapid Undo Delay", "Verzögerung für schnelles Rückgängigmachen"),
     ("Rapid undo delay", "Verzögerung für schnelles Rückgängigmachen"),

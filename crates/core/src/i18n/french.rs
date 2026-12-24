@@ -1336,7 +1336,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Maintenir R et faire glisser"),
     ("RGB", "RVB"),
     ("Radial", "Radial"),
-    ("Randomise", "Réglages aléatoires"),
+    ("Randomize", "Réglages aléatoires"),
     ("Randomized", "Aléatoire"),
     ("Rapid Undo Delay", "Délai d'annulation rapide"),
     ("Rapid undo delay", "Délai d'annulation rapide"),

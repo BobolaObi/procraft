@@ -1312,7 +1312,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Shikilia R na uburute"),
     ("RGB", "RGB"),
     ("Radial", "Kutoka katikati"),
-    ("Randomise", "Weka bila mpangilio"),
+    ("Randomize", "Weka bila mpangilio"),
     ("Randomized", "Bila mpangilio"),
     ("Rapid Undo Delay", "Muda kati ya hatua za kutendua"),
     ("Rapid undo delay", "Muda kati ya hatua za kutendua"),

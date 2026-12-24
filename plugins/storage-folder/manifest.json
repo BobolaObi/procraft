@@ -1,7 +1,7 @@
 {
   "id": "io.github.artcraftandroid.storage-folder",
   "name": "Storage folder",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "minAppVersion": "0.0.8",
   "api": 1,
   "apps": {
@@ -28,7 +28,7 @@
       "labels": {
         "tooncraft": "Keep projects in a folder"
       },
-      "description": "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.",
+      "description": "Save a copy of your artworks to your folder",
       "descriptions": {
         "tooncraft": "After each save, the project is written to the folder as one file, named after it and kept up to date. A file there the app didn't write is never written over."
       },
@@ -43,7 +43,7 @@
       "labels": {
         "tooncraft": "Save exports there"
       },
-      "description": "A time-lapse video you export also goes into the folder.",
+      "description": "Save exported time-lapse videos there too",
       "descriptions": {
         "tooncraft": "An export you make also goes into the folder."
       },
@@ -55,7 +55,7 @@
       "key": "bring_in",
       "type": "feature",
       "label": "Bring in changes from the folder",
-      "description": "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.",
+      "description": "Careful: newer files in the folder replace the ones in your gallery",
       "descriptions": {
         "tooncraft": "Careful: as the projects screen opens, a newer file there replaces the app's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted."
       },
@@ -66,328 +66,328 @@
   ],
   "locales": {
     "ar": {
-      "A time-lapse video you export also goes into the folder.": "يوضع فيديو التسجيل الزمني في المجلد أيضا عند تصديره.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "بعد كل حفظ، يُكتب العمل الفني باسمه في المجلد كملف واحد مثل الملف الناتج عن المشاركة، ويظل محدّثا. لا يستبدل التطبيق الملفات التي لم ينشئها.",
       "Bring in changes from the folder": "استيراد التغييرات من المجلد",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "تنبيه: عند فتح المعرض، يستبدل الملف الأحدث في المجلد نسخة المعرض وتُستورد الملفات الجديدة. إذا تغيّرت النسختان، يُحتفظ بهما معا. لا يُحذف أي ملف من المجلد.",
       "Folder": "المجلد",
       "Keep artworks in a folder": "حفظ الأعمال الفنية في مجلد",
       "Save your artworks to a folder you choose.": "احفظ أعمالك في مجلد تختاره.",
       "Save time-lapse videos there": "حفظ فيديوهات التسجيل الزمني في المجلد",
       "Storage folder": "مجلد التخزين",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "لا يمكن الوصول إلى مجلد التخزين. اختار المجلد مرة أخرى على بطاقة لاستمرار استخدامه."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "لا يمكن الوصول إلى مجلد التخزين. اختار المجلد مرة أخرى على بطاقة لاستمرار استخدامه.",
+      "Save a copy of your artworks to your folder": "احفظ نسخة من أعمالك الفنية في مجلدك",
+      "Save exported time-lapse videos there too": "احفظ فيديوهات التسجيل الزمني المصدّرة هناك أيضا",
+      "Careful: newer files in the folder replace the ones in your gallery": "تنبيه: الملفات الأحدث في المجلد تحل محل التي في معرضك"
     },
     "bn": {
-      "A time-lapse video you export also goes into the folder.": "রপ্তানি করা টাইমল্যাপ্স ভিডিওটিও ওই ফোল্ডারে যাবে।",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "প্রতিবার সংরক্ষণে শিল্পকর্মের নামে ফোল্ডারে একটি ফাইল রাখা হয়, শেয়ার করার মতোই। ফাইলটি হালনাগাদ থাকে। অ্যাপ নিজে লেখেনি এমন কোনো ফাইল বদলায় না।",
       "Bring in changes from the folder": "ফোল্ডার থেকে পরিবর্তন আনুন",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "সতর্কতা: গ্যালারি খুললে ফোল্ডারের নতুন সংস্করণ গ্যালারির কপির জায়গা নেয় এবং নতুন ফাইল যোগ হয়। দুই জায়গাতেই বদল হলে দুই কপিই থাকে। ফোল্ডারের কোনো ফাইল মোছা হয় না।",
       "Folder": "ফোল্ডার",
       "Keep artworks in a folder": "শিল্পকর্ম ফোল্ডারে রাখুন",
       "Save your artworks to a folder you choose.": "আপনার বেছে নেওয়া ফোল্ডারে আর্টওয়ার্ক সেভ করুন।",
       "Save time-lapse videos there": "টাইমল্যাপ্স ভিডিও সেখানে রাখুন",
       "Storage folder": "স্টোরেজ ফোল্ডার",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "সংরক্ষণস্থল ফোল্ডারে প্রবেশ করা সম্ভব হয়নি। ব্যবহার চালিয়ে যাওয়ার জন্য ফোল্ডারটি তার কার্ড থেকে পুনরায় বেছে নিন।"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "সংরক্ষণস্থল ফোল্ডারে প্রবেশ করা সম্ভব হয়নি। ব্যবহার চালিয়ে যাওয়ার জন্য ফোল্ডারটি তার কার্ড থেকে পুনরায় বেছে নিন।",
+      "Save a copy of your artworks to your folder": "আপনার ফোল্ডারে শিল্পকর্মের একটি কপি রাখুন",
+      "Save exported time-lapse videos there too": "রপ্তানি করা টাইমল্যাপ্স ভিডিওও সেখানে রাখুন",
+      "Careful: newer files in the folder replace the ones in your gallery": "সতর্কতা: ফোল্ডারের নতুন ফাইল গ্যালারির ফাইলের জায়গা নেয়"
     },
     "de": {
-      "A time-lapse video you export also goes into the folder.": "Exportierte Zeitraffervideos werden ebenfalls in diesem Ordner gespeichert.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Nach jedem Speichern wird das Bild unter seinem Namen in den Ordner exportiert, genau wie über Teilen. Die Datei bleibt auf dem neuesten Stand. ProCraft überschreibt keine Dateien, die es nicht selbst erstellt hat.",
       "Bring in changes from the folder": "Änderungen aus dem Ordner übernehmen",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Beim Öffnen der Galerie ersetzt eine neuere Datei im Ordner die Kopie in der Galerie. Neue Dateien werden importiert. Wurden beide Kopien geändert, bleiben beide erhalten. Im Ordner wird nichts gelöscht.",
       "Folder": "Ordner",
       "Keep artworks in a folder": "Bilder in einem Ordner speichern",
       "Save your artworks to a folder you choose.": "Speichere deine Werke in einem Ordner deiner Wahl.",
       "Save time-lapse videos there": "Zeitraffervideos dort speichern",
       "Storage folder": "Speicherordner",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Der Speicherordner kann nicht erreicht werden.Wählen Sie den Ordner erneut auf seiner Karte aus, um ihn weiterhin zu verwenden."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Der Speicherordner kann nicht erreicht werden.Wählen Sie den Ordner erneut auf seiner Karte aus, um ihn weiterhin zu verwenden.",
+      "Save a copy of your artworks to your folder": "Speichere eine Kopie deiner Bilder in deinem Ordner",
+      "Save exported time-lapse videos there too": "Speichere exportierte Zeitraffervideos auch dort",
+      "Careful: newer files in the folder replace the ones in your gallery": "Vorsicht: Neuere Dateien im Ordner ersetzen die in deiner Galerie"
     },
     "es": {
-      "A time-lapse video you export also goes into the folder.": "Los videos a cámara rápida que exportes también irán a esa carpeta.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Cada vez que guardas una obra, se actualiza un archivo con su nombre en la carpeta y en el mismo formato que al compartirla. Los archivos ajenos a ProCraft se conservan.",
       "Bring in changes from the folder": "Importar cambios de la carpeta",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Al abrir la galería se añaden los archivos nuevos y la versión más reciente sustituye a la copia de la galería. Si ambas copias cambiaron, se guardan las dos. No se elimina ningún archivo de la carpeta.",
       "Folder": "Carpeta",
       "Keep artworks in a folder": "Guardar obras en una carpeta",
       "Save your artworks to a folder you choose.": "Guarda tus obras en la carpeta que elijas.",
       "Save time-lapse videos there": "Guardar allí los videos a cámara rápida",
       "Storage folder": "Carpeta de almacenamiento",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "No se puede acceder a la carpeta de almacenamiento, seleccione la carpeta de nuevo en su tarjeta para seguir usándola."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "No se puede acceder a la carpeta de almacenamiento, seleccione la carpeta de nuevo en su tarjeta para seguir usándola.",
+      "Save a copy of your artworks to your folder": "Guarda una copia de tus obras en tu carpeta",
+      "Save exported time-lapse videos there too": "Guarda allí también los videos a cámara rápida exportados",
+      "Careful: newer files in the folder replace the ones in your gallery": "Cuidado: los archivos más nuevos de la carpeta sustituyen a los de tu galería"
     },
     "fil": {
-      "A time-lapse video you export also goes into the folder.": "Sa folder din mapupunta ang mga time-lapse na i-export mo.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Tuwing sine-save ang gawa, ina-update ang isang file sa folder na may pangalan ng gawa at kapareho ang format ng ibinahaging kopya. Hindi papalitan ng ProCraft ang ibang file.",
       "Bring in changes from the folder": "Kunin ang mga pagbabago sa folder",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Pagbukas ng galerya, papasok ang mga bagong file at papalitan ng mas bagong file ang kopya sa galerya. Kapag nabago ang pareho, itatago ang dalawa. Walang buburahin sa folder.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Mag-save ng mga gawa sa folder",
       "Save your artworks to a folder you choose.": "I-save ang mga gawa mo sa folder na pipiliin mo.",
       "Save time-lapse videos there": "I-save roon ang mga video ng time-lapse",
       "Storage folder": "Folder ng storage",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Ang storage folder ay hindi maaaring maabot. Piliin ang folder muli sa kanyang card upang panatilihin ang paggamit nito."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Ang storage folder ay hindi maaaring maabot. Piliin ang folder muli sa kanyang card upang panatilihin ang paggamit nito.",
+      "Save a copy of your artworks to your folder": "Mag-save ng kopya ng mga gawa mo sa folder mo",
+      "Save exported time-lapse videos there too": "I-save din doon ang mga na-export na video ng time-lapse",
+      "Careful: newer files in the folder replace the ones in your gallery": "Ingat: pinapalitan ng mas bagong file sa folder ang nasa galerya mo"
     },
     "fr": {
-      "A time-lapse video you export also goes into the folder.": "Les vidéos en accéléré exportées sont aussi enregistrées dans ce dossier.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Après chaque enregistrement, la création est exportée sous son nom dans le dossier, comme avec Partager. Le fichier reste à jour. ProCraft n'écrase aucun fichier qu'il n'a pas créé.",
       "Bring in changes from the folder": "Appliquer les modifications du dossier",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "À l'ouverture de la galerie, une version plus récente dans le dossier remplace la copie de la galerie. Les nouveaux fichiers sont importés. Si les deux copies ont changé, elles sont toutes deux conservées. Aucun fichier du dossier n'est supprimé.",
       "Folder": "Dossier",
       "Keep artworks in a folder": "Conserver les créations dans un dossier",
       "Save your artworks to a folder you choose.": "Enregistrez vos œuvres dans le dossier de votre choix.",
       "Save time-lapse videos there": "Enregistrer les vidéos en accéléré dans ce dossier",
       "Storage folder": "Dossier de stockage",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Le dossier de stockage n'est pas accessible.Choisissez à nouveau le dossier sur sa carte pour continuer à l'utiliser."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Le dossier de stockage n'est pas accessible.Choisissez à nouveau le dossier sur sa carte pour continuer à l'utiliser.",
+      "Save a copy of your artworks to your folder": "Enregistrez une copie de vos créations dans votre dossier",
+      "Save exported time-lapse videos there too": "Enregistrez-y aussi les vidéos en accéléré exportées",
+      "Careful: newer files in the folder replace the ones in your gallery": "Attention : les fichiers plus récents du dossier remplacent ceux de la galerie"
     },
     "hi": {
-      "A time-lapse video you export also goes into the folder.": "एक्सपोर्ट किए गए टाइमलैप्स वीडियो भी उस फ़ोल्डर में सेव होंगे।",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "हर बार सेव करने पर कलाकृति अपने नाम से उसी फ़ॉर्मैट में फ़ोल्डर में जाती है जो 'शेयर करें' विकल्प इस्तेमाल करता है। फ़ाइल अपडेट रहती है। ProCraft किसी दूसरी ऐप की बनाई फ़ाइल नहीं बदलता।",
       "Bring in changes from the folder": "फ़ोल्डर के बदलाव इंपोर्ट करें",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "गैलरी खुलने पर फ़ोल्डर की नई फ़ाइल गैलरी की पुरानी कॉपी की जगह लेती है और नई कलाकृतियाँ इंपोर्ट होती हैं। अगर दोनों कॉपियाँ बदली हैं तो दोनों रहेंगी। फ़ोल्डर से कुछ नहीं हटता।",
       "Folder": "फ़ोल्डर",
       "Keep artworks in a folder": "कलाकृतियाँ फ़ोल्डर में रखें",
       "Save your artworks to a folder you choose.": "अपने आर्टवर्क अपनी पसंद के फ़ोल्डर में सहेजें।",
       "Save time-lapse videos there": "टाइमलैप्स वीडियो वहाँ सेव करें",
       "Storage folder": "स्टोरेज फ़ोल्डर",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "भंडारण फ़ोल्डर पहुँचा नहीं जा सका. इसका प्रयोग जारी रखने के लिए इसका कार्ड पर फ़ोल्डर को फिर से चुनें."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "भंडारण फ़ोल्डर पहुँचा नहीं जा सका. इसका प्रयोग जारी रखने के लिए इसका कार्ड पर फ़ोल्डर को फिर से चुनें.",
+      "Save a copy of your artworks to your folder": "अपनी कलाकृतियों की कॉपी अपने फ़ोल्डर में सेव करें",
+      "Save exported time-lapse videos there too": "एक्सपोर्ट किए गए टाइमलैप्स वीडियो भी वहीं सेव करें",
+      "Careful: newer files in the folder replace the ones in your gallery": "सावधान: फ़ोल्डर की नई फ़ाइलें गैलरी वाली फ़ाइलों की जगह लेती हैं"
     },
     "id": {
-      "A time-lapse video you export also goes into the folder.": "Video selang waktu yang diekspor juga disimpan ke folder.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Setiap kali disimpan, karya diekspor ke folder sebagai satu berkas, dengan format yang sama seperti di menu Bagikan. Berkas itu memakai nama karya dan terus diperbarui. Berkas lain di folder tidak akan ditimpa.",
       "Bring in changes from the folder": "Ambil perubahan dari folder",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Saat galeri dibuka, berkas yang lebih baru di folder menggantikan salinan galeri, dan berkas baru akan diimpor. Jika kedua salinan diubah, keduanya disimpan. Berkas di folder tidak akan dihapus.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Simpan karya di folder",
       "Save your artworks to a folder you choose.": "Simpan karya Anda ke folder pilihan Anda.",
       "Save time-lapse videos there": "Simpan video selang waktu di sana",
       "Storage folder": "Folder penyimpanan",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder penyimpanan tidak dapat diakses. Pilih folder lagi pada kartunya untuk terus menggunakannya."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder penyimpanan tidak dapat diakses. Pilih folder lagi pada kartunya untuk terus menggunakannya.",
+      "Save a copy of your artworks to your folder": "Simpan salinan karya ke folder Anda",
+      "Save exported time-lapse videos there too": "Simpan juga video selang waktu yang diekspor di sana",
+      "Careful: newer files in the folder replace the ones in your gallery": "Hati-hati: berkas yang lebih baru di folder menggantikan yang di galeri"
     },
     "it": {
-      "A time-lapse video you export also goes into the folder.": "La cartella conterrà anche i video timelapse che esporti.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "A ogni salvataggio, l'opera viene esportata in un unico file come dal menu Condividi. ProCraft lo aggiorna e gli assegna il nome dell'opera. I file già presenti e creati da altre app restano intatti.",
       "Bring in changes from the folder": "Importa modifiche dalla cartella",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Quando apri la galleria, i file più recenti nella cartella sostituiscono le copie in galleria e i file nuovi vengono importati. Se hai modificato entrambe le copie, verranno conservate entrambe. I file della cartella non vengono eliminati.",
       "Folder": "Cartella",
       "Keep artworks in a folder": "Conserva le opere in una cartella",
       "Save your artworks to a folder you choose.": "Salva le tue opere in una cartella a tua scelta.",
       "Save time-lapse videos there": "Salva lì i video timelapse",
       "Storage folder": "Cartella di archiviazione",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Non è possibile raggiungere la cartella di archiviazione.Scegli di nuovo la cartella sulla scheda per continuare a usarla."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Non è possibile raggiungere la cartella di archiviazione.Scegli di nuovo la cartella sulla scheda per continuare a usarla.",
+      "Save a copy of your artworks to your folder": "Salva una copia delle opere nella tua cartella",
+      "Save exported time-lapse videos there too": "Salva lì anche i video timelapse esportati",
+      "Careful: newer files in the folder replace the ones in your gallery": "Attenzione: i file più recenti nella cartella sostituiscono quelli in galleria"
     },
     "ja": {
-      "A time-lapse video you export also goes into the folder.": "書き出したタイムラプス動画もフォルダーに保存されます。",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "保存のたびに、「共有」と同じ形式で作品を1つのファイルに書き出します。作品名をファイル名に使い、保存のたびに更新します。ProCraftが作成していないファイルは上書きしません。",
       "Bring in changes from the folder": "フォルダーから変更を読み込む",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "ギャラリーを開くと、フォルダー内の新しいファイルを読み込み、より新しいファイルがある作品は差し替えます。両方を編集した場合は両方のコピーを残します。フォルダー内のファイルは削除しません。",
       "Folder": "フォルダー",
       "Keep artworks in a folder": "作品をフォルダーに保存",
       "Save your artworks to a folder you choose.": "作品を好きなフォルダに保存します。",
       "Save time-lapse videos there": "タイムラプス動画も保存",
       "Storage folder": "保存先フォルダー",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "保存フォルダにアクセスできません。使用を続けるには、カード上のフォルダを再度選択してください。"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "保存フォルダにアクセスできません。使用を続けるには、カード上のフォルダを再度選択してください。",
+      "Save a copy of your artworks to your folder": "作品のコピーをフォルダーに保存します",
+      "Save exported time-lapse videos there too": "書き出したタイムラプス動画もそこに保存します",
+      "Careful: newer files in the folder replace the ones in your gallery": "注意：フォルダー内の新しいファイルがギャラリーの作品を置き換えます"
     },
     "ko": {
-      "A time-lapse video you export also goes into the folder.": "내보낸 타임랩스 동영상도 폴더에 저장합니다.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "저장할 때마다 공유 메뉴와 같은 형식으로 작품을 폴더에 내보냅니다. 작품 이름을 파일 이름으로 사용하고 저장할 때마다 갱신합니다. ProCraft에서 만든 파일만 덮어씁니다.",
       "Bring in changes from the folder": "폴더의 변경 사항 가져오기",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "갤러리를 열면 폴더의 새 파일을 가져오고, 폴더에 더 최신 파일이 있으면 갤러리의 사본을 교체합니다. 양쪽에서 수정된 작품은 두 버전 모두 보관합니다. 폴더의 파일은 삭제하지 않습니다.",
       "Folder": "폴더",
       "Keep artworks in a folder": "폴더에 작품 보관",
       "Save your artworks to a folder you choose.": "작품을 원하는 폴더에 저장합니다.",
       "Save time-lapse videos there": "타임랩스 동영상도 폴더에 저장",
       "Storage folder": "저장 폴더",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "저장소 폴더에 액세스 할 수 없습니다. 계속 사용하려면 카드에서 폴더를 다시 선택하십시오."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "저장소 폴더에 액세스 할 수 없습니다. 계속 사용하려면 카드에서 폴더를 다시 선택하십시오.",
+      "Save a copy of your artworks to your folder": "작품 사본을 내 폴더에 저장합니다",
+      "Save exported time-lapse videos there too": "내보낸 타임랩스 동영상도 그곳에 저장합니다",
+      "Careful: newer files in the folder replace the ones in your gallery": "주의: 폴더의 더 새로운 파일이 갤러리의 파일을 대체합니다"
     },
     "mr": {
-      "A time-lapse video you export also goes into the folder.": "निर्यात केलेला टाइम-लॅप्स व्हिडिओही फोल्डरमध्ये जाईल.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "प्रत्येक वेळी जतन केल्यावर कलाकृती शेअर करताना तयार होते तशी तिच्याच नावाची एक फाइल या फोल्डरमध्ये अद्ययावत होते. इतर फाइल्स तशाच राहतात.",
       "Bring in changes from the folder": "फोल्डरमधले बदल आणा",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "गॅलरी उघडल्यावर फोल्डरमधली नवीन आवृत्ती गॅलरीतील प्रत बदलते आणि नवीन फाइल्स गॅलरीत येतात. दोन्हीकडे बदल झाल्यास दोन्ही प्रती राहतात. फोल्डरमधून काहीही हटवले जात नाही.",
       "Folder": "फोल्डर",
       "Keep artworks in a folder": "कलाकृती फोल्डरमध्ये ठेवा",
       "Save your artworks to a folder you choose.": "तुमची चित्रे निवडलेल्या फोल्डरमध्ये जतन करा.",
       "Save time-lapse videos there": "टाइम-लॅप्स व्हिडिओ तिथे जतन करा",
       "Storage folder": "साठवणुकीचे फोल्डर",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "संचयन संचयीका प्राप्त करू शकले नाही. संचयीका वापरणे चालू ठेवण्याकरीता त्याच्या कार्डवर पुन्हा संचयीका निवडा."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "संचयन संचयीका प्राप्त करू शकले नाही. संचयीका वापरणे चालू ठेवण्याकरीता त्याच्या कार्डवर पुन्हा संचयीका निवडा.",
+      "Save a copy of your artworks to your folder": "तुमच्या कलाकृतींची प्रत तुमच्या फोल्डरमध्ये जतन करा",
+      "Save exported time-lapse videos there too": "निर्यात केलेले टाइम-लॅप्स व्हिडिओही तिथेच जतन करा",
+      "Careful: newer files in the folder replace the ones in your gallery": "सावधान: फोल्डरमधील नवीन फाइल्स गॅलरीतील फाइल्सची जागा घेतात"
     },
     "ms": {
-      "A time-lapse video you export also goes into the folder.": "Video selang masa yang dieksport turut disimpan dalam folder itu.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Setiap kali anda menyimpan, satu fail dengan nama karya dikemas kini dalam folder mengikut format Kongsi. ProCraft tidak menulis ganti fail yang dicipta oleh aplikasi lain.",
       "Bring in changes from the folder": "Import perubahan daripada folder",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Apabila galeri dibuka, fail yang lebih baharu dalam folder menggantikan salinan dalam galeri, dan fail baharu akan diimport. Jika kedua-dua salinan berubah, kedua-duanya disimpan. Fail dalam folder tidak dipadam.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Simpan karya dalam folder",
       "Save your artworks to a folder you choose.": "Simpan karya anda ke folder pilihan anda.",
       "Save time-lapse videos there": "Simpan video selang masa di situ",
       "Storage folder": "Folder simpanan",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder storan tidak dapat dicapai. Pilih folder lagi pada kadnya untuk terus menggunakannya."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Folder storan tidak dapat dicapai. Pilih folder lagi pada kadnya untuk terus menggunakannya.",
+      "Save a copy of your artworks to your folder": "Simpan salinan karya anda ke folder anda",
+      "Save exported time-lapse videos there too": "Simpan juga video selang masa yang dieksport di situ",
+      "Careful: newer files in the folder replace the ones in your gallery": "Awas: fail lebih baharu dalam folder menggantikan fail dalam galeri anda"
     },
     "pa-Guru": {
-      "A time-lapse video you export also goes into the folder.": "ਐਕਸਪੋਰਟ ਕੀਤਾ ਟਾਈਮ-ਲੈਪਸ ਵੀਡੀਓ ਵੀ ਫੋਲਡਰ ਵਿੱਚ ਜਾਂਦਾ ਹੈ।",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "ਹਰ ਵਾਰ ਸੇਵ ਕਰਨ 'ਤੇ ਰਚਨਾ ਸਾਂਝੀ ਕਰਨ ਵਾਲੇ ਢੰਗ ਨਾਲ ਇੱਕ ਫ਼ਾਈਲ ਵਿੱਚ, ਆਪਣੇ ਨਾਂ ਹੇਠ ਫੋਲਡਰ ਵਿੱਚ ਲਿਖੀ ਜਾਂਦੀ ਹੈ। ਉਹ ਫ਼ਾਈਲ ਅੱਪਡੇਟ ਰਹਿੰਦੀ ਹੈ। ਐਪ ਫੋਲਡਰ ਦੀ ਕਿਸੇ ਹੋਰ ਫ਼ਾਈਲ ਉੱਤੇ ਨਹੀਂ ਲਿਖਦੀ।",
       "Bring in changes from the folder": "ਫੋਲਡਰ ਦੀਆਂ ਸੋਧਾਂ ਲਿਆਓ",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "ਧਿਆਨ ਰੱਖੋ: ਗੈਲਰੀ ਖੁੱਲ੍ਹਣ ਵੇਲੇ ਫੋਲਡਰ ਦੀ ਨਵੀਂ ਫ਼ਾਈਲ ਗੈਲਰੀ ਵਾਲੀ ਕਾਪੀ ਦੀ ਥਾਂ ਲੈਂਦੀ ਹੈ। ਨਵੀਆਂ ਰਚਨਾਵਾਂ ਵੀ ਜੁੜਦੀਆਂ ਹਨ। ਦੋਵਾਂ ਥਾਵਾਂ 'ਤੇ ਸੋਧ ਹੋਈ ਹੋਵੇ ਤਾਂ ਦੋਵੇਂ ਕਾਪੀਆਂ ਰੱਖੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਫੋਲਡਰ ਵਿੱਚੋਂ ਕੁਝ ਨਹੀਂ ਮਿਟਾਇਆ ਜਾਂਦਾ।",
       "Folder": "ਫੋਲਡਰ",
       "Keep artworks in a folder": "ਰਚਨਾਵਾਂ ਫੋਲਡਰ ਵਿੱਚ ਰੱਖੋ",
       "Save your artworks to a folder you choose.": "ਆਪਣੀਆਂ ਕਲਾਕ੍ਰਿਤੀਆਂ ਆਪਣੀ ਚੁਣੀ ਫੋਲਡਰ ਵਿੱਚ ਸਾਂਭੋ।",
       "Save time-lapse videos there": "ਟਾਈਮ-ਲੈਪਸ ਵੀਡੀਓ ਉੱਥੇ ਸੇਵ ਕਰੋ",
       "Storage folder": "ਸਟੋਰੇਜ ਫੋਲਡਰ",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ਸਟੋਰੇਜ਼ ਫੋਲਡਰ ਪਹੁੰਚ ਵਿੱਚ ਨਹੀਂ ਹੈ । ਇਸ ਨੂੰ ਵਰਤਣ ਲਈ ਕਾਰਡ ਉੱਤੇ ਫੋਲਡਰ ਨੂੰ ਮੁੜ ਚੁਣੋ ।"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ਸਟੋਰੇਜ਼ ਫੋਲਡਰ ਪਹੁੰਚ ਵਿੱਚ ਨਹੀਂ ਹੈ । ਇਸ ਨੂੰ ਵਰਤਣ ਲਈ ਕਾਰਡ ਉੱਤੇ ਫੋਲਡਰ ਨੂੰ ਮੁੜ ਚੁਣੋ ।",
+      "Save a copy of your artworks to your folder": "ਆਪਣੀਆਂ ਰਚਨਾਵਾਂ ਦੀ ਕਾਪੀ ਆਪਣੇ ਫੋਲਡਰ ਵਿੱਚ ਸੇਵ ਕਰੋ",
+      "Save exported time-lapse videos there too": "ਐਕਸਪੋਰਟ ਕੀਤੇ ਟਾਈਮ-ਲੈਪਸ ਵੀਡੀਓ ਵੀ ਉੱਥੇ ਸੇਵ ਕਰੋ",
+      "Careful: newer files in the folder replace the ones in your gallery": "ਧਿਆਨ ਰੱਖੋ: ਫੋਲਡਰ ਦੀਆਂ ਨਵੀਆਂ ਫ਼ਾਈਲਾਂ ਗੈਲਰੀ ਵਾਲੀਆਂ ਦੀ ਥਾਂ ਲੈਂਦੀਆਂ ਹਨ"
     },
     "pl": {
-      "A time-lapse video you export also goes into the folder.": "Wyeksportowane nagranie poklatkowe również trafia do tego folderu.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Przy każdym zapisie w folderze aktualizowany jest plik o nazwie pracy, w formacie wybranym do udostępniania. ProCraft nie nadpisuje plików utworzonych przez inne aplikacje.",
       "Bring in changes from the folder": "Wczytaj zmiany z folderu",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Przy otwarciu galerii nowsze pliki z folderu zastąpią kopie w galerii, a nowe zostaną dodane. Jeśli obie kopie zmieniono, obie zostaną zachowane. Pliki w folderze pozostaną na miejscu.",
       "Folder": "Folder",
       "Keep artworks in a folder": "Przechowuj prace w folderze",
       "Save your artworks to a folder you choose.": "Zapisuj prace w wybranym folderze.",
       "Save time-lapse videos there": "Zapisuj tam filmy poklatkowe",
       "Storage folder": "Folder zapisu",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Nie można uzyskać dostępu do folderu pamięci masowej. Wybierz folder ponownie na karcie, aby kontynuować korzystanie z niego."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Nie można uzyskać dostępu do folderu pamięci masowej. Wybierz folder ponownie na karcie, aby kontynuować korzystanie z niego.",
+      "Save a copy of your artworks to your folder": "Zapisuj kopie prac w swoim folderze",
+      "Save exported time-lapse videos there too": "Zapisuj tam też wyeksportowane filmy poklatkowe",
+      "Careful: newer files in the folder replace the ones in your gallery": "Uwaga: nowsze pliki w folderze zastępują te w galerii"
     },
     "pt-BR": {
-      "A time-lapse video you export also goes into the folder.": "Os vídeos de time-lapse exportados também vão para a pasta.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "A cada salvamento, a arte é atualizada na pasta como um arquivo com o nome dela, no mesmo formato de Compartilhar. Arquivos criados fora do ProCraft são preservados.",
       "Bring in changes from the folder": "Importar alterações da pasta",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Ao abrir a Galeria, arquivos mais novos na pasta substituem as cópias da Galeria. Arquivos novos são importados. Se uma arte mudar nos dois lugares, as duas versões são mantidas. Nenhum arquivo é excluído da pasta.",
       "Folder": "Pasta",
       "Keep artworks in a folder": "Guardar artes em uma pasta",
       "Save your artworks to a folder you choose.": "Salve suas artes na pasta que você escolher.",
       "Save time-lapse videos there": "Salvar vídeos de time-lapse na pasta",
       "Storage folder": "Pasta de armazenamento",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "A pasta de armazenamento não pode ser acessada. Escolha a pasta novamente em seu cartão para continuar usando-a."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "A pasta de armazenamento não pode ser acessada. Escolha a pasta novamente em seu cartão para continuar usando-a.",
+      "Save a copy of your artworks to your folder": "Salve uma cópia das suas artes na sua pasta",
+      "Save exported time-lapse videos there too": "Salve lá também os vídeos de time-lapse exportados",
+      "Careful: newer files in the folder replace the ones in your gallery": "Cuidado: arquivos mais novos na pasta substituem os da sua Galeria"
     },
     "ru": {
-      "A time-lapse video you export also goes into the folder.": "Экспортированный таймлапс тоже попадёт в эту папку.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "При каждом сохранении в папке обновляется один файл с именем работы, в том же формате, что и при экспорте через \"Поделиться\". Чужие файлы не перезаписываются.",
       "Bring in changes from the folder": "Загрузить изменения из папки",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "При открытии галереи новые файлы будут добавлены, а более свежие версии заменят копии в галерее. Если изменились обе копии, сохранятся обе. Файлы из папки не удаляются.",
       "Folder": "Папка",
       "Keep artworks in a folder": "Хранить работы в папке",
       "Save your artworks to a folder you choose.": "Сохраняйте работы в выбранную папку.",
       "Save time-lapse videos there": "Сохранять туда таймлапсы",
       "Storage folder": "Папка хранения",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Папку хранения нельзя достичь. Выберите папку снова на своей карте, чтобы продолжать использовать ее."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Папку хранения нельзя достичь. Выберите папку снова на своей карте, чтобы продолжать использовать ее.",
+      "Save a copy of your artworks to your folder": "Сохраняйте копии работ в свою папку",
+      "Save exported time-lapse videos there too": "Сохраняйте туда и экспортированные таймлапсы",
+      "Careful: newer files in the folder replace the ones in your gallery": "Осторожно: более новые файлы из папки заменяют работы в галерее"
     },
     "sw": {
-      "A time-lapse video you export also goes into the folder.": "Video ya mwendo wa kasi unayohamisha pia huwekwa kwenye folda.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Kila unapohifadhi, mchoro huwekwa kwenye folda kama faili moja yenye jina lake, katika umbizo la Shiriki. Faili hiyo husasishwa. Programu huacha faili nyingine za folda kama zilivyo.",
       "Bring in changes from the folder": "Leta mabadiliko kutoka kwenye folda",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Matunzio yanapofunguliwa, faili mpya zaidi kutoka kwenye folda huchukua nafasi ya nakala ya matunzio. Faili mpya huletwa. Iwapo nakala zote mbili zimebadilika, zote huhifadhiwa. Hakuna faili inayofutwa kwenye folda.",
       "Folder": "Folda",
       "Keep artworks in a folder": "Hifadhi michoro kwenye folda",
       "Save your artworks to a folder you choose.": "Hifadhi kazi zako kwenye folda unayoichagua.",
       "Save time-lapse videos there": "Hifadhi video za mwendo wa kasi hapo",
       "Storage folder": "Folda ya hifadhi",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "folder hifadhi haiwezi kupatikana. Pick folder tena juu ya kadi yake ya kuendelea kutumia."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "folder hifadhi haiwezi kupatikana. Pick folder tena juu ya kadi yake ya kuendelea kutumia.",
+      "Save a copy of your artworks to your folder": "Hifadhi nakala ya michoro yako kwenye folda yako",
+      "Save exported time-lapse videos there too": "Hifadhi hapo pia video za mwendo wa kasi ulizohamisha",
+      "Careful: newer files in the folder replace the ones in your gallery": "Tahadhari: faili mpya zaidi kwenye folda huchukua nafasi za zile za matunzio yako"
     },
     "ta": {
-      "A time-lapse video you export also goes into the folder.": "ஏற்றுமதி செய்யும் காலச்சுருக்கக் காணொளியும் கோப்புறையில் சேமிக்கப்படும்.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "சேமிக்கும்போதெல்லாம் படைப்பு அதன் பெயரில், பகிர்வுக்கான அதே வடிவில் ஒரே கோப்பாகக் கோப்புறையில் எழுதப்படும். அக்கோப்பு புதுப்பிக்கப்படும். செயலி உருவாக்காத கோப்புகள் மேலெழுதப்படாது.",
       "Bring in changes from the folder": "கோப்புறையிலிருந்து மாற்றங்களைக் கொண்டுவா",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "காட்சியகம் திறக்கும்போது, கோப்புறையில் உள்ள புதிய பதிப்பு காட்சியக நகலை மாற்றும். புதிய கோப்புகள் சேர்க்கப்படும். இரு இடங்களிலும் மாறியிருந்தால் இரு நகல்களும் வைக்கப்படும். கோப்புறையில் எதுவும் நீக்கப்படாது.",
       "Folder": "கோப்புறை",
       "Keep artworks in a folder": "படைப்புகளைக் கோப்புறையில் வை",
       "Save your artworks to a folder you choose.": "உங்கள் படைப்புகளை விரும்பிய கோப்புறையில் சேமியுங்கள்.",
       "Save time-lapse videos there": "காலச்சுருக்கக் காணொளிகளை அங்கு சேமி",
       "Storage folder": "சேமிப்புக் கோப்புறை",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "சேமிப்பு அடைவினை அடைய முடியவில்லை. அதைப் பயன்படுத்துவதை தொடர அதன் அட்டையிலுள்ள அடைவினை மீண்டும் தேர்ந்தெடுக்கவும்."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "சேமிப்பு அடைவினை அடைய முடியவில்லை. அதைப் பயன்படுத்துவதை தொடர அதன் அட்டையிலுள்ள அடைவினை மீண்டும் தேர்ந்தெடுக்கவும்.",
+      "Save a copy of your artworks to your folder": "உங்கள் படைப்புகளின் நகலை உங்கள் கோப்புறையில் சேமியுங்கள்",
+      "Save exported time-lapse videos there too": "ஏற்றுமதி செய்த காலச்சுருக்கக் காணொளிகளையும் அங்கே சேமியுங்கள்",
+      "Careful: newer files in the folder replace the ones in your gallery": "கவனம்: கோப்புறையில் உள்ள புதிய கோப்புகள் காட்சியகத்தில் உள்ளவற்றை மாற்றும்"
     },
     "te": {
-      "A time-lapse video you export also goes into the folder.": "ఎగుమతి చేసిన టైమ్ ల్యాప్స్ వీడియో కూడా ఫోల్డర్‌లో చేరుతుంది.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "ప్రతిసారి సేవ్ చేసినప్పుడు చిత్రం దాని పేరుతో, షేర్ చేసినట్టే ఒకే ఫైల్‌గా ఫోల్డర్‌లో రాయబడుతుంది. ఆ ఫైల్ తాజాగా ఉంటుంది. యాప్ సృష్టించని ఫైల్‌పై తిరిగి రాయదు.",
       "Bring in changes from the folder": "ఫోల్డర్ నుంచి మార్పులను తెచ్చు",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "గ్యాలరీ తెరిచినప్పుడు ఫోల్డర్‌లోని కొత్త వెర్షన్ గ్యాలరీ కాపీ స్థానంలోకి వస్తుంది. కొత్త ఫైళ్లు చేరతాయి. ఫైల్ రెండు చోట్లా మారితే రెండు కాపీలూ ఉంటాయి. ఫోల్డర్‌లో ఏదీ తొలగించబడదు.",
       "Folder": "ఫోల్డర్",
       "Keep artworks in a folder": "చిత్రాలను ఫోల్డర్‌లో ఉంచు",
       "Save your artworks to a folder you choose.": "మీ ఆర్ట్‌వర్క్‌లను మీరు ఎంచుకున్న ఫోల్డర్‌లో సేవ్ చేయండి.",
       "Save time-lapse videos there": "టైమ్ ల్యాప్స్ వీడియోలను అక్కడ సేవ్ చేయి",
       "Storage folder": "నిల్వ ఫోల్డర్",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "నిల్వ ఫోల్డరును చేరలేము. దానిని వుపయోగించుట కొనసాగించుటకు దాని కార్డుపై ఫోల్డరును మళ్ళీ ఎంచుకొనుము."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "నిల్వ ఫోల్డరును చేరలేము. దానిని వుపయోగించుట కొనసాగించుటకు దాని కార్డుపై ఫోల్డరును మళ్ళీ ఎంచుకొనుము.",
+      "Save a copy of your artworks to your folder": "మీ చిత్రాల కాపీని మీ ఫోల్డర్‌లో సేవ్ చేయండి",
+      "Save exported time-lapse videos there too": "ఎగుమతి చేసిన టైమ్ ల్యాప్స్ వీడియోలను కూడా అక్కడ సేవ్ చేయండి",
+      "Careful: newer files in the folder replace the ones in your gallery": "జాగ్రత్త: ఫోల్డర్‌లోని కొత్త ఫైళ్లు గ్యాలరీలో ఉన్నవాటి స్థానంలోకి వస్తాయి"
     },
     "th": {
-      "A time-lapse video you export also goes into the folder.": "วิดีโอไทม์แลปส์ที่ส่งออกจะบันทึกในโฟลเดอร์นี้ด้วย",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "ทุกครั้งที่บันทึก จะเขียนผลงานเป็นไฟล์เดียวในโฟลเดอร์ โดยตั้งชื่อตามผลงานและใช้รูปแบบเดียวกับการแชร์ แอปจะอัปเดตไฟล์ที่สร้างเองเท่านั้น",
       "Bring in changes from the folder": "รับการเปลี่ยนแปลงจากโฟลเดอร์",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "เมื่อเปิดแกลเลอรี ไฟล์ที่ใหม่กว่าในโฟลเดอร์จะแทนที่สำเนาในแกลเลอรี และระบบจะนำเข้าไฟล์ใหม่ หากแก้ทั้งสองที่ ระบบจะเก็บทั้งสองฉบับ ไฟล์ในโฟลเดอร์จะไม่ถูกลบ",
       "Folder": "โฟลเดอร์",
       "Keep artworks in a folder": "เก็บผลงานไว้ในโฟลเดอร์",
       "Save your artworks to a folder you choose.": "บันทึกผลงานลงในโฟลเดอร์ที่คุณเลือก",
       "Save time-lapse videos there": "บันทึกวิดีโอไทม์แลปส์ไว้ที่นั่น",
       "Storage folder": "โฟลเดอร์จัดเก็บ",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ไม่สามารถเข้าถึงโฟลเดอร์การเก็บข้อมูลได้ โปรดเลือกโฟลเดอร์บนบัตรของมันอีกครั้ง เพื่อใช้มันต่อไป"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "ไม่สามารถเข้าถึงโฟลเดอร์การเก็บข้อมูลได้ โปรดเลือกโฟลเดอร์บนบัตรของมันอีกครั้ง เพื่อใช้มันต่อไป",
+      "Save a copy of your artworks to your folder": "บันทึกสำเนาผลงานลงในโฟลเดอร์ของคุณ",
+      "Save exported time-lapse videos there too": "บันทึกวิดีโอไทม์แลปส์ที่ส่งออกไว้ที่นั่นด้วย",
+      "Careful: newer files in the folder replace the ones in your gallery": "ระวัง: ไฟล์ที่ใหม่กว่าในโฟลเดอร์จะแทนที่ไฟล์ในแกลเลอรี"
     },
     "tr": {
-      "A time-lapse video you export also goes into the folder.": "Dışa aktardığınız hızlandırılmış videolar da bu klasöre kaydedilir.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Her kayıttan sonra çalışma, Paylaş komutuyla aynı biçimde, kendi adıyla tek bir dosyaya yazılır ve güncel tutulur. Uygulama yalnızca kendi oluşturduğu dosyaların üzerine yazar.",
       "Bring in changes from the folder": "Klasördeki değişiklikleri al",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Galeri açılınca klasördeki daha yeni dosyalar galerideki kopyaların yerini alır. Yeni dosyalar da içe aktarılır. Bir çalışma iki yerde de değişmişse iki kopya da saklanır. Klasörden dosya silinmez.",
       "Folder": "Klasör",
       "Keep artworks in a folder": "Çalışmaları klasörde sakla",
       "Save your artworks to a folder you choose.": "Çalışmalarını seçtiğin klasöre kaydet.",
       "Save time-lapse videos there": "Hızlandırılmış videoları bu klasöre kaydet",
       "Storage folder": "Depolama klasörü",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Depolama dizinine ulaşılamadı. Dizini kullanmaya devam etmek için kartında tekrar seç."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Depolama dizinine ulaşılamadı. Dizini kullanmaya devam etmek için kartında tekrar seç.",
+      "Save a copy of your artworks to your folder": "Çalışmalarınızın bir kopyasını klasörünüze kaydedin",
+      "Save exported time-lapse videos there too": "Dışa aktarılan hızlandırılmış videoları da oraya kaydedin",
+      "Careful: newer files in the folder replace the ones in your gallery": "Dikkat: klasördeki daha yeni dosyalar galerinizdekilerin yerini alır"
     },
     "uk": {
-      "A time-lapse video you export also goes into the folder.": "Експортоване відео процесу малювання також потрапить до цієї теки.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Після кожного збереження робота записується до теки під своєю назвою в одному файлі, як під час експорту через меню \"Поділитися\". ProCraft оновлює цей файл і залишає інші файли в теці без змін.",
       "Bring in changes from the folder": "Імпортувати зміни з теки",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Під час відкриття галереї новіші файли з теки замінюють копії в галереї, а нові імпортуються. Якщо роботу змінено в обох місцях, обидві копії зберігаються. Файли в теці залишаються на місці.",
       "Folder": "Тека",
       "Keep artworks in a folder": "Зберігати роботи в теці",
       "Save your artworks to a folder you choose.": "Зберігайте роботи в обрану папку.",
       "Save time-lapse videos there": "Зберігати там відео малювання",
       "Storage folder": "Тека сховища",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Не вдалося отримати доступ до теки зберігання. Знову виберіть теку на картці, щоб продовжити її використання."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Не вдалося отримати доступ до теки зберігання. Знову виберіть теку на картці, щоб продовжити її використання.",
+      "Save a copy of your artworks to your folder": "Зберігайте копію робіт у своїй теці",
+      "Save exported time-lapse videos there too": "Зберігайте там і експортовані відео малювання",
+      "Careful: newer files in the folder replace the ones in your gallery": "Обережно: новіші файли в теці замінюють роботи в галереї"
     },
     "ur": {
-      "A time-lapse video you export also goes into the folder.": "برآمد کی ہوئی ٹائم لیپس ویڈیو بھی اسی فولڈر میں محفوظ ہوگی۔",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "ہر بار محفوظ کرنے کے بعد فن پارہ اپنے نام سے ایک ہی فائل میں فولڈر میں لکھا جاتا ہے، اسی فارمیٹ میں جو شیئر کرنے پر بنتا ہے۔ ایپ صرف اپنی بنائی ہوئی فائل تازہ کرتی ہے۔",
       "Bring in changes from the folder": "فولڈر کی تبدیلیاں لائیں",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "گیلری کھلنے پر فولڈر کی نئی فائل گیلری کی پرانی نقل کی جگہ لے گی۔ نئی فائلیں بھی درآمد ہوں گی۔ دونوں جگہ تبدیلی ہو تو دونوں نقلیں رکھی جائیں گی۔ فولڈر سے فائل حذف نہیں ہوتی۔",
       "Folder": "فولڈر",
       "Keep artworks in a folder": "فن پارے فولڈر میں رکھیں",
       "Save your artworks to a folder you choose.": "اپنے آرٹ ورک اپنی پسند کے فولڈر میں محفوظ کریں۔",
       "Save time-lapse videos there": "ٹائم لیپس ویڈیوز وہاں محفوظ کریں",
       "Storage folder": "اسٹوریج فولڈر",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "محفوظہ فولڈر تک رسائی نہیں ہو سکتی. اسے استعمال کرتے رہنے کے لیے اس کے کارڈ پر فولڈر دوبارہ منتخب کریں."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "محفوظہ فولڈر تک رسائی نہیں ہو سکتی. اسے استعمال کرتے رہنے کے لیے اس کے کارڈ پر فولڈر دوبارہ منتخب کریں.",
+      "Save a copy of your artworks to your folder": "اپنے فن پاروں کی نقل اپنے فولڈر میں محفوظ کریں",
+      "Save exported time-lapse videos there too": "برآمد کی ہوئی ٹائم لیپس ویڈیوز بھی وہیں محفوظ کریں",
+      "Careful: newer files in the folder replace the ones in your gallery": "خبردار: فولڈر کی نئی فائلیں گیلری والی فائلوں کی جگہ لے لیتی ہیں"
     },
     "vi": {
-      "A time-lapse video you export also goes into the folder.": "Video tua nhanh đã xuất cũng được lưu vào thư mục.",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "Mỗi lần lưu, tác phẩm được ghi vào một tệp mang tên tác phẩm, theo cùng định dạng như khi dùng Chia sẻ. Tệp được cập nhật sau mỗi lần lưu. Ứng dụng chỉ ghi đè lên tệp do chính nó tạo.",
       "Bring in changes from the folder": "Nhập thay đổi từ thư mục",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "Khi mở thư viện tranh, tệp mới hơn trong thư mục thay thế bản trong thư viện và tệp mới sẽ được nhập. Nếu sửa ở cả hai nơi, ứng dụng giữ cả hai bản. Tệp trong thư mục không bị xóa.",
       "Folder": "Thư mục",
       "Keep artworks in a folder": "Giữ tác phẩm trong thư mục",
       "Save your artworks to a folder you choose.": "Lưu tranh vào thư mục bạn chọn.",
       "Save time-lapse videos there": "Lưu video tua nhanh vào đó",
       "Storage folder": "Thư mục lưu trữ",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Không thể truy cập thư mục lưu trữ. Hãy chọn thư mục lại trên thẻ để tiếp tục sử dụng nó."
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "Không thể truy cập thư mục lưu trữ. Hãy chọn thư mục lại trên thẻ để tiếp tục sử dụng nó.",
+      "Save a copy of your artworks to your folder": "Lưu một bản sao tác phẩm vào thư mục của bạn",
+      "Save exported time-lapse videos there too": "Lưu cả video tua nhanh đã xuất vào đó",
+      "Careful: newer files in the folder replace the ones in your gallery": "Cẩn thận: tệp mới hơn trong thư mục sẽ thay tệp trong thư viện tranh"
     },
     "zh-Hans": {
-      "A time-lapse video you export also goes into the folder.": "导出的延时视频也会保存到此文件夹。",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "每次保存时，都会按分享功能的格式，在文件夹内更新与作品同名的文件。应用不会覆盖其他来源的文件。",
       "Bring in changes from the folder": "导入文件夹中的更改",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "打开图库时，文件夹中的较新文件会替换图库副本，新增的文件会被导入。如果两边都有更改，则保留两个版本。文件夹中的文件不会被删除。",
       "Folder": "文件夹",
       "Keep artworks in a folder": "将作品保存在文件夹中",
       "Save your artworks to a folder you choose.": "将作品保存到你选择的文件夹。",
       "Save time-lapse videos there": "将延时视频保存到此文件夹",
       "Storage folder": "存储文件夹",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "无法访问存储文件夹。 再次在卡上选择文件夹以继续使用它。"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "无法访问存储文件夹。 再次在卡上选择文件夹以继续使用它。",
+      "Save a copy of your artworks to your folder": "将作品副本保存到你的文件夹",
+      "Save exported time-lapse videos there too": "导出的延时视频也保存到那里",
+      "Careful: newer files in the folder replace the ones in your gallery": "注意：文件夹中的较新文件会替换图库中的文件"
     },
     "zh-Hant": {
-      "A time-lapse video you export also goes into the folder.": "匯出的縮時影片也會儲存到此資料夾。",
-      "After each save, the artwork is written to the folder as one file, as Share makes it, named after it and kept up to date. A file there the app didn't write is never written over.": "每次儲存時，都會以分享功能的格式，在資料夾中更新與作品同名的檔案。應用程式不會覆寫其他來源的檔案。",
       "Bring in changes from the folder": "匯入資料夾中的變更",
-      "Careful: as the gallery opens, a newer file there replaces the gallery's copy, and new files come in. Changed in both places, both are kept. Nothing in the folder is deleted.": "開啟作品庫時，會匯入資料夾中的新檔案，並以較新的檔案取代作品庫的副本。如果兩邊都有變更，則會保留兩個版本。資料夾內的檔案不會被刪除。",
       "Folder": "資料夾",
       "Keep artworks in a folder": "將作品儲存在資料夾中",
       "Save your artworks to a folder you choose.": "將作品儲存到你選擇的資料夾。",
       "Save time-lapse videos there": "將縮時影片儲存到此資料夾",
       "Storage folder": "儲存資料夾",
-      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "存儲文件夹无法访问。 请在卡片上重新选择文件夹以继续使用它。"
+      "The storage folder can't be reached. Pick the folder again on its card to keep using it.": "存儲文件夹无法访问。 请在卡片上重新选择文件夹以继续使用它。",
+      "Save a copy of your artworks to your folder": "將作品副本儲存到你的資料夾",
+      "Save exported time-lapse videos there too": "匯出的縮時影片也儲存到那裡",
+      "Careful: newer files in the folder replace the ones in your gallery": "注意：資料夾中的較新檔案會取代作品庫中的檔案"
     }
   }
 }

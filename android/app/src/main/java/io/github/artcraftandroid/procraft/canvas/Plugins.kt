@@ -110,7 +110,7 @@ private val PART_WORDS = mapOf(
     "key_shortcut" to message("keyboard shortcuts"), "interface_scale" to message("interface size"), "interface_part_scale" to message("part sizes"),
     "keep_clear" to message("room for the status bar"), "slider_look" to message("slider look"), "picker" to message("the Classic picker"),
     "colour_triangle" to message("the colour triangle"), "colour_panel" to message("colour panel steps"),
-    "floating_picker_only" to message("the floating colour window"), "randomise_brush" to message("Randomise"), "stroke_sound" to message("brush sounds"),
+    "floating_picker_only" to message("the floating colour window"), "randomise_brush" to message("Randomize"), "stroke_sound" to message("brush sounds"),
     "inbetween" to message("In-between frames"), "brush_preview_colour" to message("brush preview colours"), "layer_label" to message("layer labels"),
     "reference_windows" to message("several Reference windows"), "hide_notices" to message("hiding notices"), "hide_undo_notice" to message("hiding undo notices"),
     "pen" to message("pen buttons"), "adjustments" to message("the Adjustments menu"), "layer" to message("layer options"), "layers" to message("Layers panel rows"),

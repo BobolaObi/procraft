@@ -1201,7 +1201,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R పట్టుకుని లాగు"),
     ("RGB", "RGB"),
     ("Radial", "కేంద్రం నుంచి"),
-    ("Randomise", "యాదృచ్ఛిక సెట్టింగ్‌లు"),
+    ("Randomize", "యాదృచ్ఛిక సెట్టింగ్‌లు"),
     ("Randomized", "యాదృచ్ఛికంగా అమర్చింది"),
     ("Rapid Undo Delay", "వరుసగా రద్దు చేసే విరామం"),
     ("Rapid undo delay", "వరుసగా రద్దు చేసే విరామం"),

@@ -1219,7 +1219,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R दाबून ओढा"),
     ("RGB", "RGB"),
     ("Radial", "केंद्रातून"),
-    ("Randomise", "यादृच्छिक करा"),
+    ("Randomize", "यादृच्छिक करा"),
     ("Randomized", "यादृच्छिक केले"),
     ("Rapid Undo Delay", "झटपट पूर्ववत करण्याचा विलंब"),
     ("Rapid undo delay", "झटपट पूर्ववत करण्याचा विलंब"),

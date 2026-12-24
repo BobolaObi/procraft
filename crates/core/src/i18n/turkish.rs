@@ -1267,7 +1267,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R tuşuyla sürükle"),
     ("RGB", "RGB"),
     ("Radial", "Radyal"),
-    ("Randomise", "Rastgele ayarla"),
+    ("Randomize", "Rastgele ayarla"),
     ("Randomized", "Rastgele ayarlandı"),
     ("Rapid Undo Delay", "Hızlı geri alma gecikmesi"),
     ("Rapid undo delay", "Hızlı geri alma gecikmesi"),

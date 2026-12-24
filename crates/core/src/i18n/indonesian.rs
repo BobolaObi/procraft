@@ -1303,7 +1303,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R dan seret"),
     ("RGB", "RGB"),
     ("Radial", "Radial"),
-    ("Randomise", "Acak"),
+    ("Randomize", "Acak"),
     ("Randomized", "Diacak"),
     ("Rapid Undo Delay", "Jeda urungkan cepat"),
     ("Rapid undo delay", "Jeda urungkan cepat"),

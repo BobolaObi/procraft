@@ -1186,7 +1186,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "按 R 並拖曳"),
     ("RGB", "RGB"),
     ("Radial", "徑向"),
-    ("Randomise", "隨機設定"),
+    ("Randomize", "隨機設定"),
     ("Randomized", "隨機"),
     ("Rapid Undo Delay", "連續復原延遲"),
     ("Rapid undo delay", "連續復原延遲"),

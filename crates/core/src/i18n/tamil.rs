@@ -1264,7 +1264,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R ஐ அழுத்தி இழு"),
     ("RGB", "RGB"),
     ("Radial", "ஆரத் திசையில்"),
-    ("Randomise", "சீரற்ற அமைப்புகள்"),
+    ("Randomize", "சீரற்ற அமைப்புகள்"),
     ("Randomized", "சீரற்ற முறையில் அமைந்தது"),
     ("Rapid Undo Delay", "விரைவாகச் செயல்தவிர்க்கும் இடைவெளி"),
     ("Rapid undo delay", "விரைவாகச் செயல்தவிர்க்கும் இடைவெளி"),

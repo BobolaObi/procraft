@@ -242,11 +242,25 @@ def wrench():
     return soft(shape.difference(jaw).difference(hole), 0.35)
 
 
-def gear():
-    """A plugin's settings: a cog, eight teeth round a wide hole."""
-    teeth = [rotate(box(-1.9, -10.0, 1.9, 0.0).buffer(-0.5).buffer(0.5, quad_segs=8), 45 * k, origin=(0, 0)) for k in range(8)]
-    wheel = unary_union([Point(0, 0).buffer(7.4, quad_segs=24), *teeth]).buffer(0.5, quad_segs=8).buffer(-0.5, quad_segs=8)
-    return translate(wheel.difference(Point(0, 0).buffer(3.4, quad_segs=24)), 12, 12)
+def card_gear():
+    """A plugin's settings: a gear in outline, six round teeth, its axle a ring, as heavy as the tabs' lines."""
+    tooth = Polygon([(8.5, 5.4), (9.8, 2.1), (14.2, 2.1), (15.5, 5.4)])
+    wheel = unary_union([Point(12, 12).buffer(7.2, quad_segs=32), *(rotate(tooth, 60 * k, origin=(12, 12)) for k in range(6))])
+    wheel = wheel.buffer(1.2, quad_segs=16).buffer(-2.4, quad_segs=16).buffer(1.2, quad_segs=16)
+    inside = wheel.buffer(-2.0, quad_segs=16).buffer(-0.5).buffer(0.5, quad_segs=16)
+    axle = Point(12, 12).buffer(3.5, quad_segs=24).difference(Point(12, 12).buffer(1.7, quad_segs=24))
+    return unary_union([wheel.difference(inside), axle])
+
+
+def card_bin():
+    """A plugin's removal: a bin in outline, two lines down it, as heavy as the tabs' lines."""
+    arch = box(8.6, 3.4, 15.4, 10.0).buffer(-1.8).buffer(1.8, quad_segs=16)
+    handle = arch.difference(arch.buffer(-1.9, quad_segs=16)).intersection(box(0, 0, 24, 6.6))
+    can = Polygon([(5.3, 6.6), (18.7, 6.6), (17.8, 21.6), (6.2, 21.6)]).buffer(-2.2).buffer(2.2, quad_segs=16)
+    can = unary_union([can, Polygon([(5.3, 6.6), (18.7, 6.6), (18.4, 12.0), (5.6, 12.0)])])
+    inside = can.buffer(-2.0, join_style='mitre').buffer(-0.5).buffer(0.5, quad_segs=16)
+    return unary_union([capsule((4.0, 6.6), (20.0, 6.6), 1.0), handle, can.difference(inside),
+                        capsule((10.2, 11.4), (10.2, 16.8), 0.85), capsule((13.8, 11.4), (13.8, 16.8), 0.85)])
 
 
 def wand():
@@ -1836,7 +1850,7 @@ DRAWINGS = {
     'swipe-share': share_tab, 'swipe-duplicate': duplicate, 'textlayer': text_layer,
     'recentset': hourglass, 'swipe-find': target, 'swipe-pin': upright_tack, 'swipe-unpin': struck_tack,
     'swipe-clear': broom, 'menuclear': broom, 'pinmark': upright_tack, 'alertquestion': question_disc,
-    'gear': gear,
+    'gear': card_gear, 'cardtrash': card_bin,
 }
 DRAWINGS.update({name: ADJUSTED[name][0] if name in ADJUSTED else (lambda who=who, name=name: contributed(who, name))
                  for name, who in CONTRIBUTED_ICONS.items()})

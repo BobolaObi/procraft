@@ -1840,7 +1840,7 @@ impl Studio {
         if randomises {
             let galley = crate::look::layout_no_wrap(
                 ui.painter(),
-                tr("Randomise").to_owned(),
+                tr("Randomize").to_owned(),
                 Weight::Regular.font(17.0),
                 argb(BUTTON_INK),
             );

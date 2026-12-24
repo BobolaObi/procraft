@@ -1252,7 +1252,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R을 누른 채 드래그"),
     ("RGB", "RGB"),
     ("Radial", "방사형"),
-    ("Randomise", "무작위 설정"),
+    ("Randomize", "무작위 설정"),
     ("Randomized", "무작위 적용"),
     ("Rapid Undo Delay", "연속 실행 취소 지연"),
     ("Rapid undo delay", "연속 실행 취소 지연"),

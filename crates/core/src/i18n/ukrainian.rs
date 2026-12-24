@@ -1282,7 +1282,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Утримувати R і перетягнути"),
     ("RGB", "RGB"),
     ("Radial", "Радіальний"),
-    ("Randomise", "Випадково"),
+    ("Randomize", "Випадково"),
     ("Randomized", "Випадковий"),
     ("Rapid Undo Delay", "Затримка швидкого скасування"),
     ("Rapid undo delay", "Затримка швидкого скасування"),

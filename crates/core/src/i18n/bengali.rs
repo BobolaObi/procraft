@@ -1225,7 +1225,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "R চেপে টানুন"),
     ("RGB", "RGB"),
     ("Radial", "কেন্দ্র থেকে ছড়ানো"),
-    ("Randomise", "এলোমেলো করুন"),
+    ("Randomize", "এলোমেলো করুন"),
     ("Randomized", "এলোমেলো"),
     ("Rapid Undo Delay", "দ্রুত পূর্বাবস্থায় ফেরার বিরতি"),
     ("Rapid undo delay", "দ্রুত পূর্বাবস্থায় ফেরার বিরতি"),

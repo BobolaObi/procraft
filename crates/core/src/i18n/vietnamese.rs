@@ -1264,7 +1264,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Giữ R rồi kéo"),
     ("RGB", "RGB"),
     ("Radial", "Hướng tâm"),
-    ("Randomise", "Đặt ngẫu nhiên"),
+    ("Randomize", "Đặt ngẫu nhiên"),
     ("Randomized", "Đã đặt ngẫu nhiên"),
     ("Rapid Undo Delay", "Độ trễ trước khi hoàn tác liên tục"),
     ("Rapid undo delay", "Độ trễ trước khi hoàn tác liên tục"),

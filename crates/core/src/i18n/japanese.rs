@@ -1276,7 +1276,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Rを押しながらドラッグ"),
     ("RGB", "RGB"),
     ("Radial", "放射状"),
-    ("Randomise", "ランダム化"),
+    ("Randomize", "ランダム化"),
     ("Randomized", "ランダム"),
     ("Rapid Undo Delay", "連続取り消しの遅延"),
     ("Rapid undo delay", "連続取り消しの遅延"),

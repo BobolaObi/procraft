@@ -1318,7 +1318,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "Hawakan ang R at i-drag"),
     ("RGB", "RGB"),
     ("Radial", "Radial"),
-    ("Randomise", "I-randomize"),
+    ("Randomize", "I-randomize"),
     ("Randomized", "Binago nang sapalaran"),
     ("Rapid Undo Delay", "Antala ng mabilis na undo"),
     ("Rapid undo delay", "Antala ng mabilis na undo"),

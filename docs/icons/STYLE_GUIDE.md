@@ -66,6 +66,15 @@ contributor. `LucideIcons` keeps the Lucide set beside them.
 | Help | a question mark in a ring |
 | Plugins | a puzzle piece drawn hollow, its edge a line 1.5 wide (the sockets' necks left open): a round knob out of its top and its right, a socket cut into its left and its bottom |
 
+## A plugin's card
+
+In outline, as heavy as the tabs above them (lines 2 units thick).
+
+| Control | Idea |
+|---|---|
+| Remove | a bin, two lines down it |
+| Settings | a gear with six round teeth, its axle a ring |
+
 ## The Selection toolbar
 
 | Control | Idea |

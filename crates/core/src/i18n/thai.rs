@@ -1180,7 +1180,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "กด R แล้วลาก"),
     ("RGB", "RGB"),
     ("Radial", "รัศมี"),
-    ("Randomise", "สุ่มค่า"),
+    ("Randomize", "สุ่มค่า"),
     ("Randomized", "สุ่มแล้ว"),
     ("Rapid Undo Delay", "ระยะหน่วงก่อนเลิกทำต่อเนื่อง"),
     ("Rapid undo delay", "ระยะหน่วงก่อนเลิกทำต่อเนื่อง"),

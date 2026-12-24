@@ -791,7 +791,7 @@ private fun StudioPad(vm: CanvasViewModel, modifier: Modifier) {
             if (vm.randomisesBrushes) {
                 Box(Modifier.height(43.dp).clip(CircleShape).background(StudioButton).border(1.dp, StudioButtonEdge, CircleShape)
                     .tap { vm.randomiseStudio() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                    Text(tr("Randomise"), color = StudioButtonInk, fontSize = 17.sp, maxLines = 1)
+                    Text(tr("Randomize"), color = StudioButtonInk, fontSize = 17.sp, maxLines = 1)
                 }
                 Spacer(Modifier.width(13.dp))
             }

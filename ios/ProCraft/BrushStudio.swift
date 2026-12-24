@@ -542,7 +542,7 @@ private struct StudioPad: View {
             HStack(spacing: 13) {
                 // a plugin's: the brush set at random
                 if studio.randomises {
-                    Text(verbatim: tr("Randomise"))
+                    Text(verbatim: tr("Randomize"))
                         .font(.system(size: 17))
                         .foregroundStyle(StudioInk.buttonInk)
                         .lineLimit(1)

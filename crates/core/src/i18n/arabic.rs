@@ -1243,7 +1243,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("R and drag", "اضغط R واسحب"),
     ("RGB", "RGB"),
     ("Radial", "شعاعي"),
-    ("Randomise", "اختيار عشوائي"),
+    ("Randomize", "اختيار عشوائي"),
     ("Randomized", "عشوائي"),
     ("Rapid Undo Delay", "مهلة التراجع المتتابع"),
     ("Rapid undo delay", "مهلة التراجع المتتابع"),

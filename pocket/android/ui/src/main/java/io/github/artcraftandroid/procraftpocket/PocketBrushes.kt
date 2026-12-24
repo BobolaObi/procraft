@@ -925,7 +925,7 @@ fun BrushStudio(vm: PocketViewModel, session: CanvasSession) {
                     Modifier.padding(top = 2.dp).height(40.dp).clip(CircleShape).background(c.capsule)
                         .clickable { if (session.studioRandomise()) tick++ }.padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(tr("Randomise"), color = c.glyph, fontSize = 17.sp, maxLines = 1) }
+                ) { Text(tr("Randomize"), color = c.glyph, fontSize = 17.sp, maxLines = 1) }
                 Spacer(Modifier.width(9.dp))
             }
             Row(
