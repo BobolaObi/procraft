@@ -2581,7 +2581,11 @@ fn keep_library_text(path: &std::path::Path, json: &str, pictures: &[(String, cr
         return false;
     }
     let written = crate::project::write_atomically(path, |p| {
+        // on the disk before it takes the last one's place: the machine stopping just after (a power
+        // cut, the battery) could otherwise leave the library's name on a file never written, and
+        // every brush brought in gone with it
         crate::storage::write(p, json.as_bytes())
+            .and_then(|()| crate::storage::flush(p))
             .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
     });
     if let Err(e) = &written {
@@ -3265,6 +3269,31 @@ mod keeping {
         let aside = std::fs::read(dir.join(format!("{}.unreadable", super::LIBRARY_FILE))).ok();
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(aside.as_deref(), Some(cut), "what the file held is still there");
+    }
+
+    /// The library's file is on the disk itself before it takes the last one's place: the machine
+    /// stopping just after a brush changed otherwise leaves its name on a file never written.
+    #[test]
+    fn a_library_kept_is_on_the_disk_before_it_takes_the_last_ones_place() {
+        let dir = std::env::temp_dir().join(format!(
+            "procraft-brushes-flushed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+        ));
+        let path = dir.to_string_lossy().into_owned();
+        let session = CanvasSession::new(32, 32);
+        session.open_brushes(path.clone());
+        session.new_brush_set();
+        crate::storage::FLUSHED.with_borrow_mut(Vec::clear);
+        assert!(session.keep_brushes(path));
+        let flushed = crate::storage::FLUSHED.with_borrow(|files| {
+            files.iter().any(|file| {
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                file.parent() == Some(dir.as_path()) && name.starts_with("library.") && name.ends_with(".tmp")
+            })
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(flushed, "the library written beside its place wasn't flushed");
     }
 
     #[test]

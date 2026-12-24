@@ -360,7 +360,9 @@ fn write(path: &Path, text: &str) -> bool {
         let _ = std::fs::create_dir_all(dir);
     }
     let written = crate::project::write_atomically(path, |p| {
+        // (on the disk before it takes the last one's place, as a library's own file is)
         crate::storage::write(p, text.as_bytes())
+            .and_then(|()| crate::storage::flush(p))
             .map_err(|e| crate::project::file_error(crate::message!("keeping the brushes"), e))
     });
     if let Err(e) = &written {

@@ -320,10 +320,14 @@ impl Palettes {
             }
             let tmp = file.with_extension("json.tmp");
             let stands_in = self.unread.load(Relaxed) && storage::holds_something(file);
+            // on the disk before they take the last ones' place: the machine stopping just after
+            // could otherwise leave the palettes' name on a file never written
             let written = if stands_in {
                 Err(std::io::ErrorKind::PermissionDenied.into())
             } else {
-                storage::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file))
+                storage::write(&tmp, text)
+                    .and_then(|()| storage::flush(&tmp))
+                    .and_then(|()| std::fs::rename(&tmp, file))
             };
             let mut failure = self.failure.lock().unwrap_or_else(|e| e.into_inner());
             match written {
@@ -377,6 +381,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(aside.as_deref(), Some(cut), "what the file held is still there");
         assert_eq!(written.map(|(list, _)| list.len()), Some(3), "the palettes in use are kept in its place");
+    }
+
+    /// The palettes are on the disk itself before they take the last ones' place.
+    #[test]
+    fn palettes_are_on_the_disk_before_they_take_the_last_ones_place() {
+        let dir = std::env::temp_dir().join(format!("procraft-palettes-flushed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("palettes.json");
+        let p = Palettes::open(file.to_string_lossy().into_owned());
+        crate::storage::FLUSHED.with_borrow_mut(Vec::clear);
+        p.add();
+        let flushed = crate::storage::FLUSHED.with_borrow(|files| files.contains(&file.with_extension("json.tmp")));
+        let kept = file.is_file();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(kept, "the palettes are kept");
+        assert!(flushed, "the palettes written beside their place weren't flushed");
     }
 
     #[test]
