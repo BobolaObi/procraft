@@ -1,32 +1,13 @@
 {
-  "schema": 1,
   "id": "io.github.artcraftandroid.layer-toolbox",
   "name": "Layer tools",
-  "version": "1.3.25",
-  "holds": [
-    "hooks",
-    "filter"
-  ],
-  "publisher": {
-    "name": "bearinmindcat"
-  },
+  "version": "2.0.0",
+  "minAppVersion": "0.0.9",
+  "api": 1,
+  "author": "bearinmindcat",
+  "authorUrl": "https://github.com/bearinmindcat",
+  "repo": "artcraft-android/procraft",
   "description": "Extra layer options, grids, paper and outline effects.",
-  "compat": {
-    "procraft": {
-      "interface": 16
-    }
-  },
-  "permissions": [
-    "artwork.read",
-    "artwork.write",
-    "brush",
-    "notice"
-  ],
-  "hooks": [
-    "opacity_together",
-    "paste_mask",
-    "pick_layer"
-  ],
   "controls": [
     {
       "key": "layer_tools",

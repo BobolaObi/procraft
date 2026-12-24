@@ -7,13 +7,16 @@
 //! code. It's a plugin made of those features, not part of the app: `tools/pack_plugin.py` makes a
 //! `.procraft-plugin` file of it.
 //!
-//! The app runs each feature that is on in a copy of this code of its own, and tells that copy the
-//! other features' switches as off; so each hook answers for its own feature alone, and as the app
-//! has it while that feature's switch is off. The interface is written down at the top of
-//! `crates/core/src/plugin_run.rs`.
+//! A version 2 plugin (`docs/plugins/v2.md`): its card and its filters are its manifest's. As it
+//! starts and as its card changes it holds the app's values its switches ask for (the picked layers'
+//! opacity, the eyedropper's layer) and opens the `paste_mask` door while Paste into masks is on;
+//! the copy of this code behind the door is told the card as it changes, and answers it. The grid's
+//! action comes as a command.
 
 mod fills;
 mod tools;
+
+use procraft_plugin::serde_json::Value;
 
 /// The controls by their place in the manifest, as they start: each feature's switch off. The
 /// filters' sliders are here too, though only the filters read them.
@@ -52,14 +55,66 @@ pub const REACH: usize = 18;
 pub const POSTERISE: usize = 19;
 pub const STEPS: usize = 20;
 
-/// The actions by their place in the manifest: Add a grid layer.
-const ADD_GRID: usize = 0;
+/// The controls this copy of the code goes by, each by the key it is kept under (the two the app
+/// used to have as settings, under theirs) and its place in the manifest.
+const KEYS: [(&str, usize); 8] = [
+    ("layer_tools", LAYER_TOOLS),
+    ("opacity", OPACITY),
+    ("paste_into_mask", PASTE),
+    ("eyedropper_layer", EYEDROPPER),
+    ("layer_fills", LAYER_FILLS),
+    ("grid", GRID),
+    ("spacing", SPACING),
+    ("line", LINE),
+];
 
-kit::actions!(|index| {
-    if index == ADD_GRID {
-        fills::add_grid();
+/// The card as it is now, told to this copy's controls as the copy behind the door is told them.
+fn read_card() -> procraft_plugin::Result<()> {
+    let values = procraft_plugin::ui::setting_values()?;
+    for (key, at) in KEYS {
+        let value = match values.get(key) {
+            Some(Value::Bool(on)) => f32::from(u8::from(*on)),
+            Some(value) => value.as_f64().unwrap_or(0.0) as f32,
+            None => continue,
+        };
+        procraft_control(at as i32, value);
     }
-});
+    Ok(())
+}
+
+/// What the tools that are on ask of the app, as the card is now.
+fn follow() -> procraft_plugin::Result<()> {
+    use procraft_plugin::{app, doors};
+    read_card()?;
+    let hold = |key: &str, on: bool| if on { app::hold(key, true.into()) } else { app::release(key) };
+    hold("layers.opacity_together", tools::on(OPACITY))?;
+    hold("eyedropper.current_layer", tools::on(EYEDROPPER))?;
+    if tools::on(PASTE) { doors::open("paste_mask") } else { doors::close("paste_mask") }
+}
+
+#[derive(Default)]
+struct LayerToolbox;
+
+impl procraft_plugin::Plugin for LayerToolbox {
+    fn start(&mut self) -> procraft_plugin::Result<()> {
+        follow()
+    }
+
+    fn setting(&mut self, key: &str, _value: Value) {
+        // (the filters' sliders are read by the filters alone)
+        if KEYS.iter().any(|(known, _)| *known == key) {
+            let _ = follow();
+        }
+    }
+
+    fn command(&mut self, name: &str, _args: Value) {
+        if name == "add" && read_card().is_ok() {
+            let _ = fills::add_grid();
+        }
+    }
+}
+
+procraft_plugin::export!(LayerToolbox);
 
 /// Each feature's switch, in order: what comes after one, up to the next, is its own.
 #[cfg(test)]

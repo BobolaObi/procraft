@@ -1385,20 +1385,25 @@ impl Running {
         Running::start_linked_on(engine, bytes, controls, most_memory, Linkage::Version1(permissions))
     }
 
-    /// A version 2 plugin's code started as the copy of its own its doors go through
-    /// (`doors.open`, `docs/plugins/v2.md`), under the caps of a plugin on `hooks`, told `controls`
-    /// (its settings, in their order): `procraft@1` as a door has it, reaching nothing of the app's.
     /// A door copy as [`Running::start_door`] starts one, with `most_memory` (a brush engine's
     /// import has far more than its strokes).
     pub(crate) fn start_door_within(bytes: &[u8], controls: &[f32], most_memory: usize) -> Result<Running, Stop> {
         Running::start_linked(bytes, controls, most_memory, Linkage::Door)
     }
 
-    pub(crate) fn start_door(bytes: &[u8], controls: &[f32], hooks: &[Hook]) -> Result<Running, Stop> {
+    /// A version 2 plugin's code started as the copy of its own its doors go through
+    /// (`doors.open`, `docs/plugins/v2.md`), under the caps of a plugin on `hooks`, told `controls`
+    /// (its settings, in their order), handed what its own code `gave` its doors (`doors.give`), and
+    /// on the key hook told the app's shortcuts: `procraft@1` as a door has it, reaching nothing of
+    /// the app's.
+    pub(crate) fn start_door(
+        bytes: &[u8],
+        controls: &[f32],
+        hooks: &[Hook],
+        gave: Option<&[u8]>,
+    ) -> Result<Running, Stop> {
         let mut running = Running::start_linked(bytes, controls, memory_on(hooks), Linkage::Door)?;
-        if hooks.contains(&Hook::KeyShortcut) {
-            running.tell_the_shortcuts()?;
-        }
+        running.told(hooks, gave)?;
         Ok(running)
     }
 
@@ -2493,6 +2498,11 @@ impl Running {
             }
         }
         Ok(())
+    }
+
+    /// Whether it takes the files picked on its card.
+    pub(crate) fn takes_files(&self) -> bool {
+        self.file.is_some() && self.file_buffer.is_some() && self.memory.is_some()
     }
 
     /// Hands it the file picked for its control `index` (none: let go), if it takes them: a long
@@ -3985,18 +3995,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// The bundled Keyboard shortcuts plugin's code, hooks and permissions.
-    fn keyboard_plugin() -> (Vec<u8>, Vec<Hook>, Vec<PluginPermission>) {
+    /// The bundled Keyboard shortcuts plugin's code, as the copy behind its door starts: handed
+    /// `bound`, what is bound anew.
+    fn keyboard_plugin(bound: &[u8]) -> Running {
         let (_, file) = crate::bundled::BUNDLED.iter().find(|(name, _)| *name == "keyboard-shortcuts").unwrap();
         let package = crate::plugin_file::read_package(file).unwrap();
-        (package.file(MODULE).unwrap().to_vec(), package.manifest.hooks.clone(), package.manifest.permissions.clone())
+        Running::start_door(package.file(MODULE).unwrap(), &[], &[Hook::KeyShortcut], Some(bound)).unwrap()
     }
 
     #[test]
     fn the_keyboard_plugin_answers_presses_with_many_keys_bound() {
         // the desktop's shortcuts, the first `n` that can be bound each bound to a key of its own
         // (as the plugin keeps them): every press answered, on far less than a press's budget
-        let (code, hooks, permissions) = keyboard_plugin();
         let told = crate::keys::shortcuts_told(true, false, true);
         let firsts: Vec<&str> = told
             .lines()
@@ -4014,7 +4024,8 @@ pub(crate) mod tests {
             let kept: Vec<String> =
                 firsts.iter().take(n).enumerate().map(|(i, f)| format!("{f}\t{}", new_key(i))).collect();
             let kept = kept.join("\n");
-            let mut running = Running::start_told(&code, &[], &hooks, &permissions, Some(kept.as_bytes())).unwrap();
+            let mut running = keyboard_plugin(kept.as_bytes());
+            running.tell_shortcuts(&told).unwrap();
             let mut presses: Vec<String> =
                 ["command+z", "q", "shift+b", "command+shift+alt+z"].map(String::from).to_vec();
             presses.extend(firsts.iter().take(n).map(|f| (*f).to_owned()));
@@ -4044,10 +4055,8 @@ pub(crate) mod tests {
         // told a tablet's shortcuts (Android's, an iPad's), with keys it kept for the view's own
         // moves and a turn of 10°: each key is taken as its move's press, which the canvas does
         use crate::KeyShortcut::{PanView, TurnView, ZoomView};
-        let (code, hooks, permissions) = keyboard_plugin();
-        let mut running = Running::start_on(&code, &[], &hooks, &permissions).unwrap();
         let kept = "view:zoom-in\tcommand+=\nview:pan-left\tleft\nview:turn:-15\tshift+r\nTurn step\t10";
-        running.give_kept(kept.as_bytes()).unwrap();
+        let mut running = keyboard_plugin(kept.as_bytes());
         running.tell_shortcuts(&crate::keys::shortcuts_told(false, false, true)).unwrap();
         let combo = |text: &str| crate::KeyCombo::read(text).unwrap();
         let mut does = |press: &str| {

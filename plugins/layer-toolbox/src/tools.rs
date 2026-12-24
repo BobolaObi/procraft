@@ -3,22 +3,20 @@
 //! mask selected, Paste puts the picture's brightness into the mask; and the eyedropper reads the
 //! current layer alone, not the whole canvas. Off, each is as the app has it.
 //!
-//! The app asks whether the picked layers go together and which pixel the eyedropper reads, and
-//! where a pasted picture goes; if into the mask, it hands the picture over a row at a time and
-//! writes back what it gets. The layers and reading a pixel stay the app's.
+//! The first and the last are values of the app's own features, held while their switches are on.
+//! Where a pasted picture goes the app asks through the `paste_mask` door; if into the mask, it hands
+//! the picture over a row at a time and writes back what it gets. The layers and reading a pixel
+//! stay the app's.
 
-use crate::{CONTROLS, EYEDROPPER, LAYER_TOOLS as FEATURE, OPACITY, PASTE};
+use crate::{CONTROLS, LAYER_TOOLS as FEATURE, PASTE};
 
 /// Whether switch `switch` is on, under the feature's.
-fn on(switch: usize) -> bool {
+pub fn on(switch: usize) -> bool {
     CONTROLS.on(FEATURE) && CONTROLS.on(switch)
 }
 
-kit::yes!(procraft_opacity_together, || on(OPACITY));
 // whether a picture pasted with a mask current goes into the mask
 kit::yes!(procraft_paste_mask, || on(PASTE));
-// whether the eyedropper reads the current layer
-kit::yes!(procraft_pick_layer, || on(EYEDROPPER));
 
 /// One premultiplied pixel, red in its low byte, as its brightness, solid: what is clear counts as
 /// black, so it hides.
@@ -65,7 +63,7 @@ pub unsafe extern "C" fn procraft_paste_row(at: i32, width: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::procraft_control;
+    use crate::{EYEDROPPER, OPACITY, procraft_control};
 
     #[test]
     fn a_pixel_comes_out_as_its_brightness_and_solid() {
@@ -81,11 +79,11 @@ mod tests {
     #[test]
     fn each_tool_answers_only_while_its_switch_is_on() {
         let _turn = crate::fresh(FEATURE);
-        let said = || (procraft_opacity_together(), procraft_paste_mask(), procraft_pick_layer());
+        let said = || (i32::from(on(OPACITY)), procraft_paste_mask(), i32::from(on(EYEDROPPER)));
         assert_eq!(said(), (0, 0, 0));
-        for (switch, on) in [(OPACITY, (1, 0, 0)), (PASTE, (1, 1, 0)), (EYEDROPPER, (1, 1, 1))] {
+        for (switch, now) in [(OPACITY, (1, 0, 0)), (PASTE, (1, 1, 0)), (EYEDROPPER, (1, 1, 1))] {
             procraft_control(switch as i32, 1.0);
-            assert_eq!(said(), on);
+            assert_eq!(said(), now);
         }
         procraft_control(PASTE as i32, 0.0);
         assert_eq!(said(), (1, 0, 1));
@@ -94,7 +92,7 @@ mod tests {
     #[test]
     fn with_its_switch_off_each_tool_is_the_app_s_own() {
         let _turn = crate::fresh(FEATURE);
-        let said = || (procraft_opacity_together(), procraft_paste_mask(), procraft_pick_layer());
+        let said = || (i32::from(on(OPACITY)), procraft_paste_mask(), i32::from(on(EYEDROPPER)));
         for switch in [OPACITY, PASTE, EYEDROPPER] {
             procraft_control(switch as i32, 1.0);
         }

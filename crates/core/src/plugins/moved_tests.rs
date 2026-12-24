@@ -28,7 +28,7 @@ fn version_1(name: &str, version: &str) -> Vec<u8> {
     crate::plugin_migrate_tests::moved_file(name, version)
 }
 
-fn card(plugins: &Plugins, id: &str) -> PluginInfo {
+pub(super) fn card(plugins: &Plugins, id: &str) -> PluginInfo {
     plugins.plugins().into_iter().find(|p| p.id == id).unwrap()
 }
 
@@ -381,7 +381,7 @@ fn storage_folder_on_version_2_goes_on_from_what_its_version_1_file_kept_and_not
 }
 
 /// The app before `name` moved and the app now, each with it installed (off) in a store of its own.
-fn before_and_now(name: &str, version: &str) -> [(Arc<Plugins>, String); 2] {
+pub(super) fn before_and_now(name: &str, version: &str) -> [(Arc<Plugins>, String); 2] {
     let (a, b) = (store(&format!("{name}-v1")), store(&format!("{name}-v2")));
     let old = Plugins::with_store(a.clone());
     assert_eq!(old.install(version_1(name, version)), None);
@@ -393,7 +393,12 @@ fn before_and_now(name: &str, version: &str) -> [(Arc<Plugins>, String); 2] {
 
 /// The app before with `name` on and `set` done, then the app now with what that kept read back, on
 /// or off first: `check` is asked of it each time, once `name` runs.
-fn carried_across(name: &str, version: &str, set: &dyn Fn(&Plugins, &str), check: &dyn Fn(&Arc<Plugins>, &str)) {
+pub(super) fn carried_across(
+    name: &str,
+    version: &str,
+    set: &dyn Fn(&Plugins, &str),
+    check: &dyn Fn(&Arc<Plugins>, &str),
+) {
     let id = bundled_id(name);
     let old_file = version_1(name, version);
     for on_first in [true, false] {

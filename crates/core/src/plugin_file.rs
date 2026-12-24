@@ -506,6 +506,19 @@ impl Package {
         &self.text
     }
 
+    /// The same files under `manifest`, as the version it is of packs them.
+    pub(crate) fn repack(&self, manifest: &serde_json::Value) -> Vec<u8> {
+        if self.manifest.api == 0 {
+            return self.repack_v1(manifest);
+        }
+        let mut zip = procraft_engine::zip::ZipWriter::new();
+        zip.add(crate::plugin_v2::MANIFEST, manifest.to_string().as_bytes());
+        for (path, data) in &self.files {
+            zip.add(path, data);
+        }
+        zip.finish()
+    }
+
     pub(crate) fn repack_v1(&self, manifest: &serde_json::Value) -> Vec<u8> {
         let files: Vec<_> = self.files.iter().map(|(path, data)| (path.as_str(), data.as_slice())).collect();
         tests::pack(manifest, &files)
@@ -1871,7 +1884,7 @@ pub(crate) fn value_names(controls: &[PluginControl]) -> Vec<String> {
 
 /// Why `data`, listed by `manifest` under `path`, can't run, if it is code at all: checked by
 /// reading it, as nothing in it runs until the plugin is on or the filter opened.
-fn code_refused(manifest: &Manifest, path: &str, data: &[u8]) -> Option<Refusal> {
+pub(crate) fn code_refused(manifest: &Manifest, path: &str, data: &[u8]) -> Option<Refusal> {
     // a set of brushes: a set file that reads, of a few brushes
     if manifest.holds.contains(&PluginPart::Brushes) && path == BRUSH_SET {
         let count = procraft_engine::brushfile::read_set(data).map_or(0, |(_, brushes)| brushes.len());
@@ -1897,7 +1910,7 @@ fn code_refused(manifest: &Manifest, path: &str, data: &[u8]) -> Option<Refusal>
         let refused = read.map_err(|why| log::warn!("a filter's code was refused: {why}")).is_err();
         return refused.then_some(Refusal::FilterCode);
     }
-    if manifest.hooks.contains(&Hook::Picker) && path == PICTURE_CODE {
+    if (manifest.api > 0 || manifest.hooks.contains(&Hook::Picker)) && path == PICTURE_CODE {
         let text = std::str::from_utf8(data).map_err(|e| e.to_string());
         let read = text.and_then(|text| match picture_keys(manifest) {
             Some(keys) => procraft_gpu::read_picture_given(text, &keys).map(|_| ()),
@@ -2304,9 +2317,9 @@ pub(crate) fn read_picture_code(dir: &Path, id: &str, version: &str) -> Option<(
 }
 
 /// The keys a picker's picture reads its plugin's controls by, in their order, if it is written to
-/// interface 6 or later (one written before is given none).
+/// interface 6 or later (one written before is given none), or a version 2 plugin.
 pub(crate) fn picture_keys(manifest: &Manifest) -> Option<Vec<String>> {
-    (manifest.interface >= 6).then(|| value_names(&manifest.controls))
+    (manifest.api > 0 || manifest.interface >= 6).then(|| value_names(&manifest.controls))
 }
 
 /// The manifest of plugin `id` at `version` in `dir` and the code of its filter at `path` in its

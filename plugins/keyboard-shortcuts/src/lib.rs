@@ -1,10 +1,14 @@
 //! Keyboard shortcuts: pick one of the app's shortcuts and press the new keys for it. It's a plugin,
 //! not part of the app: `tools/pack_plugin.py` makes a `.procraft-plugin` file of it.
 //!
-//! The app tells it its shortcuts as it starts (what each does and the keys that do it by default)
-//! and hands it every press on the canvas before its own shortcuts see it. Each press bound to a
-//! shortcut anew is taken as that shortcut's own key, and a key a shortcut no longer has does
-//! nothing; anything else is left as it is. Its panel lists the shortcuts with their keys now, a
+//! A version 2 plugin (`docs/plugins/v2.md`). Two copies of this code run. The one behind the
+//! `key_shortcut` door is told the app's shortcuts as it starts (what each does and the keys that do
+//! it by default), handed what is bound (`doors.give`), and asked about every press on the canvas
+//! before the app's own shortcuts see it. The other shows the panel, and keeps what is bound: the
+//! first time, from what the version 1 file kept.
+//!
+//! Each press bound to a shortcut anew is taken as that shortcut's own key, and a key a shortcut no
+//! longer has does nothing; anything else is left as it is. Its panel lists the shortcuts with their keys now, a
 //! group at a time; one tapped asks for the next key press, and has a way back to its keys as they
 //! came, or none. What it binds it keeps, so it holds through a restart; turned off, every key is
 //! as it came again.
@@ -22,18 +26,95 @@ use std::sync::{Mutex, MutexGuard};
 
 use kit::app::Panel;
 use kit::keys::{Press, Shortcut, Taken};
+use procraft_plugin::serde_json::{Value, json};
+use procraft_plugin::{Message, base64, call, doors, storage};
 
 kit::key_shortcut!(|press| state().bindings.taken(press), |press| state().bindings.keys_for(press));
 kit::key_shortcuts!(|list| state().bindings.told(list));
 kit::kept!(|data| state().bindings.read(data));
-kit::actions!(|_| {
-    // the list from its first page, what it binds as it is
-    let mut state = state();
-    *state = State { bindings: std::mem::take(&mut state.bindings), ..State::new() };
-    state.show();
-});
-kit::panel!(|row, value| state().touched(row, value));
-kit::panel_key!(|press| state().pressed(press));
+
+/// What is bound, kept: under this in its storage, as [`Bindings::written`] writes it.
+const BOUND: &str = "bound";
+/// Its panel's name.
+const PANEL: &str = "shortcuts";
+
+/// What is bound, as it was kept; the first time, as the version 1 file kept it.
+fn kept() -> procraft_plugin::Result<String> {
+    if let Some(kept) = storage::get(BOUND)? {
+        return Ok(kept.as_str().unwrap_or_default().to_owned());
+    }
+    let before = call("storage.version_1", &Value::Null)?;
+    let before = before.get("data").and_then(Value::as_str).and_then(base64::decode).unwrap_or_default();
+    let before = String::from_utf8_lossy(&before).into_owned();
+    storage::set(BOUND, before.as_str().into())?;
+    Ok(before)
+}
+
+/// `bound` handed to the copy behind the door.
+fn give(bound: &[u8]) -> procraft_plugin::Result<()> {
+    call("doors.give", &json!({ "data": base64::encode(bound) })).map(|_| ())
+}
+
+/// The app's shortcuts, its drags too.
+fn shortcuts() -> procraft_plugin::Result<Vec<Shortcut>> {
+    let listed = call("shortcuts.list", &json!({ "drags": true }))?;
+    let text = |s: &Value, name: &str| s.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let read = |s: &Value| Shortcut {
+        group: text(s, "group"),
+        does: text(s, "does"),
+        presses: s
+            .get("presses")
+            .and_then(Value::as_array)
+            .map(|presses| presses.iter().filter_map(|p| Press::read(p.as_str()?)).collect())
+            .unwrap_or_default(),
+        fixed: s.get("fixed").and_then(Value::as_bool).unwrap_or(false),
+    };
+    Ok(listed.as_array().map(|all| all.iter().map(read).collect()).unwrap_or_default())
+}
+
+#[derive(Default)]
+struct KeyboardShortcuts;
+
+impl procraft_plugin::Plugin for KeyboardShortcuts {
+    fn start(&mut self) -> procraft_plugin::Result<()> {
+        let kept = kept()?;
+        state().bindings.read(kept.as_bytes());
+        // what is bound first, so the door answers by it from the first key it is asked about
+        give(kept.as_bytes())?;
+        doors::open("key_shortcut")
+    }
+
+    fn command(&mut self, name: &str, _args: Value) {
+        if name != "change" {
+            return;
+        }
+        // the list from its first page, what it binds as it is
+        let mut state = state();
+        *state = State { bindings: std::mem::take(&mut state.bindings), ..State::new() };
+        // (told again: in the language the app shows now)
+        if let Ok(shortcuts) = shortcuts() {
+            state.bindings.told(shortcuts);
+        }
+        state.show(false);
+    }
+
+    fn panel(&mut self, _panel: &str, key: Option<&str>, value: f64) {
+        if let Some(row) = key.and_then(Row::named) {
+            state().touched(row, value as f32);
+        }
+    }
+
+    fn other(&mut self, message: Message) {
+        let Message::Other(told) = message else { return };
+        if told.get("type").and_then(Value::as_str) == Some("key")
+            && let Some(press) = told.get("press").and_then(Value::as_str).and_then(Press::read)
+        {
+            state().pressed(press);
+        }
+    }
+}
+
+procraft_plugin::export!(KeyboardShortcuts);
 
 /// The app asks about drags with modifier keys held too, a plugin having this.
 #[unsafe(no_mangle)]
@@ -304,6 +385,35 @@ enum Row {
     Nothing,
 }
 
+impl Row {
+    /// Each row but a shortcut's by the key a touch on it is told with.
+    const NAMED: [(&'static str, Row); 6] = [
+        ("page", Row::Page),
+        ("reset_all", Row::ResetAll),
+        ("as_it_came", Row::AsItCame),
+        ("no_keys", Row::NoKeys),
+        ("back", Row::Back),
+        ("turn_step", Row::TurnStep),
+    ];
+
+    /// The key a touch on it is told with: by what it does, so one on a row of a panel that has
+    /// changed since does what it said. None for one that does nothing.
+    fn key(self) -> Option<String> {
+        match self {
+            Row::Shortcut(at) => Some(format!("shortcut_{at}")),
+            _ => Row::NAMED.iter().find(|(_, row)| *row == self).map(|(key, _)| (*key).to_owned()),
+        }
+    }
+
+    /// The row of that key.
+    fn named(key: &str) -> Option<Row> {
+        match key.strip_prefix("shortcut_") {
+            Some(at) => at.parse().ok().map(Row::Shortcut),
+            None => Row::NAMED.iter().find(|(named, _)| *named == key).map(|(_, row)| *row),
+        }
+    }
+}
+
 /// The panel: which page it shows, the shortcut waiting for its new keys, a note to show, and what
 /// its rows do.
 struct State {
@@ -358,12 +468,31 @@ impl State {
     }
 
     /// Shows the panel as it stands: a shortcut's own, while one waits for its keys, else the list.
-    fn show(&mut self) {
+    /// `again` after a touch on it: not if it was closed meanwhile.
+    fn show(&mut self, again: bool) {
+        let _ = call("ui.show_panel", &self.described(again));
+    }
+
+    /// What [`State::show`] shows: the panel, each row with its key.
+    fn described(&mut self, again: bool) -> Value {
         let shown = match self.waiting {
             Some(at) => self.waiting_panel(at),
             None => self.list_panel(),
         };
-        shown.show();
+        let mut panel: Value = procraft_plugin::serde_json::from_str(&shown.json()).unwrap_or(Value::Null);
+        if let Some(rows) = panel.get_mut("rows").and_then(Value::as_array_mut) {
+            for (row, does) in rows.iter_mut().zip(&self.rows) {
+                if let (Some(row), Some(key)) = (row.as_object_mut(), does.key()) {
+                    row.insert("key".to_owned(), key.into());
+                }
+            }
+        }
+        if let Some(panel) = panel.as_object_mut() {
+            panel.insert("id".to_owned(), PANEL.into());
+            panel.insert("key_drags".to_owned(), true.into());
+            panel.insert("if_open".to_owned(), again.into());
+        }
+        panel
     }
 
     fn list_panel(&mut self) -> Panel {
@@ -431,13 +560,14 @@ impl State {
         panel
     }
 
-    /// What it binds kept, for the next start and the app's other copies of it.
+    /// What it binds kept for the next start, and handed to the copy behind the door.
     fn changed(&mut self) {
-        kit::keys::keep(self.bindings.written());
+        let bound = self.bindings.written();
+        let _ = storage::set(BOUND, String::from_utf8_lossy(&bound).as_ref().into());
+        let _ = give(&bound);
     }
 
-    fn touched(&mut self, row: usize, value: f32) {
-        let doing = self.rows.get(row).copied().unwrap_or(Row::Nothing);
+    fn touched(&mut self, doing: Row, value: f32) {
         match (doing, self.waiting) {
             (Row::Page, _) => {
                 self.page = value.max(0.0) as usize;
@@ -476,7 +606,7 @@ impl State {
             }
             _ => {}
         }
-        self.show();
+        self.show(true);
     }
 
     fn pressed(&mut self, press: Press) {
@@ -484,12 +614,12 @@ impl State {
         if press == Press::new("escape") {
             self.waiting = None;
             self.note = None;
-            self.show();
+            self.show(true);
             return;
         }
         // a drag takes modifier keys alone, and nothing else does: it goes on asking
         if self.bindings.shortcuts.get(at).is_some_and(|s| is_drag(s) != (press.key == DRAG)) {
-            self.show();
+            self.show(true);
             return;
         }
         match self.bindings.bind(at, press) {
@@ -500,13 +630,21 @@ impl State {
             }
             Err(why) => self.note = Some(why),
         }
-        self.show();
+        self.show(true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl State {
+        /// Row `row` of the panel shown touched.
+        fn tapped(&mut self, row: usize, value: f32) {
+            let key = self.rows.get(row).and_then(|row| row.key()).unwrap_or_default();
+            self.touched(Row::named(&key).unwrap_or(Row::Nothing), value);
+        }
+    }
 
     fn press(text: &str) -> Press {
         Press::read(text).unwrap()
@@ -605,7 +743,7 @@ mod tests {
         assert!(json.contains(r#""options":["Edit","Tools"],"chosen":0"#), "{json}");
         assert!(json.contains(r#"{"type":"keys","label":"Undo","keys":["command+z"]}"#), "{json}");
         assert_eq!(state.rows, [Row::Page, Row::Shortcut(0), Row::Shortcut(1)]);
-        state.touched(1, 1.0);
+        state.tapped(1, 1.0);
         assert_eq!(state.waiting, Some(0));
         assert!(state.waiting_panel(0).json().ends_with(r#""key_press":true}"#));
         state.pressed(press("command+y"));
@@ -614,10 +752,10 @@ mod tests {
         // with something bound, Reset all
         let json = state.list_panel().json();
         assert!(json.contains("Reset all"), "{json}");
-        state.touched(state.rows.iter().position(|r| *r == Row::ResetAll).unwrap(), 1.0);
+        state.tapped(state.rows.iter().position(|r| *r == Row::ResetAll).unwrap(), 1.0);
         assert!(state.bindings.bound.is_empty());
         // Escape goes back without binding
-        state.touched(1, 1.0);
+        state.tapped(1, 1.0);
         state.pressed(Press::new("escape"));
         assert_eq!(state.waiting, None);
         assert!(state.bindings.bound.is_empty());
@@ -734,6 +872,24 @@ mod tests {
     }
 
     #[test]
+    fn a_row_is_told_by_what_it_does_and_the_panel_asks_for_drags_too() {
+        let mut state = State { bindings: desktop(), ..State::new() };
+        for row in [Row::Page, Row::Shortcut(41), Row::ResetAll, Row::AsItCame, Row::NoKeys, Row::Back, Row::TurnStep] {
+            assert_eq!(row.key().as_deref().and_then(Row::named), Some(row));
+        }
+        assert_eq!((Row::Nothing.key(), Row::named("shortcut_"), Row::named("gone")), (None, None, None));
+        let list = state.described(false);
+        assert_eq!((&list["id"], &list["if_open"]), (&json!(PANEL), &json!(false)));
+        assert_eq!((&list["rows"][0]["key"], &list["rows"][1]["key"]), (&json!("page"), &json!("shortcut_0")));
+        assert!(list.get("key_press").is_none(), "{list}");
+        state.waiting = Some(0);
+        let asking = state.described(true);
+        assert_eq!((&asking["key_press"], &asking["key_drags"]), (&json!(true), &json!(true)));
+        assert_eq!((&asking["if_open"], &asking["rows"][0].get("key")), (&json!(true), &None));
+        assert_eq!(asking["rows"][3]["key"], json!("no_keys"));
+    }
+
+    #[test]
     fn a_turn_goes_by_the_step_chosen_both_ways_round_and_keeps_it() {
         let mut b = tablet();
         b.bind(at(&b, "Turn the canvas a step"), press("r")).unwrap();
@@ -762,19 +918,19 @@ mod tests {
         let pages = state.pages();
         let view = pages.iter().position(|(name, _)| name == "View").unwrap();
         state.list_panel();
-        state.touched(0, view as f32);
+        state.tapped(0, view as f32);
         let json = state.list_panel().json();
         assert!(json.contains(r#"{"type":"keys","label":"Zoom in","keys":[]}"#), "{json}");
         assert!(json.contains(r#"{"type":"keys","label":"Turn the canvas a step (15°)","keys":[]}"#), "{json}");
         assert!(!json.contains("view:"), "{json}");
         // tapped, a turn asks for its keys and offers its steps
         let turn = state.rows.iter().position(|r| *r == Row::Shortcut(at(&state.bindings, "Turn it back a step")));
-        state.touched(turn.unwrap(), 1.0);
+        state.tapped(turn.unwrap(), 1.0);
         let json = state.waiting_panel(state.waiting.unwrap()).json();
         assert!(json.contains(r#"{"type":"keys","label":"As it came","keys":[]}"#), "{json}");
         assert!(json.contains(r#""label":"Step","options":["5°","10°","15°","30°","45°","90°"],"chosen":2"#), "{json}");
         let step = state.rows.iter().position(|r| *r == Row::TurnStep).unwrap();
-        state.touched(step, 1.0);
+        state.tapped(step, 1.0);
         assert_eq!(state.bindings.turn_step, 10);
         assert!(state.waiting.is_some(), "still asking for its keys");
         state.pressed(press("shift+r"));
@@ -782,8 +938,7 @@ mod tests {
         let json = state.list_panel().json();
         assert!(json.contains(r#""label":"Turn it back a step (10°)","keys":["shift+r"]"#), "{json}");
         // another shortcut's waiting panel has no step
-        state
-            .touched(state.rows.iter().position(|r| *r == Row::Shortcut(at(&state.bindings, "Zoom in"))).unwrap(), 1.0);
+        state.tapped(state.rows.iter().position(|r| *r == Row::Shortcut(at(&state.bindings, "Zoom in"))).unwrap(), 1.0);
         let json = state.waiting_panel(state.waiting.unwrap()).json();
         assert!(!json.contains("Step"), "{json}");
     }

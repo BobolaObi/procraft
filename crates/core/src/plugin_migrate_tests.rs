@@ -96,7 +96,9 @@ pub(crate) fn every_switch_on(plugins: &Plugins, id: &str) {
 /// which version 2 has none of); all it answers and every other field of its card, its settings and
 /// their values included, are compared as they are.
 pub(crate) const MOVED: &[(&str, &str)] = &[
+    ("keyboard-shortcuts", "1.2.1"),
     ("krita-brushes", "1.2.0"),
+    ("layer-toolbox", "1.3.25"),
     ("pop-up-palette", "1.0.24"),
     ("radial-segments", "1.2.0"),
     ("storage-folder", "1.0.0"),
@@ -566,7 +568,7 @@ pub(crate) fn undo_all(s: &crate::CanvasSession) {
 }
 
 /// Layer `id`'s pixels as the canvas has them.
-fn layer_pixels(s: &crate::CanvasSession, id: u64) -> Vec<u8> {
+pub(crate) fn layer_pixels(s: &crate::CanvasSession, id: u64) -> Vec<u8> {
     s.shared.lock().layer_pixels(procraft_engine::document::LayerId(id)).unwrap_or_default()
 }
 

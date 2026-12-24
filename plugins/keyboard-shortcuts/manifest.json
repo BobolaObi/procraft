@@ -1,25 +1,15 @@
 {
-  "schema": 1,
   "id": "io.github.artcraftandroid.keyboard-shortcuts",
   "name": "Keyboard shortcuts",
-  "version": "1.2.1",
-  "holds": [
-    "hooks"
-  ],
-  "publisher": {
-    "name": "bearinmindcat"
-  },
+  "version": "2.0.0",
+  "minAppVersion": "0.0.9",
+  "api": 1,
+  "author": "bearinmindcat",
+  "authorUrl": "https://github.com/bearinmindcat",
+  "repo": "artcraft-android/procraft",
   "description": "Change your keyboard shortcuts.",
-  "compat": {
-    "procraft": {
-      "interface": 24
-    }
-  },
-  "permissions": [
-    "panel"
-  ],
-  "hooks": [
-    "key_shortcut"
+  "interfaces": [
+    "full"
   ],
   "actions": [
     {

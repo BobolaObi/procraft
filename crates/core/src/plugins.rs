@@ -25,7 +25,13 @@ mod import_path_tests;
 #[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
+mod moved_keys_tests;
+#[cfg(test)]
 mod moved_tests;
+#[cfg(test)]
+mod moved_toolbox_tests;
+#[cfg(test)]
+mod pieces_tests;
 #[cfg(test)]
 mod reach_tests;
 #[cfg(test)]
@@ -44,11 +50,11 @@ use colour::{card_rows, colours_as_set, stood_for};
 use craft_plugin_host::trust::Shipped;
 pub use drawn::{DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect};
 pub use sizing::SizeDrag;
-pub(crate) use v2::HostPlatform;
 pub use v2::{
     FULL_ACCESS_WARNING, PickedFile, PluginHeader, PluginPick, PluginPickFrom, PluginPlatform, PluginRequest,
     PluginResponse, SafeModeOffer,
 };
+pub(crate) use v2::{HostPlatform, short_key};
 pub use web::{WEB_PANEL_SCHEME, WebAnswer, WebPanel};
 
 /// A setting the app used to have and a plugin now brings: what it was kept under, as it started
@@ -2076,6 +2082,11 @@ impl Plugins {
     /// What `change` makes of the control kept under `key`, if there is one. A running plugin is
     /// told the new value.
     fn change<T>(&self, key: &str, change: impl FnOnce(&mut PluginControl) -> Option<T>) -> Option<T> {
+        self.change_told(key, true, change)
+    }
+
+    /// The same; a version 2 plugin's own code told only if `tell` (not of what it set itself).
+    fn change_told<T>(&self, key: &str, tell: bool, change: impl FnOnce(&mut PluginControl) -> Option<T>) -> Option<T> {
         let mut list = self.listed();
         let Listed { files, shapes, .. } = &mut *list;
         let (plugin, at) = files.iter_mut().find_map(|plugin| {
@@ -2087,7 +2098,7 @@ impl Plugins {
         if let Some(control) = plugin.controls.get(at) {
             self.hooks.control(&plugin.id, at, control.number());
             // a version 2 plugin's card: the plugin told
-            if plugin.api > 0 {
+            if plugin.api > 0 && tell {
                 self.tell_card_setting(&plugin.id, control);
             }
             if shapes.get(&plugin.id).is_some_and(|shape| shape.artwork.get(at) == Some(&true)) {
@@ -3055,9 +3066,11 @@ impl Plugins {
             return false;
         }
         control.chosen = Some(name);
+        let told = PluginControl::File { control: control.clone() };
         let feature = list.shapes.get(&id).and_then(|shape| shape.feature_switch_of(at));
         self.hooks.control(&id, at, 1.0);
         self.hooks.give_file(&id, feature, at, Some(&kept_wav));
+        self.tell_card_setting(&id, &told);
         true
     }
 
@@ -3091,7 +3104,14 @@ impl Plugins {
             return false;
         }
         control.chosen = Some(name);
+        let told = PluginControl::File { control: control.clone() };
+        let version_2 = plugin.api > 0;
         self.hooks.control(&id, at, 1.0);
+        // (a version 1 plugin is handed a picture only as it starts)
+        if version_2 {
+            self.hooks.give_file(&id, None, at, Some(&bytes));
+            self.tell_card_setting(&id, &told);
+        }
         true
     }
 
@@ -3127,9 +3147,11 @@ impl Plugins {
             let _ = std::fs::remove_file(&named);
         }
         control.chosen = None;
+        let told = PluginControl::File { control: control.clone() };
         let feature = list.shapes.get(&id).and_then(|shape| shape.feature_switch_of(at));
         self.hooks.control(&id, at, 0.0);
         self.hooks.give_file(&id, feature, at, None);
+        self.tell_card_setting(&id, &told);
         true
     }
 
@@ -3420,6 +3442,10 @@ impl Plugins {
     /// only to a plugin that hears of those: false otherwise, the panel still asking.
     pub fn panel_key(&self, press: KeyCombo, session: Arc<crate::CanvasSession>) -> bool {
         let press = KeyCombo::of(&press.key, press.command, press.shift, press.alt);
+        // a version 2 plugin's panel: its plugin told, to take in turn
+        if self.open_panel().is_none() {
+            return press.named_plainly() && self.v2_panel_key(&press);
+        }
         if crate::keys::is_drag(&press) {
             // (looked at with the panel let go: its code may be at work, and shows it when it is done)
             let running = self.open_panel().as_ref().map(|panel| Arc::clone(&panel.running));
@@ -4729,7 +4755,7 @@ mod tests {
         let package = plugin_file::read_package(bytes).unwrap();
         let mut manifest: Value = serde_json::from_slice(package.manifest_text()).unwrap();
         manifest["version"] = json!(version);
-        package.repack_v1(&manifest)
+        package.repack(&manifest)
     }
 
     /// Every file the app comes with, as it comes.
@@ -4893,12 +4919,17 @@ mod tests {
         assert!(plugins.set_switch(format!("{INTERFACE}.clear"), false));
         assert!(!plugins.keep_clear());
         assert!((plugins.interface_scale(1600.0, 1000.0) - 0.9).abs() < 1e-6, "the slider is its own");
+        // (a version 2 plugin does what its card says on a thread of its own)
+        let settled = crate::plugin_migrate_tests::settled;
         assert!(plugins.set_switch("eyedropper_layer".to_owned(), true));
+        settled(&plugins);
         assert!(plugins.hooks().pick_layer());
         assert!(plugins.set_switch("paste_into_mask".to_owned(), true));
+        settled(&plugins);
         assert!(plugins.hooks().paste_mask());
         assert!(!plugins.hooks().opacity_together());
         assert!(plugins.set_switch(format!("{LAYER_TOOLS}.opacity"), true));
+        settled(&plugins);
         assert!(plugins.hooks().opacity_together());
         assert_eq!(plugins.set_slider("fill_gap".to_owned(), 4.0), Some(4.0));
         assert!(!plugins.hooks().fill_mask());
@@ -5471,6 +5502,7 @@ mod tests {
         assert!(switch_of(&plugins, &format!("{COLORDROP}.gap_closing")));
         assert!(switch_of(&plugins, &format!("{COLORDROP}.colordrop")));
         assert!(switch_of(&plugins, &format!("{LAYER_TOOLS}.layer_tools")));
+        crate::plugin_migrate_tests::settled(&plugins);
         assert!(plugins.hooks().fill_mask() && plugins.hooks().pick_layer() && !plugins.hooks().paste_mask());
         assert!(!card(&plugins, INTERFACE).on);
         // nothing to import: it's here, and on

@@ -17,7 +17,9 @@ use serde_json::{Map, Value, json};
 
 use crate::plugin_file::{safe_path, shows_plainly, valid_key};
 use crate::plugin_host::{HostShared, HostState, MenuItem, OwnCommand, PluginEvent, ShownPanel};
-use crate::plugins::{PluginAction, PluginColour, PluginControl, PluginPlace, PluginSlider, PluginSwitch};
+use crate::plugins::{
+    PluginAction, PluginColour, PluginControl, PluginFileKind, PluginPlace, PluginSlider, PluginSwitch,
+};
 use crate::{CanvasSession, ToolKind};
 
 /// What went wrong with a call: a code a plugin can act on, and words for a person.
@@ -232,6 +234,28 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             app_method(state, method, &args)
         }
         "doors.open" | "doors.close" => doors_change(state, method, &args),
+        "doors.give" => {
+            let data = match opt_text(&args, "data")? {
+                Some(data) => Some(unbase64(data).ok_or_else(|| ApiError::bad("`data` is base64"))?),
+                None => None,
+            };
+            if data.as_ref().is_some_and(|data| data.len() > crate::plugin_run::MOST_KEPT) {
+                return Err(ApiError::new("too_big", "a plugin gives its doors at most 64 KiB"));
+            }
+            let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is closing"))?;
+            plugins.give_doors(&state.shared, data);
+            mark(state);
+            Ok(json!({}))
+        }
+        "shortcuts.list" => {
+            let drags = flag(&args, "drags")?.unwrap_or(false);
+            let told = crate::keys::shortcuts_listed(crate::keys::DESKTOP, crate::keys::MAC, drags);
+            let listed: Vec<Value> = told
+                .into_iter()
+                .map(|s| json!({ "group": s.group, "does": s.does, "presses": s.presses, "fixed": s.fixed }))
+                .collect();
+            Ok(Value::Array(listed))
+        }
         "doors.list" => {
             let names: Vec<&str> = state.shared.registry().doors.iter().filter_map(|d| d.door_name()).collect();
             Ok(json!(names))
@@ -260,6 +284,22 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
         }
         "layers.select" => with_layer(state, &args, |s, id| s.select_layer(id)),
         "layers.set" => layers_set(state, &args),
+        "layers.mark" => {
+            let id = whole(&args, "id")?;
+            let owner = marks_owner(state)?;
+            let session = state.reading().ok_or_else(ApiError::no_document)?;
+            if !session.layers().iter().any(|l| l.id == id) {
+                return Err(ApiError::not_found("no such layer"));
+            }
+            Ok(json!({ "mark": session.layer_mark(&owner, id) }))
+        }
+        "layers.set_mark" => {
+            let mark = arg(&args, "mark")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| ApiError::bad("`mark` must be a whole number: 0 takes it off"))?;
+            let owner = marks_owner(state)?;
+            with_layer(state, &args, |s, id| s.set_layer_mark(&owner, id, mark))
+        }
         "selection.get" => {
             let session = state.reading().ok_or_else(ApiError::no_document)?;
             let bounds = session.plugin_selection_bounds();
@@ -474,6 +514,16 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             }
             Ok(Value::Object(values))
         }
+        "settings.set" => {
+            let key = text(&args, "key")?;
+            let value = arg(&args, "value").ok_or_else(|| ApiError::bad("`value` is what the control is set to"))?;
+            let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is closing"))?;
+            let set = plugins.set_own_control(&state.shared, key, value).ok_or_else(|| {
+                ApiError::bad(format!("`{key}` is no switch, slider or texture of this plugin's that takes that value"))
+            })?;
+            mark(state);
+            Ok(json!({ "value": set }))
+        }
         "events.subscribe" | "events.unsubscribe" => {
             let names =
                 arg(&args, "events").and_then(Value::as_array).ok_or_else(|| ApiError::bad("`events` is a list"))?;
@@ -494,6 +544,10 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
             Ok(json!({ "value": state.shared.kept.lock().map(|k| k.storage.get(key).cloned()).ok().flatten() }))
         }
         "storage.set" | "storage.delete" => storage_change(state, method, &args),
+        "storage.version_1" => {
+            let kept = state.shared.store.as_deref().and_then(|s| crate::plugin_file::read_kept(s, &state.shared.id));
+            Ok(json!({ "data": kept.map(|data| base64(&data)) }))
+        }
         "storage.keys" => {
             let keys: Vec<String> =
                 state.shared.kept.lock().map(|k| k.storage.keys().cloned().collect()).unwrap_or_default();
@@ -572,6 +626,15 @@ pub(crate) fn call(state: &mut HostState, method: &str, args: Value) -> Answer {
 fn app_hold(state: &HostState, method: &str, args: &Value) -> Answer {
     let key = text(args, "key")?;
     let feature = crate::app_values::named(key).ok_or_else(|| ApiError::not_found(format!("no value `{key}`")))?;
+    if method == "app.hold" && feature.kind == crate::app_values::Kind::Picture {
+        let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is closing"))?;
+        let control = arg(args, "value").and_then(Value::as_str).unwrap_or_default();
+        if !plugins.card_controls(&state.shared.id).iter().any(|c| takes_pictures(c, control)) {
+            return Err(ApiError::bad(format!(
+                "`value` is the key of a `file` control on the plugin's card that takes pictures, and `{control}` is none"
+            )));
+        }
+    }
     let changed = {
         let mut registry = state.shared.registry();
         if method == "app.hold" {
@@ -588,6 +651,18 @@ fn app_hold(state: &HostState, method: &str, args: &Value) -> Answer {
     }
     mark(state);
     Ok(json!({}))
+}
+
+/// Whether `control` is the `file` control a plugin knows as `key`, one of pictures.
+fn takes_pictures(control: &PluginControl, key: &str) -> bool {
+    let picks = matches!(control, PluginControl::File { control } if control.accepts == PluginFileKind::Picture);
+    picks && crate::plugins::short_key(control.key()) == key
+}
+
+/// The id the marks this plugin keeps with layers go by.
+fn marks_owner(state: &HostState) -> Result<String, ApiError> {
+    let plugins = state.shared.plugins.upgrade().ok_or_else(|| ApiError::refused("the app is closing"))?;
+    Ok(plugins.marks_id(&state.shared.id))
 }
 
 /// One of the generated methods (`app.canvas.<method>` on the artwork open, as one step of its
@@ -891,12 +966,23 @@ fn ui_show_panel(state: &HostState, args: &Value) -> Answer {
     let title = text(args, "title")?;
     let rows = arg(args, "rows").and_then(Value::as_array).ok_or_else(|| ApiError::bad("`rows` is a list"))?;
     let ring = flag(args, "ring")?.unwrap_or(false);
+    // it asks for the next key pressed, with `key_drags` modifier keys alone counting as one
+    let drags = flag(args, "key_drags")?.unwrap_or(false);
+    let key_press = flag(args, "key_press")?.unwrap_or(false);
+    // shown again only if the person hasn't closed it meanwhile
+    let closed = || state.shared.registry().panel.as_ref().is_none_or(|p| p.id != id);
+    if flag(args, "if_open")?.unwrap_or(false) && closed() {
+        return Ok(json!({ "shown": false }));
+    }
+    let card = state.shared.plugins.upgrade().map(|p| p.card_controls(&state.shared.id)).unwrap_or_default();
     // each row's key kept here, the rest drawn as version 1's panels are
     let mut keys = Vec::with_capacity(rows.len());
     let mut plain_rows = Vec::with_capacity(rows.len());
     for row in rows {
         let mut row = row.as_object().cloned().ok_or_else(|| ApiError::bad("a row is an object"))?;
-        let key = match row.remove("key") {
+        // (a `control` row's key is the control it shows: nothing is told of it but its setting)
+        let own = row.get("type").and_then(Value::as_str) == Some("control");
+        let key = match if own { None } else { row.remove("key") } {
             None | Some(Value::Null) => None,
             Some(Value::String(key)) if own_name(&key) => Some(key),
             Some(_) => return Err(ApiError::bad("a row's key is lowercase letters, digits, - and _")),
@@ -904,16 +990,25 @@ fn ui_show_panel(state: &HostState, args: &Value) -> Answer {
         keys.push(key);
         plain_rows.push(Value::Object(row));
     }
-    let described = json!({ "title": title, "rows": plain_rows, "ring": ring }).to_string();
+    let described = json!({ "title": title, "rows": plain_rows, "ring": ring, "key_press": key_press }).to_string();
     let session = state.reading();
     let brush = |key: i64| session.as_ref().and_then(|s| s.plugin_brush(key));
-    let mut shows = crate::plugin_panel::read_panel_with(&described, &brush, &|_| None)
+    // (a texture's alone: what the interfaces draw in a panel as a card does)
+    let control = |key: &str| {
+        let textures = card.iter().filter(|c| matches!(c, PluginControl::Texture { .. })).map(PluginControl::key);
+        textures.into_iter().find(|kept| crate::plugins::short_key(kept) == key).map(str::to_owned)
+    };
+    let mut shows = crate::plugin_panel::read_panel_with(&described, &brush, &control)
         .ok_or_else(|| ApiError::bad("the panel doesn't hold up: see the rows a panel may have"))?;
     shows.localize(&state.shared.messages);
     {
         let mut registry = state.shared.registry();
         shows.at = if ring { registry.at } else { None };
-        registry.panel = Some(ShownPanel { id: id.to_owned(), keys, shows });
+        // (closed while it was read: it stays closed)
+        if flag(args, "if_open")?.unwrap_or(false) && registry.panel.as_ref().is_none_or(|p| p.id != id) {
+            return Ok(json!({ "shown": false }));
+        }
+        registry.panel = Some(ShownPanel { id: id.to_owned(), keys, shows, drags });
         registry.drawn = None;
         registry.web = None;
     }
@@ -1016,7 +1111,9 @@ pub(crate) fn setting_value(control: &PluginControl) -> Value {
         PluginControl::Slider { control } => json!(control.value),
         // (a folder: whether one is chosen; the plugin reaches it through `files.*` by its key)
         PluginControl::Folder { control } => json!(control.location.is_some()),
-        _ => Value::Null,
+        // (a file: whether one is picked; the copy behind its doors is handed it)
+        PluginControl::File { control } => json!(control.chosen.is_some()),
+        PluginControl::Texture { control } => json!(control.value),
     }
 }
 
@@ -1180,6 +1277,11 @@ pub(crate) fn set_kept_setting(store: Option<&Path>, id: &str, key: &str, value:
 /// A setting of plugin `shared` set from its card (kept under `key`): kept, and the plugin told.
 /// The value it is set to; none if it isn't one of its settings.
 pub(crate) fn set_setting(shared: &HostShared, key: &str, value: Value) -> Option<Value> {
+    set_setting_told(shared, key, value, true)
+}
+
+/// The same; the plugin's own code told only if `tell` (not of what it set itself).
+pub(crate) fn set_setting_told(shared: &HostShared, key: &str, value: Value, tell: bool) -> Option<Value> {
     let set = {
         let mut registry = shared.registry();
         let control = registry.settings.iter_mut().find(|c| c.key() == key)?;
@@ -1207,7 +1309,9 @@ pub(crate) fn set_setting(shared: &HostShared, key: &str, value: Value) -> Optio
     if let (Some((at, number)), Some(plugins)) = (told, shared.plugins.upgrade()) {
         plugins.tell_doors(&shared.id, at, number);
     }
-    shared.post(json!({ "type": "setting", "key": short, "value": set }));
+    if tell {
+        shared.post(json!({ "type": "setting", "key": short, "value": set }));
+    }
     Some(set)
 }
 

@@ -838,15 +838,34 @@ pub(crate) const MAC: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 /// a plugin gives them keys by taking presses as those. The drags it may give modifier keys
 /// ([`DRAGGED`]) are told only if it hears of `drags`.
 pub(crate) fn shortcuts_told(desktop: bool, mac: bool, drags: bool) -> String {
-    let mut told = String::new();
+    let lines = shortcuts_listed(desktop, mac, drags)
+        .into_iter()
+        .map(|s| format!("{}\t{}\t{}\t{}\n", s.group, s.does, s.presses.join(" "), u8::from(s.fixed)));
+    lines.collect()
+}
+
+/// One of the app's shortcuts as a plugin is told it: its group, what it does, its presses (each as
+/// [`KeyCombo::text`] writes it) and whether the app keeps its keys as they are.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ToldShortcut {
+    pub group: String,
+    pub does: String,
+    pub presses: Vec<String>,
+    pub fixed: bool,
+}
+
+/// The shortcuts [`shortcuts_told`] writes, one by one: what `shortcuts.list` answers a version 2
+/// plugin.
+pub(crate) fn shortcuts_listed(desktop: bool, mac: bool, drags: bool) -> Vec<ToldShortcut> {
+    let mut told = Vec::new();
     for (heading, entries) in SHORTCUTS {
         let drag = |e: &Entry| e.presses.iter().any(|p| p.3.starts_with(DRAGGED));
         for e in entries.iter().filter(|e| e.on(desktop) && (drags || !drag(e))) {
             let mut line = |does: &str, presses: &[Press], fixed: bool| {
                 let presses: Vec<String> = presses.iter().map(|p| combo(p).text()).collect();
-                let heading = crate::tr(heading).replace(['\t', '\r', '\n'], " ");
+                let group = crate::tr(heading).replace(['\t', '\r', '\n'], " ");
                 let does = crate::tr(does).replace(['\t', '\r', '\n'], " ");
-                told.push_str(&format!("{heading}\t{does}\t{}\t{}\n", presses.join(" "), u8::from(fixed)));
+                told.push(ToldShortcut { group, does, presses, fixed });
             };
             let presses = e.presses(mac);
             if presses.is_empty() {

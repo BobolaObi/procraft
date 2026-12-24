@@ -16,7 +16,13 @@ pub(crate) enum Kind {
     Switch,
     /// A whole number from the first to the second.
     Whole(i64, i64),
+    /// A picture picked on the card of the plugin holding it: the key of one of its `file` controls
+    /// that take pictures.
+    Picture,
 }
+
+/// Which picture shows round the canvas, held by the key of the control it is picked on.
+pub(crate) const SURROUND_PICTURE: &str = "canvas.surround_picture";
 
 /// One value a plugin may hold: its name, kind, the app's usual value, and what it is.
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +109,44 @@ pub(crate) const VALUES: &[Held] = &[
         usual: 0,
         words: crate::message!("The eyedropper reads the pictures laid round the canvas where they lie."),
     },
+    Held {
+        key: "colours.floating_picker_only",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The floating colour window shows its picker alone."),
+    },
+    Held {
+        key: "colours.slider_steps",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The colour sliders go one step at a tap on either end."),
+    },
+    Held {
+        key: "colours.before_shown",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The colour panel shows the colour it opened with beside the colour now."),
+    },
+    Held {
+        key: "interface.keep_clear",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!("The interface keeps clear of the status bar and of cutouts in the screen."),
+    },
+    Held {
+        key: "notices.done_hidden",
+        kind: Kind::Switch,
+        usual: 0,
+        words: crate::message!(
+            "Every notice of something done goes by unseen. One of something gone wrong still shows."
+        ),
+    },
+    Held {
+        key: SURROUND_PICTURE,
+        kind: Kind::Picture,
+        usual: 0,
+        words: crate::message!("The picture shown round the canvas, picked on the plugin's card."),
+    },
 ];
 
 /// The value of that name, if there is one.
@@ -112,7 +156,8 @@ pub(crate) fn named(key: &str) -> Option<&'static Held> {
 
 impl Held {
     /// `value` as this feature takes it, if it is its kind: a switch true or false, a whole number
-    /// in its range (a number given with a fraction is refused, not rounded).
+    /// in its range (a number given with a fraction is refused, not rounded), a picture's control by
+    /// its key.
     pub(crate) fn take(&self, value: &Value) -> Option<Value> {
         match self.kind {
             Kind::Switch => value.as_bool().map(Value::Bool),
@@ -120,6 +165,8 @@ impl Held {
                 let n = value.as_i64().or_else(|| value.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))?;
                 (least..=most).contains(&n).then(|| Value::from(n))
             }
+            // (that it is a control of the plugin's is the holding's to check: `app.hold`)
+            Kind::Picture => value.as_str().filter(|key| crate::plugin_file::valid_key(key)).map(Value::from),
         }
     }
 
@@ -139,6 +186,10 @@ impl Held {
                 out.insert("least".into(), least.into());
                 out.insert("most".into(), most.into());
                 out.insert("usual".into(), self.usual.into());
+            }
+            Kind::Picture => {
+                out.insert("kind".into(), "picture".into());
+                out.insert("usual".into(), Value::Null);
             }
         }
         if let Some(now) = now {
@@ -168,6 +219,7 @@ mod tests {
             match held.kind {
                 Kind::Switch => assert!(held.usual == 0 || held.usual == 1),
                 Kind::Whole(least, most) => assert!(least <= held.usual && held.usual <= most, "{}", held.key),
+                Kind::Picture => assert_eq!(held.usual, 0, "{}", held.key),
             }
         }
         let radial = named("guide.radial_segments").unwrap();
@@ -180,6 +232,11 @@ mod tests {
         let smooth = named("view.smooth").unwrap();
         assert_eq!(smooth.take(&json!(true)), Some(json!(true)));
         assert_eq!(smooth.take(&json!(1)), None);
+        let surround = named(SURROUND_PICTURE).unwrap();
+        assert_eq!(surround.take(&json!("picture")), Some(json!("picture")));
+        for wrong in [json!(""), json!("../picture"), json!("A picture"), json!(0), json!(null), json!(true)] {
+            assert_eq!(surround.take(&wrong), None, "{wrong}");
+        }
         assert!(named("guide.anything").is_none());
     }
 }

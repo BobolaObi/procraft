@@ -4,11 +4,10 @@
 //! under Adjustments, `filters/paper.wgsl`, which puts paper behind the layer's paint, its panel
 //! opening at the sliders here.
 //!
-//! It shows a plugin's action beside a filter: what the action may reach (the canvas's size, adding
-//! and painting a layer, the brush's colour) its manifest asks for, and the plugin kit's `app`
-//! calls it. The app lists the action, and the filter, only while its switch is on.
+//! It shows a plugin's action beside a filter. The app lists the action, and the filter, only while
+//! its switch is on.
 
-use kit::app;
+use procraft_plugin::{brush, document, layers, pixels, ui};
 
 use crate::{CONTROLS, GRID, LAYER_FILLS as FEATURE, LINE, SPACING};
 
@@ -18,33 +17,40 @@ fn grid_on() -> bool {
 }
 
 /// Add a grid layer tapped: the layer, its lines in the brush's colour.
-pub fn add_grid() {
+pub fn add_grid() -> procraft_plugin::Result<()> {
     if !grid_on() {
-        return;
+        return Ok(());
     }
-    let (width, height) = app::canvas_size();
+    let canvas = document::info()?;
+    let (width, height) = (canvas.width, canvas.height);
     if width == 0 || height == 0 {
-        return;
+        return Ok(());
     }
-    let Some(layer) = app::add_layer() else {
-        app::say(kit::message!("There's no room for another layer."));
-        return;
+    // (its name in the person's language, as its card's words are)
+    let Ok(layer) = layers::add(None) else {
+        return ui::notice(kit::message!("There's no room for another layer."));
     };
-    app::name_layer(layer, kit::message!("Grid"));
+    let name = procraft_plugin::call(
+        "ui.translate",
+        &procraft_plugin::serde_json::json!({ "text": kit::message!("Grid"), "values": [] }),
+    )?;
+    let name = name.get("text").and_then(|text| text.as_str()).unwrap_or("Grid");
+    layers::set(layer, &layers::Change { name: Some(name.to_owned()), ..Default::default() })?;
     let spacing = (CONTROLS.get(SPACING).round() as u32).max(2);
     let line = (CONTROLS.get(LINE).round() as u32).clamp(1, spacing - 1);
-    let rgb = app::brush_colour();
+    let rgb = brush::colour()?;
     let ink = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255];
     // each line a strip of its own: the lines down, then across
     let strip = |w: u32, h: u32| ink.repeat(w as usize * h as usize);
     for x in (0..width).step_by(spacing as usize) {
         let w = line.min(width - x);
-        app::paint(layer, x as i32, 0, w, height, &strip(w, height));
+        pixels::write(layer, x as i32, 0, w, height, &strip(w, height))?;
     }
     for y in (0..height).step_by(spacing as usize) {
         let h = line.min(height - y);
-        app::paint(layer, 0, y as i32, width, h, &strip(width, h));
+        pixels::write(layer, 0, y as i32, width, h, &strip(width, h))?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -56,7 +62,7 @@ mod tests {
     fn with_no_artwork_it_does_nothing() {
         let _turn = crate::fresh(FEATURE);
         procraft_control(GRID as i32, 1.0);
-        add_grid();
+        let _ = add_grid();
     }
 
     #[test]
@@ -66,8 +72,7 @@ mod tests {
         assert!(grid_on());
         procraft_control(FEATURE as i32, 0.0);
         assert!(!grid_on());
-        // tapped, it goes by (off the app there's no artwork either way)
-        crate::procraft_action(crate::ADD_GRID as i32);
+        assert!(add_grid().is_ok(), "tapped, it goes by");
         procraft_control(FEATURE as i32, 1.0);
         procraft_control(GRID as i32, 0.0);
         assert!(!grid_on());

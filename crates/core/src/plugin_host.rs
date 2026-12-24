@@ -118,6 +118,8 @@ pub(crate) struct ShownPanel {
     pub id: String,
     pub keys: Vec<Option<String>>,
     pub shows: crate::PluginPanel,
+    /// While it asks for a key press: modifier keys held and let go with no other key are one too.
+    pub drags: bool,
 }
 
 /// The drawn panel a plugin shows (`ui.draw_panel`): what it asked for, the size it shows at (as
@@ -217,6 +219,8 @@ pub(crate) struct Registry {
     pub held: std::collections::BTreeMap<String, serde_json::Value>,
     /// The doors it opened (`doors.open`), in the order it opened them.
     pub doors: Vec<crate::plugin_run::Hook>,
+    /// What its own code gave the copy behind them (`doors.give`), handed to each copy started.
+    pub gave: Option<Arc<[u8]>>,
 }
 
 impl Registry {

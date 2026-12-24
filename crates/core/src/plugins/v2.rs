@@ -14,7 +14,7 @@
 //!   folder names them. Found on a start, the app ended in the foreground with them running; until
 //!   the app asks whether to start with them off ([`Plugins::safe_mode_offer`]), they don't start.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -254,6 +254,45 @@ fn slow_door_start(id: &str) {
     }
 }
 
+/// What a plugin knows its control kept under `key` by: the key without the plugin's id.
+pub(crate) fn short_key(key: &str) -> &str {
+    key.rsplit('.').next().unwrap_or(key)
+}
+
+/// A file control of a version 2 plugin's card: its place there, where the file picked for it is kept
+/// (none while none is picked), and when that was written with its size, which tell one file picked
+/// from another.
+type Picked = (usize, Option<PathBuf>, Option<(std::time::SystemTime, u64)>);
+
+/// The file controls among `controls`, plugin `id`'s kept in `store`.
+fn picked_files(store: &Path, id: &str, controls: &[super::PluginControl]) -> Vec<Picked> {
+    let files = controls.iter().enumerate().filter_map(|(at, control)| match control {
+        super::PluginControl::File { control } => Some((at, control)),
+        _ => None,
+    });
+    let picked = files.map(|(at, control)| {
+        let path = control.chosen.is_some().then(|| crate::plugin_file::chosen_paths(store, id, &control.key).0);
+        let stamp = path.as_deref().and_then(|path| std::fs::metadata(path).ok());
+        (at, path, stamp.and_then(|m| Some((m.modified().ok()?, m.len()))))
+    });
+    picked.collect()
+}
+
+/// The picture version 2 plugin `host`'s picker is drawn with (the `picture.wgsl` in its file), read
+/// by the keys of `controls`, at their `values`. Why not, if it has none or its code doesn't hold up.
+fn picture_of(
+    store: &Path,
+    host: &HostShared,
+    controls: &[super::PluginControl],
+    values: &[f32],
+) -> Result<crate::hooks::Picture, String> {
+    let (text, _) = crate::plugin_file::read_picture_code(store, &host.id, &host.version)
+        .ok_or("the picker door draws the plugin's picture.wgsl, and its file has none")?;
+    let keys = crate::plugin_file::value_names(controls);
+    procraft_gpu::read_picture_given(&text, &keys).map_err(|why| format!("its picture.wgsl can't be drawn: {why}"))?;
+    Ok(crate::hooks::Picture { text: text.into(), keys: Some(keys.into()), values: values.to_vec() })
+}
+
 impl Plugins {
     // ---- Restricted mode
 
@@ -399,11 +438,12 @@ impl Plugins {
     pub(crate) fn open_doors(&self, host: &Arc<HostShared>, doors: Vec<crate::plugin_run::Hook>) -> Result<(), String> {
         // its card's controls, as version 1's are told them, or the settings it gave
         let card = self.card_controls(&host.id);
-        let values: Vec<f32> = if card.is_empty() {
-            host.registry().settings.iter().map(super::PluginControl::number).collect()
-        } else {
-            card.iter().map(super::PluginControl::number).collect()
-        };
+        let controls = if card.is_empty() { host.registry().settings.clone() } else { card };
+        let values: Vec<f32> = controls.iter().map(super::PluginControl::number).collect();
+        let marks = self.marks_id(&host.id);
+        let picks = doors.contains(&crate::plugin_run::Hook::Picker);
+        let mut handed = Vec::new();
+        let mut picture = None;
         let started = if doors.is_empty() {
             None
         } else {
@@ -413,11 +453,25 @@ impl Plugins {
             if !crate::plugin_run::doors_fit(&bytes, &doors) {
                 return Err("its code doesn't answer that door: see the exports each door calls".to_owned());
             }
-            let mut running = crate::plugin_run::Running::start_door(&bytes, &values, &doors)
-                .map_err(|stop| format!("its doors couldn't start: {}", stop.text()))?;
+            if picks {
+                picture = Some(picture_of(store, host, &controls, &values)?);
+            }
+            let stopped = |stop: Stop| format!("its doors couldn't start: {}", stop.text());
+            let gave = host.registry().gave.clone();
+            let mut running =
+                crate::plugin_run::Running::start_door(&bytes, &values, &doors, gave.as_deref()).map_err(stopped)?;
             running.own(&host.id, messages);
-            running.own_marks(&host.id);
+            running.own_marks(&marks);
             running.reach_assets(store, &host.id, &host.version);
+            // the files picked on its card, handed over before anything asks it
+            if running.takes_files() {
+                handed = picked_files(store, &host.id, &controls);
+                for (at, path, _) in &handed {
+                    if let Some(bytes) = path.as_deref().and_then(|path| std::fs::read(path).ok()) {
+                        running.give_file(*at, Some(&bytes)).map_err(stopped)?;
+                    }
+                }
+            }
             #[cfg(test)]
             slow_door_start(&host.id);
             Some(running)
@@ -425,20 +479,18 @@ impl Plugins {
         host.registry().doors.clone_from(&doors);
         self.hooks.take_off(&host.id);
         if let Some(running) = started {
-            let copy = crate::hooks::OnCopy {
-                id: host.id.clone(),
-                feature: None,
-                features: Arc::from([]),
-                marks: host.id.clone(),
-            };
-            // a brush engine's engines and imports there as soon as its copy is
-            let (engines, copier) = if doors.contains(&crate::plugin_run::Hook::Brushes) {
+            let copy = crate::hooks::OnCopy { id: host.id.clone(), feature: None, features: Arc::from([]), marks };
+            // a brush engine's engines and imports there as soon as its copy is; so with its rows in
+            // the brush studio, and a picker's picture
+            let (brush_engines, copier) = if doors.contains(&crate::plugin_run::Hook::Brushes) {
                 self.brush_engines_of(host, values)
             } else {
                 (Vec::new(), None)
             };
-            self.hooks.put_on_copy_with(copy, running, &doors, engines, copier);
-            self.tell_doors_again(host);
+            let brush_keys = self.brush_rows(&host.id);
+            let beside = crate::hooks::Beside { brush_engines, copier, brush_keys, picture };
+            self.hooks.put_on_copy_with(copy, running, &doors, beside);
+            self.tell_doors_again(host, &handed);
         }
         self.note_live();
         Ok(())
@@ -448,8 +500,9 @@ impl Plugins {
     /// now: one changed while the copy was starting (compiling it can take a second) told only the
     /// copy that was on then. Each is read and told under the lock its changes are told under (a
     /// card's under the list's, its own settings' under its registry's), so the last word is the
-    /// latest value either way.
-    fn tell_doors_again(&self, host: &Arc<HostShared>) {
+    /// latest value either way. So with the files picked on its card: one picked or let go since the
+    /// copy was `handed` them is handed to it again.
+    fn tell_doors_again(&self, host: &Arc<HostShared>, handed: &[Picked]) {
         // (as `open_doors` read them: its card's controls, or the settings it gave if it has none)
         let list = self.listed();
         let card = list.shapes.get(&host.id).is_some_and(|shape| shape.card);
@@ -457,6 +510,14 @@ impl Plugins {
         if let Some(plugin) = plugin {
             for (at, control) in plugin.controls.iter().enumerate() {
                 self.hooks.control(&host.id, at, control.number());
+            }
+            // (a copy that takes no files was handed none, and has none to be handed again)
+            if let Some(store) = self.store.as_deref().filter(|_| !handed.is_empty()) {
+                let now = picked_files(store, &host.id, &plugin.controls);
+                for (at, path, _) in now.iter().filter(|now| !handed.contains(now)) {
+                    let bytes = path.as_deref().and_then(|path| std::fs::read(path).ok());
+                    self.hooks.give_file(&host.id, None, *at, bytes.as_deref());
+                }
             }
             return;
         }
@@ -479,8 +540,13 @@ impl Plugins {
         let engines = crate::plugin_file::read_brush_engines(store, &host.id, &host.version);
         let copier = crate::plugin_v2::read_code(store, &host.id, &host.version).map(|(bytes, messages)| {
             let (id, version, store) = (host.id.clone(), host.version.clone(), store.to_path_buf());
+            let host = Arc::clone(host);
             let copier: crate::hooks::Copier = Arc::new(move |memory| {
                 let mut running = crate::plugin_run::Running::start_door_within(&bytes, &values, memory)?;
+                let gave = host.registry().gave.clone();
+                if let Some(gave) = gave {
+                    running.give_kept(&gave)?;
+                }
                 running.own(&id, messages.clone());
                 running.reach_assets(&store, &id, &version);
                 Ok(running)
@@ -488,6 +554,76 @@ impl Plugins {
             copier
         });
         (engines, copier)
+    }
+
+    /// The id the marks version 2 plugin `id` keeps with layers go by: that of a plugin its card says
+    /// it takes the place of with its marks, or its own.
+    pub(crate) fn marks_id(&self, id: &str) -> String {
+        self.listed().shapes.get(id).map_or(id, |shape| shape.marks_id(id)).to_owned()
+    }
+
+    /// The keys of the rows version 2 plugin `id`'s card puts in the brush studio, in their order.
+    fn brush_rows(&self, id: &str) -> Vec<String> {
+        let list = self.listed();
+        let card = list.shapes.get(id).is_some_and(|shape| shape.card);
+        let plugin = list.files.iter().find(|p| p.id == id && card);
+        plugin.map(|p| p.brush_controls.iter().map(|c| c.key.clone()).collect()).unwrap_or_default()
+    }
+
+    /// What version 2 plugin `host`'s own code gives the copy behind its doors (`doors.give`): kept
+    /// for each copy started while it runs, and handed to the one on now.
+    pub(crate) fn give_doors(&self, host: &Arc<HostShared>, data: Option<Vec<u8>>) {
+        let data = data.map(Arc::<[u8]>::from);
+        let open = {
+            let mut registry = host.registry();
+            registry.gave.clone_from(&data);
+            !registry.doors.is_empty()
+        };
+        if open {
+            self.hooks.give_kept(&host.id, data.as_deref().unwrap_or_default());
+            self.hooks.bump();
+        }
+    }
+
+    /// The control `short` of version 2 plugin `host`'s own card (a switch, a slider or a texture),
+    /// or of the settings it gave, set to `value` by the plugin itself (`settings.set`): as on the
+    /// card, its doors told and the interface to keep it, but the plugin not told what it did. What
+    /// it landed on; none if it has no such control, or `value` isn't its kind.
+    pub(crate) fn set_own_control(&self, host: &Arc<HostShared>, short: &str, value: &Value) -> Option<Value> {
+        use super::PluginControl;
+        let Some(key) = self.card_key(&host.id, short) else {
+            return crate::plugin_api::set_setting_told(host, &format!("{}.{short}", host.id), value.clone(), false);
+        };
+        let mut set = None;
+        self.change_told(&key, false, |control| {
+            let was = control.clone();
+            match (&mut *control, value) {
+                (PluginControl::Switch { control }, Value::Bool(on)) => control.on = *on,
+                (PluginControl::Slider { control }, Value::Number(n)) => {
+                    control.value = control.stepped(n.as_f64().filter(|n| n.is_finite())? as f32);
+                }
+                (PluginControl::Texture { control }, Value::Number(n)) => {
+                    control.value = control.within(n.as_f64()? as f32);
+                }
+                _ => return None,
+            }
+            set = Some(control.clone());
+            // (set as it is already: nothing for its doors or the interface to follow)
+            (*control != was).then_some(())
+        });
+        let set = set?;
+        let value = crate::plugin_api::setting_value(&set);
+        let mut kept = self.controls_set.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|c| c.key() != key);
+        kept.push(set);
+        Some(value)
+    }
+
+    /// The key the control its plugin knows as `short` is kept under, among those of version 2 plugin
+    /// `id`'s card.
+    fn card_key(&self, id: &str, short: &str) -> Option<String> {
+        let card = self.card_controls(id);
+        card.iter().map(super::PluginControl::key).find(|key| short_key(key) == short).map(str::to_owned)
     }
 
     /// The folders granted to plugin `id`: those it was given (kept with it) and its card's folder
@@ -783,7 +919,7 @@ impl Plugins {
     /// now): the plugin told, as a `setting` message.
     pub(crate) fn tell_card_setting(&self, id: &str, control: &super::PluginControl) {
         if let Some(host) = self.hooks.v2_host(id) {
-            let short = control.key().rsplit('.').next().unwrap_or_default();
+            let short = short_key(control.key());
             host.post(json!({ "type": "setting", "key": short, "value": crate::plugin_api::setting_value(control) }));
         }
     }
@@ -943,6 +1079,23 @@ impl Plugins {
             host.post(json!({ "type": "panel", "panel": panel, "row": row, "key": key, "value": value }));
         }
         Some(true)
+    }
+
+    /// The key `press` while a version 2 panel that asks for one shows: its plugin told, as a `key`
+    /// message, and the panel asks for no other until it is shown again. False if none asks for it.
+    pub(crate) fn v2_panel_key(&self, press: &crate::KeyCombo) -> bool {
+        let Some(host) = self.v2_panel_slot().clone() else { return false };
+        let id = {
+            let mut registry = host.registry();
+            let drag = crate::keys::is_drag(press);
+            let Some(panel) = registry.panel.as_mut().filter(|p| p.shows.key_press && (p.drags || !drag)) else {
+                return false;
+            };
+            panel.shows.key_press = false;
+            panel.id.clone()
+        };
+        host.post(json!({ "type": "key", "panel": id, "press": press.text() }));
+        true
     }
 
     /// The version 2 panel showing closed by the person: its plugin told.

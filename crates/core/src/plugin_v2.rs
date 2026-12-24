@@ -126,6 +126,10 @@ fn card_of(given: &serde_json::Map<String, serde_json::Value>, files: &[Listed])
             hooks.push(hook.clone());
         }
     }
+    // (a picker's picture goes with the hook it is drawn for, named or not)
+    if has(plugin_file::PICTURE_CODE) && !hooks.iter().any(|hook| hook == "picker") {
+        hooks.push("picker".into());
+    }
     if hooks.is_empty() {
         hooks.push("stroke_kept".into());
     }
@@ -209,12 +213,20 @@ fn from_host(text: &[u8], read: craft_plugin_host::manifest::Manifest) -> Result
 }
 
 /// A version 2 plugin file, its entries already checked for what they claim (sizes, paths, how far
-/// they shrink): its manifest read and its module checked, nothing run.
+/// they shrink): its manifest read, its module checked, and with a card, the filters, the set of
+/// brushes and the picker's picture it brings, as version 1's are; nothing run. (Without a card, a
+/// picture's code is read as its door opens: only then are the settings it is given known.)
 pub(crate) fn read_package(zip: &ZipReader<'_>) -> Result<Package, Refusal> {
     let package = craft_plugin_host::package::read(zip, &app(), &[plugin_file::MANIFEST])?;
     let mut manifest = from_host(&package.text, package.manifest)?;
     if let Some((_, data)) = package.files.iter().find(|(path, _)| path == plugin_file::LOCALES_FILE) {
         manifest.shape.messages = plugin_file::read_locales(data)?;
+    }
+    if manifest.shape.card {
+        let mut brought = package.files.iter().filter(|(path, _)| path != MODULE);
+        if let Some(refusal) = brought.find_map(|(path, data)| plugin_file::code_refused(&manifest, path, data)) {
+            return Err(refusal);
+        }
     }
     Ok(Package { manifest: manifest.localized(), text: package.text, files: package.files })
 }

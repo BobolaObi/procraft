@@ -226,6 +226,8 @@ final class PluginsModel {
     /// What the artwork open does when a version 2 plugin changed something off the main thread
     /// (its panel, what it said, the app's commands it ran).
     @ObservationIgnored var onWake: () -> Void = {}
+    /// The plugins' generation as their looks were last read (`followLooks`).
+    @ObservationIgnored private var looksAt: UInt64?
     /// Restricted mode (the Plugins page): while it's on, plugins from outside the app don't run.
     private(set) var restricted = true
     /// Restricted mode being turned off, while its warning asks first.
@@ -256,9 +258,14 @@ final class PluginsModel {
         followLooks()
     }
 
-    /// A version 2 plugin changed something: the panel, the cards and the artwork read again.
+    /// A version 2 plugin changed something: the panel, the cards and the artwork read again; and
+    /// where it changed what plugins answer (a door opened, a value held or let go, a control set),
+    /// how the interface looks, as after a change on a card.
     func woke() {
         followRun()
+        if store.generation() != looksAt {
+            changed()
+        }
         onWake()
     }
 
@@ -292,6 +299,8 @@ final class PluginsModel {
     /// What the plugins change in how the interface looks: its accent, the side bar's tracks, the
     /// notices that show and how big each part of it is.
     private func followLooks(smoothly: Bool = false) {
+        // (read first: what changes meanwhile is read again on the next wake)
+        looksAt = store.generation()
         let look = Look.shared
         look.accentGiven = store.accentColour()
         let tracks = store.sliderLook()

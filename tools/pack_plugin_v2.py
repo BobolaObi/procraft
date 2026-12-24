@@ -5,9 +5,11 @@
 
 FOLDER holds the plugin's crate (built to WebAssembly: rustup target add wasm32-unknown-unknown),
 its manifest.json, and optionally assets/, README.md, LICENSE and CHANGELOG.md, which go in as they
-are. The file is a zip of manifest.json, plugin.wasm and those; it lands in DIR (target/plugins-v2
-unless --out says where), named after the plugin's id. A file packed again from the same folder with
-the same Rust comes out the same, byte for byte.
+are. So does the code the app draws with, where the manifest or the folder has it: each filter its
+`filters` list names (filters/<key>.wgsl) or the one filter it is (filter.wgsl), a picker's
+picture.wgsl, and a set of brushes, brushes.brushset. The file is a zip of manifest.json, plugin.wasm
+and those; it lands in DIR (target/plugins-v2 unless --out says where), named after the plugin's id. A
+file packed again from the same folder with the same Rust comes out the same, byte for byte.
 
 --compat packs it into crates/core/plugin-compat/api<N>/NAME.procraft-plugin, the plugins the core's
 tests load on every change to prove that plugins built against each interface keep working (N is
@@ -24,7 +26,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pack_plugin import ROOT, TARGET, digest, entry, std_source  # noqa: E402
+from pack_plugin import BRUSH_SET, FILTER, FILTERS, PICTURE, ROOT, TARGET, digest, entry, std_source  # noqa: E402
 
 MODULE = 'plugin.wasm'
 MANIFEST = 'manifest.json'
@@ -63,10 +65,22 @@ def built(folder):
         return f.read()
 
 
-def files_of(folder):
-    """What goes in besides the manifest and the module: assets/ and the readme, licence and
-    changelog, by their paths inside the file."""
-    found = []
+def files_of(folder, manifest):
+    """What goes in besides the manifest and the module: assets/, the readme, licence and changelog,
+    and the filters, picker's picture and set of brushes the app reads, by their paths inside the
+    file. A filter the manifest lists has to be there, and one that is there has to be listed."""
+    listed = [f"{FILTERS}/{filter['key']}.wgsl" for filter in manifest.get('filters', [])]
+    there = os.path.join(folder, FILTERS)
+    code = [f'{FILTERS}/{name}' for name in sorted(os.listdir(there)) if name.endswith('.wgsl')] if os.path.isdir(there) else []
+    if missing := sorted(set(listed) - set(code)):
+        raise SystemExit(f"{folder}: its manifest lists filters with no code: {', '.join(missing)}")
+    if unlisted := sorted(set(code) - set(listed)):
+        raise SystemExit(f"{folder}: its manifest's `filters` doesn't list {', '.join(unlisted)}")
+    found = [(path, os.path.join(folder, *path.split('/'))) for path in listed]
+    for name in (FILTER, PICTURE, BRUSH_SET):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            found.append((name, path))
     assets = os.path.join(folder, 'assets')
     for here, dirs, names in os.walk(assets):
         dirs[:] = sorted(d for d in dirs if not d.startswith('.'))
@@ -93,7 +107,7 @@ def pack(folder, out_path):
         z.writestr(entry(MODULE), module)
         if locales:
             z.writestr(entry('assets/procraft-locales.json'), json.dumps(locales, ensure_ascii=False, separators=(',', ':')))
-        for inside, path in files_of(folder):
+        for inside, path in files_of(folder, manifest):
             if locales and inside == 'assets/procraft-locales.json':
                 raise ValueError(f'{inside} is already provided by the manifest')
             with open(path, 'rb') as f:
