@@ -966,9 +966,8 @@ impl Folders {
             let local = record.artwork.as_deref().and_then(|id| find_artwork(&root, id));
             // the gallery's copy, if it is as it was when the two were the same (what it holds, not
             // its being saved since: #441), and isn't open
-            let unchanged = local.as_deref().is_some_and(|d| {
-                record.artwork_key.is_some() && ArtworkKey::of(d) == record.artwork_key && !is_open(d)
-            });
+            let as_it_was =
+                |d: &Path| record.artwork_key.is_some() && ArtworkKey::of(d) == record.artwork_key && !is_open(d);
             let ext = Path::new(&entry.name).extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
             let staged = work.join(format!("incoming.{ext}"));
             let read =
@@ -986,10 +985,18 @@ impl Folders {
                     continue;
                 }
             }
+            // looked at only now the package is read: that can take a while (a folder kept on another
+            // machine), and the artwork may have been opened or changed meanwhile
+            let unchanged = local.as_deref().is_some_and(as_it_was);
             let into = local.as_deref().and_then(Path::parent).map_or_else(|| root.clone(), Path::to_path_buf);
             let made = match (&local, unchanged) {
                 // newer there, the same here: it comes in over the gallery's copy, in its place
                 (Some(old), true) => bring_package(store, &staged, &into, None).map(|new| {
+                    // (and again now it is made: opened meanwhile, both are kept)
+                    if !as_it_was(old.as_path()) {
+                        brought.copies += 1;
+                        return Record { stamp: Some(Stamp::of(entry)), ..record.clone() };
+                    }
                     store.put_in_place_of(old, &new);
                     let _ = std::fs::remove_dir_all(old);
                     brought.updated += 1;

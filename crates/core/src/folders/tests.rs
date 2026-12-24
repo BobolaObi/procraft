@@ -139,6 +139,8 @@ pub(crate) struct Watched {
     pub(crate) renamed: Mutex<Vec<(String, String)>>,
     /// Renames fail, as a folder whose provider can't rename its files fails them.
     fail_renames: AtomicBool,
+    /// Done as each file is read out: what happens in the app while a read takes its time.
+    while_reading: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl Watched {
@@ -180,6 +182,9 @@ impl FolderAccess for Watched {
     fn read_whole(&self, location: String, name: String, to: String) -> Result<(), FolderError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.out_of_reach()?;
+        if let Some(meanwhile) = self.while_reading.lock().unwrap().as_ref() {
+            meanwhile();
+        }
         PlainFolderAccess.read_whole(location, name, to)
     }
 
@@ -750,6 +755,27 @@ fn newer_there_comes_in_over_the_gallerys_copy_in_its_place() {
         app.saved(&now);
         assert_eq!(app.folder_files().keys().collect::<Vec<_>>(), ["Dragon.procraft"]);
         assert_eq!(app.plugins.gallery_opened(Arc::clone(&app.store)), FolderBroughtIn::default());
+    });
+}
+
+/// An artwork opened while its newer package is read out of the folder (the gallery was looked at
+/// before that) is never brought in over: its folder stays, and what came is kept beside it.
+#[test]
+fn an_artwork_opened_while_its_newer_package_is_read_is_not_brought_in_over() {
+    on_both(|_edition| {
+        let app = App::new("opened-meanwhile", &["keep_artworks", "bring_in"]);
+        let dragon = app.artwork("Dragon", [2, 2, 2, 255]);
+        app.saved(&dragon);
+        app.written_elsewhere("Dragon.procraft", &package_bytes("Dragon", [40, 50, 60, 255]));
+        let open = CanvasSession::open(dragon.to_string_lossy().into_owned()).unwrap();
+        let (dir, session) = (dragon.clone(), Arc::downgrade(&open));
+        let meanwhile: Box<dyn Fn() + Send + Sync> = Box::new(move || opened(&dir, session.clone()));
+        *app.access.while_reading.lock().unwrap() = Some(meanwhile);
+        let brought = app.plugins.gallery_opened(Arc::clone(&app.store));
+        *app.access.while_reading.lock().unwrap() = None;
+        assert_eq!((brought.updated, brought.copies), (0, 1));
+        assert!(dragon.exists(), "the open artwork's folder was taken away");
+        assert_eq!(artwork_colour(&dragon), [2, 2, 2, 255]);
     });
 }
 
