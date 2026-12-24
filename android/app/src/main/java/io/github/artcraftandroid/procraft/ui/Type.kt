@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -112,6 +114,7 @@ fun ProCraftTheme(interfaceSize: Float = 1f, clear: Clearance = Clearance(), con
         CompositionLocalProvider(
             LocalDensity provides Density(density.density * interfaceSize, 1f),
             LocalConfiguration provides sizedScreen(interfaceSize, clear, density.density),
+            LocalInterfaceSize provides interfaceSize,
             LocalSizeSettled provides sizeSettled(interfaceSize),
             LocalTextStyle provides text,
             LocalClearance provides clear,
@@ -134,6 +137,74 @@ fun ProCraftTheme(interfaceSize: Float = 1f, clear: Clearance = Clearance(), con
     }
 }
 
+/** How big the interface is laid out: as big as it shows, but while a slider sizing it is dragged (see [drawnAtHeldSize]). */
+val LocalInterfaceSize = staticCompositionLocalOf { 1f }
+
+/** How many times as big as it is laid out the interface is drawn ([laidOut]: [LocalInterfaceSize]): 1 but while its size is dragged. */
+internal fun heldScale(laidOut: Float): Float = Pc.heldSize?.let { it / laidOut } ?: 1f
+
+/**
+ * The interface while a slider that sizes it is dragged ([Pc.heldSize]): it stays composed at the size it had
+ * ([LocalInterfaceSize]), is laid out in as much more or less room as it will have, and is drawn that much smaller or
+ * bigger. So each part is where and as big as at the size shown, and a frame lays out only what depends on the room: a
+ * change of density composes and measures every part again, which no tablet does in a frame.
+ */
+@Composable
+internal fun Modifier.drawnAtHeldSize(): Modifier {
+    val laidOut = LocalInterfaceSize.current
+    return layout { measurable, constraints ->
+        val k = heldScale(laidOut)
+        if (k == 1f || !constraints.hasFixedWidth || !constraints.hasFixedHeight) {
+            val placed = measurable.measure(constraints)
+            layout(placed.width, placed.height) { placed.place(0, 0) }
+        } else {
+            // (up to a pixel past the far edges, never short of them)
+            val placed = measurable.measure(
+                androidx.compose.ui.unit.Constraints.fixed(kotlin.math.ceil(constraints.maxWidth / k).toInt(), kotlin.math.ceil(constraints.maxHeight / k).toInt()),
+            )
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placed.placeWithLayer(0, 0) {
+                    scaleX = k
+                    scaleY = k
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                }
+            }
+        }
+    }
+}
+
+/** The part a [PartScaled] of its content [drawnAtHeldPart] is; null in any other. */
+internal val LocalDrawnPart = staticCompositionLocalOf<io.github.artcraftandroid.procraft.core.InterfacePart?> { null }
+
+/** How many times as big as it is laid out [part] is drawn: 1 but while its size is dragged. */
+internal fun heldPartScale(part: io.github.artcraftandroid.procraft.core.InterfacePart?): Float =
+    part?.let { Pc.partScale(it) / Pc.partLaidOut(it) }?.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+/**
+ * What [part] has in one place, as [drawnAtHeldSize] has the whole interface, while a slider sizing the part is
+ * dragged: laid out in as much more or less room, drawn that much smaller or bigger from its top left. Goes after what
+ * places it in the window and before what sizes it.
+ */
+internal fun Modifier.drawnAtHeldPart(part: io.github.artcraftandroid.procraft.core.InterfacePart): Modifier = layout { measurable, c ->
+    val k = heldPartScale(part)
+    if (k == 1f) {
+        val placed = measurable.measure(c)
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    } else {
+        fun most(px: Int) = if (px == androidx.compose.ui.unit.Constraints.Infinity) px else kotlin.math.ceil(px / k).toInt()
+        fun least(px: Int, most: Int) = kotlin.math.ceil(px / k).toInt().coerceAtMost(most)
+        val (wide, tall) = most(c.maxWidth) to most(c.maxHeight)
+        val placed = measurable.measure(androidx.compose.ui.unit.Constraints(least(c.minWidth, wide), wide, least(c.minHeight, tall), tall))
+        layout((placed.width * k).toInt().coerceIn(c.minWidth, c.maxWidth), (placed.height * k).toInt().coerceIn(c.minHeight, c.maxHeight)) {
+            placed.placeWithLayer(0, 0) {
+                scaleX = k
+                scaleY = k
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            }
+        }
+    }
+}
+
 /** Moves a frame after the interface's size does: see [sizeSettled]. */
 private val LocalSizeSettled = staticCompositionLocalOf { 0 }
 
@@ -142,6 +213,8 @@ private val LocalSizeSettled = staticCompositionLocalOf { 0 }
  * in dp through the density of its last measuring, and as the window stays as it is nothing
  * composes it again after that: it would go on with the old size until the next turn of the
  * screen. Changing a static local a frame on, measured by then, has all of it read the new one.
+ * After a drag of its size ([Pc.heldSize]) none of that is needed: the room it was laid out in
+ * changes in the same frame.
  */
 @Composable
 private fun sizeSettled(interfaceSize: Float): Int {
@@ -150,6 +223,7 @@ private fun sizeSettled(interfaceSize: Float): Int {
     LaunchedEffect(interfaceSize) {
         if (interfaceSize != last) {
             last = interfaceSize
+            if (Pc.sizeLetGo?.let { kotlin.math.abs(it - interfaceSize) < 0.01f } == true) return@LaunchedEffect
             withFrameNanos { }
             settled++
         }
@@ -215,11 +289,16 @@ fun clearance(plugins: Plugins, changes: Any? = null): Clearance {
 /** How big the interface shows with [chosen] set: as far as the window, less what it keeps [clear] of, has room. */
 @Composable
 fun fittedInterfaceSize(plugins: Plugins, changes: Any? = null, clear: Clearance = Clearance()): Float {
+    val room = interfaceRoom(clear)
+    return remember(plugins, changes, room) { plugins.interfaceScale(room.width, room.height) }
+}
+
+/** What the window has for the interface (dp at 100 %), less what it keeps [clear] of. */
+@Composable
+internal fun interfaceRoom(clear: Clearance): androidx.compose.ui.geometry.Size {
     val screen = LocalConfiguration.current
     val density = LocalDensity.current.density
-    return remember(plugins, changes, screen.screenWidthDp, screen.screenHeightDp, clear, density) {
-        plugins.interfaceScale(screen.screenWidthDp - (clear.left + clear.right) / density, screen.screenHeightDp - (clear.top + clear.bottom) / density)
-    }
+    return androidx.compose.ui.geometry.Size(screen.screenWidthDp - (clear.left + clear.right) / density, screen.screenHeightDp - (clear.top + clear.bottom) / density)
 }
 
 /**
@@ -257,16 +336,18 @@ val LocalPartScale = androidx.compose.runtime.staticCompositionLocalOf { 1f }
 
 /**
  * [content] as [part] of the interface, at the size a plugin gives it next to the rest
- * ([Pc.partScale]): its dp and sp are that much bigger or smaller, whatever part it is in.
+ * ([Pc.partScale]): its dp and sp are that much bigger or smaller, whatever part it is in. [drawn]: while a slider
+ * sizing it is dragged it stays composed as it was, each thing in it placed in the window [drawnAtHeldPart] instead.
  */
 @Composable
-fun PartScaled(part: io.github.artcraftandroid.procraft.core.InterfacePart, content: @Composable () -> Unit) {
-    val scale = Pc.partScale(part)
+fun PartScaled(part: io.github.artcraftandroid.procraft.core.InterfacePart, drawn: Boolean = false, content: @Composable () -> Unit) {
+    val scale = if (drawn) Pc.partLaidOut(part) else Pc.partScale(part)
     val was = LocalPartScale.current
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalDensity provides Density(density.density / was * scale, density.fontScale),
         LocalPartScale provides scale,
+        LocalDrawnPart provides if (drawn) part else LocalDrawnPart.current,
         content = content,
     )
 }

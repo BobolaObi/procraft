@@ -445,11 +445,11 @@ fun FloatingColors(vm: CanvasViewModel, maxWidth: Dp, maxHeight: Dp) {
     // kept on the screen, and clear of the side bar as the panels are
     val (x, y) = floatingPlace(vm, at, FloatingWidth * k, height * k, maxWidth, maxHeight)
     // all of it drawn at the floating windows' size, placed in the window's pixels
-    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING, drawn = true) {
     Popover(
         FloatingWidth,
         0.dp,
-        Modifier.offset { androidx.compose.ui.unit.IntOffset(x, y) }.height(height).pointerInput(Unit) {
+        Modifier.offset { androidx.compose.ui.unit.IntOffset(x, y) }.drawnAtHeldPart(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING).height(height).pointerInput(Unit) {
             // the canvas under it takes no touch (a move stays unconsumed: the grabber's drag gives up
             // on one consumed before it has gone far enough)
             awaitEachGesture { awaitFirstDown().consume() }
@@ -542,11 +542,11 @@ private fun FloatingPicker(vm: CanvasViewModel, c: ColorPick, m: ModelColor, max
     val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
     val ringed = vm.colourModel == ColourModel.HSB && Pc.picker?.huePoint?.invoke(c.hue) != null
     val (x, y) = floatingPlace(vm, at, FloatingWidth * k, height * k, maxWidth, maxHeight)
-    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING, drawn = true) {
         Popover(
             FloatingWidth,
             0.dp,
-            Modifier.offset { androidx.compose.ui.unit.IntOffset(x, y) }.height(height).pointerInput(Unit) {
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(x, y) }.drawnAtHeldPart(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING).height(height).pointerInput(Unit) {
                 awaitEachGesture { awaitFirstDown().consume() }
             },
             side = ArrowSide.NONE,
@@ -662,13 +662,10 @@ private val CompactHexField = Color(0xFF343434)
  * per mode and the mode tabs as icons, 260 wide; no swatches, history or palette. Held shorter than
  * it is ([modifier]: a phone on its side), the picker scrolls between the title and the tabs. With the
  * colour as it opened ([before]), that shows beside the colour now at the title's right, a tap going
- * back to it. With [brightnessSlider], the disc has a brightness slider under it (a plugin's colour).
+ * back to it.
  */
 @Composable
-fun CompactColors(
-    vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modifier = Modifier, side: ArrowSide = ArrowSide.TOP,
-    before: Int? = null, brightnessSlider: Boolean = false,
-) {
+fun CompactColors(vm: CanvasViewModel, c: ColorPick, arrowX: Dp, modifier: Modifier = Modifier, side: ArrowSide = ArrowSide.TOP, before: Int? = null) {
     var mode by remember { mutableStateOf(ColorMode.DISC) }
     Popover(CompactWidth, arrowX, modifier, fill = CompactFill, side = side) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -676,19 +673,8 @@ fun CompactColors(
             Text(tr("Colors"), color = Pc.PanelTitle, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 18.dp, top = 9.dp, bottom = 5.dp))
             if (before != null) BeforeAndNow(before, c, Modifier.padding(start = 8.dp, top = 4.dp, end = 16.dp))
         }
-        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) {
-            CompactBody(vm, c, mode)
-            if (brightnessSlider && mode == ColorMode.DISC) BrightnessUnderDisc(c)
-        }
+        Column(Modifier.weight(1f, fill = false).kineticVerticalScroll(rememberScrollState())) { CompactBody(vm, c, mode) }
         CompactTabs(mode) { mode = it }
-    }
-}
-
-/** The brightness of [c] on a slider under the compact disc, as wide as it: from black to the colour at its brightest, its hue and saturation staying as they are. */
-@Composable
-private fun BrightnessUnderDisc(c: ColorPick) {
-    Box(Modifier.padding(horizontal = 10.dp)) {
-        SliderRow(c.brightness, listOf(Color.Black, hsvColor(c.hue, c.saturation, 1f))) { c.setHsv(c.hue, c.saturation, it) }
     }
 }
 

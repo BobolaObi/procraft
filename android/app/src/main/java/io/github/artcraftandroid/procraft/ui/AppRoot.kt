@@ -61,7 +61,11 @@ fun AppRoot(vm: CanvasViewModel) {
     // inside the status bar and the camera's cutout, while a plugin asks
     val keptClear = clearance(vm.plugins, vm.pluginList)
     val interfaceSize = fittedInterfaceSize(vm.plugins, vm.pluginList, keptClear)
-    androidx.compose.runtime.SideEffect { vm.interfaceShownAt(interfaceSize) }
+    val room = interfaceRoom(keptClear)
+    androidx.compose.runtime.SideEffect {
+        vm.interfaceRoom = room
+        vm.interfaceShownAt(interfaceSize)
+    }
     ProCraftTheme(interfaceSize, keptClear) {
         // layers lifted out of the panel stay held across the gallery and into another artwork
         HoldingLayers(vm) { Screens(vm, keptClear) }
@@ -115,7 +119,8 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
     }
     // the menus panels draw in this window, over everything (see MenuLayer)
     val menuLayer = androidx.compose.runtime.remember { MenuLayer() }
-    CompositionLocalProvider(LocalBackdrops provides vm.backdrops, LocalMenuLayer provides menuLayer) {
+    val heldLayer = androidx.compose.runtime.remember { MenuLayer() }
+    CompositionLocalProvider(LocalBackdrops provides vm.backdrops, LocalMenuLayer provides menuLayer, LocalHeldLayer provides heldLayer) {
         // files dragged in from another app: pictures as layers, brushes into the library
         val activity = androidx.compose.ui.platform.LocalContext.current.activity()
         val dropped = androidx.compose.runtime.remember(vm) {
@@ -129,7 +134,7 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
         }
         // where this box is on the window, for touches on it to be told from the side bar's
         val boxAt = androidx.compose.runtime.remember { floatArrayOf(0f, 0f) }
-        BoxWithConstraints(
+        Box(
             Modifier.fillMaxSize().background(Pc.Surround).dragAndDropTarget(
                 shouldStartDragAndDrop = { it.fromElsewhere() },
                 target = dropped,
@@ -155,26 +160,6 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
                     }
                 },
         ) {
-            // the screen's cutouts (a camera's): the canvas runs under them, edge to edge, and the bars
-            // keep their buttons out of them, the top bar's under them and the side bar beside them
-            // (while a plugin keeps the whole interface clear of them, there are none to keep out of)
-            val cutouts = rememberCutouts(keptClear)
-            val clearOfCutouts = cutoutsClear(
-                cutouts,
-                maxWidth.value,
-                maxHeight.value,
-                barScale = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR),
-                sideScale = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR),
-                barInPlace = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT) == null &&
-                    vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT) == null,
-                sideInPlace = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) == null,
-                sideOnLeft = !vm.rightHanded,
-            )
-            // (set before anything here reads how far down the top bar reaches, or how far in the side bar does)
-            if (Pc.barDrop.value != clearOfCutouts.barDrop) Pc.barDrop = clearOfCutouts.barDrop.dp
-            if (Pc.sideBarShift.value != clearOfCutouts.sideShift) Pc.sideBarShift = clearOfCutouts.sideShift.dp
-            // fitting the canvas inside the interface keeps clear of the bars where they now are
-            androidx.compose.runtime.LaunchedEffect(clearOfCutouts) { vm.applyFitInsets() }
             // a touch the canvas joins late (the modify button held, then the canvas touched) never
             // comes through the view holding it: the canvas takes its part from here (a touch that
             // begins on the canvas goes on coming through that view)
@@ -186,506 +171,543 @@ private fun ScreensShown(vm: CanvasViewModel, keptClear: Clearance) {
             GuideOverlay(vm)
             if (vm.transforming) TransformOverlay(vm)
             if (vm.selecting) SelectionOverlay(vm, Pc.barShown)
-            vm.picking?.let { pick ->
-                val pickingZ = if (pick.fromReference) 1f else 0f
-                Loupe(pick, CanvasSpace.color(vm.colorRgb()), Modifier.zIndex(pickingZ))
-                if (!vm.barsHidden) PickingBar(Modifier.offset(y = Pc.barShown).zIndex(pickingZ), pick.fromReference, pick.fromLayer)
+            // the interface over it, the only part that sizes with a slider dragged
+            OverTheCanvas(vm, keptClear, menuLayer)
+            // what is held over all of it, a slider in its window: at its own size whatever the interface's
+            MenuLayerHost(heldLayer)
+        }
+    }
+}
+
+/** The bars, panels, menus and pages over the canvas. */
+@Composable
+private fun OverTheCanvas(vm: CanvasViewModel, keptClear: Clearance, menuLayer: MenuLayer) {
+    // (drawn at the size a slider being dragged gives it, laid out in the room it has at that)
+    BoxWithConstraints(Modifier.fillMaxSize().drawnAtHeldSize()) {
+        // the screen's cutouts (a camera's): the canvas runs under them, edge to edge, and the bars
+        // keep their buttons out of them, the top bar's under them and the side bar beside them
+        // (while a plugin keeps the whole interface clear of them, there are none to keep out of)
+        val cutouts = rememberCutouts(keptClear)
+        // (each part no bigger than fits: before anything here reads how big it is)
+        Pc.partsFit(maxWidth, maxHeight, Pc.heldSize ?: LocalInterfaceSize.current).let { if (Pc.partMosts != it) Pc.partMosts = it }
+        val clearOfCutouts = cutoutsClear(
+            cutouts,
+            maxWidth.value,
+            maxHeight.value,
+            barScale = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR),
+            sideScale = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR),
+            barInPlace = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT) == null &&
+                vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT) == null,
+            sideInPlace = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) == null,
+            sideOnLeft = !vm.rightHanded,
+        )
+        // (set before anything here reads how far down the top bar reaches, or how far in the side bar does)
+        if (Pc.barDrop.value != clearOfCutouts.barDrop) Pc.barDrop = clearOfCutouts.barDrop.dp
+        if (Pc.sideBarShift.value != clearOfCutouts.sideShift) Pc.sideBarShift = clearOfCutouts.sideShift.dp
+        // fitting the canvas inside the interface keeps clear of the bars where they now are
+        androidx.compose.runtime.LaunchedEffect(clearOfCutouts) { vm.applyFitInsets() }
+        vm.picking?.let { pick ->
+            val pickingZ = if (pick.fromReference) 1f else 0f
+            Loupe(pick, CanvasSpace.color(vm.colorRgb()), Modifier.zIndex(pickingZ))
+            if (!vm.barsHidden) PickingBar(Modifier.offset(y = Pc.barShown).zIndex(pickingZ), pick.fromReference, pick.fromLayer)
+        }
+        // the bars fade out as the interface hides, and back
+        val barsShown = androidx.compose.animation.core.animateFloatAsState(if (vm.barsHidden) 0f else 1f, Motion.bars(), label = "bars").value
+        // with the interface hidden, a button in the top left brings it back
+        if (barsShown < 1f) {
+            Box(
+                Modifier.offset(x = 20.dp, y = clearOfCutouts.showButtonDrop.dp).size(44.dp).graphicsLayer { alpha = 1f - barsShown }
+                    .pointerInput(Unit) { detectTapGestures { if (vm.barsHidden) vm.toggleBars() } },
+                contentAlignment = Alignment.Center,
+            ) {
+                // its glyph is drawn wider than it is tall: 50 units shown 36.7 by 32
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.graphics.vector.rememberVectorPainter(PcIcons.FullScreen),
+                    contentDescription = tr("Show the interface"),
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Pc.SideGlyph),
+                    modifier = Modifier.offset(y = 0.3.dp).requiredSize(36.7.dp, 32.dp),
+                )
             }
-            // the bars fade out as the interface hides, and back
-            val barsShown = androidx.compose.animation.core.animateFloatAsState(if (vm.barsHidden) 0f else 1f, Motion.bars(), label = "bars").value
-            // with the interface hidden, a button in the top left brings it back
-            if (barsShown < 1f) {
-                Box(
-                    Modifier.offset(x = 20.dp, y = clearOfCutouts.showButtonDrop.dp).size(44.dp).graphicsLayer { alpha = 1f - barsShown }
-                        .pointerInput(Unit) { detectTapGestures { if (vm.barsHidden) vm.toggleBars() } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // its glyph is drawn wider than it is tall: 50 units shown 36.7 by 32
-                    androidx.compose.foundation.Image(
-                        androidx.compose.ui.graphics.vector.rememberVectorPainter(PcIcons.FullScreen),
-                        contentDescription = tr("Show the interface"),
-                        contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
-                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Pc.SideGlyph),
-                        modifier = Modifier.offset(y = 0.3.dp).requiredSize(36.7.dp, 32.dp),
+        }
+        if (barsShown > 0f) {
+            // the top bar slides up off the screen and the side bar out to its side as they fade
+            val fade = Modifier.graphicsLayer { alpha = barsShown }
+            val up = Modifier.graphicsLayer { translationY = -size.height * (1f - barsShown) }
+            val aside = Modifier.graphicsLayer { translationX = size.width * (1f - barsShown) * if (vm.rightHanded) 1f else -1f }
+            // the top bar and the side bar each at the size a plugin may give them
+            // the top bar's halves, where they always are, told to Edit layout to move them from
+            val barK = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR)
+            val barWidth = maxWidth / barK
+            val halfEnd = (Pc.barFit(barWidth).margin - TopBarHalfEnd) * barK
+            val leftLength = topBarHalfLength(true, barWidth) * barK
+            val rightLength = topBarHalfLength(false, barWidth) * barK
+            val thick = Pc.BarHeight * barK
+            // (its buttons below a cutout over them, its glass up over the cutout)
+            val drop = Pc.barDrop
+            androidx.compose.runtime.SideEffect {
+                vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT, io.github.artcraftandroid.procraft.core.BarPlace(halfEnd.value, drop.value, false), leftLength.value, thick.value)
+                vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT, io.github.artcraftandroid.procraft.core.BarPlace((maxWidth - halfEnd - rightLength).value, drop.value, false), rightLength.value, thick.value)
+            }
+            // (each half on glass of its own while moved, or sliding into its side or out: Collapse to edge)
+            val halfSlides = listOf(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT).map { collapseSlide(vm.barCollapsed(it) != null) }
+            val halvesMoved = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT) != null || vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT) != null ||
+                halfSlides.any { it > 0f }
+            val rootDensity = androidx.compose.ui.platform.LocalDensity.current.density
+            PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR, drawn = !halvesMoved) {
+                if (!halvesMoved) {
+                    // (at the bar's size: the drop is the interface's)
+                    val barDrop = drop / barK
+                    val height = with(androidx.compose.ui.platform.LocalDensity.current) { (Pc.BarHeight + barDrop).toPx() }
+                    val topGlass = BarGlass(barsShown, androidx.compose.ui.geometry.Offset(0f, -height * (1f - barsShown)))
+                    TopBar(vm, Modifier.align(Alignment.TopCenter).drawnAtHeldPart(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR).then(rememberFrost(0.dp, topGlass)).then(up).then(fade), drop = barDrop)
+                } else {
+                    // moved by Edit layout: each half on glass of its own where it was left
+                    for ((bar, left) in listOf(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT to true, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT to false)) {
+                        val at = vm.barShown(bar) ?: continue
+                        // gone into its side: its tab shows there instead
+                        val slide = halfSlides[if (left) 0 else 1]
+                        if (slide >= 1f && vm.barCollapsed(bar) != null) continue
+                        androidx.compose.runtime.key(bar) {
+                            // square only on its sides against the window's edges
+                            val edges = vm.barTouching(bar)
+                            TopBarHalf(
+                                vm,
+                                left,
+                                at.vertical,
+                                barWidth,
+                                Modifier.offset { androidx.compose.ui.unit.IntOffset((at.x * rootDensity).roundToInt(), (at.y * rootDensity).roundToInt()) }
+                                    .collapseSlid(vm.barCollapsePlace(bar), slide, rootDensity)
+                                    .then(rememberFrost(Pc.BarHeight / 2, pastEdges(edges, Pc.BarHeight / 2, BarGlass()))).then(fade),
+                                edges,
+                            )
+                        }
+                    }
+                }
+            }
+            val side = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR)
+            // the window as the side bar measures it, at its kept place (its modify button
+            // dragged, it follows the finger up or down stretching a little toward it, and let
+            // go settles back to its width)
+            vm.sideBarRoom = floatArrayOf(maxHeight.value / side, Pc.barShown.value / side)
+            val sideBar = io.github.artcraftandroid.procraft.core.sideBarFit(maxHeight.value / side, Pc.barShown.value / side, vm.sideBarCentre)
+            val sideTop = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(sideBar.top) }
+            val sideStretch = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+            val moving = vm.sideBarMoving
+            androidx.compose.runtime.LaunchedEffect(moving, vm.sideBarSettling, sideBar.top) {
+                when {
+                    moving != null -> {
+                        sideTop.snapTo(moving.top)
+                        sideStretch.snapTo(moving.stretch)
+                    }
+                    vm.sideBarSettling -> {
+                        kotlinx.coroutines.coroutineScope {
+                            launch { sideStretch.animateTo(0f, Motion.sideBarSettle()) }
+                            sideTop.animateTo(sideBar.top, Motion.sideBarSettle())
+                        }
+                        vm.sideBarSettling = false
+                    }
+                    else -> {
+                        sideTop.snapTo(sideBar.top)
+                        sideStretch.snapTo(0f)
+                    }
+                }
+            }
+            // a mode taking the screen slides it off its edge, and back when it ends
+            val sideMoved = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)
+            // collapsed into its side (Collapse to edge): sliding there, then gone, its tab there instead
+            val sideCollapsed = vm.barCollapsed(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) != null
+            val sideSlide = collapseSlide(sideCollapsed)
+            val sideGone = sideCollapsed && sideSlide >= 1f
+            // where it always is, told to Edit layout to move it from
+            vm.sideBarBounds?.takeIf { sideMoved == null }?.let { b ->
+                val d = androidx.compose.ui.platform.LocalDensity.current.density
+                androidx.compose.runtime.SideEffect {
+                    vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR, io.github.artcraftandroid.procraft.core.BarPlace(b.left / d, b.top / d, true), b.height / d, b.width / d)
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                vm.showSideBar && !sideGone && !vm.transforming && !vm.selecting && !vm.guideEditing && !vm.lightingStudioOpen && vm.cropRect == null && vm.textInfo == null &&
+                    vm.opacityLayer == null &&
+                    (vm.adjustment == null || vm.adjustPencil),
+                if (sideMoved != null) {
+                    // moved by Edit layout: where it was left
+                    Modifier.align(Alignment.TopStart).offset {
+                        androidx.compose.ui.unit.IntOffset((sideMoved.x * density).roundToInt(), (sideMoved.y * density).roundToInt())
+                    }
+                } else {
+                    Modifier.align(if (vm.rightHanded) Alignment.TopEnd else Alignment.TopStart).offset {
+                        val k = side * density
+                        val outward = if (vm.rightHanded) -1f else 1f
+                        // (stretched, what is on it moves out with its far side; its glass reaches back to the edge;
+                        // beside a cutout, it stands in from the edge clear of it)
+                        val shift = Pc.sideBarShift.toPx()
+                        androidx.compose.ui.unit.IntOffset(((sideStretch.value * k + shift) * outward).roundToInt(), (sideTop.value * k).roundToInt())
+                    }
+                },
+                enter = Motion.sideBarIn(vm.rightHanded),
+                exit = Motion.sideBarOut(vm.rightHanded),
+            ) {
+                // where it is, for a dragged colour over it
+                DisposableEffect(Unit) { onDispose { vm.sideBarBounds = null } }
+                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR) {
+                    // lying down where Edit layout moved it: turned a quarter about its top-left, then down by its width
+                    val lying = if (sideMoved?.vertical == false) {
+                        Modifier.graphicsLayer {
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                            rotationZ = -90f
+                            translationY = Pc.SideBarWidth.toPx()
+                        }
+                    } else {
+                        Modifier
+                    }
+                    SideBar(
+                        vm,
+                        // (a press on its glass never the canvas's, wherever it is and however it is turned)
+                        Modifier.then(aside).then(fade).keepsItsTouches()
+                            .onGloballyPositioned {
+                                // (drawn at another size a moment: told once it is laid out at it)
+                                if (Pc.heldSize != null) return@onGloballyPositioned
+                                val b = it.boundsInRoot().translate(-keptClear.corner)
+                                vm.sideBarBounds = b
+                                // back where it always is (Reset): its handle follows as it lands there
+                                if (sideMoved == null && sideSlide == 0f && barsShown >= 1f && sideStretch.value == 0f) {
+                                    val d = rootDensity
+                                    vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR, io.github.artcraftandroid.procraft.core.BarPlace(b.left / d, b.top / d, true), b.height / d, b.width / d)
+                                }
+                            },
+                        // (sliding into its side, or lying down: its glass with it, where it is drawn, not standing
+                        // where it is laid out with its foot off the screen's bottom)
+                        turn = Modifier.collapseSlid(vm.barCollapsePlace(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR), sideSlide, rootDensity)
+                            .then(lying),
+                        // standing against a side Edit layout took it to: mirrored to that side
+                        right = sideMoved?.takeIf { it.vertical }?.let { vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)?.right } ?: vm.rightHanded,
+                        trackHeight = sideBar.track.dp,
+                        shown = barsShown,
+                        stretch = sideStretch.value.dp,
+                        // moved: square only on its sides against the window's edges (its own, lying down)
+                        edges = sideMoved?.let { at ->
+                            vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)?.let { if (at.vertical) it else turnedSides(it) }
+                        },
+                        glassEdges = sideMoved?.let { vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) },
                     )
                 }
             }
-            if (barsShown > 0f) {
-                // the top bar slides up off the screen and the side bar out to its side as they fade
-                val fade = Modifier.graphicsLayer { alpha = barsShown }
-                val up = Modifier.graphicsLayer { translationY = -size.height * (1f - barsShown) }
-                val aside = Modifier.graphicsLayer { translationX = size.width * (1f - barsShown) * if (vm.rightHanded) 1f else -1f }
-                // the top bar and the side bar each at the size a plugin may give them
-                // the top bar's halves, where they always are, told to Edit layout to move them from
-                val barK = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR)
-                val barWidth = maxWidth / barK
-                val halfEnd = (Pc.barFit(barWidth).margin - TopBarHalfEnd) * barK
-                val leftLength = topBarHalfLength(true, barWidth) * barK
-                val rightLength = topBarHalfLength(false, barWidth) * barK
-                val thick = Pc.BarHeight * barK
-                // (its buttons below a cutout over them, its glass up over the cutout)
-                val drop = Pc.barDrop
-                androidx.compose.runtime.SideEffect {
-                    vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT, io.github.artcraftandroid.procraft.core.BarPlace(halfEnd.value, drop.value, false), leftLength.value, thick.value)
-                    vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT, io.github.artcraftandroid.procraft.core.BarPlace((maxWidth - halfEnd - rightLength).value, drop.value, false), rightLength.value, thick.value)
-                }
-                // (each half on glass of its own while moved, or sliding into its side or out: Collapse to edge)
-                val halfSlides = listOf(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT).map { collapseSlide(vm.barCollapsed(it) != null) }
-                val halvesMoved = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT) != null || vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT) != null ||
-                    halfSlides.any { it > 0f }
-                val rootDensity = androidx.compose.ui.platform.LocalDensity.current.density
-                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR) {
-                    if (!halvesMoved) {
-                        // (at the bar's size: the drop is the interface's)
-                        val barDrop = drop / barK
-                        val height = with(androidx.compose.ui.platform.LocalDensity.current) { (Pc.BarHeight + barDrop).toPx() }
-                        val topGlass = BarGlass(barsShown, androidx.compose.ui.geometry.Offset(0f, -height * (1f - barsShown)))
-                        TopBar(vm, Modifier.align(Alignment.TopCenter).then(rememberFrost(0.dp, topGlass)).then(up).then(fade), drop = barDrop)
-                    } else {
-                        // moved by Edit layout: each half on glass of its own where it was left
-                        for ((bar, left) in listOf(io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT to true, io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT to false)) {
-                            val at = vm.barShown(bar) ?: continue
-                            // gone into its side: its tab shows there instead
-                            val slide = halfSlides[if (left) 0 else 1]
-                            if (slide >= 1f && vm.barCollapsed(bar) != null) continue
-                            androidx.compose.runtime.key(bar) {
-                                // square only on its sides against the window's edges
-                                val edges = vm.barTouching(bar)
-                                TopBarHalf(
-                                    vm,
-                                    left,
-                                    at.vertical,
-                                    barWidth,
-                                    Modifier.offset { androidx.compose.ui.unit.IntOffset((at.x * rootDensity).roundToInt(), (at.y * rootDensity).roundToInt()) }
-                                        .collapseSlid(vm.barCollapsePlace(bar), slide, rootDensity)
-                                        .then(rememberFrost(Pc.BarHeight / 2, pastEdges(edges, Pc.BarHeight / 2, BarGlass()))).then(fade),
-                                    edges,
-                                )
-                            }
-                        }
-                    }
-                }
-                val side = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR)
-                // the window as the side bar measures it, at its kept place (its modify button
-                // dragged, it follows the finger up or down stretching a little toward it, and let
-                // go settles back to its width)
-                vm.sideBarRoom = floatArrayOf(maxHeight.value / side, Pc.barShown.value / side)
-                val sideBar = io.github.artcraftandroid.procraft.core.sideBarFit(maxHeight.value / side, Pc.barShown.value / side, vm.sideBarCentre)
-                val sideTop = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(sideBar.top) }
-                val sideStretch = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-                val moving = vm.sideBarMoving
-                androidx.compose.runtime.LaunchedEffect(moving, vm.sideBarSettling, sideBar.top) {
-                    when {
-                        moving != null -> {
-                            sideTop.snapTo(moving.top)
-                            sideStretch.snapTo(moving.stretch)
-                        }
-                        vm.sideBarSettling -> {
-                            kotlinx.coroutines.coroutineScope {
-                                launch { sideStretch.animateTo(0f, Motion.sideBarSettle()) }
-                                sideTop.animateTo(sideBar.top, Motion.sideBarSettle())
-                            }
-                            vm.sideBarSettling = false
-                        }
-                        else -> {
-                            sideTop.snapTo(sideBar.top)
-                            sideStretch.snapTo(0f)
-                        }
-                    }
-                }
-                // a mode taking the screen slides it off its edge, and back when it ends
-                val sideMoved = vm.barMoved(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)
-                // collapsed into its side (Collapse to edge): sliding there, then gone, its tab there instead
-                val sideCollapsed = vm.barCollapsed(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) != null
-                val sideSlide = collapseSlide(sideCollapsed)
-                val sideGone = sideCollapsed && sideSlide >= 1f
-                // where it always is, told to Edit layout to move it from
-                vm.sideBarBounds?.takeIf { sideMoved == null }?.let { b ->
-                    val d = androidx.compose.ui.platform.LocalDensity.current.density
-                    androidx.compose.runtime.SideEffect {
-                        vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR, io.github.artcraftandroid.procraft.core.BarPlace(b.left / d, b.top / d, true), b.height / d, b.width / d)
-                    }
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    vm.showSideBar && !sideGone && !vm.transforming && !vm.selecting && !vm.guideEditing && !vm.lightingStudioOpen && vm.cropRect == null && vm.textInfo == null &&
-                        vm.opacityLayer == null &&
-                        (vm.adjustment == null || vm.adjustPencil),
-                    if (sideMoved != null) {
-                        // moved by Edit layout: where it was left
-                        Modifier.align(Alignment.TopStart).offset {
-                            androidx.compose.ui.unit.IntOffset((sideMoved.x * density).roundToInt(), (sideMoved.y * density).roundToInt())
-                        }
-                    } else {
-                        Modifier.align(if (vm.rightHanded) Alignment.TopEnd else Alignment.TopStart).offset {
-                            val k = side * density
-                            val outward = if (vm.rightHanded) -1f else 1f
-                            // (stretched, what is on it moves out with its far side; its glass reaches back to the edge;
-                            // beside a cutout, it stands in from the edge clear of it)
-                            val shift = Pc.sideBarShift.toPx()
-                            androidx.compose.ui.unit.IntOffset(((sideStretch.value * k + shift) * outward).roundToInt(), (sideTop.value * k).roundToInt())
-                        }
-                    },
-                    enter = Motion.sideBarIn(vm.rightHanded),
-                    exit = Motion.sideBarOut(vm.rightHanded),
-                ) {
-                    // where it is, for a dragged colour over it
-                    DisposableEffect(Unit) { onDispose { vm.sideBarBounds = null } }
-                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.SIDE_BAR) {
-                        // lying down where Edit layout moved it: turned a quarter about its top-left, then down by its width
-                        val lying = if (sideMoved?.vertical == false) {
-                            Modifier.graphicsLayer {
-                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                                rotationZ = -90f
-                                translationY = Pc.SideBarWidth.toPx()
-                            }
-                        } else {
-                            Modifier
-                        }
-                        SideBar(
-                            vm,
-                            // (a press on its glass never the canvas's, wherever it is and however it is turned)
-                            Modifier.then(aside).then(fade).keepsItsTouches()
-                                .onGloballyPositioned {
-                                    val b = it.boundsInRoot().translate(-keptClear.corner)
-                                    vm.sideBarBounds = b
-                                    // back where it always is (Reset): its handle follows as it lands there
-                                    if (sideMoved == null && sideSlide == 0f && barsShown >= 1f && sideStretch.value == 0f) {
-                                        val d = rootDensity
-                                        vm.tellBar(maxWidth.value, maxHeight.value, io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR, io.github.artcraftandroid.procraft.core.BarPlace(b.left / d, b.top / d, true), b.height / d, b.width / d)
-                                    }
-                                },
-                            // (sliding into its side, or lying down: its glass with it, where it is drawn, not standing
-                            // where it is laid out with its foot off the screen's bottom)
-                            turn = Modifier.collapseSlid(vm.barCollapsePlace(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR), sideSlide, rootDensity)
-                                .then(lying),
-                            // standing against a side Edit layout took it to: mirrored to that side
-                            right = sideMoved?.takeIf { it.vertical }?.let { vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)?.right } ?: vm.rightHanded,
-                            trackHeight = sideBar.track.dp,
-                            shown = barsShown,
-                            stretch = sideStretch.value.dp,
-                            // moved: square only on its sides against the window's edges (its own, lying down)
-                            edges = sideMoved?.let { at ->
-                                vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR)?.let { if (at.vertical) it else turnedSides(it) }
-                            },
-                            glassEdges = sideMoved?.let { vm.barTouching(io.github.artcraftandroid.procraft.core.LayoutBar.SIDE_BAR) },
-                        )
-                    }
-                }
-            }
-            if (!vm.pluginBrowse.windowOpen) NoticeBand(vm)
-            DropBandUi(vm)
-            // a full-screen page covers the timeline, as it covers the canvas; the panels open over it
-            val pageOver = vm.canvasInfoOpen || vm.gestureControlsOpen || vm.cropRect != null || vm.timeLapseReplaying ||
-                vm.animatedExport != null || vm.modelAnimatedExport != null
-            if (!vm.barsHidden && !pageOver) AnimationBar(vm)
-            // the bottom toolbars rise from below the screen, and drop away
-            FloatableBottom(
-                vm,
-                io.github.artcraftandroid.procraft.core.LayoutPiece.TRANSFORM,
-                vm.transforming && !vm.barsHidden,
-                goesWith = { if (vm.transforming && !vm.barsHidden) TransformPopover(vm, maxWidth, maxHeight) },
-            ) { TransformToolbar(vm, maxWidth) }
-            BrushCursor(vm)
-            // the Reference window floats over the bars and the canvas's own marks; the panels,
-            // menus and pages opened later come over it
-            ReferenceWindow(vm)
-            // the colour panel dragged out by its grabber: a window over the canvas until closed,
-            // under the panels, which open over it
-            FloatingColors(vm, maxWidth, maxHeight)
-            // the Layers panel and the brush library torn off into windows of their own, likewise
-            FloatingPanels(vm, maxWidth, maxHeight)
-            // Collapse to edge's buttons by the bars and the tabs of what went into a side
-            if (!vm.barsHidden) CollapseControls(vm)
-            // Edit layout: a handle on each bar, Reset and Done
-            if (vm.editingLayout && !vm.barsHidden) EditLayoutHandles(vm)
-            // each panel hangs from its button: colour, layers, then the tool that opened the library;
-            // it grows out of its arrow as it opens and fades as it closes
-            PanelPresence(vm.panel, Panel.NONE, fading = vm.panelFading, onFaded = { vm.panelFading = false }) { shown, alpha, scale, origin ->
-                val (width, button) = when (shown) {
-                    Panel.LAYERS -> (if (vm.backgroundPicking) 376.dp else 384.dp) to 1
-                    Panel.COLOR -> 376.dp to 0
-                    Panel.BRUSHES -> 440.dp to when (vm.tool) {
-                        ToolKind.ERASE -> 2
-                        ToolKind.SMUDGE -> 3
-                        else -> 4
-                    }
-                    Panel.ACTIONS -> 390.dp to 0
-                    Panel.ADJUSTMENTS -> 330.dp to 1
-                    Panel.NONE -> 0.dp to 0
-                }
-                val fromLeft = shown == Panel.ACTIONS || shown == Panel.ADJUSTMENTS
-                // its button where the top bar shows it, at the bar's size
-                val bar = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR)
-                val buttonX = if (fromLeft) Pc.actionCentre(button, maxWidth / bar) * bar else maxWidth - Pc.toolCentreFromRight(button, maxWidth / bar) * bar
-                // panels keep clear of the side bar, on whichever side it is, and of a cutout by either side
-                val clear = if (vm.showSideBar) Pc.sideBarShown + Pc.PopoverGap else Pc.PopoverGap
-                val cutLeft = cutouts.left.dp + Pc.PopoverGap
-                val cutRight = cutouts.right.dp + Pc.PopoverGap
-                // placed at the size it shows (the panels' size), and laid out at its own
-                val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS)
-                val place = if (vm.rightHanded) {
-                    popoverPlace(width * k, buttonX, maxWidth, minLeft = cutLeft, minRight = maxOf(clear, cutRight))
-                } else {
-                    popoverPlace(width * k, buttonX, maxWidth, maxOf(clear, cutLeft), cutRight)
-                }
-                // from where Edit layout moved its half of the top bar, if it did: under the button,
-                // over it, or beside it (the core works out where)
-                val half = if (fromLeft) io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT else io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT
-                val hang = vm.barMoved(half)?.let {
-                    val barWidth = maxWidth / bar
-                    val fit = Pc.barFit(barWidth)
-                    val along = if (fromLeft) {
-                        TopBarHalfEnd + Pc.GalleryWidth + fit.actionGap + fit.button / 2 + (fit.button + fit.actionGap) * button
-                    } else {
-                        topBarHalfLength(false, barWidth) - TopBarHalfEnd - fit.button / 2 - (fit.button + fit.toolGap) * button
-                    }
-                    vm.barLayout.hang(half, (along * bar).value, (width * k).value, Pc.ArrowShift.value, Pc.PopoverGap.value, (Pc.ArrowHeight * k).value)
-                }
-                val hangSide = when (hang?.side) {
-                    null, io.github.artcraftandroid.procraft.core.HangSide.BELOW -> ArrowSide.TOP
-                    io.github.artcraftandroid.procraft.core.HangSide.ABOVE -> ArrowSide.BOTTOM
-                    io.github.artcraftandroid.procraft.core.HangSide.RIGHT -> ArrowSide.LEFT
-                    io.github.artcraftandroid.procraft.core.HangSide.LEFT -> ArrowSide.RIGHT
-                }
-                val panelLeft = hang?.x?.dp ?: place.left
-                // its top; hanging over the bar, its bottom
-                val panelTop = hang?.y?.dp ?: Pc.barShown
-                // the arrow's tip along its edge, as it shows
-                val arrowShown = hang?.arrow?.dp ?: place.arrowX
-                val sideways = hangSide == ArrowSide.LEFT || hangSide == ArrowSide.RIGHT
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val pivot = with(density) {
-                    val at = if (sideways) {
-                        androidx.compose.ui.geometry.Offset((panelLeft + if (hangSide == ArrowSide.RIGHT) width * k else 0.dp).toPx(), (panelTop + arrowShown).toPx())
-                    } else {
-                        androidx.compose.ui.geometry.Offset((panelLeft + arrowShown).toPx(), panelTop.toPx())
-                    }
-                    origin + at
-                }
-                val left = with(density) { panelLeft.roundToPx() }
-                val top = with(density) { panelTop.roundToPx() }
-                // dragged out by its grabber, it is not seen (nor its blur) until let go, the window floating
-                val undocking = when (shown) {
-                    Panel.LAYERS -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.LAYERS
-                    Panel.BRUSHES -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.BRUSHES
-                    Panel.ACTIONS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
-                    Panel.ADJUSTMENTS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
-                    else -> false
-                }
-                val seen = if (undocking) 0f else alpha
-                // (where it covers the canvas: the pen hovering over it shows no brush cursor)
-                val cover = androidx.compose.runtime.remember { Any() }
-                DisposableEffect(cover) { onDispose { vm.covers(cover, null) } }
-                // hanging over the bar: placed by its bottom
-                val above = if (hangSide == ArrowSide.BOTTOM) {
-                    Modifier.layout { measurable, constraints ->
-                        val p = measurable.measure(constraints)
-                        layout(p.width, p.height) { p.place(0, -p.height) }
-                    }
-                } else {
-                    Modifier
-                }
-                val growFrom = when (hangSide) {
-                    ArrowSide.BOTTOM -> androidx.compose.ui.graphics.TransformOrigin(arrowShown / (width * k), 1f)
-                    ArrowSide.LEFT -> androidx.compose.ui.graphics.TransformOrigin(0f, 0.2f)
-                    ArrowSide.RIGHT -> androidx.compose.ui.graphics.TransformOrigin(1f, 0.2f)
-                    else -> androidx.compose.ui.graphics.TransformOrigin(arrowShown / (width * k), 0f)
-                }
-                val at = Modifier.offset { androidx.compose.ui.unit.IntOffset(left, top) }.then(above).graphicsLayer {
-                    this.alpha = seen
-                    scaleX = scale
-                    scaleY = scale
-                    transformOrigin = growFrom
-                }.then(if (vm.panel == Panel.NONE) Modifier.takingNoTouches() else Modifier)
-                    .onGloballyPositioned { vm.covers(cover, it.boundsInRoot().translate(-keptClear.corner)) }
-                // the screen as a panel at its size measures it: the room under the top bar
-                // as it shows, in the panel's own dp (the panels take the bar's height off it)
-                // (hanging from a moved button, the room the core leaves it)
-                val room = (hang?.room?.dp ?: (maxHeight - Pc.barShown)) / k + Pc.BarHeight
-                val arrowX = arrowShown / k
-                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalHang provides hang?.let { Hang(hangSide, arrowX) }) {
-                ProvidePanelLook(PanelLook(seen, scale, pivot)) {
-                    when (shown) {
-                        Panel.LAYERS -> if (vm.backgroundPicking) {
-                            ColorPanel(vm, arrowX, room, at, background = true)
-                            // closed any way at all, the colour is kept
-                            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.endBackgroundPick() } }
-                        } else {
-                            LayersPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - Pc.PopoverGap))
-                        }
-                        Panel.COLOR -> ColorPanel(vm, arrowX, room, at)
-                        Panel.BRUSHES -> BrushLibrary(vm, arrowX, at.height(room - Pc.BarHeight - 25.dp))
-                        // ending 25 above the screen's edge, their rows scrolling (as measured)
-                        Panel.ACTIONS -> ActionsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
-                        Panel.ADJUSTMENTS -> AdjustmentsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
-                        Panel.NONE -> Unit
-                    }
-                }
-                }
-                }
-                // the Actions panel and the Adjustments menu hanging: a grabber over them tears them off, while a plugin lets them float
-                val tearing = when (shown) {
-                    Panel.ACTIONS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
-                    Panel.ADJUSTMENTS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
-                    else -> null
-                }
-                if (tearing != null && vm.mayFloat(tearing) && hangSide == ArrowSide.TOP && vm.panel != Panel.NONE) {
-                    val grabX = with(density) { (panelLeft + width * k / 2 - 50.dp).roundToPx() }
-                    val grabY = with(density) { (panelTop + Pc.ArrowHeight * k).roundToPx() }
-                    PieceGrabber(vm, tearing, Modifier.offset { androidx.compose.ui.unit.IntOffset(grabX, grabY) }, density.density)
-                }
-            }
-            // (its popover goes with the Transform toolbar, floating or not)
-            if (vm.transforming && !vm.barsHidden) {
-                TransformNumeric(vm)
-            }
-            TouchCompanion(vm)
-            CropOverlay(vm)
-            if (vm.textInfo != null) TextEditor(vm)
-            RasterizePrompt(vm)
-            vm.animatedExport?.let { AnimatedExport(vm, it) }
-            vm.modelAnimatedExport?.let { ModelAnimatedExport(vm, it) }
-            // full-screen pages slide up over everything, and back down
-            androidx.compose.animation.AnimatedVisibility(
-                vm.canvasInfoOpen,
-                enter = androidx.compose.animation.slideInVertically(Motion.studioIn()) { it },
-                exit = androidx.compose.animation.slideOutVertically(Motion.studioOut()) { it },
-            ) { Box(Modifier.fillMaxSize()) { CanvasInfo(vm) } }
-            androidx.compose.animation.AnimatedVisibility(
-                vm.gestureControlsOpen,
-                enter = androidx.compose.animation.slideInVertically(Motion.studioIn()) { it },
-                exit = androidx.compose.animation.slideOutVertically(Motion.studioOut()) { it },
-            ) { Box(Modifier.fillMaxSize()) { GestureControls(vm) } }
-            // the plugin store, over all the canvas has
-            PluginStoreWindow(vm)
-            // a plugin's own panel, while its action keeps it open: a ring where the pen was, or a card
-            val ring = vm.pluginPanel?.takeIf { it.ring }
-            if (ring != null) {
-                PluginRingView(vm, ring)
-            } else if (vm.pluginPanel != null) {
-                Box(Modifier.fillMaxSize()) {
-                    // what its rows don't take stays on the panel, never reaching the canvas under it
-                    // (being touched is enough for that). Only a press is taken, as the brush
-                    // studio's: taking every move too undid the rows' taps and drags whenever a
-                    // move came between press and lift, as it always does from a pen
-                    val swallows = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
-                    // floating, at the floating windows' size
-                    val box = this
-                    val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
-                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
-                        with(box) { PluginPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
-                    }
-                }
-            } else if (vm.drawnPanel != null) {
-                // a panel a plugin draws itself, where its panels of rows float
-                Box(Modifier.fillMaxSize()) {
-                    val swallows = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
-                    val box = this
-                    val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
-                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
-                        with(box) { DrawnPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
-                    }
-                }
-            } else if (vm.webPanel != null) {
-                // a panel of a plugin's own page, where its panels of rows float (it keeps touches on it
-                // from the canvas itself: the WebView must have the page's)
-                Box(Modifier.fillMaxSize()) {
-                    val box = this
-                    val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
-                    PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
-                        with(box) { WebPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k)) }
-                    }
-                }
-            }
-            ModelPicture(vm)
-            BlockedDialog(vm)
-            ModelWarningsAlert(vm)
-            ImportTroubleAlert(vm)
-            SharedLayerAlert(vm)
-            PluginOfferAlert(vm)
-            LeaveUnsavedAlert(vm)
-            // a fill a plugin is finishing, or a dropped colour's being made: nothing is touched until
-            // it is done (the screen goes on drawing)
-            if (vm.fillFinishing || vm.dropFilling) {
-                Box(
-                    Modifier.fillMaxSize().pointerInput(Unit) {
-                        awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-                    },
-                )
-            }
-            ExportProgress(vm.exportShown, vm::cancelExport)
-            ImportProgress(vm.importShown, vm::cancelImport)
-            // a passing message goes in the band under the top bar, as what undo and redo did
-            vm.message?.let { text ->
-                androidx.compose.runtime.LaunchedEffect(text) {
-                    vm.showNotice(text)
-                    vm.message = null
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                vm.timeLapseReplaying,
-                Modifier.matchParentSize(),
-                enter = androidx.compose.animation.fadeIn(Motion.replayFade()),
-                exit = androidx.compose.animation.fadeOut(Motion.replayFade()),
-            ) { TimeLapseReplay(vm) }
-            // the gallery zooming into the artwork as it opens, over everything
-            ZoomingGallery(vm, overlay = true)
-            if (vm.adjustment == Adjustment.CLONE) ClonePuck(vm)
-            if (vm.adjustment == Adjustment.PERSPECTIVE_BLUR) PerspectivePuck(vm)
-            if (vm.recoloring) RecolorReticle(vm)
-            QuickShapeHandles(vm)
-            CopyPastePanel(vm)
-            QuickMenu(vm)
-            LayerChoice(vm)
-            if (!vm.barsHidden) QuickShapeBar(vm, Modifier.offset(y = Pc.barShown))
-            if (vm.opacityLayer != null && !vm.barsHidden) LayerOpacityBar(vm, Modifier.offset(y = Pc.barShown))
-            if (vm.adjustment != null && !vm.barsHidden) {
-                AdjustmentBar(vm, Modifier.offset(y = Pc.barShown))
-                AdjustModes(vm, Modifier.align(Alignment.TopCenter).offset(y = Pc.barShown + 52.dp))
-                AdjustmentMenu(vm, maxWidth, maxHeight)
-            }
-            // the adjustment's own panel rises from below the screen, and drops away (Liquify's is a piece of its own)
-            val bottomPanel = vm.adjustment?.takeIf { !vm.barsHidden && it in BottomPanels }
-            val shownPanel = androidx.compose.runtime.remember { arrayOfNulls<Adjustment>(1) }
-            if (bottomPanel != null) shownPanel[0] = bottomPanel
-            val bottomPiece = if (shownPanel[0] == Adjustment.LIQUIFY) io.github.artcraftandroid.procraft.core.LayoutPiece.LIQUIFY else io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTING
-            FloatableBottom(vm, bottomPiece, bottomPanel != null) {
-                shownPanel[0]?.let {
-                    when (it) {
-                        Adjustment.HSB -> HsbPanel(vm, Modifier)
-                        Adjustment.COLOR_BALANCE -> ColorBalancePanel(vm, Modifier)
-                        Adjustment.CURVES -> CurvesPanel(vm, Modifier)
-                        Adjustment.GRADIENT_MAP -> GradientMapPanel(vm, Modifier)
-                        Adjustment.GLITCH -> GlitchPanel(vm, Modifier)
-                        Adjustment.NOISE -> NoisePanel(vm, Modifier)
-                        Adjustment.BLOOM -> BloomPanel(vm, Modifier)
-                        Adjustment.HALFTONE -> HalftonePanel(vm, Modifier)
-                        Adjustment.CHROMATIC_ABERRATION -> ChromaticPanel(vm, Modifier)
-                        Adjustment.PERSPECTIVE_BLUR -> PerspectivePanel(vm, Modifier)
-                        Adjustment.LIQUIFY -> LiquifyPanel(vm, maxWidth, maxHeight, Modifier)
-                        Adjustment.PLUGIN -> PluginFilterPanel(vm, Modifier)
-                        else -> Unit
-                    }
-                }
-            }
-            // Recolor's panel floats as an adjustment's controls do
-            FloatableBottom(vm, io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTING, vm.recoloring && !vm.barsHidden) { RecolorPanel(vm, Modifier) }
-            FloatableBottom(
-                vm,
-                io.github.artcraftandroid.procraft.core.LayoutPiece.SELECTION,
-                vm.selecting && !vm.barsHidden,
-                goesWith = { if (vm.selecting && !vm.barsHidden) SelectionPopover(vm, maxWidth, maxHeight) },
-            ) { SelectionToolbar(vm, maxWidth) }
-            GuideEditor(vm)
-            LightingStudio(vm)
-            BrushStudio(vm)
-            PadMenu(vm, maxWidth, maxHeight)
-            // a colour dragged out goes over everything
-            DropDot(vm)
-            // and the panels' menus drawn in the window, as popups would be
-            MenuLayerHost(menuLayer)
         }
+        if (!vm.pluginBrowse.windowOpen) NoticeBand(vm)
+        DropBandUi(vm)
+        // a full-screen page covers the timeline, as it covers the canvas; the panels open over it
+        val pageOver = vm.canvasInfoOpen || vm.gestureControlsOpen || vm.cropRect != null || vm.timeLapseReplaying ||
+            vm.animatedExport != null || vm.modelAnimatedExport != null
+        if (!vm.barsHidden && !pageOver) AnimationBar(vm)
+        // the bottom toolbars rise from below the screen, and drop away
+        FloatableBottom(
+            vm,
+            io.github.artcraftandroid.procraft.core.LayoutPiece.TRANSFORM,
+            vm.transforming && !vm.barsHidden,
+            goesWith = { if (vm.transforming && !vm.barsHidden) TransformPopover(vm, maxWidth, maxHeight) },
+        ) { TransformToolbar(vm, maxWidth) }
+        BrushCursor(vm)
+        // the Reference window floats over the bars and the canvas's own marks; the panels,
+        // menus and pages opened later come over it
+        ReferenceWindow(vm)
+        // the colour panel dragged out by its grabber: a window over the canvas until closed,
+        // under the panels, which open over it
+        FloatingColors(vm, maxWidth, maxHeight)
+        // the Layers panel and the brush library torn off into windows of their own, likewise
+        FloatingPanels(vm, maxWidth, maxHeight)
+        // Collapse to edge's buttons by the bars and the tabs of what went into a side
+        if (!vm.barsHidden) CollapseControls(vm)
+        // Edit layout: a handle on each bar, Reset and Done
+        if (vm.editingLayout && !vm.barsHidden) EditLayoutHandles(vm)
+        // each panel hangs from its button: colour, layers, then the tool that opened the library;
+        // it grows out of its arrow as it opens and fades as it closes
+        PanelPresence(vm.panel, Panel.NONE, fading = vm.panelFading, onFaded = { vm.panelFading = false }) { shown, alpha, scale, origin ->
+            val (width, button) = when (shown) {
+                Panel.LAYERS -> (if (vm.backgroundPicking) 376.dp else 384.dp) to 1
+                Panel.COLOR -> 376.dp to 0
+                Panel.BRUSHES -> 440.dp to when (vm.tool) {
+                    ToolKind.ERASE -> 2
+                    ToolKind.SMUDGE -> 3
+                    else -> 4
+                }
+                Panel.ACTIONS -> 390.dp to 0
+                Panel.ADJUSTMENTS -> 330.dp to 1
+                Panel.NONE -> 0.dp to 0
+            }
+            val fromLeft = shown == Panel.ACTIONS || shown == Panel.ADJUSTMENTS
+            // its button where the top bar shows it, at the bar's size
+            val bar = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.TOP_BAR)
+            val buttonX = if (fromLeft) Pc.actionCentre(button, maxWidth / bar) * bar else maxWidth - Pc.toolCentreFromRight(button, maxWidth / bar) * bar
+            // panels keep clear of the side bar, on whichever side it is, and of a cutout by either side
+            val clear = if (vm.showSideBar) Pc.sideBarShown + Pc.PopoverGap else Pc.PopoverGap
+            val cutLeft = cutouts.left.dp + Pc.PopoverGap
+            val cutRight = cutouts.right.dp + Pc.PopoverGap
+            // placed at the size it shows (the panels' size), and laid out at its own
+            val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS)
+            val place = if (vm.rightHanded) {
+                popoverPlace(width * k, buttonX, maxWidth, minLeft = cutLeft, minRight = maxOf(clear, cutRight))
+            } else {
+                popoverPlace(width * k, buttonX, maxWidth, maxOf(clear, cutLeft), cutRight)
+            }
+            // from where Edit layout moved its half of the top bar, if it did: under the button,
+            // over it, or beside it (the core works out where)
+            val half = if (fromLeft) io.github.artcraftandroid.procraft.core.LayoutBar.TOP_LEFT else io.github.artcraftandroid.procraft.core.LayoutBar.TOP_RIGHT
+            val hang = vm.barMoved(half)?.let {
+                val barWidth = maxWidth / bar
+                val fit = Pc.barFit(barWidth)
+                val along = if (fromLeft) {
+                    TopBarHalfEnd + Pc.GalleryWidth + fit.actionGap + fit.button / 2 + (fit.button + fit.actionGap) * button
+                } else {
+                    topBarHalfLength(false, barWidth) - TopBarHalfEnd - fit.button / 2 - (fit.button + fit.toolGap) * button
+                }
+                vm.barLayout.hang(half, (along * bar).value, (width * k).value, Pc.ArrowShift.value, Pc.PopoverGap.value, (Pc.ArrowHeight * k).value)
+            }
+            val hangSide = when (hang?.side) {
+                null, io.github.artcraftandroid.procraft.core.HangSide.BELOW -> ArrowSide.TOP
+                io.github.artcraftandroid.procraft.core.HangSide.ABOVE -> ArrowSide.BOTTOM
+                io.github.artcraftandroid.procraft.core.HangSide.RIGHT -> ArrowSide.LEFT
+                io.github.artcraftandroid.procraft.core.HangSide.LEFT -> ArrowSide.RIGHT
+            }
+            val panelLeft = hang?.x?.dp ?: place.left
+            // its top; hanging over the bar, its bottom
+            val panelTop = hang?.y?.dp ?: Pc.barShown
+            // the arrow's tip along its edge, as it shows
+            val arrowShown = hang?.arrow?.dp ?: place.arrowX
+            val sideways = hangSide == ArrowSide.LEFT || hangSide == ArrowSide.RIGHT
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val pivot = with(density) {
+                val at = if (sideways) {
+                    androidx.compose.ui.geometry.Offset((panelLeft + if (hangSide == ArrowSide.RIGHT) width * k else 0.dp).toPx(), (panelTop + arrowShown).toPx())
+                } else {
+                    androidx.compose.ui.geometry.Offset((panelLeft + arrowShown).toPx(), panelTop.toPx())
+                }
+                origin + at
+            }
+            val left = with(density) { panelLeft.roundToPx() }
+            val top = with(density) { panelTop.roundToPx() }
+            // dragged out by its grabber, it is not seen (nor its blur) until let go, the window floating
+            val undocking = when (shown) {
+                Panel.LAYERS -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.LAYERS
+                Panel.BRUSHES -> vm.panelUndocking == io.github.artcraftandroid.procraft.core.FloatingPanel.BRUSHES
+                Panel.ACTIONS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
+                Panel.ADJUSTMENTS -> vm.pieceUndocking == io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
+                else -> false
+            }
+            val seen = if (undocking) 0f else alpha
+            // (where it covers the canvas: the pen hovering over it shows no brush cursor)
+            val cover = androidx.compose.runtime.remember { Any() }
+            DisposableEffect(cover) { onDispose { vm.covers(cover, null) } }
+            // hanging over the bar: placed by its bottom
+            val above = if (hangSide == ArrowSide.BOTTOM) {
+                Modifier.layout { measurable, constraints ->
+                    val p = measurable.measure(constraints)
+                    layout(p.width, p.height) { p.place(0, -p.height) }
+                }
+            } else {
+                Modifier
+            }
+            val growFrom = when (hangSide) {
+                ArrowSide.BOTTOM -> androidx.compose.ui.graphics.TransformOrigin(arrowShown / (width * k), 1f)
+                ArrowSide.LEFT -> androidx.compose.ui.graphics.TransformOrigin(0f, 0.2f)
+                ArrowSide.RIGHT -> androidx.compose.ui.graphics.TransformOrigin(1f, 0.2f)
+                else -> androidx.compose.ui.graphics.TransformOrigin(arrowShown / (width * k), 0f)
+            }
+            val at = Modifier.offset { androidx.compose.ui.unit.IntOffset(left, top) }.then(above).graphicsLayer {
+                this.alpha = seen
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = growFrom
+            }.then(if (vm.panel == Panel.NONE) Modifier.takingNoTouches() else Modifier)
+                .onGloballyPositioned { vm.covers(cover, it.boundsInRoot().translate(-keptClear.corner)) }
+                .drawnAtHeldPart(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS)
+            // the screen as a panel at its size measures it: the room under the top bar
+            // as it shows, in the panel's own dp (the panels take the bar's height off it)
+            // (hanging from a moved button, the room the core leaves it)
+            val room = (hang?.room?.dp ?: (maxHeight - Pc.barShown)) / k + Pc.BarHeight
+            val arrowX = arrowShown / k
+            PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.PANELS, drawn = true) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalHang provides hang?.let { Hang(hangSide, arrowX) }) {
+            ProvidePanelLook(PanelLook(seen, scale, pivot)) {
+                when (shown) {
+                    Panel.LAYERS -> if (vm.backgroundPicking) {
+                        ColorPanel(vm, arrowX, room, at, background = true)
+                        // closed any way at all, the colour is kept
+                        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.endBackgroundPick() } }
+                    } else {
+                        LayersPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - Pc.PopoverGap))
+                    }
+                    Panel.COLOR -> ColorPanel(vm, arrowX, room, at)
+                    Panel.BRUSHES -> BrushLibrary(vm, arrowX, at.height(room - Pc.BarHeight - 25.dp))
+                    // ending 25 above the screen's edge, their rows scrolling (as measured)
+                    Panel.ACTIONS -> ActionsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
+                    Panel.ADJUSTMENTS -> AdjustmentsPanel(vm, arrowX, at.heightIn(max = room - Pc.BarHeight - 25.dp))
+                    Panel.NONE -> Unit
+                }
+            }
+            }
+            }
+            // the Actions panel and the Adjustments menu hanging: a grabber over them tears them off, while a plugin lets them float
+            val tearing = when (shown) {
+                Panel.ACTIONS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ACTIONS
+                Panel.ADJUSTMENTS -> io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTMENTS
+                else -> null
+            }
+            if (tearing != null && vm.mayFloat(tearing) && hangSide == ArrowSide.TOP && vm.panel != Panel.NONE) {
+                val grabX = with(density) { (panelLeft + width * k / 2 - 50.dp).roundToPx() }
+                val grabY = with(density) { (panelTop + Pc.ArrowHeight * k).roundToPx() }
+                PieceGrabber(vm, tearing, Modifier.offset { androidx.compose.ui.unit.IntOffset(grabX, grabY) }, density.density)
+            }
+        }
+        // (its popover goes with the Transform toolbar, floating or not)
+        if (vm.transforming && !vm.barsHidden) {
+            TransformNumeric(vm)
+        }
+        TouchCompanion(vm)
+        CropOverlay(vm)
+        if (vm.textInfo != null) TextEditor(vm)
+        RasterizePrompt(vm)
+        vm.animatedExport?.let { AnimatedExport(vm, it) }
+        vm.modelAnimatedExport?.let { ModelAnimatedExport(vm, it) }
+        // full-screen pages slide up over everything, and back down
+        androidx.compose.animation.AnimatedVisibility(
+            vm.canvasInfoOpen,
+            enter = androidx.compose.animation.slideInVertically(Motion.studioIn()) { it },
+            exit = androidx.compose.animation.slideOutVertically(Motion.studioOut()) { it },
+        ) { Box(Modifier.fillMaxSize()) { CanvasInfo(vm) } }
+        androidx.compose.animation.AnimatedVisibility(
+            vm.gestureControlsOpen,
+            enter = androidx.compose.animation.slideInVertically(Motion.studioIn()) { it },
+            exit = androidx.compose.animation.slideOutVertically(Motion.studioOut()) { it },
+        ) { Box(Modifier.fillMaxSize()) { GestureControls(vm) } }
+        // the plugin store, over all the canvas has
+        PluginStoreWindow(vm)
+        // a plugin's own panel, while its action keeps it open: a ring where the pen was, or a card
+        val ring = vm.pluginPanel?.takeIf { it.ring }
+        if (ring != null) {
+            PluginRingView(vm, ring)
+        } else if (vm.pluginPanel != null) {
+            Box(Modifier.fillMaxSize()) {
+                // what its rows don't take stays on the panel, never reaching the canvas under it
+                // (being touched is enough for that). Only a press is taken, as the brush
+                // studio's: taking every move too undid the rows' taps and drags whenever a
+                // move came between press and lift, as it always does from a pen
+                val swallows = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
+                // floating, at the floating windows' size
+                val box = this
+                val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
+                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+                    with(box) { PluginPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
+                }
+            }
+        } else if (vm.drawnPanel != null) {
+            // a panel a plugin draws itself, where its panels of rows float
+            Box(Modifier.fillMaxSize()) {
+                val swallows = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }
+                val box = this
+                val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
+                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+                    with(box) { DrawnPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k).then(swallows)) }
+                }
+            }
+        } else if (vm.webPanel != null) {
+            // a panel of a plugin's own page, where its panels of rows float (it keeps touches on it
+            // from the canvas itself: the WebView must have the page's)
+            Box(Modifier.fillMaxSize()) {
+                val box = this
+                val k = Pc.partScale(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING)
+                PartScaled(io.github.artcraftandroid.procraft.core.InterfacePart.FLOATING) {
+                    with(box) { WebPanelView(vm, Modifier.align(Alignment.TopEnd).padding(top = (Pc.barShown + 12.dp) / k, end = 12.dp / k)) }
+                }
+            }
+        }
+        ModelPicture(vm)
+        BlockedDialog(vm)
+        ModelWarningsAlert(vm)
+        ImportTroubleAlert(vm)
+        SharedLayerAlert(vm)
+        PluginOfferAlert(vm)
+        LeaveUnsavedAlert(vm)
+        // a fill a plugin is finishing, or a dropped colour's being made: nothing is touched until
+        // it is done (the screen goes on drawing)
+        if (vm.fillFinishing || vm.dropFilling) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+                },
+            )
+        }
+        ExportProgress(vm.exportShown, vm::cancelExport)
+        ImportProgress(vm.importShown, vm::cancelImport)
+        // a passing message goes in the band under the top bar, as what undo and redo did
+        vm.message?.let { text ->
+            androidx.compose.runtime.LaunchedEffect(text) {
+                vm.showNotice(text)
+                vm.message = null
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            vm.timeLapseReplaying,
+            Modifier.matchParentSize(),
+            enter = androidx.compose.animation.fadeIn(Motion.replayFade()),
+            exit = androidx.compose.animation.fadeOut(Motion.replayFade()),
+        ) { TimeLapseReplay(vm) }
+        // the gallery zooming into the artwork as it opens, over everything
+        ZoomingGallery(vm, overlay = true)
+        if (vm.adjustment == Adjustment.CLONE) ClonePuck(vm)
+        if (vm.adjustment == Adjustment.PERSPECTIVE_BLUR) PerspectivePuck(vm)
+        if (vm.recoloring) RecolorReticle(vm)
+        QuickShapeHandles(vm)
+        CopyPastePanel(vm)
+        QuickMenu(vm)
+        LayerChoice(vm)
+        if (!vm.barsHidden) QuickShapeBar(vm, Modifier.offset(y = Pc.barShown))
+        if (vm.opacityLayer != null && !vm.barsHidden) LayerOpacityBar(vm, Modifier.offset(y = Pc.barShown))
+        if (vm.adjustment != null && !vm.barsHidden) {
+            AdjustmentBar(vm, Modifier.offset(y = Pc.barShown))
+            AdjustModes(vm, Modifier.align(Alignment.TopCenter).offset(y = Pc.barShown + 52.dp))
+            AdjustmentMenu(vm, maxWidth, maxHeight)
+        }
+        // the adjustment's own panel rises from below the screen, and drops away (Liquify's is a piece of its own)
+        val bottomPanel = vm.adjustment?.takeIf { !vm.barsHidden && it in BottomPanels }
+        val shownPanel = androidx.compose.runtime.remember { arrayOfNulls<Adjustment>(1) }
+        if (bottomPanel != null) shownPanel[0] = bottomPanel
+        val bottomPiece = if (shownPanel[0] == Adjustment.LIQUIFY) io.github.artcraftandroid.procraft.core.LayoutPiece.LIQUIFY else io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTING
+        FloatableBottom(vm, bottomPiece, bottomPanel != null) {
+            shownPanel[0]?.let {
+                when (it) {
+                    Adjustment.HSB -> HsbPanel(vm, Modifier)
+                    Adjustment.COLOR_BALANCE -> ColorBalancePanel(vm, Modifier)
+                    Adjustment.CURVES -> CurvesPanel(vm, Modifier)
+                    Adjustment.GRADIENT_MAP -> GradientMapPanel(vm, Modifier)
+                    Adjustment.GLITCH -> GlitchPanel(vm, Modifier)
+                    Adjustment.NOISE -> NoisePanel(vm, Modifier)
+                    Adjustment.BLOOM -> BloomPanel(vm, Modifier)
+                    Adjustment.HALFTONE -> HalftonePanel(vm, Modifier)
+                    Adjustment.CHROMATIC_ABERRATION -> ChromaticPanel(vm, Modifier)
+                    Adjustment.PERSPECTIVE_BLUR -> PerspectivePanel(vm, Modifier)
+                    Adjustment.LIQUIFY -> LiquifyPanel(vm, maxWidth, maxHeight, Modifier)
+                    Adjustment.PLUGIN -> PluginFilterPanel(vm, Modifier)
+                    else -> Unit
+                }
+            }
+        }
+        // Recolor's panel floats as an adjustment's controls do
+        FloatableBottom(vm, io.github.artcraftandroid.procraft.core.LayoutPiece.ADJUSTING, vm.recoloring && !vm.barsHidden) { RecolorPanel(vm, Modifier) }
+        FloatableBottom(
+            vm,
+            io.github.artcraftandroid.procraft.core.LayoutPiece.SELECTION,
+            vm.selecting && !vm.barsHidden,
+            goesWith = { if (vm.selecting && !vm.barsHidden) SelectionPopover(vm, maxWidth, maxHeight) },
+        ) { SelectionToolbar(vm, maxWidth) }
+        GuideEditor(vm)
+        LightingStudio(vm)
+        BrushStudio(vm)
+        PadMenu(vm, maxWidth, maxHeight)
+        // a colour dragged out goes over everything
+        DropDot(vm)
+        // and the panels' menus drawn in the window, as popups would be
+        MenuLayerHost(menuLayer)
     }
 }
 

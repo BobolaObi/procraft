@@ -2386,8 +2386,6 @@ struct CompactColors: View {
     /// The colour as the picker opened, to show beside the colour now at the title's right (a tap
     /// goes back to it); none to show neither.
     var before: UInt32?
-    /// The disc has a brightness slider under it (a plugin's colour).
-    var brightnessSlider = false
 
     @State private var mode = ColorMode.disc
     @State private var ui = ColorUi()
@@ -2397,13 +2395,6 @@ struct CompactColors: View {
         switch mode {
         case .disc:
             DiscPicker(c: c, short: false, compact: true)
-            if brightnessSlider {
-                // from black to the colour at its brightest, its hue and saturation staying as they are
-                SliderRow(value: c.brightness, colours: [0x000000, CanvasModel.rgb(hue: c.hue, saturation: c.saturation, brightness: 1)]) {
-                    c.setHsv(c.hue, c.saturation, $0)
-                }
-                .padding(.horizontal, 10)
-            }
         case .classic:
             ClassicPicker(c: c, square: 248, compact: true)
         case .harmony:

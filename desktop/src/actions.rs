@@ -8,15 +8,18 @@ use procraft_core::tr;
 
 use crate::scroll::ScrollArea;
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use egui::emath::TSTransform;
-use egui::{Align2, Color32, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{
+    Align2, Color32, ColorImage, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+};
 use procraft_core::{
-    ColourWheelSide, PanelRow, PluginAction, PluginColour, PluginControl, PluginInfo, PluginPanel, PluginSlider,
-    PluginSource, Plugins, colour_wheel_place, plugin_colour_rgb, plugin_colour_within, plugin_slider_along,
-    plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen, plugin_slider_shown,
+    CanvasSession, ColourWheelSide, PanelRow, PluginAction, PluginColour, PluginControl, PluginInfo, PluginPanel,
+    PluginSlider, PluginSource, Plugins, SizeDrag, colour_wheel_place, plugin_colour_rgb, plugin_colour_within,
+    plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen,
+    plugin_slider_shown,
 };
 
 use crate::alert::{Alert, Answer};
@@ -37,8 +40,6 @@ pub(crate) use store_pages::StoreUi;
 const ACTIONS_WIDTH: f32 = 390.0;
 const TAB_IDLE: Themed = Themed(0xFFA3A3A3, 0xFF404040);
 const ACTIONS_GROUP: Themed = Themed(0x420C0C0C, 0xFFE8E8E8);
-/// The panel under a group, solid: under a slider's row held over everything.
-const HELD_UNDER: Themed = Themed(0xFF262626, 0xFFE6E6E6);
 const ACTIONS_SEPARATOR: Themed = Themed(0x06FFFFFF, 0xFFE2E2E2);
 const ACTIONS_ROW: Themed = Themed(0xFFA8A8A8, 0xFF393939);
 const ACTIONS_DISABLED: Themed = Themed(0xFF5E5E5E, 0xFFABABAB);
@@ -712,26 +713,153 @@ struct Asked {
     hold: Option<HeldSlide>,
 }
 
-/// A live slider's row as the pointer took it: until it lets go the row stays where and as big as it
-/// was, over everything, whatever it sets moves (the interface's size, its own row with it), and the
-/// value goes by where the pointer is on that.
+/// A live slider's row as the pointer took it: until it lets go the slider is in a small floating
+/// window over everything, where and as big as its row was, whatever it sets moves (the interface's
+/// size, its own row with it), and the value goes by where the pointer is on that. Then it goes back
+/// into its row.
 struct HeldSlide {
     slider: PluginSlider,
     /// The row as it was laid out, its way to the window's points then, and the size of those.
     cell: Rect,
     to_window: TSTransform,
     zoom: f32,
-    /// The value now, and whether it is set yet.
+    /// Where the row is laid out by now (the window's points), for the slider to go back into.
+    home: Rect,
+    /// Where the pointer has the slider, and the value last set.
     value: f32,
-    set: bool,
-    /// Let go in the frame just shown.
-    let_go: bool,
+    told: f32,
+    /// What the interface's size goes by, if that is what the slider sets, and how big it shows: no
+    /// plugin is told until the slider is let go.
+    size: Option<(Arc<SizeDrag>, f32)>,
+    /// Let go, to keep what it is at or to go back; and that done.
+    let_go: Option<bool>,
+    over: bool,
+    /// How far out of its row the slider is (0 to 1).
+    lift: f32,
+    /// Once it was first shown.
+    ground: Option<Ground>,
+}
+
+/// What a held slider's window is filled with: what its row lies on, so that it is the same colour out of
+/// it.
+struct Ground {
+    /// The card's fill on the panel's, with nothing to show through that.
+    fill: Color32,
+    /// What the canvas shows through them, on its way since then.
+    coming: Option<(mpsc::Receiver<Option<ColorImage>>, Instant)>,
+    picture: Option<egui::TextureHandle>,
+}
+
+impl Ground {
+    /// What a card lies on at `at` (points), over `session`'s canvas if there is one.
+    fn at(ctx: &egui::Context, session: Option<&Arc<CanvasSession>>, at: Rect) -> Ground {
+        let (frost, card) = (panel::frost_now(ctx), argb(ACTIONS_GROUP));
+        let fill = panel::laid_over(card, panel::opaque(frost));
+        let coming = session.filter(|_| frost.a() < 255).and_then(|s| Self::behind(ctx, s.clone(), at, frost, card));
+        Ground { fill, coming, picture: None }
+    }
+
+    /// What `session`'s canvas shows there through `card` on `frost`, on its way.
+    fn behind(
+        ctx: &egui::Context,
+        session: Arc<CanvasSession>,
+        at: Rect,
+        frost: Color32,
+        card: Color32,
+    ) -> Option<(mpsc::Receiver<Option<ColorImage>>, Instant)> {
+        let at = at * ctx.pixels_per_point();
+        let (left, top) = (at.left().floor(), at.top().floor());
+        let (wide, tall) = ((at.right().ceil() - left) as u32, (at.bottom().ceil() - top) as u32);
+        let (send, coming) = mpsc::channel();
+        // off the window's thread: the canvas is read once the GPU has drawn it
+        let name = "behind a slider".to_owned(); // i18n: literal
+        let read = std::thread::Builder::new().name(name).spawn(move || {
+            let picture = session.behind(left as i32, top as i32, wide, tall).map(|behind| {
+                let lit =
+                    |p: &[u8; 4]| panel::laid_over(card, panel::laid_over(frost, Color32::from_rgb(p[0], p[1], p[2])));
+                let pixels = behind.pixels.as_chunks::<4>().0.iter().map(lit).collect();
+                ColorImage::new([behind.width as usize, behind.height as usize], pixels)
+            });
+            let _ = send.send(picture);
+        });
+        read.is_ok().then(|| (coming, Instant::now()))
+    }
+
+    /// Whether it is there, or was waited for long enough.
+    fn ready(&mut self, ctx: &egui::Context) -> bool {
+        let Some((coming, since)) = &self.coming else { return true };
+        match coming.try_recv() {
+            Ok(picture) => {
+                self.picture = picture.map(|p| ctx.load_texture("held slider", p, egui::TextureOptions::LINEAR)); // i18n: literal
+                self.coming = None;
+                true
+            }
+            Err(_) => since.elapsed() > GROUND_WAIT,
+        }
+    }
+}
+
+/// The room round a held slider in its window, and how near the screen's edges that comes.
+const HELD_ROOM: f32 = 8.0;
+const HELD_INSET: f32 = 4.0;
+/// How long a slider takes out of its row into its window, and back (s).
+const HELD_LIFT_S: f32 = 0.15;
+/// The longest it waits in its row for what is behind that to be read.
+const GROUND_WAIT: Duration = Duration::from_millis(60);
+
+/// The window of a slider whose row is at `row`: round it, moved as little as has it whole in
+/// `screen`.
+fn held_window(row: Rect, screen: Rect) -> Rect {
+    let window = row.expand(HELD_ROOM);
+    let room = screen.shrink(HELD_INSET);
+    let shift = |from: f32, to: f32, least: f32, most: f32| {
+        if to - from > most - least { 0.0 } else { (least - from).max(0.0) - (to - most).max(0.0) }
+    };
+    window.translate(vec2(
+        shift(window.left(), window.right(), room.left(), room.right()),
+        shift(window.top(), window.bottom(), room.top(), room.bottom()),
+    ))
 }
 
 impl HeldSlide {
-    fn new(ctx: &egui::Context, slider: PluginSlider, cell: Rect, value: f32) -> HeldSlide {
+    /// `slider`'s row at `cell` taken, `along` it (0..1), in the interface as `plugins` have it.
+    fn new(
+        ctx: &egui::Context,
+        plugins: &procraft_core::Plugins,
+        slider: PluginSlider,
+        cell: Rect,
+        along: f32,
+    ) -> HeldSlide {
         let (to_window, zoom) = (panel::to_window(ctx), ctx.zoom_factor());
-        HeldSlide { slider, cell, to_window, zoom, value, set: false, let_go: false }
+        let window = ctx.content_rect().size() * zoom;
+        let size = plugins.size_drag(slider.clone(), window.x, window.y).map(|drag| {
+            let shown = drag.shown(0.0);
+            (drag, shown)
+        });
+        let (told, home) = (slider.value, to_window.mul_rect(cell));
+        let mut held = HeldSlide {
+            slider,
+            cell,
+            to_window,
+            zoom,
+            home,
+            value: told,
+            told,
+            size,
+            let_go: None,
+            over: false,
+            lift: 0.0,
+            ground: None,
+        };
+        held.value = held.value_at(along);
+        held
+    }
+
+    /// The value `along` (0..1) the track: one that sizes the interface on no step.
+    fn value_at(&self, along: f32) -> f32 {
+        self.size
+            .as_ref()
+            .map_or_else(|| plugin_slider_at(self.slider.clone(), along), |(drag, _)| drag.value_at(along))
     }
 
     /// From the row as laid out to the window's points while those are `zoom` big.
@@ -741,7 +869,92 @@ impl HeldSlide {
 
     /// The value with the pointer at `at` (points `zoom` big).
     fn at(&self, at: Pos2, zoom: f32) -> f32 {
-        plugin_slider_at(self.slider.clone(), slide_along(self.cell, self.place(zoom).inverse() * at))
+        self.value_at(slide_along(self.cell, self.place(zoom).inverse() * at))
+    }
+
+    /// Where the slider goes now: back to what it had if it was taken away.
+    fn goal(&self) -> f32 {
+        if self.let_go == Some(false) { self.slider.value } else { self.value }
+    }
+
+    /// `seconds` on: what it sets follows it, told to `plugins` as the slider is let go if it is the
+    /// interface's size, else as it changes. Out of its row once its window is `ready`. Whether to keep
+    /// what changed, if anything did.
+    fn go(&mut self, plugins: &procraft_core::Plugins, seconds: f32, ready: bool) -> Option<bool> {
+        let goal = self.goal();
+        let mut changed = None;
+        if !self.over {
+            let there = match &mut self.size {
+                Some((drag, shown)) => {
+                    drag.aim(goal);
+                    *shown = drag.shown(seconds);
+                    drag.there()
+                }
+                None => {
+                    if goal != self.told {
+                        self.told = goal;
+                        plugins.set_slider(self.slider.key.clone(), goal);
+                        changed = Some(false);
+                    }
+                    true
+                }
+            };
+            if let Some(keep) = self.let_go.filter(|_| there) {
+                self.over = true;
+                if self.size.is_some() {
+                    changed = keep.then(|| plugins.set_size(self.slider.key.clone(), goal).is_some());
+                } else {
+                    changed = Some(keep);
+                }
+            }
+        }
+        let by = if self.lift > 0.0 || ready { seconds.clamp(0.0, 1.0 / 30.0) / HELD_LIFT_S } else { 0.0 };
+        self.lift = if self.over { self.lift - by } else { self.lift + by }.clamp(0.0, 1.0);
+        changed
+    }
+
+    /// Back in its row: over.
+    fn back(&self) -> bool {
+        self.over && self.lift <= 0.0
+    }
+
+    /// Whether it goes on by itself: following the pointer, or on its way out of its row or back.
+    fn moving(&self) -> bool {
+        self.over
+            || self.let_go.is_some()
+            || self.lift < 1.0
+            || self.size.as_ref().is_some_and(|(drag, _)| !drag.there())
+    }
+
+    /// The slider in its window, the interface's points `ctx`'s zoom big.
+    fn show(&self, ctx: &egui::Context) {
+        let place = self.place(ctx.zoom_factor());
+        let out = 1.0 - (1.0 - self.lift) * (1.0 - self.lift);
+        let window = held_window(self.cell, place.inverse().mul_rect(ctx.content_rect()));
+        let there = window.min + Vec2::splat(HELD_ROOM) - self.cell.min;
+        // between its row, where that is by now, and its window; as big as the row there
+        let home = if self.over { place.inverse().mul_rect(self.home) } else { self.cell };
+        let scale = 1.0 + (home.width() / self.cell.width() - 1.0) * (1.0 - out);
+        let min = home.min + (self.cell.min + there - home.min) * out;
+        let shown = place
+            * TSTransform::from_translation(min.to_vec2())
+            * TSTransform::from_scaling(scale)
+            * TSTransform::from_translation(-self.cell.min.to_vec2());
+        let layer = egui::LayerId::new(Order::Tooltip, Id::unique("held slider")); // i18n: literal
+        ctx.set_transform_layer(layer, shown);
+        let painter = ctx.layer_painter(layer).with_clip_rect(Rect::EVERYTHING);
+        let own = window.translate(-there);
+        let grown = Rect::from_min_max(
+            self.cell.min + (own.min - self.cell.min) * out,
+            self.cell.max + (own.max - self.cell.max) * out,
+        );
+        if let Some(ground) = &self.ground {
+            panel::window_look(&painter, grown, ground.fill, ground.picture.as_ref().map(|p| p.id()), out);
+        }
+        let goal = self.goal();
+        let (told, along) =
+            (plugin_slider_shown(self.slider.clone(), goal), plugin_slider_along(self.slider.clone(), goal));
+        slide_look(&painter, self.cell, &self.slider.label, &told, along);
     }
 }
 
@@ -837,52 +1050,53 @@ impl Actions {
         self.asked.texture.take()
     }
 
-    /// The live slider held, once a frame after the panel: its row over everything where it was taken,
-    /// and what the pointer sets it to. Whether to keep what changed, if anything did: only as it is
-    /// let go. A touch taken away has it go back to where it was.
-    pub fn hold_slider(&mut self, ctx: &egui::Context, prefs: &Prefs) -> Option<bool> {
-        if self.asked.hold.as_ref().is_some_and(|h| h.let_go) {
+    /// The live slider held, once a frame after the panel: in its window over everything where it was
+    /// taken, and what the pointer sets it to. Whether to keep what changed, if anything did: only as
+    /// it is let go. A touch taken away has it go back to where it was.
+    /// `session`: the canvas under the panel, if there is one.
+    pub fn hold_slider(
+        &mut self,
+        ctx: &egui::Context,
+        prefs: &Prefs,
+        session: Option<&Arc<CanvasSession>>,
+    ) -> Option<bool> {
+        if self.asked.hold.as_ref().is_some_and(HeldSlide::back) {
             self.asked.hold = None;
         }
         let held = self.asked.hold.as_mut()?;
         let zoom = ctx.zoom_factor();
         // (where the pointer is by this frame's events alone: an earlier one's were in the points then)
-        let (at, down, cancelled) = ctx.input(|i| {
+        let (at, down, cancelled, seconds) = ctx.input(|i| {
             let at = i.events.iter().rev().find_map(|e| match e {
                 egui::Event::PointerMoved(at) | egui::Event::PointerButton { pos: at, .. } => Some(*at),
                 _ => None,
             });
             let cancel = |e: &egui::Event| matches!(e, egui::Event::Touch { phase: egui::TouchPhase::Cancel, .. });
-            (at, i.pointer.any_down(), i.events.iter().any(cancel))
+            (at, i.pointer.any_down(), i.events.iter().any(cancel), i.unstable_dt)
         });
-        let mut changed = None;
-        let to = if cancelled { held.slider.value } else { at.map_or(held.value, |at| held.at(at, zoom)) };
-        if to != held.value || !held.set {
-            held.value = to;
-            held.set = true;
-            prefs.plugins.set_slider(held.slider.key.clone(), to);
-            changed = Some(false);
+        if held.let_go.is_none() {
+            if let Some(at) = at.filter(|_| !cancelled) {
+                held.value = held.at(at, zoom);
+            }
+            if cancelled || !down {
+                held.let_go = Some(!cancelled);
+            }
+        }
+        let row = held.place(zoom).mul_rect(held.cell.expand(HELD_ROOM));
+        let ready = held.ground.get_or_insert_with(|| Ground::at(ctx, session, row)).ready(ctx);
+        let changed = held.go(&prefs.plugins, seconds, ready);
+        if changed.is_some() || held.moving() {
             ctx.request_repaint();
         }
-        if cancelled || !down {
-            held.let_go = true;
-            changed = Some(!cancelled);
-            ctx.request_repaint();
-        }
-        let layer = egui::LayerId::new(Order::Tooltip, Id::unique("held slider")); // i18n: literal
-        ctx.set_transform_layer(layer, held.place(zoom));
-        let painter = ctx.layer_painter(layer).with_clip_rect(held.cell);
-        painter.rect_filled(held.cell, 0, argb(HELD_UNDER));
-        painter.rect_filled(held.cell, 0, argb(ACTIONS_GROUP));
-        let (shown, along) =
-            (plugin_slider_shown(held.slider.clone(), to), plugin_slider_along(held.slider.clone(), to));
-        slide_look(&painter, held.cell, &held.slider.label, &shown, along);
+        held.show(ctx);
         changed
     }
 
-    /// The pointer holds a live slider: what it sets shows as it goes.
-    pub fn holds_slider(&self) -> bool {
-        self.asked.hold.as_ref().is_some_and(|h| !h.let_go)
+    /// How big the interface, or a part of it, shows while a slider that sizes it is held, or on its
+    /// way to where that was let go.
+    pub fn held_size(&self) -> Option<(Option<procraft_core::InterfacePart>, f32)> {
+        let held = self.asked.hold.as_ref().filter(|h| !h.over)?;
+        held.size.as_ref().map(|(drag, shown)| (drag.part(), *shown))
     }
 
     /// The colour wheel over everything while a plugin's colour is picked: a colour row just clicked
@@ -902,7 +1116,6 @@ impl Actions {
             // as its sliders have it, so a grey or black keeps its hue
             wheel.hsv = [colour.hue.value / 360.0, colour.saturation.value, colour.brightness.value];
             wheel.before = Some(wheel.hsv);
-            wheel.brightness_slider = true;
             self.colouring = Some(Colouring { colour, swatch, wheel });
         }
         let Some(open) = self.colouring.as_mut() else { return false };
@@ -2185,18 +2398,23 @@ fn card_control(
             // shown where it was taken while it is held, not here
             let cell = Rect::from_min_size(pos2(area.left(), *y), vec2(width, SLIDE_HEIGHT));
             let set = slide_touch(ui, cell, (g, i));
-            if asked.hold.as_ref().is_none_or(|h| h.slider.key != control.key) {
+            // (back in its row: shown here again from this frame on)
+            if asked.hold.as_ref().is_some_and(HeldSlide::back) {
+                asked.hold = None;
+            }
+            let held = asked.hold.as_mut().filter(|h| h.slider.key == control.key);
+            let busy = held.as_ref().is_some_and(|h| !h.over);
+            let hidden = held.map(|h| h.home = panel::to_window(ui.ctx()).mul_rect(cell)).is_some();
+            // (one still on its way back into its row may be taken again)
+            let down = ui.input(|i| i.pointer.any_down());
+            if let Some(at) = set.filter(|_| !hidden || (down && !busy)) {
+                let mut taken = HeldSlide::new(ui.ctx(), plugins, control.clone(), cell, at);
+                // pressed and let go within a frame
+                taken.let_go = (!down).then_some(true);
+                asked.hold = Some(taken);
+            } else if !hidden {
                 let shown = plugin_slider_shown(control.clone(), control.value);
                 slide_look(painter, cell, &control.label, &shown, plugin_slider_along(control.clone(), control.value));
-                if let Some(at) = set {
-                    let to = plugin_slider_at(control.clone(), at);
-                    if ui.input(|i| i.pointer.any_down()) {
-                        asked.hold = Some(HeldSlide::new(ui.ctx(), control.clone(), cell, to));
-                    } else {
-                        // pressed and let go within a frame
-                        changed |= plugins.set_slider(control.key.clone(), to).is_some();
-                    }
-                }
             }
             *y += SLIDE_HEIGHT;
         }
@@ -3625,10 +3843,10 @@ mod tests {
             assert!(!self.actions.removing.is_open());
         }
 
-        /// A point on the first card's slider, `along` its way (0..1): over its three rows.
+        /// A point on the first card's slider, `along` its way (0..1): over the two rows under it.
         fn on_slider(&self, along: f32) -> Pos2 {
             let (left, right) = (body().left() + 12.0 + 16.0, body().right() - 12.0 - 16.0);
-            let y = self.cards()[0].1 - 3.0 * (ROW_HEIGHT + 1.0) - SLIDE_HEIGHT / 2.0;
+            let y = self.cards()[0].1 - 2.0 * (ROW_HEIGHT + 1.0) - SLIDE_HEIGHT / 2.0;
             pos2(left + along * (right - left), y)
         }
 
@@ -4332,7 +4550,6 @@ mod tests {
                         &mut None,
                         &mut None,
                         &mut Asked::default(),
-                        &mut None,
                         &mut None,
                         &mut None,
                         &Default::default()
@@ -5051,7 +5268,11 @@ mod tests {
         let (mut page, palettes, dir) = with_look("wheel");
         let ctx = page.ctx.clone();
         let window = (vec2(1200.0, 1600.0), 0.0);
-        let frame = |page: &mut Page, events| wheel_frame(page, &ctx, &palettes, window, events);
+        let frame = |page: &mut Page, events| {
+            let (changed, mut output) = wheel_frame(page, &ctx, &palettes, window, events);
+            output.textures_delta.clear();
+            (changed, output)
+        };
         frame(&mut page, Vec::new());
         let shapes = frame(&mut page, Vec::new()).1.shapes;
         assert!(drawn_all(&shapes, "Hue").is_empty() && drawn_all(&shapes, "Saturation").is_empty());
@@ -5107,91 +5328,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The colour `key` of Interface look's card, as it is now.
-    fn look_colour(page: &Page, key: &str) -> PluginColour {
-        let card = page.list().into_iter().find(|p| p.id == LOOK).unwrap();
-        let found = card.controls.into_iter().find_map(|c| match c {
-            PluginControl::Colour { control } if control.key == format!("{LOOK}.{key}") => Some(*control),
-            _ => None,
-        });
-        found.unwrap()
-    }
-
     #[test]
-    fn the_brightness_slider_under_the_disc_goes_to_black_and_back_and_the_disc_with_it() {
-        let (mut page, palettes, dir) = with_look("wheel-brightness");
-        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.canvas_surround"), true));
-        for key in ["accent", "surround"] {
-            let ctx = page.ctx.clone();
-            let window = (vec2(1200.0, 1600.0), 0.0);
-            let frame = |page: &mut Page, events| wheel_frame(page, &ctx, &palettes, window, events).0;
-            page.prefs.plugins.set_colour(format!("{LOOK}.{key}"), 0.25, 0.6, 0.8);
-            let swatch = Rect::from_center_size(pos2(600.0, 800.0), vec2(28.0, 28.0));
-            page.actions.asked.colour = Some((look_colour(&page, key), swatch));
-            frame(&mut page, Vec::new());
-            let hsv = |page: &Page| page.actions.colouring.as_ref().unwrap().wheel.hsv;
-            let set = |page: &Page| {
-                let c = look_colour(page, key);
-                [c.hue.value / 360.0, c.saturation.value, c.brightness.value]
-            };
-            let first = hsv(&page);
-            assert_eq!(first, set(&page));
-            let size = page.actions.colouring.as_ref().unwrap().wheel.size();
-            let (rect, _, below) = wheel_place(swatch, size, Rect::from_min_size(Pos2::ZERO, window.0));
-            let top = rect.top() + if below { 0.0 } else { panel::ARROW_HEIGHT } + crate::compact_colours::TITLE;
-            // the slider is the disc's width, in the 36 under its 250
-            let at = |v: f32| pos2(rect.left() + 10.0 + 240.0 * v, top + 250.0 + 18.0);
-            let go = |page: &mut Page, to: Pos2| {
-                frame(page, vec![Event::PointerMoved(to)]);
-                (hsv(page), set(page))
-            };
-            go(&mut page, at(0.8));
-            frame(&mut page, vec![press(at(0.8), true)]);
-            for v in [0.5, 0.2, 0.0, -0.1, 0.0, 0.3, 0.9] {
-                let (shown, kept) = go(&mut page, at(v));
-                assert_eq!(shown[..2], first[..2], "{key} {v}: its hue and saturation stay");
-                assert!((shown[2] - v.max(0.0)).abs() < 0.006, "{key} {v}: {shown:?}");
-                assert_eq!(kept[..2], first[..2], "{key} {v}");
-                assert!((kept[2] - v.max(0.0)).abs() < 0.006, "{key} {v}: {kept:?}");
-                if v <= 0.0 {
-                    assert_eq!(plugin_colour_rgb(look_colour(&page, key)), 0, "{key}: black");
-                }
-            }
-            frame(&mut page, vec![press(at(0.9), false)]);
-            // the disc's middle: half as bright as it goes, and the slider's knob goes there
-            let middle = pos2(rect.center().x, top + 4.0 + 120.0);
-            go(&mut page, middle);
-            frame(&mut page, vec![press(middle, true)]);
-            frame(&mut page, vec![Event::PointerMoved(middle + vec2(0.0, 1.0))]);
-            let now = hsv(&page);
-            assert!((now[2] - 0.5).abs() < 0.03, "{now:?}");
-            let shapes = wheel_frame(&mut page, &ctx, &palettes, window, Vec::new()).1.shapes;
-            let knob = shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Rect(r) => {
-                    r.rect.size() == vec2(16.0, 10.0) && (r.rect.center() - at(now[2])).length() < 1.0
-                }
-                _ => false,
-            });
-            assert!(knob, "{key}: the knob is where the disc is");
-            frame(&mut page, vec![press(middle, false)]);
-            page.actions.colouring = None;
+    fn the_wheel_goes_no_further_than_the_colour_s_sliders() {
+        let (mut page, palettes, dir) = with_look("wheel-ends");
+        let ctx = page.ctx.clone();
+        let window = (vec2(1200.0, 1600.0), 0.0);
+        let frame = |page: &mut Page, events| {
+            let (changed, mut output) = wheel_frame(page, &ctx, &palettes, window, events);
+            output.textures_delta.clear();
+            (changed, output)
+        };
+        frame(&mut page, Vec::new());
+        let shapes = frame(&mut page, Vec::new()).1.shapes;
+        let row = drawn_all(&shapes, "Colour")[0];
+        for events in [vec![Event::PointerMoved(row)], vec![press(row, true)], vec![press(row, false)], Vec::new()] {
+            frame(&mut page, events);
         }
-        // the pickers other screens open have none, and are as tall as they were
-        let own = CompactColours::new(0x33_6699, 0.0);
-        assert!(!own.brightness_slider);
-        assert_eq!(own.size(), vec2(260.0, crate::compact_colours::TITLE + 250.0 + 52.0 + panel::ARROW_HEIGHT));
+        // a colour whose brightness goes no lower than 40 %
+        let open = page.actions.colouring.as_mut().expect("the wheel is open");
+        open.colour.brightness.least = 0.4;
+        let (rect, _, below) = wheel_place(open.swatch, open.wheel.size(), Rect::from_min_size(Pos2::ZERO, window.0));
+        let top = rect.top() + if below { 0.0 } else { panel::ARROW_HEIGHT };
+        let middle = pos2(rect.center().x, top + crate::compact_colours::TITLE + 4.0 + 120.0);
+        frame(&mut page, vec![Event::PointerMoved(middle)]);
+        frame(&mut page, vec![press(middle, true)]);
+        for down in [30.0, 70.0] {
+            frame(&mut page, vec![Event::PointerMoved(middle + vec2(0.0, down))]);
+        }
+        let lowest = page.actions.colouring.as_ref().unwrap().wheel.hsv[2];
+        assert!((lowest - 0.4).abs() < 1e-4, "{lowest}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A frame of the Plugins tab's list in an interface as big as its plugin says, `events` in the
+    /// How big the interface shows in a frame: as a held slider has it, or its plugin.
+    fn interface_shown(page: &Page) -> f32 {
+        let held = page.actions.held_size().filter(|(part, _)| part.is_none()).map(|(_, size)| size);
+        held.unwrap_or_else(|| page.prefs.plugins.interface_scale(1200.0, 1600.0))
+    }
+
+    /// A frame of the Plugins tab's list in an interface as big as [`interface_shown`], `events` in the
     /// window's pixels (as many as points at 100 %): what holding a slider said, and what was drawn,
     /// each label's middle in pixels.
     fn held_frame(page: &mut Page, events: impl Fn(f32) -> Vec<Event>) -> (Option<bool>, HashMap<String, Pos2>) {
+        let (said, mut output, zoom) = held_output(page, events);
+        output.textures_delta.clear();
+        let look = page.list().into_iter().find(|p| p.id == LOOK).unwrap();
+        assert!(look.on && look.problem.is_none(), "the plugin stopped: {:?}", look.problem);
+        let labels = ["Size", "Interface size", "Interface colour"].into_iter().filter_map(|label| {
+            let at = drawn_all(&output.shapes, label);
+            assert_eq!(at.len(), 1, "{label} is drawn once");
+            Some((label.to_owned(), (at.first()?.to_vec2() * zoom).to_pos2()))
+        });
+        (said, labels.collect())
+    }
+
+    /// The same, all that was drawn and how big the interface's points were.
+    fn held_output(page: &mut Page, events: impl Fn(f32) -> Vec<Event>) -> (Option<bool>, egui::FullOutput, f32) {
         page.time += 1.0 / 60.0;
         let (ctx, window) = (page.ctx.clone(), vec2(1200.0, 1600.0));
         // as the window does it before the frame's input is read
-        let zoom = page.prefs.plugins.interface_scale(window.x, window.y);
-        if page.actions.holds_slider() || !ctx.input(|i| i.pointer.any_down()) {
+        let zoom = interface_shown(page);
+        if page.actions.held_size().is_some() || !ctx.input(|i| i.pointer.any_down()) {
             ctx.options_mut(|o| o.zoom_factor = zoom);
         }
         let zoom = ctx.zoom_factor();
@@ -5205,79 +5402,169 @@ mod tests {
         let mut said = None;
         let output = ctx.clone().run_ui(raw, |ui| {
             let _ = actions.plugins_list(ui, look, plugin_list(), prefs);
-            said = said.or(actions.hold_slider(&ui.ctx().clone(), prefs));
+            said = said.or(actions.hold_slider(&ui.ctx().clone(), prefs, None));
         });
-        let labels = ["Size", "Interface size", "Interface colour"].into_iter().filter_map(|label| {
-            let at = drawn_all(&output.shapes, label);
-            assert!(at.len() < 2, "{label} is drawn once");
-            Some((label.to_owned(), (at.first()?.to_vec2() * zoom).to_pos2()))
-        });
-        (said, labels.collect())
+        (said, output, zoom)
+    }
+
+    /// Interface look's card with its size on, shown once, and where its slider's track is in pixels at
+    /// 100 %, `percent` along it.
+    fn sizing(name: &str) -> (Page, HashMap<String, Pos2>, impl Fn(f32) -> Pos2, std::path::PathBuf) {
+        let (mut page, _, dir) = with_look(name);
+        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.size_on"), true));
+        held_frame(&mut page, |_| Vec::new());
+        let first = held_frame(&mut page, |_| Vec::new()).1;
+        let y = first["Size"].y + 26.0;
+        let list = plugin_list();
+        let along = move |percent: f32| pos2(list.left() + 16.0 + (list.width() - 32.0) * (percent - 75.0) / 50.0, y);
+        (page, first, along, dir)
+    }
+
+    fn moved(to: Pos2) -> impl Fn(f32) -> Vec<Event> {
+        move |zoom| vec![Event::PointerMoved((to.to_vec2() / zoom).to_pos2())]
+    }
+
+    fn pressed(to: Pos2, down: bool) -> impl Fn(f32) -> Vec<Event> {
+        move |zoom| vec![press((to.to_vec2() / zoom).to_pos2(), down)]
     }
 
     #[test]
-    fn the_interface_sizes_as_its_slider_is_dragged_and_the_slider_once_it_is_let_go() {
-        let (mut page, _, dir) = with_look("size-held");
-        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.size_on"), true));
-        let size = |page: &Page| page.prefs.plugins.interface_scale(1200.0, 1600.0);
-        held_frame(&mut page, |_| Vec::new());
-        let first = held_frame(&mut page, |_| Vec::new()).1;
+    fn the_interface_follows_its_slider_smoothly_and_the_plugin_is_told_once_as_it_is_let_go() {
+        let (mut page, first, along, dir) = sizing("size-held");
         let (slider, rest) = (first["Size"], first["Interface size"]);
-        // the track, from 75 to 125 %, runs from where the label starts to as far in at the right
-        let cell_left = plugin_list().left();
-        let along = |percent: f32| {
-            let width = plugin_list().width();
-            pos2(cell_left + 16.0 + (width - 32.0) * (percent - 75.0) / 50.0, slider.y + 26.0)
-        };
-        let moved = |to: Pos2| move |zoom: f32| vec![Event::PointerMoved((to.to_vec2() / zoom).to_pos2())];
-        let pressed = |to: Pos2, down| move |zoom: f32| vec![press((to.to_vec2() / zoom).to_pos2(), down)];
+        let kept = |page: &Page| page.prefs.plugins.interface_scale(1200.0, 1600.0);
         held_frame(&mut page, moved(along(100.0)));
         let mut said = vec![held_frame(&mut page, pressed(along(100.0), true)).0];
-        assert!(page.actions.holds_slider() && page.actions.modal());
-        for percent in [96.0, 90.0, 82.0, 75.0, 75.0, 80.0, 100.0, 113.0, 125.0, 100.0, 88.0] {
+        assert!(page.actions.held_size().is_some() && page.actions.modal());
+        let mut sizes = vec![interface_shown(&page)];
+        for percent in [96.0, 90.0, 82.0, 75.0, 75.0, 80.0, 100.0, 113.0, 125.0, 100.3, 88.0] {
             said.push(held_frame(&mut page, moved(along(percent))).0);
-            // by the pointer alone: nothing it moved feeds back into it, and a frame more changes nothing
-            assert!((size(&page) * 100.0 - percent).abs() < 0.6, "{percent}: {}", size(&page));
-            let (more, now) = held_frame(&mut page, |_| Vec::new());
-            assert_eq!(more, None, "{percent}");
-            assert!((size(&page) * 100.0 - percent).abs() < 0.6, "{percent}: {}", size(&page));
-            assert!((now["Size"] - slider).length() < 0.6, "{percent}: the slider stays, {:?}", now["Size"]);
-            let there = (rest.to_vec2() * size(&page)).to_pos2();
-            assert!((now["Interface size"] - there).length() < 1.5, "{percent}: the rest goes with it");
+            sizes.push(interface_shown(&page));
+            for _ in 0..30 {
+                let shown = interface_shown(&page);
+                let (more, now) = held_frame(&mut page, |_| Vec::new());
+                assert_eq!(more, None, "{percent}: no plugin told");
+                assert!((now["Size"] - slider).length() < 0.6, "{percent}: the slider stays, {:?}", now["Size"]);
+                let there = (rest.to_vec2() * shown).to_pos2();
+                assert!((now["Interface size"] - there).length() < 1.5, "{percent}: the rest goes with it");
+                sizes.push(interface_shown(&page));
+            }
+            // by the pointer alone, on no step, wherever what it moved went
+            assert!((sizes[sizes.len() - 1] * 100.0 - percent).abs() < 0.11, "{percent}: {:?}", sizes.last());
         }
-        assert!(!said.contains(&Some(true)), "nothing kept while it is held");
-        assert_eq!(held_frame(&mut page, pressed(along(88.0), false)).0, Some(true), "kept as it is let go");
-        // then it is as big as the rest
-        for _ in 0..2 {
-            assert_eq!(held_frame(&mut page, |_| Vec::new()).0, None);
+        assert_eq!(kept(&page), 1.0, "the plugin has yet to hear of it");
+        assert_eq!(said.iter().flatten().count(), 0);
+        let most = sizes.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+        println!("a drag from least to most and back at 60 Hz: at most {:.2} % a frame", most * 100.0);
+        assert!(most < 0.06, "{most}");
+        // let go: told once, then the slider goes back into its row, as big as the rest
+        let mut kept_at = Vec::new();
+        for i in 0..40 {
+            let said = if i == 0 {
+                held_frame(&mut page, pressed(along(88.0), false)).0
+            } else {
+                held_frame(&mut page, |_| Vec::new()).0
+            };
+            kept_at.extend(said);
         }
+        assert_eq!(kept_at, [true]);
+        assert!((kept(&page) - 0.88).abs() < 0.001);
         let now = held_frame(&mut page, |_| Vec::new()).1;
-        assert!((now["Size"] - (slider.to_vec2() * size(&page)).to_pos2()).length() < 1.5, "{:?}", now["Size"]);
-        assert!(!page.actions.modal());
+        let there = (slider.to_vec2() * kept(&page)).to_pos2();
+        assert!((now["Size"] - there).length() < 1.5, "{:?}, {there:?}", now["Size"]);
+        assert!(!page.actions.modal() && page.actions.asked.hold.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_touch_taken_away_puts_a_held_slider_back_and_keeps_nothing() {
-        let (mut page, _, dir) = with_look("size-cancelled");
-        assert!(page.prefs.plugins.set_switch(format!("{LOOK}.size_on"), true));
-        held_frame(&mut page, |_| Vec::new());
-        let at = held_frame(&mut page, |_| Vec::new()).1["Size"] + vec2(0.0, 26.0);
-        held_frame(&mut page, |_| vec![Event::PointerMoved(at)]);
-        held_frame(&mut page, |_| vec![press(at, true)]);
-        assert!(page.prefs.plugins.interface_scale(1200.0, 1600.0) < 0.9);
+    fn a_click_on_a_size_glides_there_and_is_told_once() {
+        let (mut page, _, along, dir) = sizing("size-clicked");
+        held_frame(&mut page, moved(along(120.0)));
+        let both = |zoom: f32| [pressed(along(120.0), true)(zoom), pressed(along(120.0), false)(zoom)].concat();
+        let mut told = Vec::from_iter(held_frame(&mut page, both).0);
+        let mut sizes = vec![interface_shown(&page)];
+        for _ in 0..40 {
+            told.extend(held_frame(&mut page, |_| Vec::new()).0);
+            sizes.push(interface_shown(&page));
+        }
+        assert_eq!(told, [true]);
+        assert!((sizes[40] - 1.2).abs() < 0.002, "{sizes:?}");
+        assert!(sizes.windows(2).all(|w| w[1] >= w[0] - 1e-3 && w[1] - w[0] < 0.06), "{sizes:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_touch_taken_away_eases_a_held_slider_back_and_keeps_nothing() {
+        let (mut page, _, along, dir) = sizing("size-cancelled");
+        held_frame(&mut page, moved(along(80.0)));
+        held_frame(&mut page, pressed(along(80.0), true));
+        for _ in 0..30 {
+            held_frame(&mut page, |_| Vec::new());
+        }
+        assert!((interface_shown(&page) - 0.8).abs() < 0.002);
         let cancel = |_| {
             vec![Event::Touch {
                 device_id: egui::TouchDeviceId(1),
                 id: egui::TouchId(1),
                 phase: egui::TouchPhase::Cancel,
-                pos: at,
+                pos: Pos2::ZERO,
                 force: None,
             }]
         };
-        assert_eq!(held_frame(&mut page, cancel).0, Some(false));
-        assert_eq!(page.prefs.plugins.interface_scale(1200.0, 1600.0), 1.0);
+        let mut told = Vec::from_iter(held_frame(&mut page, cancel).0);
+        assert!(interface_shown(&page) < 0.9, "eased, not at once");
+        for _ in 0..40 {
+            told.extend(held_frame(&mut page, |_| Vec::new()).0);
+        }
+        assert_eq!((told, interface_shown(&page)), (Vec::new(), 1.0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The window has the very colour the row has on its card, and nothing on it but the slider.
+    #[test]
+    fn a_held_slider_s_window_is_the_colour_of_its_row_with_no_bar_on_it() {
+        let (mut page, _, along, dir) = sizing("size-colour");
+        let row = panel::laid_over(argb(super::ACTIONS_GROUP), panel::opaque(panel::frost_now(&page.ctx)));
+        held_frame(&mut page, moved(along(100.0)));
+        held_frame(&mut page, pressed(along(100.0), true));
+        for _ in 0..30 {
+            held_frame(&mut page, |_| Vec::new());
+        }
+        let (_, mut output, _) = held_output(&mut page, |_| Vec::new());
+        output.textures_delta.clear();
+        let fills: Vec<(Rect, Color32)> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.blur_width == 0.0 => Some((r.rect, r.fill)),
+                _ => None,
+            })
+            .collect();
+        let tall = super::SLIDE_HEIGHT + super::HELD_ROOM * 2.0;
+        let window = fills.iter().find(|(rect, _)| (rect.height() - tall).abs() < 0.01).unwrap();
+        assert_eq!(window.1, row);
+        assert!(!fills.iter().any(|(rect, _)| rect.size() == vec2(40.0, 4.0)), "a bar on it");
+        // on the canvas, each pixel behind it as the panel's own frost and the card lie over that
+        let frost = Color32::from_rgba_unmultiplied(0x1E, 0x1E, 0x1E, 0xDE);
+        for (behind, shown) in [([255, 255, 255], 0x2F), ([0, 0, 0], 0x16), ([128, 128, 128], 0x23)] {
+            let [r, g, b] = behind;
+            let over = panel::laid_over(frost, Color32::from_rgb(r, g, b));
+            assert_eq!(over.r(), ((0x1E * 0xDE + u32::from(r) * 0x21) as f32 / 255.0).round() as u8);
+            assert!(panel::laid_over(argb(super::ACTIONS_GROUP), over).r().abs_diff(shown) <= 1, "{behind:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_held_slider_s_window_is_round_its_row_and_whole_on_the_screen() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
+        let row = Rect::from_min_size(pos2(200.0, 200.0), vec2(300.0, 63.0));
+        let window = held_window(row, screen);
+        assert_eq!(window, Rect::from_min_max(pos2(192.0, 192.0), pos2(508.0, 271.0)));
+        for at in [pos2(0.0, 0.0), pos2(700.0, 540.0), pos2(-150.0, 590.0)] {
+            let window = held_window(Rect::from_min_size(at, row.size()), screen);
+            assert!(screen.shrink(HELD_INSET - 0.01).contains_rect(window), "{at:?}: {window:?}");
+        }
     }
 
     #[test]
@@ -5348,6 +5635,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The interface's size dragged down with its slider in its window, and that let go, as pictures
+    /// (`PROCRAFT_DUMP`, a folder), dark and light; and what a frame of it costs.
+    #[test]
+    #[ignore]
+    fn dump_a_held_size() {
+        let Ok(out) = std::env::var("PROCRAFT_DUMP") else { return };
+        let Ok(gpu) = procraft_gpu::Gpu::headless() else { return eprintln!("skipped: no GPU") };
+        for (look, light) in [("dark", false), ("light", true)] {
+            crate::look::set_light(light);
+            let (mut page, _, along, dir) = sizing("size-dump");
+            // (from its first frame, for the textures)
+            page.ctx = egui::Context::default();
+            crate::look::install_fonts(&page.ctx);
+            page.look = Look::default();
+            let mut textures = Textures::new();
+            let mut save = |page: &mut Page, name: &str, events: Vec<Event>, frames: usize| {
+                let mut events = Some(events);
+                let mut took = Vec::new();
+                let mut shapes = Vec::new();
+                for _ in 0..frames {
+                    let now = events.take().unwrap_or_default();
+                    let start = Instant::now();
+                    let (_, mut output, _) = held_output(page, |zoom| {
+                        let at = |p: Pos2| (p.to_vec2() / zoom).to_pos2();
+                        let put = |e: &Event| match e {
+                            Event::PointerMoved(p) => Event::PointerMoved(at(*p)),
+                            Event::PointerButton { pos, pressed, .. } => press(at(*pos), *pressed),
+                            other => other.clone(),
+                        };
+                        now.iter().map(put).collect()
+                    });
+                    took.push(start.elapsed().as_secs_f32() * 1000.0);
+                    keep_textures(&mut textures, &mut output);
+                    shapes = output.shapes;
+                }
+                took.sort_by(f32::total_cmp);
+                println!(
+                    "held {name} {look}: a frame {:.1} ms, the slowest {:.1}",
+                    took[took.len() / 2],
+                    took[took.len() - 1]
+                );
+                let screen = vec2(1200.0, 1600.0) / page.ctx.zoom_factor();
+                let path = std::path::Path::new(&out).join(format!("after-desktop-held-{name}-{look}.png"));
+                drawn_picture(&gpu, &page.ctx, shapes, &textures, screen, light).save(&path).unwrap();
+            };
+            save(&mut page, "0", vec![Event::PointerMoved(along(100.0))], 3);
+            save(&mut page, "1-taken", vec![press(along(100.0), true)], 20);
+            save(&mut page, "2-small", vec![Event::PointerMoved(along(78.0))], 40);
+            save(&mut page, "3-let-go", vec![press(along(78.0), false)], 40);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        crate::look::set_light(false);
+    }
+
     /// The textures the frames of a context made, in their order.
     type Textures = Vec<(egui::TextureId, egui::epaint::ImageDelta)>;
 
@@ -5356,6 +5697,7 @@ mod tests {
         for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
             textures.extend(deltas.into_iter().map(|delta| (id, delta)));
         }
+        output.textures_delta.clear();
     }
 
     /// What `ctx` drew (`shapes`, with every texture its frames made) as a picture of a window `screen`

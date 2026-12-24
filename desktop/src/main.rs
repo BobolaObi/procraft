@@ -1218,7 +1218,7 @@ impl App {
             && files::exporting_since().is_some_and(|since| since.elapsed() >= SLOW_OPENING);
         // a canvas opening while the pipelines are still being made waits for them: it says so
         let opening = opening_words(self.opening.is_some() && screen.canvases_waited().is_some());
-        screen.size_interface(self.ui.plugins(), Some(session.as_ref()), self.ui.holds_slider());
+        screen.size_interface(self.ui.plugins(), Some(session.as_ref()), self.ui.held_interface_size());
         // the strokes heard while a plugin makes their sound
         self.stroke_sound.follow(Some(&session), self.ui.plugins().makes_stroke_sound());
         let raw = screen.take_input();
@@ -1359,7 +1359,7 @@ impl App {
             self.last_frame = Instant::now();
             self.gap = frame_gap(&screen.window);
         }
-        screen.size_interface(self.ui.plugins(), None, false);
+        screen.size_interface(self.ui.plugins(), None, None);
         self.stroke_sound.follow(None, false);
         let raw = screen.take_input();
         // what a plugin brought in from its folder, once it is in

@@ -140,6 +140,6 @@ private fun PluginColourWheel(colour: PluginColour, vm: CanvasViewModel, swatch:
             ColourWheelSide.BELOW -> ArrowSide.TOP
             ColourWheelSide.OVER -> ArrowSide.NONE
         }
-        CompactColors(vm, pick, arrowX = place.tip.dp, modifier = Modifier.padding(PopupShadowRoom).heightIn(max = most), side = side, before = before, brightnessSlider = true)
+        CompactColors(vm, pick, arrowX = place.tip.dp, modifier = Modifier.padding(PopupShadowRoom).heightIn(max = most), side = side, before = before)
     }
 }

@@ -30,6 +30,7 @@ mod auto_bars;
 #[cfg(test)]
 mod autosave_hold_tests;
 mod bars;
+mod behind;
 mod big_pictures;
 #[cfg(test)]
 mod big_stamp_tests;
@@ -328,6 +329,7 @@ pub use animation::{
 pub use app_log::{build_commit, process_line, write_log_to_share};
 pub use auto_bars::{BarsStep, auto_bars_step, bars_cover_canvas};
 pub use bars::{BarHang, BarLayout, BarPlace, BarSides, EdgeCollapse, HangSide, LayoutBar, WindowEdge, bar_layout_key};
+pub use behind::Behind;
 pub use big_pictures::{big_pictures_left, wait_for_big_pictures};
 pub use blend_wheel::{
     BLEND_TAP_SECONDS, BlendStep, blend_centred, blend_coast, blend_coast_at, blend_pull_for, blend_pulled,
@@ -400,6 +402,7 @@ pub use i18n::{
 pub use interface_choice::{
     INTERFACE_CHOICE_FILE, InterfaceChoice, interface_choice, other_interface, set_interface_choice,
 };
+pub use interface_size::interface_parts_fit;
 pub use kept_colours::{COLOUR_WRITE_GAP_MS, FIRST_BRUSH_COLOUR, FIRST_MASK_COLOUR, FIRST_SECOND_COLOUR, KeptColours};
 pub use keys::{KEY_ZOOM, KeyCombo, KeyDrag, KeyShortcut, ShortcutGroup, ShortcutRow, key_shortcut, key_shortcut_list};
 pub use layer_bundle::{LayerBundle, LayerDrop};
@@ -446,10 +449,10 @@ pub use plugins::{
     InterfacePart, NoticeKind, PickedFile, PluginAction, PluginChoice, PluginColour, PluginControl, PluginFeature,
     PluginFileKind, PluginFolder, PluginHeader, PluginInfo, PluginMenuPlace, PluginOffer, PluginPart, PluginPick,
     PluginPickFrom, PluginPicture, PluginPlace, PluginPlatform, PluginPressed, PluginRequest, PluginResponse,
-    PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SliderLook, WEB_PANEL_SCHEME,
-    WebAnswer, WebPanel, colour_wheel_place, plugin_colour_rgb, plugin_colour_within, plugin_file_most_bytes,
-    plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices, plugin_slider_chosen,
-    plugin_slider_shown, plugin_slider_whole,
+    PluginSlider, PluginSource, PluginSwitch, PluginTexture, Plugins, SafeModeOffer, SizeDrag, SliderLook,
+    WEB_PANEL_SCHEME, WebAnswer, WebPanel, colour_wheel_place, plugin_colour_rgb, plugin_colour_within,
+    plugin_file_most_bytes, plugin_slider_along, plugin_slider_at, plugin_slider_choice, plugin_slider_choices,
+    plugin_slider_chosen, plugin_slider_shown, plugin_slider_whole,
 };
 pub use presets::{
     CanvasPreset, P3, SRGB, custom_canvas_kept, custom_canvas_start, per_inch, preset_height, preset_label,
@@ -1237,6 +1240,8 @@ pub(crate) struct State {
     pub(crate) backdrops: Vec<[f32; 6]>,
     /// Where the glass over the canvas is thin (the side bar's slider tracks), the same way.
     pub(crate) backdrop_windows: Vec<[f32; 6]>,
+    /// The colours the window shows in, as the last frame drew it.
+    pub(crate) screen: procraft_engine::profile::Profile,
     /// The brush cursor's outline the frames draw over the canvas (see
     /// [`CanvasSession::set_cursor_outline`]): closed loops of points and the line's width,
     /// window pixels. No loops: none.
@@ -3989,6 +3994,7 @@ impl CanvasSession {
             room_insets: [0.0; 4],
             backdrops: Vec::new(),
             backdrop_windows: Vec::new(),
+            screen: procraft_engine::profile::Profile::Srgb,
             cursor_outline: (Vec::new(), 0.0),
             turns: 0,
             screen_follow: 0.0,

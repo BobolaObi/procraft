@@ -49,8 +49,6 @@ pub struct CompactColours {
     /// The colour as it opened, shown beside the colour now at the title's right (a click goes back
     /// to it).
     pub before: Option<[f32; 3]>,
-    /// The disc has a brightness slider under it (a plugin's colour).
-    pub brightness_slider: bool,
 }
 
 impl CompactColours {
@@ -66,7 +64,6 @@ impl CompactColours {
             hex: None,
             arrow_below: true,
             before: None,
-            brightness_slider: false,
         }
     }
 
@@ -82,7 +79,7 @@ impl CompactColours {
     /// How tall the mode shown's picker is.
     fn body_height(&self) -> f32 {
         match self.mode {
-            Mode::Disc => 4.0 + 240.0 + 6.0 + if self.brightness_slider { 36.0 } else { 0.0 },
+            Mode::Disc => 4.0 + 240.0 + 6.0,
             Mode::Classic => 248.0 + 40.0,
             Mode::Harmony => 10.0 + 200.0 + 8.0 + 36.0,
             Mode::Value => 36.0 + 6.0 + 188.0 + 6.0 + 44.0 + 10.0,
@@ -183,16 +180,6 @@ impl CompactColours {
             Mode::Disc => {
                 let disc = Rect::from_min_size(pos2(left + 10.0, top + 4.0), vec2(240.0, 240.0));
                 self.pickers.disc(ui, &mut self.hsv, disc);
-                if self.brightness_slider {
-                    // from black to the colour at its brightest, its hue and saturation staying as they are
-                    let [h, s, b] = self.hsv;
-                    let row = Rect::from_min_size(pos2(left + 10.0, disc.bottom() + 6.0), vec2(240.0, 36.0));
-                    let track = [Color32::BLACK, srgb(hsv_to_rgb([h, s, 1.0]))];
-                    let id = ("compact disc", 1); // i18n: literal
-                    if let Some(to) = slider_row(ui, row, id, b, &track) {
-                        self.hsv = [h, s, to];
-                    }
-                }
             }
             Mode::Classic => {
                 let square = Rect::from_min_size(pos2(left + 6.0, top), vec2(248.0, 248.0));

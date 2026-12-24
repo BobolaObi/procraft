@@ -981,7 +981,7 @@ private fun PluginControlRow(control: PluginControl, vm: CanvasViewModel) {
         is PluginControl.Switch -> ActionRowView(Toggle(control.control.label, control.control.on) { vm.setPluginSwitch(control.control.key, it) })
         is PluginControl.Slider -> {
             val choices = pluginSliderChoices(control.control)
-            if (choices.isEmpty()) PluginSliderRow(control.control, vm::showPluginSlider, vm::setPluginSlider)
+            if (choices.isEmpty()) PluginSliderRow(control.control, vm)
             else PluginChoiceRow(control.control, choices, vm::setPluginSlider)
         }
         is PluginControl.File -> PluginFileRow(control.control, vm)
@@ -1306,15 +1306,16 @@ private fun PluginChoiceRow(slider: PluginSlider, choices: List<String>, onSet: 
     }
 }
 
-/** A slider on a card. A live one shows what it sets as it is dragged ([onStep]), staying put itself; any other's row follows the finger and the value goes in as it lets go, as what it sets may move the row. [onSet] keeps it. */
+/** A slider on a card. A live one shows what it sets as it is dragged in a window of its own ([LiveSlideRow]); any other's row follows the finger and the value goes in as it lets go, as what it sets may move the row. */
 @Composable
-private fun PluginSliderRow(slider: PluginSlider, onStep: (PluginSlider, Float) -> Unit, onSet: (PluginSlider, Float) -> Unit) {
+private fun PluginSliderRow(slider: PluginSlider, vm: CanvasViewModel) {
     if (slider.live) {
         key(slider.key) {
             LiveSlideRow(
                 slider.label, slider.value,
                 shown = { pluginSliderShown(slider, it) }, along = { pluginSliderAlong(slider, it) }, at = { pluginSliderAt(slider, it) },
-                onStep = { onStep(slider, it) }, onSet = { onSet(slider, it) },
+                onStep = { vm.showPluginSlider(slider, it) }, onSet = { vm.setPluginSlider(slider, it) },
+                sizing = { vm.sizeDrag(slider) }, onSize = { vm.setPluginSize(slider, it) },
             )
         }
         return
@@ -1327,7 +1328,7 @@ private fun PluginSliderRow(slider: PluginSlider, onStep: (PluginSlider, Float) 
             pluginSliderShown(slider, value),
             pluginSliderAlong(slider, value),
             onDone = {
-                moved?.let { onSet(slider, it) }
+                moved?.let { vm.setPluginSlider(slider, it) }
                 moved = null
             },
             onChange = { moved = pluginSliderAt(slider, it) },

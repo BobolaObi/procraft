@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "io.github.artcraftandroid.interface-look",
   "name": "Interface look",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "holds": [
     "hooks"
   ],

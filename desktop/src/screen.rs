@@ -327,15 +327,16 @@ impl Screen {
 
     /// The interface as `plugins` say for this window; `session` is told, so what it hit-tests goes
     /// with what is drawn. Everything in points follows, the canvas stays in pixels.
-    /// A press under way holds it as it is, but one on a live slider (`live`), which stays put itself
-    /// while the rest goes with it.
-    pub fn size_interface(&self, plugins: &Plugins, session: Option<&CanvasSession>, live: bool) {
+    /// A press under way holds it as it is, but one on a slider that sizes it: it shows as big as that
+    /// has it (`held`), the slider staying put itself.
+    pub fn size_interface(&self, plugins: &Plugins, session: Option<&CanvasSession>, held: Option<f32>) {
         let ctx = self.egui.egui_ctx();
         let (size, scale) = (self.window.inner_size(), self.window.scale_factor() as f32);
-        let shown = plugins.interface_scale(size.width as f32 / scale, size.height as f32 / scale);
+        let said = || plugins.interface_scale(size.width as f32 / scale, size.height as f32 / scale);
+        let shown = held.unwrap_or_else(said);
         if ctx.zoom_factor() != shown {
             ctx.request_repaint();
-            if !live && ctx.input(|i| i.pointer.any_down()) {
+            if held.is_none() && ctx.input(|i| i.pointer.any_down()) {
                 return;
             }
             // at once, not from the next frame on: this one's input is about to be read at it

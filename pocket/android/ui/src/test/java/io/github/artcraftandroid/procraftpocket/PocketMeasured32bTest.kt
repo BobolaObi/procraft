@@ -90,21 +90,6 @@ class PocketMeasured32bTest {
     }
 
     @Test
-    fun onlyAPluginsColourHasABrightnessSliderUnderTheDisc() {
-        val with = File(dir).walk().filter { it.extension == "kt" && it.readText().contains("brightnessSlider = true") }.map { it.name }.toList()
-        assertEquals(listOf("PocketPluginColour.kt"), with)
-        val colours = File("$dir/PocketColours.kt").readText()
-        // the Colours sheet, a gradient stop's and the onion skins' as they were
-        assertTrue(colours.contains("pickSwatch: (Int) -> Unit, brightnessSlider: Boolean = false,"))
-        // its hue and saturation stay as they are, down to black too
-        assertTrue(colours.contains("ColourLine(v, stops, PERCENT_STEP, false, Modifier.padding(top = BrightnessUnderDisc - ValueSize.LineTouch)) { pick(h, s, it) }"))
-        // the popover is taller by as much, so the disc is no smaller but on a screen too short for both
-        assertEquals(AdjustSize.PopTabsTop.value, AdjustSize.PopDiscTop.value + AdjustSize.PopDisc.value + 6.3f, 0.01f)
-        assertEquals(40f, BrightnessUnderDisc.value, 0f)
-        assertTrue(File("$dir/PocketPluginColour.kt").readText().contains("(s.PopHeight + BrightnessUnderDisc).coerceAtMost("))
-    }
-
-    @Test
     fun theStudiosSwitchEndsWhereThePhonesDoes() {
         // ink 301-363.7 on the phone; ours ended at 378 (the row's 282)
         assertEquals(364f, (PocketSize.StudioPaneX + PocketSize.StudioSectionX + PocketSize.StudioToggleWidth).value, 0.01f)

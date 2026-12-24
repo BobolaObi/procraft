@@ -1361,6 +1361,20 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (plugins.setSlider(slider.key, value) != null) pluginsChanged()
     }
 
+    /** What the window has for the interface at 100 % (dp). */
+    var interfaceRoom = androidx.compose.ui.geometry.Size(0f, 0f)
+
+    /** A drag of [slider] if it sizes the interface or a part of it: what the size shown goes by, no plugin told, until it is let go ([setPluginSize]). */
+    fun sizeDrag(slider: io.github.artcraftandroid.procraft.core.PluginSlider): io.github.artcraftandroid.procraft.core.SizeDrag? =
+        plugins.sizeDrag(slider, interfaceRoom.width, interfaceRoom.height)
+
+    /** A slider that sizes the interface let go at [value], kept as it is, between two whole percents too. */
+    fun setPluginSize(slider: io.github.artcraftandroid.procraft.core.PluginSlider, value: Float) {
+        val landed = plugins.setSize(slider.key, value) ?: return
+        interfacePrefs.edit().putFloat(slider.key, landed).apply()
+        pluginsChanged()
+    }
+
     /** A plugin's slider let go at [value]; a key no control has changes nothing. A count stays kept as a whole number. */
     fun setPluginSlider(slider: io.github.artcraftandroid.procraft.core.PluginSlider, value: Float) {
         val landed = plugins.setSlider(slider.key, value) ?: return

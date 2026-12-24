@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.artcraftandroid.procraft.core.InterfacePart
+import io.github.artcraftandroid.procraft.core.interfacePartsFit
 
 /** Interface colours and sizes. Sizes in dp equal the measured points. */
 object Pc {
@@ -35,7 +36,31 @@ object Pc {
     var partScales by mutableStateOf(List(InterfacePart.entries.size) { 1f })
 
     /** How big [part] shows next to the rest of the interface. */
-    fun partScale(part: InterfacePart): Float = partScales.getOrElse(part.ordinal) { 1f }
+    fun partScale(part: InterfacePart): Float = heldPart?.takeIf { it.first == part }?.second?.coerceAtMost(partMost(part)) ?: partLaidOut(part)
+
+    /** How big [part] is laid out next to the rest: as it shows, but while a slider sizing it is dragged ([PartScaled]). */
+    fun partLaidOut(part: InterfacePart): Float = partScales.getOrElse(part.ordinal) { 1f }.coerceAtMost(partMost(part))
+
+    /**
+     * How big each part may show for all of it to fit the window, in [InterfacePart]'s order; [Float.MAX_VALUE] where
+     * there is room for whatever is asked. Set by the canvas screen ([partsFit]).
+     */
+    var partMosts by mutableStateOf(List(InterfacePart.entries.size) { Float.MAX_VALUE })
+
+    private fun partMost(part: InterfacePart): Float = partMosts.getOrElse(part.ordinal) { Float.MAX_VALUE }
+
+    /** [partMosts] in a window [width] by [height] of the interface, itself shown [size] times as big as measured. */
+    fun partsFit(width: Dp, height: Dp, size: Float): List<Float> =
+        interfacePartsFit(width.value, height.value, barDrop.value, NarrowBars.last().needs.value, size, partScales)
+
+    /** How big the interface is drawn while a slider that sizes it is dragged (see [LiveSlideRow]); null otherwise. */
+    var heldSize by mutableStateOf<Float?>(null)
+
+    /** What [heldSize] was as its slider was let go, until the interface is laid out at it (a frame or two). */
+    var sizeLetGo: Float? = null
+
+    /** The part of the interface a slider is sizing as it is dragged, and how big it shows. */
+    var heldPart by mutableStateOf<Pair<InterfacePart, Float>?>(null)
 
     /**
      * How far the top bar's buttons sit below the window's top to clear a cutout over them (a
@@ -283,6 +308,8 @@ object Pc {
         // drawn smaller with them, so the tools never cover Selection and Transform
         BarFit(4.dp, 0.dp, 0.dp, 28.dp),
         BarFit(2.dp, 0.dp, 0.dp, 26.dp),
+        // the interface sized up on a phone
+        BarFit(2.dp, 0.dp, 0.dp, 22.dp),
     )
 
     /** How much smaller than drawn a top bar button [width] wide draws its glyph: none down to 32. */

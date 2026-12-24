@@ -120,6 +120,7 @@ impl State {
         screen: Profile,
         started: Instant,
     ) {
+        self.screen = screen;
         self.lay_frame(view, format, size, screen, started);
         // and when it ends: a frame that took long (a weak GPU's, a third of a second) still counts
         // as one being drawn, so a read beside the frames keeps leaving them what they lay

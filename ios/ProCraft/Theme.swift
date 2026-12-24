@@ -20,6 +20,10 @@ final class Look {
     var doneNotices = true
     /// How big each part of the interface shows next to the rest, as plugins say (1: as the rest).
     var partScales: [InterfacePart: CGFloat] = [:]
+    /// The part a slider is sizing as it is dragged, and how big it shows.
+    var heldPart: (InterfacePart, CGFloat)?
+    /// How big each part may show for all of it to fit the window, where that is less than it might ask for.
+    var partMosts: [InterfacePart: CGFloat] = [:]
 
     func showsNotice(_ kind: NoticeKind) -> Bool {
         switch kind {
@@ -31,7 +35,24 @@ final class Look {
 
     /// How big `part` shows next to the rest of the interface.
     func scale(_ part: InterfacePart) -> CGFloat {
-        partScales[part] ?? 1
+        let asked = if let heldPart, heldPart.0 == part { heldPart.1 } else { partScales[part] ?? 1 }
+        return partMosts[part].map { min(asked, $0) } ?? asked
+    }
+
+    /// Has each part fit a window `size` points big of the interface, itself shown `scale` times as big.
+    func fitParts(_ size: CGSize, scale: CGFloat) {
+        let parts: [InterfacePart] = [.floating, .menus, .sideBar, .topBar, .panels]
+        let fits = interfacePartsFit(
+            width: Float(size.width), height: Float(size.height), drop: 0, barNeeds: Float(Pc.barNeeds),
+            size: Float(scale), asked: parts.map { Float(partScales[$0] ?? 1) }
+        )
+        var mosts: [InterfacePart: CGFloat] = [:]
+        for (part, most) in zip(parts, fits) where most < 100 {
+            mosts[part] = CGFloat(most)
+        }
+        if mosts != partMosts {
+            partMosts = mosts
+        }
     }
 }
 
@@ -273,6 +294,9 @@ enum Pc {
     static let modifySize: CGFloat = 22.5
     static let modifyStroke: CGFloat = 2.4
     static let modifyCorner: CGFloat = 6
+
+    /// The width the top bar takes with its buttons at their nearest.
+    static var barNeeds: CGFloat { barMargin * 2 + galleryWidth + (barButtonWidth + 4) * 4 + barButtonWidth * 5 + 2 * 4 }
 
     /// The gaps between the tool buttons and between the action buttons for a bar `width` wide:
     /// the room left after both margins picks one of five steps.

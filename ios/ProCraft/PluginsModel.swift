@@ -19,13 +19,31 @@ final class Interface {
     /// The real window, in its own points.
     private(set) var window = CGSize.zero
 
+    /// How big it shows while a slider that sizes it is held, no plugin told (`HeldPluginSlider`).
+    @ObservationIgnored private var held: Float?
+
+    func hold(_ size: Float?) {
+        held = size
+        if let size, size.isFinite, size > 0, CGFloat(size) != scale {
+            scale = CGFloat(size)
+        }
+        fitParts()
+    }
+
+    /// Each part of the interface no bigger than the window has the room for.
+    func fitParts() {
+        guard window.width > 0, window.height > 0 else { return }
+        Look.shared.fitParts(CGSize(width: window.width / scale, height: window.height / scale), scale: scale)
+    }
+
     /// Asks the plugins again, for the window as it stands.
     func ask() {
-        guard window.width > 0, window.height > 0 else { return }
+        guard held == nil, window.width > 0, window.height > 0 else { return }
         let asked = PluginsModel.shared.store.interfaceScale(width: Float(window.width), height: Float(window.height))
         if asked.isFinite, asked > 0, CGFloat(asked) != scale {
             scale = CGFloat(asked)
         }
+        fitParts()
     }
 
     func fit(_ size: CGSize) {
@@ -203,6 +221,7 @@ final class PluginsModel {
         if scales != look.partScales {
             look.partScales = scales
         }
+        Interface.shared.fitParts()
         ColourLooks.shared.follow(store)
     }
 
@@ -369,6 +388,30 @@ final class PluginsModel {
         guard let landed = store.setSlider(key: slider.key, value: value) else { return }
         keep(slider.key, "\(landed)")
         changed()
+    }
+
+    /// A drag of `slider` if it sizes the interface or a part of it: what the size shown goes by, no
+    /// plugin told, until it is let go (`setSize`).
+    func sizeDrag(_ slider: PluginSlider) -> SizeDrag? {
+        let window = Interface.shared.window
+        return store.sizeDrag(slider: slider, width: Float(window.width), height: Float(window.height))
+    }
+
+    /// A slider that sizes the interface let go at `value`, kept as it is, between two whole percents too.
+    func setSize(_ slider: PluginSlider, _ value: Float) {
+        guard let landed = store.setSize(key: slider.key, value: value) else { return }
+        keep(slider.key, "\(landed)")
+        changed()
+    }
+
+    /// `slider` as it is now, if a card still shows it.
+    func sliderNow(_ slider: PluginSlider) -> PluginSlider {
+        for plugin in plugins {
+            for case .slider(let control) in plugin.controls + plugin.features.flatMap(\.controls) where control.key == slider.key {
+                return control
+            }
+        }
+        return slider
     }
 
     /// A slider dragged to `value`: what it sets shows, and is kept once it is let go (`setSlider`).

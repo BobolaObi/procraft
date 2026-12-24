@@ -86,8 +86,17 @@ fun MenuLayerHost(layer: MenuLayer) {
  * composed here.
  */
 @Composable
-fun MenuLayerContent(content: @Composable () -> Unit) {
-    val layer = LocalMenuLayer.current
+fun MenuLayerContent(content: @Composable () -> Unit) = LayerContent(LocalMenuLayer.current, content)
+
+/** The layer over the menus' and everything else, never sized with the interface: a slider held in its window (see [LiveSlideRow]). */
+val LocalHeldLayer = staticCompositionLocalOf<MenuLayer?> { null }
+
+/** [content] in the window's [LocalHeldLayer]; with none, as [MenuLayerContent] has it. */
+@Composable
+internal fun HeldLayerContent(content: @Composable () -> Unit) = LayerContent(LocalHeldLayer.current ?: LocalMenuLayer.current, content)
+
+@Composable
+private fun LayerContent(layer: MenuLayer?, content: @Composable () -> Unit) {
     if (layer == null) {
         content()
         return

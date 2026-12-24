@@ -127,7 +127,7 @@ struct PluginColourWheel: View {
     private func wheel(_ ask: PluginColorAsk, tip: Float, side: ArrowSide) -> some View {
         CompactColors(
             c: ask.pick, arrowX: CGFloat(tip), screen: screen, side: side,
-            harmonyKind: model.harmonyKind, before: ask.before, brightnessSlider: true
+            harmonyKind: model.harmonyKind, before: ask.before
         )
     }
 }

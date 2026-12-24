@@ -567,6 +567,11 @@ impl Interface {
         self.library.let_go_of_previews();
     }
 
+    /// How big the interface shows while a slider that sizes all of it is held.
+    pub fn held_interface_size(&self) -> Option<f32> {
+        self.actions_panel.held_size().filter(|(part, _)| part.is_none()).map(|(_, size)| size)
+    }
+
     /// The plugins, which say how big the interface shows.
     pub fn plugins(&self) -> &procraft_core::Plugins {
         &self.prefs.plugins
@@ -651,6 +656,10 @@ impl Interface {
         self.style_once(&ctx);
         // how big each part of the interface shows, as the plugins on say, before any of it draws
         crate::panel::set_part_scales(&ctx, &self.prefs.plugins);
+        if let Some((Some(part), size)) = self.actions_panel.held_size() {
+            crate::panel::hold_part_scale(&ctx, part, size);
+        }
+        crate::panel::fit_part_scales(&ctx);
         // and which notices show, and which panels float
         self.overlays.follow_plugins(&self.prefs.plugins);
         self.floating.follow(&self.prefs.plugins);
@@ -3696,7 +3705,7 @@ impl Interface {
         };
         let (shown, act) = self.actions_panel.show(ctx, &mut self.look, button, &showing, &mut self.prefs, backdrops);
         // a live slider held: what it sets shows as it goes, and is kept as it is let go
-        if let Some(keep) = self.actions_panel.hold_slider(ctx, &self.prefs) {
+        if let Some(keep) = self.actions_panel.hold_slider(ctx, &self.prefs, Some(session)) {
             self.prefs.apply(session);
             if keep {
                 self.prefs.keep();

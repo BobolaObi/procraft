@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +20,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.platform.LocalContext
@@ -86,7 +88,7 @@ internal fun rememberScrollEdges(orientation: Orientation = Orientation.Vertical
 
 @Composable
 internal fun Modifier.kineticVerticalScroll(state: ScrollState): Modifier =
-    verticalScroll(state, overscrollEffect = rememberScrollEdges(), flingBehavior = rememberScrollFling())
+    staysAtItsRows(state).verticalScroll(state, overscrollEffect = rememberScrollEdges(), flingBehavior = rememberScrollFling())
 
 @Composable
 internal fun Modifier.kineticHorizontalScroll(state: ScrollState): Modifier =
@@ -95,6 +97,25 @@ internal fun Modifier.kineticHorizontalScroll(state: ScrollState): Modifier =
         overscrollEffect = rememberScrollEdges(Orientation.Horizontal),
         flingBehavior = rememberScrollFling(),
     )
+
+/**
+ * What scrolls by [state] shows the same rows as the size it is laid out at changes: it scrolls by pixels, and each row
+ * is as many more or fewer of them down. Goes before what scrolls, which has the new length by the time this asks.
+ */
+@Composable
+private fun Modifier.staysAtItsRows(state: ScrollState): Modifier {
+    val was = remember(state) { FloatArray(1) }
+    return layout { measurable, constraints ->
+        val before = was[0]
+        was[0] = density
+        // (the state isn't read for the layout, which would be made again at every step scrolled; and before
+        // it is measured, which cuts it to the new length)
+        val at = if (before > 0f && before != density) Snapshot.withoutReadObservation { state.value } * (density / before) else null
+        val placed = measurable.measure(constraints)
+        if (at != null) Snapshot.withoutReadObservation { state.dispatchRawDelta(at - state.value) }
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    }
+}
 
 /** Compose lays out and virtualizes the list. Rust calculates the exposed distance at an edge. */
 private class ScrollEdges(orientation: Orientation, private val density: Float) : OverscrollEffect {

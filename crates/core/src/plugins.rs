@@ -30,6 +30,7 @@ mod moved_tests;
 mod reach_tests;
 #[cfg(test)]
 mod shipped_tests;
+mod sizing;
 mod v2;
 #[cfg(test)]
 mod v2_tests;
@@ -42,6 +43,7 @@ pub use colour::{
 use colour::{card_rows, colours_as_set, stood_for};
 use craft_plugin_host::trust::Shipped;
 pub use drawn::{DrawnAlign, DrawnOp, DrawnPanel, DrawnPointer, DrawnRect};
+pub use sizing::SizeDrag;
 pub(crate) use v2::HostPlatform;
 pub use v2::{
     FULL_ACCESS_WARNING, PickedFile, PluginHeader, PluginPick, PluginPickFrom, PluginPlatform, PluginRequest,
@@ -451,7 +453,7 @@ impl PluginControl {
             }
             PluginControl::Slider { control } => {
                 if let Some(read) = text.parse::<f32>().ok().filter(|v| v.is_finite()) {
-                    control.value = control.stepped(read);
+                    control.value = control.as_kept(read);
                 }
             }
             PluginControl::Texture { control } => {
@@ -526,7 +528,7 @@ impl PluginControl {
         match (self, other) {
             (PluginControl::Switch { control }, PluginControl::Switch { control: from }) => control.on = from.on,
             (PluginControl::Slider { control }, PluginControl::Slider { control: from }) => {
-                control.value = control.stepped(from.value);
+                control.value = control.as_kept(from.value);
             }
             (PluginControl::File { control }, PluginControl::File { control: from }) => {
                 control.chosen.clone_from(&from.chosen)
@@ -6518,8 +6520,14 @@ mod tests {
         // the interface is as it was, and every value kept under the key it had
         assert!(accented(&plugins, hsb(10.0, 0.5, 1.0)), "{:x?}", plugins.accent_colour());
         let now = plugins.kept_lines();
-        for line in &lines {
-            assert!(now.contains(line), "{line}: {now:?}");
+        for (key, value) in kept {
+            let line = now.iter().find_map(|l| l.strip_prefix(&format!("{LOOK}.{key} "))).unwrap();
+            // (a number to a millionth: its step, no round number in binary, is what it is kept on)
+            let same = match (line.parse::<f32>(), value.parse::<f32>()) {
+                (Ok(now), Ok(was)) => (now - was).abs() < 1e-6,
+                _ => line == value,
+            };
+            assert!(same, "{key} {value}: {line}");
         }
         for colour in ["accent", "surround", "preview", "track"] {
             assert!(!now.iter().any(|l| l.starts_with(&format!("{LOOK}.{colour} "))), "{colour} keeps no value");
@@ -6568,6 +6576,77 @@ mod tests {
         // left at its start, it is the colour it always was
         plugins.set_colour(format!("{LOOK}.accent"), 212.0 / 360.0, 1.0, 1.0);
         assert_eq!(plugins.accent_colour(), Some(first));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_slider_that_sizes_the_interface_is_told_to_the_plugin_only_as_it_is_let_go() {
+        const LOOK: &str = INTERFACE_LOOK;
+        let dir = store("look-size-drag");
+        let plugins = featured_app(&dir, LOOK, "interface");
+        let slider = |plugins: &Plugins, name: &str| match plugins.control(&format!("{LOOK}.{name}")) {
+            Some(PluginControl::Slider { control }) => control,
+            other => panic!("{other:?}"),
+        };
+        // (its size's own key, from before it was this plugin's)
+        let size = |plugins: &Plugins| match plugins.control("interface_size") {
+            Some(PluginControl::Slider { control }) => control,
+            other => panic!("{other:?}"),
+        };
+        let (w, h) = (1280.0, 800.0);
+        assert!(plugins.set_on(LOOK.to_owned(), true));
+        assert!(plugins.size_drag(size(&plugins), w, h).is_none(), "its switch off, it sizes nothing");
+        assert!(plugins.set_switch(format!("{LOOK}.size_on"), true));
+        let drag = plugins.size_drag(size(&plugins), w, h).unwrap();
+        assert_eq!((drag.part(), drag.there()), (None, true));
+        // taken and dragged about, the plugin says what it did, and nothing is kept
+        let before = plugins.kept_lines();
+        let mut last = 1.0f32;
+        for i in 0..400 {
+            drag.aim(drag.value_at((i as f32 / 100.0).fract()));
+            let shown = drag.shown(1.0 / 144.0);
+            assert!((shown - last).abs() < 0.05);
+            last = shown;
+        }
+        assert_eq!((plugins.interface_scale(w, h), plugins.kept_lines()), (1.0, before));
+        // let go: once, to a tenth of a percent, and back so through a restart
+        assert_eq!(plugins.set_size(size(&plugins).key, 0.8734), Some(0.873));
+        assert_eq!(plugins.interface_scale(w, h), 0.873);
+        let next = app_at(&dir);
+        read_lines(&next, &plugins.kept_lines());
+        assert_eq!(size(&next).value, 0.873);
+        // what the drag ends at is what the plugin then says, in a window too small for all of it too
+        for (w, h) in [(1280.0, 800.0), (640.0, 1024.0), (640.0, 480.0), (330.0, 700.0)] {
+            let Some(drag) = plugins.size_drag(size(&plugins), w, h) else { panic!("{w}") };
+            for value in [0.75, 0.8, 0.931, 1.0, 1.1, 1.25] {
+                drag.aim(value);
+                let shown = (0..200).fold(0.0, |_, _| drag.shown(1.0 / 60.0));
+                plugins.set_size(size(&plugins).key, value);
+                let said = plugins.interface_scale(w, h);
+                assert!((shown - said).abs() < 0.004, "{w} {value}: {shown}, {said}");
+            }
+        }
+        // a part's, while they are sized apart
+        assert!(plugins.size_drag(slider(&plugins, "side_bar"), w, h).is_none());
+        assert!(plugins.set_switch(format!("{LOOK}.parts"), true));
+        for (name, part) in [
+            ("floating", InterfacePart::Floating),
+            ("menus", InterfacePart::Menus),
+            ("side_bar", InterfacePart::SideBar),
+            ("top_bar", InterfacePart::TopBar),
+            ("panels", InterfacePart::Panels),
+        ] {
+            let drag = plugins.size_drag(slider(&plugins, name), w, h).unwrap();
+            assert_eq!(drag.part(), Some(part), "{name}");
+            assert_eq!(plugins.interface_part_scale(part), 1.0, "as it was");
+        }
+        // one that sizes nothing
+        assert!(plugins.size_drag(slider(&plugins, "slider_opacity"), w, h).is_none());
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(plugins.size_drag(size(&plugins), w, h));
+        }
+        println!("asking what a slider sizes: {:.2} ms", start.elapsed().as_secs_f64() * 50.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

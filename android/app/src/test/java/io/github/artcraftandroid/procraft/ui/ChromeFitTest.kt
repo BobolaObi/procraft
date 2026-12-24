@@ -2,6 +2,7 @@ package io.github.artcraftandroid.procraft.ui
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.artcraftandroid.procraft.core.InterfacePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,10 +30,32 @@ class ChromeFitTest {
     fun theTopBarsEndsNeverMeet() {
         // down to a phone's 300 across (#318: on a Galaxy A30s, narrower than 354, the tools had
         // covered Selection and Transform)
-        for (width in widths(300, 2000)) assertTrue("$width", Pc.barFit(width).needs <= width)
+        // (and to 288 with the interface at 125 % on one of 360)
+        for (width in widths(288, 2000)) assertTrue("$width", Pc.barFit(width).needs <= width)
         assertEquals(26.dp, Pc.barFit(300.dp).button)
         assertEquals(28.dp, Pc.barFit(340.dp).button)
         assertEquals(32.dp, Pc.barFit(360.dp).button)
+    }
+
+    @Test
+    fun aPartShowsNoBiggerThanItsRoom() {
+        try {
+            Pc.partScales = InterfacePart.entries.map { 1.5f }
+            // (what the core says there is room for: its own tests have the numbers)
+            Pc.partMosts = InterfacePart.entries.map { if (it == InterfacePart.PANELS) 1.1f else Float.MAX_VALUE }
+            assertEquals(1.1f, Pc.partScale(InterfacePart.PANELS))
+            assertEquals(1.1f, Pc.partLaidOut(InterfacePart.PANELS))
+            assertEquals(1.5f, Pc.partScale(InterfacePart.MENUS))
+            // nor while its slider is dragged past that
+            Pc.heldPart = InterfacePart.PANELS to 1.3f
+            assertEquals(1.1f, Pc.partScale(InterfacePart.PANELS))
+            Pc.heldPart = InterfacePart.PANELS to 0.7f
+            assertEquals(0.7f, Pc.partScale(InterfacePart.PANELS))
+        } finally {
+            Pc.heldPart = null
+            Pc.partScales = InterfacePart.entries.map { 1f }
+            Pc.partMosts = InterfacePart.entries.map { Float.MAX_VALUE }
+        }
     }
 
     @Test

@@ -577,8 +577,8 @@ private fun FloatingPopoverWindow(vm: CanvasViewModel, piece: LayoutPiece, windo
             onCollapse = { vm.collapsePiece(piece, true) },
         )
     }
-    PartScaled(InterfacePart.FLOATING) {
-        val at = Modifier.offset { IntOffset((window.x * dp).roundToInt(), (window.y * dp).roundToInt()) }
+    PartScaled(InterfacePart.FLOATING, drawn = true) {
+        val at = Modifier.offset { IntOffset((window.x * dp).roundToInt(), (window.y * dp).roundToInt()) }.drawnAtHeldPart(InterfacePart.FLOATING)
         Box(
             at.size(window.width.dp, window.height.dp).pointerInput(Unit) {
                 // the canvas under it takes no touch
@@ -753,8 +753,8 @@ private fun FloatingPanelWindow(vm: CanvasViewModel, panel: FloatingPanel, windo
         )
     }
     // laid out at the floating windows' size, placed in the window's pixels
-    PartScaled(InterfacePart.FLOATING) {
-        val at = Modifier.offset { IntOffset((window.x * dp).roundToInt(), (window.y * dp).roundToInt()) }
+    PartScaled(InterfacePart.FLOATING, drawn = true) {
+        val at = Modifier.offset { IntOffset((window.x * dp).roundToInt(), (window.y * dp).roundToInt()) }.drawnAtHeldPart(InterfacePart.FLOATING)
         Box(
             at.size(window.width.dp, window.height.dp).pointerInput(Unit) {
                 // the canvas under it takes no touch

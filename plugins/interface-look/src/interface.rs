@@ -10,8 +10,8 @@
 //! so), which colour, and whether to show the notice. The drawing and undo stay the app's.
 
 use crate::{
-    BRIGHTNESS, CLEAR, COLOUR, CONTROLS, FLOATING, HIDE_NOTICES, HIDE_UNDO, HUE, INTERFACE as FEATURE, PARTS, SATURATION, SIZE,
-    SIZE_ON,
+    BRIGHTNESS, CLEAR, COLOUR, CONTROLS, FLOATING, HIDE_NOTICES, HIDE_UNDO, HUE, INTERFACE as FEATURE, PARTS,
+    SATURATION, SIZE, SIZE_ON,
 };
 
 /// The parts' sliders, in the order the app numbers the parts: floating panels, popovers and
@@ -23,35 +23,19 @@ const ACCENT: i32 = 0;
 /// The notices the app asks about by number: what undo and redo did, and anything else done.
 const NOTICE_KINDS: core::ops::RangeInclusive<i32> = 0..=1;
 
-/// The steps it moves in as a window gets smaller, percent, so a window dragged smaller doesn't lay
-/// everything out again at each pixel.
-const STEP: f32 = 5.0;
-
-/// What a bigger size must leave the interface (points): the smallest window the desktop opens,
-/// which every panel fits. A window with less shows at 100%.
-const LEAST_WIDTH: f32 = 640.0;
-const LEAST_HEIGHT: f32 = 480.0;
-
 /// How bright the accent is at full brightness: the usual blue's, 253 of 255.
 const BRIGHTEST: f32 = 253.0 / 255.0;
-
-/// As chosen, but a bigger size only as far as it leaves the interface the room it needs, on a step.
-fn fitted(chosen: f32, width: f32, height: f32) -> f32 {
-    let room = (width / LEAST_WIDTH).min(height / LEAST_HEIGHT) * 100.0;
-    let steps = (room / STEP) as i32 as f32;
-    chosen.min((steps * STEP / 100.0).max(1.0))
-}
 
 /// Whether switch `switch` is on, under the feature's.
 fn on(switch: usize) -> bool {
     CONTROLS.on(FEATURE) && CONTROLS.on(switch)
 }
 
-/// How big the interface shows in a window `width` × `height` points at 100%: as measured while
-/// Interface size is off.
+/// How big the interface shows, whatever the window (the app draws a panel with no room for it as
+/// big as fits): as measured while Interface size is off.
 #[unsafe(no_mangle)]
-pub extern "C" fn procraft_interface_scale(width: f32, height: f32) -> f32 {
-    if on(SIZE_ON) { fitted(CONTROLS.get(SIZE), width, height) } else { 1.0 }
+pub extern "C" fn procraft_interface_scale(_width: f32, _height: f32) -> f32 {
+    if on(SIZE_ON) { CONTROLS.get(SIZE) } else { 1.0 }
 }
 
 /// How big part `part` of the interface shows next to the rest of it: as its slider says while
@@ -250,21 +234,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bigger_size_goes_no_further_than_the_window_has_room() {
-        // room to spare: as chosen
-        assert_eq!(fitted(1.25, 1440.0, 900.0), 1.25);
-        assert_eq!(fitted(1.25, 800.0, 600.0), 1.25);
-        // the smallest window keeps the interface it always had
-        assert_eq!(fitted(1.25, 640.0, 480.0), 1.0);
-        // the shorter side decides, by steps
-        assert_eq!(fitted(1.25, 1440.0, 540.0), 1.1);
-        assert_eq!(fitted(1.25, 710.0, 900.0), 1.1);
-        // a window smaller than that never goes below 100%
-        assert_eq!(fitted(1.25, 500.0, 400.0), 1.0);
-        // and a smaller size is as chosen, whatever the window
-        assert_eq!(fitted(0.75, 500.0, 400.0), 0.75);
-        // a window not known yet leaves it alone
-        assert_eq!(fitted(0.9, 0.0, 0.0), 0.9);
-        assert_eq!(fitted(1.25, f32::NAN, f32::NAN), 1.0);
+    fn a_window_of_any_size_shows_the_size_chosen() {
+        let _turn = crate::fresh(FEATURE);
+        procraft_control(SIZE_ON as i32, 1.0);
+        for chosen in [0.75, 1.0, 1.1, 1.25] {
+            procraft_control(SIZE as i32, chosen);
+            for (width, height) in [(1440.0, 900.0), (1024.0, 640.0), (640.0, 1024.0), (360.0, 800.0), (0.0, 0.0)] {
+                assert_eq!(procraft_interface_scale(width, height), chosen, "{width} {height}");
+            }
+        }
     }
 }

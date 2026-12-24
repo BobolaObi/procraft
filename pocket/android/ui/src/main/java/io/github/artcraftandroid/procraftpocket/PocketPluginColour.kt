@@ -86,8 +86,8 @@ internal fun PluginColourPopover(vm: PocketViewModel, colour: PluginColour, aske
     BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
         val density = LocalDensity.current.density
         val s = AdjustSize
-        // taller by the brightness slider under the disc, but no taller than the screen: the pickers get the room there is
-        val height = (s.PopHeight + BrightnessUnderDisc).coerceAtMost((maxHeight - 16.dp).coerceAtLeast(120.dp))
+        // no taller than the screen: the pickers get the room there is
+        val height = s.PopHeight.coerceAtMost((maxHeight - 16.dp).coerceAtLeast(120.dp))
         val whole = height + s.ArrowHeight
         val top = (asked.swatch.top - origin.y) / density
         val bottom = (asked.swatch.bottom - origin.y) / density
@@ -107,7 +107,7 @@ internal fun PluginColourPopover(vm: PocketViewModel, colour: PluginColour, aske
             place.left.dp, at, height, popArrowX(place.tip.dp), place.side, onClose,
             atTitle = { BeforeAndNow(pluginColourRgb(asked.before).toInt(), rgb) { onSet(asked.before.hue.value / 360f, asked.before.saturation.value, asked.before.brightness.value) } },
         ) { tab, modifier ->
-            HsbColourPickers(vm, rgb, colour.hue.value / 360f, colour.saturation.value, colour.brightness.value, tab, modifier, onSet, pickRgb, brightnessSlider = true)
+            HsbColourPickers(vm, rgb, colour.hue.value / 360f, colour.saturation.value, colour.brightness.value, tab, modifier, onSet, pickRgb)
         }
     }
 }

@@ -318,7 +318,7 @@ struct PluginSliderRow: View {
 
     var body: some View {
         if slider.live {
-            LivePluginSliderRow(slider: slider, onSet: onSet)
+            LivePluginSliderRow(slider: slider)
         } else {
             row
         }

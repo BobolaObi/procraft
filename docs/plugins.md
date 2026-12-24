@@ -253,7 +253,7 @@ of [features](#features) has more.
 | `shown_times` | The value is shown multiplied by this: 100 shows .5 as 50 |
 | `at_least` | Shown in place of the number at the slider's lowest, such as `"Off"` |
 | `names` | A name for each of a slider's steps from its lowest, shown in place of the number |
-| `live` | The value goes in as the slider moves, rather than as it lets go. The row stays where and as big as it was until then, whatever the value moves (the interface's size, say), and the value is kept once, as it lets go |
+| `live` | The value goes in as the slider moves, rather than as it lets go. Until then the slider is in a small floating window where its row was, whatever the value moves, and the value is kept once, as it lets go. One that sizes the interface (what `interface_scale` or `interface_part_scale` says changes with it) is followed smoothly by the app itself: the plugin is asked what each place on the slider gives as the drag begins, and told the value once, as it lets go, to a tenth of a step |
 | `accepts` | What a `file` control takes: `"sound"`, a recording (the app reads it, keeps a minute of it at most with the plugin, and drops it with the plugin); or `"picture"` (interface 11), a PNG or a JPEG of 32 MiB at most, kept as it came |
 | `under` | The `key` of a switch it comes under: on the card it shows after that switch, while the switch is on (its value stays as it was while it's hidden). That switch is at the top of the list, or comes under one there (interface 6): two deep at most (three under a [feature](#features)) |
 | `place` | Where else a switch or a slider shows besides the card: `"canvas"`, see [below](#in-the-canvas-tab-on-a-key-and-with-each-artwork) |
@@ -594,8 +594,9 @@ How big the interface shows, where 1 is its usual size, in a window of that many
 procraft_interface_scale(width: f32, height: f32) -> f32
 ```
 
-An answer outside .5 to 2 stops the plugin. The app may show less than the answer, so that every page
-stays in reach on a small window.
+An answer outside .5 to 2 stops the plugin. A panel, menu or bar with no room
+for that is drawn as big as fits. The app shows less only where the interface would be left under 288
+points either way.
 
 ### `interface_part_scale`
 

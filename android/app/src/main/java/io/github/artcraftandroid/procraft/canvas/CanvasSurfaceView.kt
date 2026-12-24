@@ -2,24 +2,36 @@ package io.github.artcraftandroid.procraft.canvas
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ColorSpace
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import androidx.input.motionprediction.MotionEventPredictor
 import io.github.artcraftandroid.procraft.AppLog
+import io.github.artcraftandroid.procraft.core.Adjustment
 import io.github.artcraftandroid.procraft.core.CanvasSession
+import io.github.artcraftandroid.procraft.core.CompanionMode
 import io.github.artcraftandroid.procraft.core.MobileException
 import io.github.artcraftandroid.procraft.core.PenPreferred
 import io.github.artcraftandroid.procraft.core.PenSample
-import io.github.artcraftandroid.procraft.core.CompanionMode
 import io.github.artcraftandroid.procraft.core.PointerKind
 import io.github.artcraftandroid.procraft.core.TouchCommand
 import io.github.artcraftandroid.procraft.core.TouchMove
 import io.github.artcraftandroid.procraft.core.TransformHandle
+import io.github.artcraftandroid.procraft.ui.Behind
 import kotlin.math.atan2
-import io.github.artcraftandroid.procraft.core.Adjustment
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 
 /**
  * The canvas: a surface the Rust renderer draws into, and the touch input that drives it.
@@ -678,6 +690,7 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         vm.canvasTouch = passedTouch
         vm.canvasJoined = joinedTouch
         vm.canvasHover = hoverAside
+        vm.backdrops.copy = copying
     }
 
     override fun onDetachedFromWindow() {
@@ -685,10 +698,31 @@ class CanvasSurfaceView(context: Context, private val vm: CanvasViewModel) : Sur
         if (vm.canvasTouch === passedTouch) vm.canvasTouch = null
         if (vm.canvasJoined === joinedTouch) vm.canvasJoined = null
         if (vm.canvasHover === hoverAside) vm.canvasHover = null
+        if (vm.backdrops.copy === copying) vm.backdrops.copy = null
         vm.canvasHoldsTouch = false
         joined.forget()
         letGoTouches()
         super.onDetachedFromWindow()
+    }
+
+    /** What the surface shows in a place on it, for what lies on a frosted panel to go on looking as it does there. */
+    private val copying: (androidx.compose.ui.geometry.Rect) -> Deferred<Behind?> = { at ->
+        val done = CompletableDeferred<Behind?>()
+        val from = Rect(floor(at.left).toInt(), floor(at.top).toInt(), ceil(at.right).toInt(), ceil(at.bottom).toInt())
+        if (!attached || !holder.surface.isValid || !from.intersect(0, 0, width, height)) {
+            done.complete(null)
+        } else {
+            val picture = createBitmap(from.width(), from.height(), colorSpace = ColorSpace.get(if (display?.isWideColorGamut == true) ColorSpace.Named.DISPLAY_P3 else ColorSpace.Named.SRGB))
+            try {
+                PixelCopy.request(this, from, picture, { result ->
+                    done.complete(if (result == PixelCopy.SUCCESS) Behind(picture.asImageBitmap(), Offset(from.left - at.left, from.top - at.top)) else null)
+                }, handler ?: Handler(Looper.getMainLooper()))
+            } catch (gone: IllegalArgumentException) {
+                // the surface went meanwhile
+                done.complete(null)
+            }
+        }
+        done
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

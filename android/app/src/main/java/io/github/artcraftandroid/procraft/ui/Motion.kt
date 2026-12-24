@@ -185,6 +185,9 @@ object Motion {
     /** The side bar let go where its modify button dragged it: back to its width and its place, 0.15 s, easing out. */
     fun sideBarSettle(): AnimationSpec<Float> = tween(150, easing = EaseOut)
 
+    /** A slider lifting out of its row into a window as it is taken, and back into it let go. */
+    fun sliderLift(): AnimationSpec<Float> = tween(150, easing = EaseOut)
+
     /** A tool's header (crop, guides) fading in over the top bar as its mode begins. */
     fun toolHeaderIn(): AnimationSpec<Float> = tween(220, easing = EaseInOut)
 

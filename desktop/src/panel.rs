@@ -477,6 +477,32 @@ pub fn put_part_scales(ctx: &egui::Context, scales: [f32; 5]) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("interface part scales"), scales));
 }
 
+/// `part` shows `scale` times as big this frame whatever the plugins say: a slider that sizes it is held.
+pub fn hold_part_scale(ctx: &egui::Context, part: InterfacePart, scale: f32) {
+    ctx.data_mut(|d| {
+        let id = egui::Id::unique("interface part scales"); // i18n: literal
+        let scales = d.get_temp_mut_or(id, [1.0f32; 5]);
+        if let Some(at) = scales.get_mut(part as usize) {
+            *at = scale;
+        }
+    });
+}
+
+/// Each part of the interface as big as was put this frame, but for what the window hasn't the room
+/// for, which shows as big as fits.
+pub fn fit_part_scales(ctx: &egui::Context) {
+    let (window, size) = (ctx.content_rect().size(), ctx.zoom_factor());
+    ctx.data_mut(|d| {
+        let id = egui::Id::unique("interface part scales"); // i18n: literal
+        let scales = d.get_temp_mut_or(id, [1.0f32; 5]);
+        let needs = pc::bar_needs(pc::TIGHTEST);
+        let fits = procraft_core::interface_parts_fit(window.x, window.y, 0.0, needs, size, scales.to_vec());
+        for (scale, most) in scales.iter_mut().zip(fits) {
+            *scale = scale.min(most);
+        }
+    });
+}
+
 /// How big `part` of the interface shows next to the rest of it this frame (1: as the rest).
 pub fn part_scale(ctx: &egui::Context, part: InterfacePart) -> f32 {
     let scales = ctx.data(|d| d.get_temp::<[f32; 5]>(egui::Id::unique("interface part scales")));
@@ -798,6 +824,47 @@ pub fn floating_frame(ui: &Ui, look: &mut Look, slot: &'static str, rect: Rect, 
         round_rect(&mut pb, Rect::from_min_size(pos2(0.0, 0.0), size), [corner; 4]);
         frost(pixmap, pb, t, solid);
     });
+}
+
+/// The panels' frost this frame: what is behind them shows through as far as it isn't opaque.
+pub fn frost_now(ctx: &egui::Context) -> Color32 {
+    frost_colour(panels_solid(ctx))
+}
+
+/// `colour`'s tint wholly opaque.
+pub fn opaque(colour: Color32) -> Color32 {
+    solid_if(colour, true)
+}
+
+/// `top` laid over the opaque `under`.
+pub fn laid_over(top: Color32, under: Color32) -> Color32 {
+    let [r, g, b, a] = top.to_srgba_unmultiplied();
+    let mix = |t: u8, u: u8| (f32::from(t) * f32::from(a) + f32::from(u) * (255.0 - f32::from(a))) / 255.0;
+    let [r, g, b] = [mix(r, under.r()), mix(g, under.g()), mix(b, under.b())].map(|c| (c + 0.5) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// A floating window's look at `rect` with nothing on it, in `fill` or on the picture `ground` of it, as
+/// much there as `shown` (0..1): what a slider held is in.
+pub fn window_look(painter: &egui::Painter, rect: Rect, fill: Color32, ground: Option<egui::TextureId>, shown: f32) {
+    let corner = frame_corner(rect.size());
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 0],
+        blur: POPOVER_SHADOW_RADIUS as u8,
+        spread: 0,
+        color: argb(POPOVER_SHADOW).gamma_multiply(shown),
+    };
+    painter.add(shadow.as_shape(rect, corner));
+    match ground {
+        Some(picture) => {
+            let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+            let tint = Color32::WHITE.gamma_multiply(shown);
+            painter.add(egui::epaint::RectShape::filled(rect, corner, tint).with_texture(picture, whole));
+        }
+        None => {
+            painter.rect_filled(rect, corner, fill.gamma_multiply(shown));
+        }
+    }
 }
 
 /// The corners of a floating window `size` big: the panels' own, no more than half its narrower side.

@@ -498,6 +498,11 @@ impl Hooks {
         said.min(crate::interface_size::most_for(width, height))
     }
 
+    /// Whether a plugin sizes the interface, or parts of it.
+    pub(crate) fn sizes_interface(&self) -> bool {
+        self.has(Hook::InterfaceScale) || self.has(Hook::InterfacePartScale)
+    }
+
     /// The paste hook: whether a picture pasted with a mask current goes into the mask.
     pub(crate) fn paste_mask(&self) -> bool {
         self.has(Hook::PasteMask)
@@ -4147,12 +4152,12 @@ pub(crate) mod tests {
         assert!(plugins.set_on(ID.to_owned(), true));
         plugins.set_slider("interface_size".to_owned(), 2.0);
         assert_eq!(plugins.interface_scale(2000.0, 1500.0), 2.0);
-        // the panels need 640 x 480 points: past what leaves them that, it goes no further
-        assert_eq!(plugins.interface_scale(960.0, 1500.0), 1.5);
-        assert_eq!(plugins.interface_scale(2000.0, 600.0), 1.25);
+        // it needs 288 points each way to be used: past what leaves it that, it goes no further
+        assert_eq!(plugins.interface_scale(432.0, 1500.0), 1.5);
+        assert_eq!(plugins.interface_scale(2000.0, 360.0), 1.25);
         // a window with less shows as measured
-        assert_eq!(plugins.interface_scale(640.0, 480.0), 1.0);
-        assert_eq!(plugins.interface_scale(500.0, 400.0), 1.0);
+        assert_eq!(plugins.interface_scale(288.0, 480.0), 1.0);
+        assert_eq!(plugins.interface_scale(250.0, 200.0), 1.0);
         // smaller is the plugin's to say, whatever the window
         plugins.set_slider("interface_size".to_owned(), 0.75);
         assert_eq!(plugins.interface_scale(500.0, 400.0), 0.75);
