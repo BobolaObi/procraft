@@ -475,6 +475,9 @@ const PACED_LOOK: std::time::Duration = std::time::Duration::from_millis(1);
 /// memory), so the history never leaves the layers worked on too little room to stay on the GPU;
 /// but never less than the least (a budget that small isn't a device's).
 const MAX_UNDO: usize = 100;
+/// How long after a layer the GPU had no memory for was left out of what shows it is first made again
+/// with it (see [`Canvas::show_lacking`]); twice as long each time after, up to 32 times.
+const LACKING_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_UNDO_BYTES: u64 = 768 << 20;
 /// The mask of an adjustment painted on is kept, to undo a stroke painting it, where the stroke
 /// reaches as it goes: in a rectangle grown to a grid of this many pixels, so a stroke going on
@@ -5150,6 +5153,10 @@ pub struct Canvas {
     rule_list_most: usize,
     /// Work was left out since last asked, for want of what it takes on the GPU.
     work_left_out: bool,
+    /// When a layer the GPU had no memory for was last left out of what shows (none: none is), and
+    /// how long until what shows is next made again with it (see [`Canvas::show_lacking`]).
+    lacking: Option<std::time::Instant>,
+    lacking_again: std::time::Duration,
     /// What the fragment passes keep, on a GPU that has them in place of the compute passes.
     fragments: fragments::Fragments,
     /// The finished composite, and the other half of its ping-pong pair: where a layer of a
@@ -5991,6 +5998,8 @@ impl Canvas {
             rule_lists: RuleLists::default(),
             rule_list_most: RULE_LIST_MOST,
             work_left_out: false,
+            lacking: None,
+            lacking_again: LACKING_AGAIN,
             fragments: fragments::Fragments::default(),
             composite,
             composite_view,
@@ -9849,6 +9858,7 @@ impl Canvas {
     /// Renders until the caches are remade, so the composite is the picture as it is (to read it
     /// back: a save's, an export's).
     pub fn render_finished(&mut self, gpu: &Gpu, doc: &mut Document) {
+        self.show_lacking();
         self.render(gpu, doc, None);
         // each render remakes at least one item, so this ends well before the bound
         for _ in 0..100_000 {
@@ -9982,7 +9992,8 @@ impl Canvas {
     }
 
     /// Gives layer `id` its texture again from its compressed pixels, if it is parked; whether
-    /// it has one now. Its pixels go up before any work recorded in this render.
+    /// it has one now. Its pixels go up before any work recorded in this render. One the GPU has no
+    /// memory for stays parked (it would come back empty): a render after tries again.
     fn restore(&mut self, gpu: &Gpu, id: LayerId) -> bool {
         if self.layers.contains_key(&id) {
             return true;
@@ -9990,14 +10001,34 @@ impl Canvas {
         let Some((painted, rows)) = self.parked.get(&id).and_then(|p| Some((p.rect, p.rows()?))) else {
             return false;
         };
+        let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let invalid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let texture = texture(gpu, "layer", self.width, self.height, LAYER_FORMAT);
         // only where it is painted (a new texture is clear): nothing at all for an empty layer
         if let Some(b) = painted {
             self.upload_now(gpu, &texture, b, &rows, 0, b.width() as usize * 4);
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        if let Some(e) = pollster::block_on(invalid.pop()).or(pollster::block_on(memory.pop())) {
+            self.lacking = Some(std::time::Instant::now());
+            // (said once: each render tries again)
+            if !std::mem::replace(&mut self.work_left_out, true) {
+                log::error!("layer {id:?} couldn't be brought back to the GPU: {e}");
+            }
+            return false;
+        }
         self.layers.insert(id, LayerGpu { texture, view });
         true
+    }
+
+    /// What shows made again, if a layer there was no memory for was left out of it: with it, if
+    /// there is room now. (Its pixels alone coming back changed nothing on the screen or in a picture
+    /// exported: they stood in no rectangle to composite, and the caches had been made without it.)
+    fn show_lacking(&mut self) {
+        if self.lacking.take().is_some() {
+            self.lacking_again = (self.lacking_again * 2).min(LACKING_AGAIN * 32);
+            self.invalidate();
+        }
     }
 
     /// Where an item's layers are painted, as far as is known (the whole canvas for a layer
@@ -10012,13 +10043,15 @@ impl Canvas {
     }
 
     /// Every layer in `ids` given its texture again; those about to be written lose their
-    /// compressed copies.
+    /// compressed copies (but one there was no memory for on the GPU: its copy is all there is of it).
     fn restore_all(&mut self, gpu: &Gpu, ids: impl IntoIterator<Item = LayerId>, written: bool) {
         for (n, id) in ids.into_iter().enumerate() {
             let restored = !self.layers.contains_key(&id) && self.restore(gpu, id);
             if written {
-                self.parked.remove(&id);
-                self.pictures.remove(&id);
+                if self.layers.contains_key(&id) {
+                    self.parked.remove(&id);
+                    self.pictures.remove(&id);
+                }
                 self.touched(id);
             }
             self.needed_at.insert(id, self.renders);
@@ -11250,6 +11283,10 @@ impl Canvas {
         let pixels_before = self.pixels_done();
         let waited_before = self.second_waited;
         self.second_afresh = false;
+        // (never under a stroke, or while the caches are remade)
+        if self.lacking.is_some_and(|at| at.elapsed() >= self.lacking_again) && self.active.is_none() && !self.busy() {
+            self.show_lacking();
+        }
         // the brush images given as strokes began, before anything reads them
         self.put_images_due(gpu);
         self.sync_layers(gpu, doc);
@@ -15420,8 +15457,12 @@ impl Canvas {
     }
 
     /// `texture` kept for reuse if it is the canvas's size and can be a layer, and fewer than
-    /// [`SPARES_KEPT`] are kept.
+    /// [`SPARES_KEPT`] are kept. Not one being packed: what is read of it is put in place of the
+    /// step that holds it, so the next step, given it, was undone to the older one's pixels.
     fn keep_spare(&self, texture: wgpu::Texture) {
+        if self.packing.as_ref().is_some_and(|p| p.textures.contains(&texture)) {
+            return;
+        }
         let layer_like = wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
@@ -24011,6 +24052,35 @@ mod tests {
     }
 
     #[test]
+    fn a_step_let_go_while_it_is_packed_leaves_the_next_step_its_own_pixels() {
+        use procraft_engine::document::Document;
+        let Ok(gpu) = Gpu::headless() else { return };
+        let mut doc = Document::new(64, 64);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let id = doc.current();
+        for rgb in [[255, 0, 0], [0, 255, 0]] {
+            canvas.fill_layer(id, rgb);
+            canvas.render(&gpu, &mut doc, None);
+        }
+        // the oldest step's pixels (the layer still clear) packed, but not yet taken
+        let oldest = canvas.undo.first().and_then(|s| s.pixels.first());
+        let texture = oldest.and_then(|s| s.texture().cloned()).unwrap();
+        let (sent, done) = mpsc::channel();
+        sent.send(vec![pack_region(&gpu, &mut None, &texture, IRect::from_size(64, 64))]).unwrap();
+        canvas.packing = Some(Packing { textures: vec![texture], generation: canvas.history_generation, done });
+        // that step let go, another made
+        canvas.keep_steps(1);
+        canvas.fill_layer(id, [0, 0, 255]);
+        canvas.render(&gpu, &mut doc, None);
+        assert!(canvas.packing.is_none(), "what was packed wasn't taken");
+        canvas.undo();
+        canvas.render(&gpu, &mut doc, None);
+        let green = [0u8, 255, 0, 255].repeat(64 * 64);
+        assert!(canvas.read_layer(&gpu, id).unwrap() == green, "undone to an older step's pixels");
+        assert_eq!(gpu.errors(), 0);
+    }
+
+    #[test]
     fn a_texture_the_gpu_couldnt_make_reads_as_a_failure_not_as_old_pixels() {
         let Ok(gpu) = Gpu::headless() else { return };
         // a read that leaves its pixels in the buffer kept for the next
@@ -24028,6 +24098,62 @@ mod tests {
         assert!(pollster::block_on(scope.pop()).is_some());
         FAILING.with(|f| f.set(None));
         assert!(read_texture(&gpu, &empty, 64, 64).is_err());
+    }
+
+    #[test]
+    fn a_parked_layer_the_gpu_has_no_memory_for_keeps_its_pixels() {
+        use procraft_engine::document::Document;
+        let Ok(gpu) = Gpu::headless() else { return };
+        let mut doc = Document::new(64, 64);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let id = doc.current();
+        let painted = [200u8, 100, 50, 255].repeat(64 * 64);
+        canvas.park_pixels(id, &painted).unwrap();
+        // changed with no room for its texture: nothing is done to it, and what it holds stays
+        FAILING.with(|f| f.set(Some("layer")));
+        canvas.fill_layer(id, [0, 255, 0]);
+        canvas.render(&gpu, &mut doc, None);
+        FAILING.with(|f| f.set(None));
+        assert!(canvas.read_layer(&gpu, id).unwrap() == painted, "the layer's only copy was let go of");
+        assert_eq!(gpu.errors(), 0, "the error was caught, not left to the device");
+        // with room, changed as ever, and undone to what it held
+        canvas.fill_layer(id, [0, 255, 0]);
+        canvas.render(&gpu, &mut doc, None);
+        assert!(canvas.read_layer(&gpu, id).unwrap() == [0u8, 255, 0, 255].repeat(64 * 64));
+        canvas.undo();
+        canvas.render(&gpu, &mut doc, None);
+        assert!(canvas.read_layer(&gpu, id).unwrap() == painted);
+        assert_eq!(gpu.errors(), 0);
+    }
+
+    #[test]
+    fn a_layer_left_out_for_want_of_memory_shows_once_there_is_room() {
+        use procraft_engine::document::Document;
+        let Ok(gpu) = Gpu::headless() else { return };
+        let mut doc = Document::new(64, 64);
+        let mut canvas = Canvas::new(&gpu, &doc).unwrap();
+        let painted = [200u8, 100, 50, 255];
+        canvas.park_pixels(doc.current(), &painted.repeat(64 * 64)).unwrap();
+        FAILING.with(|f| f.set(Some("layer")));
+        canvas.render_finished(&gpu, &mut doc);
+        FAILING.with(|f| f.set(None));
+        assert_ne!(canvas.read_composite(&gpu).unwrap()[..4], painted, "drawn with no room for it?");
+        // room again: a frame's render makes it all again once a while has passed, not each time
+        canvas.render(&gpu, &mut doc, None);
+        assert_ne!(canvas.read_composite(&gpu).unwrap()[..4], painted);
+        canvas.lacking_again = std::time::Duration::ZERO;
+        canvas.render(&gpu, &mut doc, None);
+        assert_eq!(canvas.read_composite(&gpu).unwrap()[..4], painted, "still left out");
+        // and a picture taken of it (an export's, a save's) doesn't wait for that
+        canvas.park_pixels(doc.current(), &painted.repeat(64 * 64)).unwrap();
+        FAILING.with(|f| f.set(Some("layer")));
+        canvas.invalidate();
+        canvas.render(&gpu, &mut doc, None);
+        FAILING.with(|f| f.set(None));
+        canvas.lacking_again = LACKING_AGAIN;
+        canvas.render_finished(&gpu, &mut doc);
+        assert_eq!(canvas.read_composite(&gpu).unwrap()[..4], painted, "left out of the picture");
+        assert_eq!(gpu.errors(), 0);
     }
 
     #[test]
