@@ -312,6 +312,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Не удалось сохранить кисти"),
     ("Can't keep the time-lapse", "Не удалось сохранить таймлапс"),
     ("Can't open the artwork", "Не удалось открыть работу"),
+    ("Can't open the brush library", "Не удалось открыть библиотеку кистей"),
     ("Can't open the file", "Не удалось открыть файл"),
     ("Can't open the model", "Не удалось открыть модель"),
     ("Can't open the picture", "Не удалось открыть изображение"),
@@ -1568,6 +1569,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Художественные работы нельзя было поделиться."),
     ("The artworks couldn't be shared.", "Художественные произведения не могли быть поделены."),
     ("The brush couldn't be exported.", "Не удалось экспортировать кисть."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Библиотеку кистей сейчас не удаётся прочитать, поэтому показана библиотека из комплекта ProCraft. Ваша остаётся без изменений, а изменения в этой не сохраняются. Откройте работу ещё раз, чтобы повторить попытку.",
+    ),
     ("The brush library couldn't be kept.", "Не удалось сохранить библиотеку кистей."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1576,6 +1581,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Не удалось сохранить библиотеку кистей. Возможно, хранилище заполнено.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Не удалось прочитать библиотеку кистей, поэтому вместо неё используется библиотека из комплекта ProCraft.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Не удалось прочитать библиотеку кистей, поэтому вместо неё используется библиотека из комплекта ProCraft. Прежнее содержимое сохранено в {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

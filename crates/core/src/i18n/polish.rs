@@ -324,6 +324,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Nie można zachować pędzli"),
     ("Can't keep the time-lapse", "Nie można zachować nagrania poklatkowego"),
     ("Can't open the artwork", "Nie można otworzyć pracy"),
+    ("Can't open the brush library", "Nie można otworzyć biblioteki pędzli"),
     ("Can't open the file", "Nie można otworzyć pliku"),
     ("Can't open the model", "Nie można otworzyć modelu"),
     ("Can't open the picture", "Nie można otworzyć obrazu"),
@@ -1589,6 +1590,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Obraz nie mógł zostać udostępniony."),
     ("The artworks couldn't be shared.", "Dzieła nie mogły zostać udostępnione."),
     ("The brush couldn't be exported.", "Nie można wyeksportować pędzla."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Biblioteki pędzli nie można teraz odczytać, więc widoczna jest ta dostarczona z ProCraft. Twoja pozostaje bez zmian, a zmiany w tej nie są zapisywane. Otwórz ponownie pracę, aby spróbować jeszcze raz.",
+    ),
     ("The brush library couldn't be kept.", "Nie można zapisać biblioteki pędzli."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1597,6 +1602,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Nie można zapisać biblioteki pędzli. Być może brakuje miejsca.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Nie udało się odczytać biblioteki pędzli, więc zastępuje ją biblioteka dostarczona z ProCraft.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Nie udało się odczytać biblioteki pędzli, więc zastępuje ją biblioteka dostarczona z ProCraft. Poprzednia zawartość jest zachowana w {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

@@ -285,6 +285,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "బ్రష్‌లను సేవ్ చేయలేకపోయాం"),
     ("Can't keep the time-lapse", "టైమ్ ల్యాప్స్‌ను సేవ్ చేయలేకపోయాం"),
     ("Can't open the artwork", "చిత్రాన్ని తెరవలేకపోయాం"),
+    ("Can't open the brush library", "బ్రష్ లైబ్రరీని తెరవలేకపోయాం"),
     ("Can't open the file", "ఫైల్‌ను తెరవలేకపోయాం"),
     ("Can't open the model", "నమూనాను తెరవలేకపోయాం"),
     ("Can't open the picture", "బొమ్మను తెరవలేకపోయాం"),
@@ -1472,12 +1473,24 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "ఆర్ట్ వర్క్ భాగస్వామ్యం చేయబడలేదు."),
     ("The artworks couldn't be shared.", "ఆర్ట్ వర్క్స్ లను పంచుకోలేము."),
     ("The brush couldn't be exported.", "బ్రష్‌ను ఎగుమతి చేయలేకపోయాం."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "బ్రష్ లైబ్రరీని ప్రస్తుతం చదవలేకపోతున్నాం, కాబట్టి ProCraft తో వచ్చే లైబ్రరీని చూపిస్తున్నాం. మీది ఉన్నట్లే ఉంటుంది, దీనిలో చేసిన మార్పులు సేవ్ కావు. మళ్లీ ప్రయత్నించడానికి ఒక కళాకృతిని మళ్లీ తెరవండి.",
+    ),
     ("The brush library couldn't be kept.", "బ్రష్ లైబ్రరీని సేవ్ చేయలేకపోయాం."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
         "బ్రష్ లైబ్రరీని సేవ్ చేయలేకపోయాం. డిస్క్ నిండి ఉండవచ్చు. చోటు ఖాళీ చేయకుండా ProCraft మూస్తే చివరిసారి సేవ్ చేసిన తర్వాత చేర్చిన లేదా మార్చిన బ్రష్‌లు పోతాయి.",
     ),
     ("The brush library couldn't be kept. The storage may be full.", "బ్రష్ లైబ్రరీని సేవ్ చేయలేకపోయాం. నిల్వ నిండి ఉండవచ్చు."),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "బ్రష్ లైబ్రరీని చదవలేకపోయాం, కాబట్టి దాని స్థానంలో ProCraft తో వచ్చే లైబ్రరీ ఉంది.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "బ్రష్ లైబ్రరీని చదవలేకపోయాం, కాబట్టి దాని స్థానంలో ProCraft తో వచ్చే లైబ్రరీ ఉంది. అందులో ఉన్నది {0} లో ఉంచబడింది.",
+    ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
         "బ్రష్ లైబ్రరీ మరో ProCraft విండోలో తెరిచి ఉంది. ఇక్కడ తెచ్చిన లేదా మార్చిన బ్రష్‌లు ఈ విండో మూసివేయగానే పోతాయి.",

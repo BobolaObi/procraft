@@ -273,6 +273,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "無法儲存筆刷"),
     ("Can't keep the time-lapse", "無法儲存縮時錄影"),
     ("Can't open the artwork", "無法開啟作品"),
+    ("Can't open the brush library", "無法開啟筆刷庫"),
     ("Can't open the file", "無法開啟檔案"),
     ("Can't open the model", "無法開啟模型"),
     ("Can't open the picture", "無法開啟圖片"),
@@ -1457,12 +1458,24 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "藝術作品無法分享 。"),
     ("The artworks couldn't be shared.", "藝術作品不能被分享 。"),
     ("The brush couldn't be exported.", "無法匯出筆刷。"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "目前無法讀取筆刷庫，因此顯示的是 ProCraft 內附的筆刷庫。你的筆刷庫會維持原樣，對此筆刷庫所做的變更不會儲存。重新開啟一個作品即可再試一次。",
+    ),
     ("The brush library couldn't be kept.", "無法儲存筆刷庫。"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
         "無法儲存筆刷庫，磁碟可能已滿。請釋放空間，否則上次儲存後匯入或修改的筆刷會在關閉 ProCraft 時遺失。",
     ),
     ("The brush library couldn't be kept. The storage may be full.", "無法儲存筆刷庫，儲存空間可能已滿。"),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "無法讀取筆刷庫，因此已由 ProCraft 內附的筆刷庫取代。",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "無法讀取筆刷庫，因此已由 ProCraft 內附的筆刷庫取代。原有內容保存在 {0}。",
+    ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
         "筆刷庫已在另一個 ProCraft 視窗中開啟。在此處匯入或更改的筆刷會在此視窗關閉後遺失。",

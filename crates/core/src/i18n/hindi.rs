@@ -297,6 +297,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "ब्रश सेव नहीं हो सके"),
     ("Can't keep the time-lapse", "टाइमलैप्स सेव नहीं हो सका"),
     ("Can't open the artwork", "कलाकृति नहीं खुल सकी"),
+    ("Can't open the brush library", "ब्रश लाइब्रेरी नहीं खुल सकी"),
     ("Can't open the file", "फ़ाइल नहीं खुल सकी"),
     ("Can't open the model", "मॉडल नहीं खुल सका"),
     ("Can't open the picture", "चित्र नहीं खुल सका"),
@@ -1511,12 +1512,24 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "आर्टवर्क साझा नहीं किया जा सका."),
     ("The artworks couldn't be shared.", "इस प्रकार की रचनाओं को संग्रह नहीं कहा जा सकता।"),
     ("The brush couldn't be exported.", "ब्रश एक्सपोर्ट नहीं हो सका।"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "ब्रश लाइब्रेरी अभी पढ़ी नहीं जा सकती, इसलिए ProCraft के साथ आने वाली लाइब्रेरी दिखाई जा रही है। आपकी लाइब्रेरी जैसी थी वैसी ही रहेगी, और इसमें किए गए बदलाव सेव नहीं होंगे। फिर से कोशिश करने के लिए कोई आर्टवर्क दोबारा खोलें।",
+    ),
     ("The brush library couldn't be kept.", "ब्रश लाइब्रेरी सेव नहीं हो सकी।"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
         "ब्रश लाइब्रेरी सेव नहीं हो सकी। डिस्क शायद भर गई है। इंपोर्ट किए गए या बदले हुए ब्रश रखने के लिए ProCraft बंद करने से पहले जगह खाली करें।",
     ),
     ("The brush library couldn't be kept. The storage may be full.", "ब्रश लाइब्रेरी सेव नहीं हो सकी। स्टोरेज शायद भर गया है।"),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "ब्रश लाइब्रेरी पढ़ी नहीं जा सकी, इसलिए उसकी जगह ProCraft के साथ आने वाली लाइब्रेरी है।",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "ब्रश लाइब्रेरी पढ़ी नहीं जा सकी, इसलिए उसकी जगह ProCraft के साथ आने वाली लाइब्रेरी है। उसमें जो था वह {0} में रखा है।",
+    ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
         "ब्रश लाइब्रेरी किसी दूसरी ProCraft विंडो में खुली है। यहाँ लाए या बदले गए ब्रश इस विंडो के बंद होते ही चले जाएँगे।",

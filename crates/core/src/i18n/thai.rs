@@ -273,6 +273,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "เก็บแปรงไม่ได้"),
     ("Can't keep the time-lapse", "เก็บไทม์แลปส์ไม่ได้"),
     ("Can't open the artwork", "เปิดผลงานไม่ได้"),
+    ("Can't open the brush library", "เปิดคลังแปรงไม่ได้"),
     ("Can't open the file", "เปิดไฟล์ไม่ได้"),
     ("Can't open the model", "เปิดโมเดลไม่ได้"),
     ("Can't open the picture", "เปิดภาพไม่ได้"),
@@ -1454,12 +1455,24 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "งานศิลปะไม่สามารถแบ่งปัน"),
     ("The artworks couldn't be shared.", "งานศิลปะไม่สามารถแบ่งปันได้"),
     ("The brush couldn't be exported.", "ส่งออกแปรงไม่ได้"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "ขณะนี้อ่านคลังแปรงไม่ได้ จึงแสดงคลังที่มากับ ProCraft คลังของคุณยังคงเดิม และการเปลี่ยนแปลงในคลังนี้จะไม่ถูกบันทึก เปิดผลงานอีกครั้งเพื่อลองใหม่",
+    ),
     ("The brush library couldn't be kept.", "เก็บคลังแปรงไม่ได้"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
         "เก็บคลังแปรงไม่ได้ พื้นที่จัดเก็บอาจเต็ม แปรงที่นำเข้าหรือแก้ไขหลังจากบันทึกครั้งล่าสุดจะหายไปเมื่อปิด ProCraft หากยังไม่ได้เพิ่มพื้นที่ว่าง",
     ),
     ("The brush library couldn't be kept. The storage may be full.", "เก็บคลังแปรงไม่ได้ พื้นที่จัดเก็บอาจเต็ม"),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "อ่านคลังแปรงไม่ได้ จึงใช้คลังที่มากับ ProCraft แทน",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "อ่านคลังแปรงไม่ได้ จึงใช้คลังที่มากับ ProCraft แทน สิ่งที่เคยอยู่ในคลังเก็บไว้ที่ {0}",
+    ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
         "คลังแปรงเปิดอยู่ในหน้าต่าง ProCraft อื่น แปรงที่นำเข้าหรือเปลี่ยนที่นี่จะหายไปเมื่อปิดหน้าต่างนี้",

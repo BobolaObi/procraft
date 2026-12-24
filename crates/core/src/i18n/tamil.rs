@@ -312,6 +312,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "தூரிகைகளைச் சேமிக்க முடியவில்லை"),
     ("Can't keep the time-lapse", "காலச்சுருக்கப் பதிவைச் சேமிக்க முடியவில்லை"),
     ("Can't open the artwork", "படைப்பைத் திறக்க முடியவில்லை"),
+    ("Can't open the brush library", "தூரிகை நூலகத்தைத் திறக்க முடியவில்லை"),
     ("Can't open the file", "கோப்பைத் திறக்க முடியவில்லை"),
     ("Can't open the model", "மாதிரியைத் திறக்க முடியவில்லை"),
     ("Can't open the picture", "படத்தைத் திறக்க முடியவில்லை"),
@@ -1547,6 +1548,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "ஓவியம் பகிர முடியவில்லை."),
     ("The artworks couldn't be shared.", "கலைப்பொருட்கள் பகிர முடியவில்லை."),
     ("The brush couldn't be exported.", "தூரிகையை ஏற்றுமதி செய்ய முடியவில்லை."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "தூரிகை நூலகத்தை இப்போது படிக்க முடியவில்லை, எனவே ProCraft உடன் வரும் நூலகம் காட்டப்படுகிறது. உங்களுடையது அப்படியே இருக்கும், இதில் செய்யும் மாற்றங்கள் சேமிக்கப்படாது. மீண்டும் முயல ஒரு கலைப்படைப்பை மறுபடியும் திறக்கவும்.",
+    ),
     ("The brush library couldn't be kept.", "தூரிகை நூலகத்தைச் சேமிக்க முடியவில்லை."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1555,6 +1560,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "தூரிகை நூலகத்தைச் சேமிக்க முடியவில்லை. சேமிப்பிடம் நிரம்பியிருக்கலாம்.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "தூரிகை நூலகத்தைப் படிக்க முடியவில்லை, எனவே அதன் இடத்தில் ProCraft உடன் வரும் நூலகம் உள்ளது.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "தூரிகை நூலகத்தைப் படிக்க முடியவில்லை, எனவே அதன் இடத்தில் ProCraft உடன் வரும் நூலகம் உள்ளது. அதில் இருந்தது {0} இல் வைக்கப்பட்டுள்ளது.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

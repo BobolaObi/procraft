@@ -315,6 +315,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Не вдалося зберегти пензлі"),
     ("Can't keep the time-lapse", "Не вдалося зберегти запис малювання"),
     ("Can't open the artwork", "Не вдалося відкрити роботу"),
+    ("Can't open the brush library", "Не вдалося відкрити бібліотеку пензлів"),
     ("Can't open the file", "Не вдалося відкрити файл"),
     ("Can't open the model", "Не вдалося відкрити модель"),
     ("Can't open the picture", "Не вдалося відкрити зображення"),
@@ -1559,6 +1560,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Художня робота не може бути поділена."),
     ("The artworks couldn't be shared.", "Художественные работы нельзя было поделить."),
     ("The brush couldn't be exported.", "Не вдалося експортувати пензель."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Бібліотеку пензлів зараз не вдається прочитати, тому показано бібліотеку з комплекту ProCraft. Ваша залишається без змін, а зміни в цій не зберігаються. Відкрийте роботу ще раз, щоб повторити спробу.",
+    ),
     ("The brush library couldn't be kept.", "Не вдалося зберегти бібліотеку пензлів."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1567,6 +1572,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Не вдалося зберегти бібліотеку пензлів. Можливо, сховище заповнено.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Не вдалося прочитати бібліотеку пензлів, тому замість неї використовується бібліотека з комплекту ProCraft.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Не вдалося прочитати бібліотеку пензлів, тому замість неї використовується бібліотека з комплекту ProCraft. Попередній вміст збережено в {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

@@ -1074,7 +1074,7 @@ impl App {
         if let Some(last) = &self.session {
             files::keep_brushes(last);
         }
-        session.open_brushes(files::brushes_dir());
+        files::open_brushes(&session);
         self.ui.opened(&session, scale * screen.egui.egui_ctx().zoom_factor());
         session.show_in(size.width, size.height);
         self.input = input::Input::default();

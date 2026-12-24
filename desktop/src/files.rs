@@ -125,24 +125,38 @@ pub fn pending_brushes_dir() -> PathBuf {
     app_dir().join("pending-brushes")
 }
 
-/// Brush files given while no canvas is open, kept (under their own names, after a number that
-/// keeps their order) until one opens; says so. False if none could be kept.
-pub fn keep_pending_brushes(paths: &[PathBuf]) -> bool {
-    let dir = pending_brushes_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return false;
-    }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let mut kept = false;
-    for (i, path) in paths.iter().enumerate() {
-        let Some(name) = path.file_name() else { continue };
-        let to = dir.join(format!("{stamp}-{i}-{}", name.to_string_lossy()));
-        kept |= std::fs::copy(path, to).is_ok();
-    }
-    if kept {
+/// Brush files given while no canvas is open, kept until one opens; says so, and says when any
+/// couldn't be kept (the disk full, say): their brushes won't come in.
+pub fn keep_pending_brushes(paths: &[PathBuf]) {
+    let lost = keep_pending_in(&pending_brushes_dir(), paths);
+    if lost < paths.len() {
         say(tr("Brushes will be added to the library when a canvas opens."));
     }
-    kept
+    match lost {
+        0 => {}
+        1 => tell(tr("Can't import"), tr("A file couldn't be imported.")),
+        lost => {
+            tell(tr("Can't import"), &procraft_core::trf("{0} files couldn't be imported.", &[("0", &lost)]));
+        }
+    }
+}
+
+/// Copies the brush files `paths` into folder `dir` under their own names, after a number that keeps
+/// their order, each whole or not at all; how many couldn't be.
+fn keep_pending_in(dir: &Path, paths: &[PathBuf]) -> usize {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        log::warn!("making the folder of brushes waiting for a canvas: {e}");
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let lost = paths.iter().enumerate().filter(|(i, path)| {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let kept = copy_whole(path, &dir.join(format!("{stamp}-{i}-{name}")));
+        if let Err(e) = &kept {
+            log::warn!("keeping a brush file until a canvas opens: {e}");
+        }
+        kept.is_err()
+    });
+    lost.count()
 }
 
 /// The brush files kept while no canvas was open, oldest first, each with its own name, to be
@@ -261,13 +275,74 @@ pub fn tell_later(title: &str, text: &str) {
     TOLD.lock().unwrap_or_else(|e| e.into_inner()).push((title.to_owned(), text.to_owned()));
 }
 
+/// Opens the brush library in `session`, saying so if it couldn't be read ([`open_brushes_in`]).
+pub fn open_brushes(session: &CanvasSession) {
+    let text = match open_brushes_in(session, Path::new(&brushes_dir())) {
+        BrushesRead::Read => return,
+        BrushesRead::Aside(kept) => procraft_core::trf(
+            "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+            &[("0", &kept.display())],
+        ),
+        BrushesRead::Empty => {
+            tr("The brush library couldn't be read, so the one ProCraft comes with is in its place.").to_owned()
+        }
+        BrushesRead::Left => tr("The brush library can't be read right now, so the one ProCraft comes with is shown. \
+             Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.")
+        .to_owned(),
+    };
+    tell_later(tr("Can't open the brush library"), &text);
+}
+
+/// How the brush library was read.
+#[derive(Debug, PartialEq)]
+enum BrushesRead {
+    /// As it was kept, or a first start with none.
+    Read,
+    /// It is damaged (as a power cut can leave its file): set aside as this file, the shipped one in
+    /// its place.
+    Aside(PathBuf),
+    /// It had nothing in it: the shipped one is in its place.
+    Empty,
+    /// It can't be read just now: left as it is, the shipped one only standing in for it.
+    Left,
+}
+
+/// Opens the brush library in folder `dir` in `session`.
+fn open_brushes_in(session: &CanvasSession, dir: &Path) -> BrushesRead {
+    let set_aside = || -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let paths = entries.flatten().map(|e| e.path());
+        let aside = |p: &PathBuf| {
+            p.file_name().is_some_and(|n| {
+                let name = n.to_string_lossy();
+                name.contains(".unreadable") && !name.starts_with("libraries.")
+            })
+        };
+        paths.filter(aside).collect()
+    };
+    // (none there: a first start)
+    let (there, before) = (dir.join("library.json").is_file(), set_aside());
+    if session.open_brushes(dir.to_string_lossy().into_owned()) {
+        return BrushesRead::Read;
+    }
+    if session.brushes_stand_in() {
+        return BrushesRead::Left;
+    }
+    match set_aside().into_iter().find(|p| !before.contains(p)) {
+        Some(kept) => BrushesRead::Aside(kept),
+        None if there => BrushesRead::Empty,
+        None => BrushesRead::Read,
+    }
+}
+
 /// Keeps `session`'s brushes in their folder. One that can't (the disk full, say) is told once,
-/// from the window's thread, and not again until they are kept once more.
+/// from the window's thread, and not again until they are kept once more (that those standing in for
+/// the person's own aren't was told as they were opened).
 pub fn keep_brushes(session: &procraft_core::CanvasSession) {
     static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if session.keep_brushes(brushes_dir()) {
         FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
-    } else if !FAILING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    } else if !session.brushes_stand_in() && !FAILING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         tell_later(
             tr("Can't keep the brushes"),
             tr("The brush library couldn't be kept. The disk may be full: brushes brought in or changed \
@@ -1640,6 +1715,63 @@ the run before's line
         let _ = std::fs::remove_dir_all(&dir);
         assert!(failed.is_err());
         assert_eq!(left, ["Layer 1.png"]);
+    }
+
+    /// A brush library whose file can't be read is told of, with where it was set aside: the shipped one
+    /// was in its place with nothing said, as if all brushes brought in were gone.
+    #[test]
+    fn a_brush_library_that_cant_be_read_is_told_of() {
+        let dir = folder("unread-brushes");
+        let open = || open_brushes_in(&CanvasSession::new(64, 64), &dir);
+        assert_eq!(open(), BrushesRead::Read, "a first start");
+        let library = dir.join("library.json");
+        let mut told = Vec::new();
+        // (as a power cut leaves it, twice: each has a file of its own; then with nothing in it)
+        for left in [vec![0u8; 64], vec![0u8; 32], Vec::new()] {
+            std::fs::write(&library, left).unwrap();
+            told.push(match open() {
+                BrushesRead::Aside(kept) => Ok(std::fs::read(kept).unwrap()),
+                other => Err(other),
+            });
+        }
+        // the shipped one kept in its place reads
+        assert!(CanvasSession::new(64, 64).keep_brushes(dir.to_string_lossy().into_owned()));
+        let read = open();
+        // one another program has open (it lets nobody read it) is left where it is
+        #[cfg(windows)]
+        let left = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _shut = std::fs::OpenOptions::new().read(true).share_mode(4).open(&library).unwrap();
+            open()
+        };
+        #[cfg(not(windows))]
+        let left = BrushesRead::Left;
+        let there = library.is_file();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(told, [Ok(vec![0u8; 64]), Ok(vec![0u8; 32]), Err(BrushesRead::Empty)]);
+        assert_eq!(read, BrushesRead::Read, "told of one that reads");
+        assert_eq!((left, there), (BrushesRead::Left, true));
+    }
+
+    /// Brush files given on the gallery that can't be kept until a canvas opens are counted, to be told
+    /// of: nothing was said, and their brushes never came.
+    #[test]
+    fn brush_files_that_cant_wait_for_a_canvas_are_counted() {
+        let dir = folder("brushes-waiting");
+        let (brush, gone) = (dir.join("Ink.brush"), dir.join("Gone.brush"));
+        std::fs::write(&brush, b"a brush").unwrap();
+        let waiting = dir.join("waiting");
+        assert_eq!(keep_pending_in(&waiting, &[brush.clone(), gone]), 1);
+        let kept: Vec<PathBuf> = std::fs::read_dir(&waiting).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].to_string_lossy().ends_with("-0-Ink.brush"), "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"a brush");
+        // no folder to be had for them
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, b"not a folder").unwrap();
+        let lost = keep_pending_in(&blocked, &[brush.clone(), brush]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lost, 2);
     }
 
     /// A name picked without its extension has it after all of it: "Cat v1.2" went over "Cat v1", and

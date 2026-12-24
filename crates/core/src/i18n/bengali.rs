@@ -288,6 +288,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "ব্রাশগুলো সংরক্ষণ করা যাচ্ছে না"),
     ("Can't keep the time-lapse", "টাইমল্যাপ্স সংরক্ষণ করা যাচ্ছে না"),
     ("Can't open the artwork", "শিল্পকর্মটি খোলা যাচ্ছে না"),
+    ("Can't open the brush library", "ব্রাশ লাইব্রেরিটি খোলা যাচ্ছে না"),
     ("Can't open the file", "ফাইলটি খোলা যাচ্ছে না"),
     ("Can't open the model", "মডেলটি খোলা যাচ্ছে না"),
     ("Can't open the picture", "ছবিটি খোলা যাচ্ছে না"),
@@ -1499,6 +1500,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "আর্টওয়ার্ক শেয়ার করা যায়নি।"),
     ("The artworks couldn't be shared.", "আর্টওয়ার্কগুলো শেয়ার করা যায়নি।"),
     ("The brush couldn't be exported.", "ব্রাশটি রপ্তানি করা যায়নি।"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "ব্রাশ লাইব্রেরিটি এখন পড়া যাচ্ছে না, তাই ProCraft-এর সঙ্গে আসা লাইব্রেরিটি দেখানো হচ্ছে। আপনারটি যেমন ছিল তেমনই থাকবে, আর এটিতে করা পরিবর্তন সংরক্ষিত হবে না। আবার চেষ্টা করতে কোনো আর্টওয়ার্ক আবার খুলুন।",
+    ),
     ("The brush library couldn't be kept.", "ব্রাশ লাইব্রেরিটি সংরক্ষণ করা যায়নি।"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1507,6 +1512,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "ব্রাশ লাইব্রেরিটি সংরক্ষণ করা যায়নি। স্টোরেজ ভরে গিয়ে থাকতে পারে।",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "ব্রাশ লাইব্রেরিটি পড়া যায়নি, তাই তার জায়গায় ProCraft-এর সঙ্গে আসা লাইব্রেরিটি রয়েছে।",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "ব্রাশ লাইব্রেরিটি পড়া যায়নি, তাই তার জায়গায় ProCraft-এর সঙ্গে আসা লাইব্রেরিটি রয়েছে। আগে যা ছিল তা {0}-এ রাখা আছে।",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

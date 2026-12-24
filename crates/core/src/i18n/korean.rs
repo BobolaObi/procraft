@@ -306,6 +306,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "브러시를 저장할 수 없습니다"),
     ("Can't keep the time-lapse", "타임랩스를 저장할 수 없습니다"),
     ("Can't open the artwork", "작품을 열 수 없습니다"),
+    ("Can't open the brush library", "브러시 라이브러리를 열 수 없습니다"),
     ("Can't open the file", "파일을 열 수 없습니다"),
     ("Can't open the model", "모델을 열 수 없습니다"),
     ("Can't open the picture", "이미지를 열 수 없습니다"),
@@ -1529,6 +1530,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "아트워크를 공유할 수 없습니다."),
     ("The artworks couldn't be shared.", "아트워크를 공유할 수 없습니다."),
     ("The brush couldn't be exported.", "브러시를 내보낼 수 없습니다."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "지금은 브러시 라이브러리를 읽을 수 없어 ProCraft에 포함된 라이브러리를 표시합니다. 사용자의 라이브러리는 그대로 유지되며, 이 라이브러리의 변경 사항은 저장되지 않습니다. 다시 시도하려면 작품을 다시 여세요.",
+    ),
     ("The brush library couldn't be kept.", "브러시 라이브러리를 저장할 수 없습니다."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1537,6 +1542,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "브러시 라이브러리를 저장할 수 없습니다. 저장 공간이 부족할 수 있습니다.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "브러시 라이브러리를 읽을 수 없어 ProCraft에 포함된 라이브러리로 대신합니다.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "브러시 라이브러리를 읽을 수 없어 ProCraft에 포함된 라이브러리로 대신합니다. 이전 내용은 {0}에 보관되어 있습니다.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

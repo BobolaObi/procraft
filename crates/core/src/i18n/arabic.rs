@@ -300,6 +300,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "تعذر حفظ الفرش"),
     ("Can't keep the time-lapse", "تعذر حفظ التسجيل الزمني"),
     ("Can't open the artwork", "تعذر فتح العمل الفني"),
+    ("Can't open the brush library", "تعذر فتح مكتبة الفرش"),
     ("Can't open the file", "تعذر فتح الملف"),
     ("Can't open the model", "تعذر فتح النموذج"),
     ("Can't open the picture", "تعذر فتح الصورة"),
@@ -1517,6 +1518,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "العمل الفني لا يمكن تقاسمه"),
     ("The artworks couldn't be shared.", "الأعمال الفنية لا يمكن تقاسمها"),
     ("The brush couldn't be exported.", "تعذر تصدير الفرشاة."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "لا يمكن قراءة مكتبة الفرش الآن، لذا تظهر المكتبة المرفقة مع ProCraft. تبقى مكتبتك كما هي، ولا تُحفظ التغييرات على هذه. افتح عملاً فنيًا مجددًا للمحاولة مرة أخرى.",
+    ),
     ("The brush library couldn't be kept.", "تعذر حفظ مكتبة الفرش."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1525,6 +1530,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "تعذر حفظ مكتبة الفرش. قد تكون مساحة التخزين ممتلئة.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "تعذرت قراءة مكتبة الفرش، لذا حلت محلها المكتبة المرفقة مع ProCraft.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "تعذرت قراءة مكتبة الفرش، لذا حلت محلها المكتبة المرفقة مع ProCraft. ما كان فيها محفوظ في {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

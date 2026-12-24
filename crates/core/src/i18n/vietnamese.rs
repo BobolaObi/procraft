@@ -306,6 +306,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Không lưu được cọ"),
     ("Can't keep the time-lapse", "Không lưu được bản ghi tua nhanh"),
     ("Can't open the artwork", "Không mở được tác phẩm"),
+    ("Can't open the brush library", "Không mở được thư viện cọ"),
     ("Can't open the file", "Không mở được tệp"),
     ("Can't open the model", "Không mở được mô hình"),
     ("Can't open the picture", "Không mở được ảnh"),
@@ -1541,6 +1542,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Tác phẩm nghệ thuật không được chia sẻ."),
     ("The artworks couldn't be shared.", "Những tác phẩm nghệ thuật không được chia sẻ."),
     ("The brush couldn't be exported.", "Không xuất được cọ."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Hiện không đọc được thư viện cọ, nên thư viện đi kèm ProCraft được hiển thị. Thư viện của bạn vẫn giữ nguyên và các thay đổi trong thư viện này không được lưu. Hãy mở lại một tác phẩm để thử lại.",
+    ),
     ("The brush library couldn't be kept.", "Không lưu được thư viện cọ."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1549,6 +1554,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Không lưu được thư viện cọ. Bộ nhớ có thể đã đầy.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Không đọc được thư viện cọ, nên thư viện đi kèm ProCraft được dùng thay thế.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Không đọc được thư viện cọ, nên thư viện đi kèm ProCraft được dùng thay thế. Nội dung trước đó được giữ trong {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

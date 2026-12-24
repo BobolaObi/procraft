@@ -315,6 +315,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Fırçalar saklanamadı"),
     ("Can't keep the time-lapse", "Hızlandırılmış kayıt saklanamadı"),
     ("Can't open the artwork", "Çalışma açılamıyor"),
+    ("Can't open the brush library", "Fırça kitaplığı açılamıyor"),
     ("Can't open the file", "Dosya açılamıyor"),
     ("Can't open the model", "Model açılamıyor"),
     ("Can't open the picture", "Görsel açılamıyor"),
@@ -1547,6 +1548,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Sanat eserleri paylaşılamazdı."),
     ("The artworks couldn't be shared.", "Sanat eserleri paylaşılamazdı."),
     ("The brush couldn't be exported.", "Fırça dışa aktarılamadı."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Fırça kitaplığı şu anda okunamıyor, bu yüzden ProCraft ile gelen kitaplık gösteriliyor. Sizinki olduğu gibi kalır ve bundaki değişiklikler saklanmaz. Yeniden denemek için bir çalışmayı tekrar açın.",
+    ),
     ("The brush library couldn't be kept.", "Fırça kitaplığı saklanamadı."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1555,6 +1560,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Fırça kitaplığı saklanamadı. Depolama alanı dolu olabilir.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Fırça kitaplığı okunamadı, bu yüzden yerinde ProCraft ile gelen kitaplık var.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Fırça kitaplığı okunamadı, bu yüzden yerinde ProCraft ile gelen kitaplık var. Önceki içeriği {0} içinde saklanıyor.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

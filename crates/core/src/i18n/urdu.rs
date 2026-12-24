@@ -306,6 +306,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "برش محفوظ نہیں ہو سکے"),
     ("Can't keep the time-lapse", "ٹائم لیپس محفوظ نہیں ہو سکی"),
     ("Can't open the artwork", "فن پارہ نہیں کھل سکا"),
+    ("Can't open the brush library", "برش لائبریری نہیں کھل سکی"),
     ("Can't open the file", "فائل نہیں کھل سکی"),
     ("Can't open the model", "ماڈل نہیں کھل سکا"),
     ("Can't open the picture", "تصویر نہیں کھل سکی"),
@@ -1535,6 +1536,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "آرٹ ورک کو تقسیم نہیں کیا جاسکتا."),
     ("The artworks couldn't be shared.", "آرٹ ورکس کو تقسیم نہیں کیا جاسکتا."),
     ("The brush couldn't be exported.", "برش برآمد نہیں ہو سکا۔"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "برش لائبریری ابھی پڑھی نہیں جا سکتی، اس لیے ProCraft کے ساتھ آنے والی لائبریری دکھائی جا رہی ہے۔ آپ کی لائبریری جیسی تھی ویسی ہی رہے گی، اور اس میں کی گئی تبدیلیاں محفوظ نہیں ہوں گی۔ دوبارہ کوشش کے لیے کوئی آرٹ ورک پھر سے کھولیں۔",
+    ),
     ("The brush library couldn't be kept.", "برش لائبریری محفوظ نہیں ہو سکی۔"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1543,6 +1548,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "برش لائبریری محفوظ نہیں ہو سکی۔ اسٹوریج بھری ہو سکتی ہے۔",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "برش لائبریری پڑھی نہیں جا سکی، اس لیے اس کی جگہ ProCraft کے ساتھ آنے والی لائبریری ہے۔",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "برش لائبریری پڑھی نہیں جا سکی، اس لیے اس کی جگہ ProCraft کے ساتھ آنے والی لائبریری ہے۔ جو کچھ اس میں تھا وہ {0} میں محفوظ ہے۔",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

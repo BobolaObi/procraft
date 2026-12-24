@@ -333,6 +333,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Hindi ma-save ang mga brush"),
     ("Can't keep the time-lapse", "Hindi ma-save ang time-lapse"),
     ("Can't open the artwork", "Hindi mabuksan ang gawa"),
+    ("Can't open the brush library", "Hindi mabuksan ang library ng brush"),
     ("Can't open the file", "Hindi mabuksan ang file"),
     ("Can't open the model", "Hindi mabuksan ang modelo"),
     ("Can't open the picture", "Hindi mabuksan ang larawan"),
@@ -1598,6 +1599,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Hindi maaaring ibahagi ang artwork."),
     ("The artworks couldn't be shared.", "Ang artworks ay hindi maaaring ibahagi."),
     ("The brush couldn't be exported.", "Hindi na-export ang brush."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Hindi mabasa ang library ng brush sa ngayon, kaya ang kasama ng ProCraft ang ipinapakita. Mananatiling ganoon ang sa iyo, at hindi mase-save ang mga pagbabago rito. Magbukas muli ng artwork para subukan ulit.",
+    ),
     ("The brush library couldn't be kept.", "Hindi na-save ang library ng brush."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1606,6 +1611,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Hindi na-save ang library ng brush. Baka puno ang storage.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Hindi mabasa ang library ng brush, kaya ang kasama ng ProCraft ang nasa lugar nito.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Hindi mabasa ang library ng brush, kaya ang kasama ng ProCraft ang nasa lugar nito. Ang dating laman nito ay nakatabi sa {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

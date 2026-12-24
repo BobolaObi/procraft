@@ -327,6 +327,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Tidak dapat menyimpan kuas"),
     ("Can't keep the time-lapse", "Tidak dapat menyimpan rekaman selang waktu"),
     ("Can't open the artwork", "Tidak dapat membuka karya"),
+    ("Can't open the brush library", "Tidak dapat membuka pustaka kuas"),
     ("Can't open the file", "Tidak dapat membuka berkas"),
     ("Can't open the model", "Tidak dapat membuka model"),
     ("Can't open the picture", "Tidak dapat membuka gambar"),
@@ -1586,6 +1587,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Karya seni tidak bisa dibagikan."),
     ("The artworks couldn't be shared.", "Karya seni tidak bisa dibagikan."),
     ("The brush couldn't be exported.", "Kuas tidak dapat diekspor."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Pustaka kuas sedang tidak dapat dibaca, jadi pustaka bawaan ProCraft yang ditampilkan. Pustaka Anda tetap seperti semula, dan perubahan pada pustaka ini tidak disimpan. Buka karya lagi untuk mencoba kembali.",
+    ),
     ("The brush library couldn't be kept.", "Pustaka kuas tidak dapat disimpan."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1594,6 +1599,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Pustaka kuas tidak dapat disimpan. Penyimpanan mungkin penuh.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Pustaka kuas tidak dapat dibaca, jadi pustaka bawaan ProCraft menggantikannya.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Pustaka kuas tidak dapat dibaca, jadi pustaka bawaan ProCraft menggantikannya. Isi sebelumnya disimpan di {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

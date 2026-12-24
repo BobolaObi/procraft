@@ -315,6 +315,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "ブラシを保存できません"),
     ("Can't keep the time-lapse", "タイムラプスを保存できません"),
     ("Can't open the artwork", "作品を開けません"),
+    ("Can't open the brush library", "ブラシライブラリを開けません"),
     ("Can't open the file", "ファイルを開けません"),
     ("Can't open the model", "モデルを開けません"),
     ("Can't open the picture", "画像を開けません"),
@@ -1559,6 +1560,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "アートワークは共有できなかった。"),
     ("The artworks couldn't be shared.", "作品は共有できなかった。"),
     ("The brush couldn't be exported.", "ブラシを書き出せませんでした。"),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "ブラシライブラリを今は読み込めないため、ProCraft付属のライブラリを表示しています。元のライブラリはそのまま残り、このライブラリへの変更は保存されません。もう一度試すには、作品を開き直してください。",
+    ),
     ("The brush library couldn't be kept.", "ブラシライブラリを保存できませんでした。"),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1567,6 +1572,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "ブラシライブラリを保存できませんでした。空き容量が不足している可能性があります。",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "ブラシライブラリを読み込めなかったため、ProCraft付属のライブラリに置き換えられています。",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "ブラシライブラリを読み込めなかったため、ProCraft付属のライブラリに置き換えられています。元の内容は{0}に残されています。",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

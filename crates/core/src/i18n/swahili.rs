@@ -327,6 +327,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Brashi hazikuhifadhiwa"),
     ("Can't keep the time-lapse", "Rekodi ya mwendo wa kasi haikuhifadhiwa"),
     ("Can't open the artwork", "Mchoro haukufunguka"),
+    ("Can't open the brush library", "Maktaba ya brashi haikufunguka"),
     ("Can't open the file", "Faili haikufunguka"),
     ("Can't open the model", "Modeli haikufunguka"),
     ("Can't open the picture", "Picha haikufunguka"),
@@ -1595,6 +1596,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "Uchoraji haukuweza kushirikishwa."),
     ("The artworks couldn't be shared.", "Maonyesho ya sanaa hayakuweza kushirikishwa."),
     ("The brush couldn't be exported.", "Brashi haikuweza kuhamishwa."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "Maktaba ya brashi haiwezi kusomwa kwa sasa, kwa hiyo ile inayokuja na ProCraft inaonyeshwa. Yako inabaki kama ilivyo, na mabadiliko ya hii hayahifadhiwi. Fungua kazi ya sanaa tena ili kujaribu mara nyingine.",
+    ),
     ("The brush library couldn't be kept.", "Maktaba ya brashi haikuhifadhiwa."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1603,6 +1608,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Maktaba ya brashi haikuhifadhiwa. Huenda hifadhi imejaa.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "Maktaba ya brashi haikuweza kusomwa, kwa hiyo ile inayokuja na ProCraft imechukua nafasi yake.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "Maktaba ya brashi haikuweza kusomwa, kwa hiyo ile inayokuja na ProCraft imechukua nafasi yake. Yaliyokuwemo yamehifadhiwa katika {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",

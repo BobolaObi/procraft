@@ -339,6 +339,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Can't keep the brushes", "Impossible de conserver les pinceaux"),
     ("Can't keep the time-lapse", "Impossible de conserver la vidéo en accéléré"),
     ("Can't open the artwork", "Impossible d'ouvrir la création"),
+    ("Can't open the brush library", "Impossible d'ouvrir la bibliothèque de pinceaux"),
     ("Can't open the file", "Impossible d'ouvrir le fichier"),
     ("Can't open the model", "Impossible d'ouvrir le modèle"),
     ("Can't open the picture", "Impossible d'ouvrir l'image"),
@@ -1622,6 +1623,10 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("The artwork couldn't be shared.", "L'illustration n'a pas pu être partagée."),
     ("The artworks couldn't be shared.", "Les œuvres ne pouvaient pas être partagées."),
     ("The brush couldn't be exported.", "Impossible d'exporter le pinceau."),
+    (
+        "The brush library can't be read right now, so the one ProCraft comes with is shown. Yours stays as it is, and changes made to this one aren't kept. Open an artwork again to try once more.",
+        "La bibliothèque de pinceaux ne peut pas être lue pour le moment, celle fournie avec ProCraft est donc affichée. La vôtre reste telle quelle, et les modifications apportées à celle-ci ne sont pas conservées. Rouvrez une œuvre pour réessayer.",
+    ),
     ("The brush library couldn't be kept.", "La bibliothèque de pinceaux n'a pas pu être conservée."),
     (
         "The brush library couldn't be kept. The disk may be full: brushes brought in or changed since are lost when ProCraft closes, unless some room is made.",
@@ -1630,6 +1635,14 @@ pub(super) const MESSAGES: &super::Messages = &[
     (
         "The brush library couldn't be kept. The storage may be full.",
         "Impossible de conserver la bibliothèque de pinceaux. Le stockage est peut-être plein.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place.",
+        "La bibliothèque de pinceaux n'a pas pu être lue, celle fournie avec ProCraft la remplace donc.",
+    ),
+    (
+        "The brush library couldn't be read, so the one ProCraft comes with is in its place. What was there is kept in {0}.",
+        "La bibliothèque de pinceaux n'a pas pu être lue, celle fournie avec ProCraft la remplace donc. Ce qu'elle contenait est conservé dans {0}.",
     ),
     (
         "The brush library is open in another ProCraft window. Brushes brought in or changed here are gone once this window closes.",
