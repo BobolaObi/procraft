@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::plugin_migrate_tests::{bundled_id, settled};
 
+/// A folder of its own for each call: tests side by side ask for the same plugin's.
 fn store(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("procraft-moved-{name}-{}", std::process::id()));
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("procraft-moved-{name}-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir.to_string_lossy().into_owned()
 }

@@ -5600,8 +5600,9 @@ mod tests {
         }
         let mut pictures = std::time::Duration::ZERO;
         for (set, i, brush) in &brushes {
+            let id = s.shared.lock().library[*set as usize].slots[*i as usize].id;
             let t = std::time::Instant::now();
-            std::hint::black_box(s.brush_pictures(brush, *set, *i));
+            std::hint::black_box(s.brush_pictures(brush, id));
             pictures += t.elapsed();
         }
         let parts = started.elapsed();

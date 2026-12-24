@@ -366,7 +366,8 @@ fn take_together(mut rects: Vec<(IRect, u64)>, spare: u64) -> Vec<(IRect, u64)> 
     let within = |q: IRect, about: IRect| q.intersect(about) == q;
     rects.sort_unstable_by_key(|(r, _)| (r.y0, r.x0));
     // the parts the rects from here on may meet or be taken together with, and those too far above
-    let (mut near, mut done): (Vec<(IRect, u64)>, Vec<(IRect, u64)>) = (Vec::new(), Vec::new());
+    let mut near: Vec<(IRect, u64)> = Vec::new();
+    let mut done: Vec<(IRect, u64)> = Vec::new();
     let mut left = Vec::new();
     for (rect, own) in rects {
         // (the rows between, as wide as the part alone, are more than is spared)

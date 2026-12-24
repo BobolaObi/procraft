@@ -102,6 +102,8 @@ struct Waits {
     frame_hold: f64,
     frame_hold_waited: f64,
     frame_holds: f64,
+    /// The furthest the modelled GPU was behind as work was sent to it, ms (see `take_most_behind`).
+    behind: f64,
     /// The work the stroke's tips were last given a render, and their stamps given and laid.
     tips: (u64, (u64, u64)),
     /// The strokes' work the frames' renders laid, all told: paint laid in place, the rest.
@@ -305,6 +307,7 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
     println!("the longest frame ({:.0} ms) spent {longest}", hold.as_secs_f64() * 1e3);
     let tips = s.shared.lock().canvas.as_ref().map(|c| c.tip_work()).unwrap_or_default();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    let behind = procraft_gpu::take_most_behind(&gpu.device);
     procraft_gpu::model_slow(&gpu.device, None);
     {
         let mut st = s.shared.lock();
@@ -329,6 +332,7 @@ fn stroke_framed(brush: &str, diameter: f32, model: SlowModel, framing: Framing)
         frame_hold: ms(hold),
         frame_hold_waited: ms(hold_waited),
         frame_holds: ms(holds),
+        behind,
         tips,
         work,
     })
@@ -993,8 +997,9 @@ fn adreno_619_vulkan() -> SlowModel {
 /// GPU, Watercolor strokes 60, 200 and 400 px wide drawn by the render loop never have a frame hold
 /// the canvas more than 50 ms waiting for the GPU, the touches and the interface wait no more than
 /// 50 ms, and each is all laid within half a second of the lift. With frames drawn at once (as
-/// before), the widest stroke's frames held the canvas for the GPU as the tablet's did: checked, so
-/// the model stays as slow as the tablet, and printed beside for the numbers.
+/// before), the widest stroke's frames leave the GPU far behind, counted by the work sent (they held
+/// the canvas for it too, as the tablet's did, until frames waited for none of the GPU's work with the
+/// canvas held): checked, so the model stays as slow as the tablet, and printed beside for the numbers.
 #[test]
 fn watercolour_strokes_on_a_modelled_adreno_619_never_hold_the_canvas_for_the_gpu() {
     // the first stroke drawn in the test's process pays its one-offs (a frame and a touch of it
@@ -1031,10 +1036,9 @@ fn watercolour_strokes_on_a_modelled_adreno_619_never_hold_the_canvas_for_the_gp
                 now.laid_after_ms
             );
             assert!(
-                before.frame_hold_waited > 100.0,
-                "the model's GPU is quicker than the tablet's: frames drawn at once held the canvas only {:.0} ms \
-                 waiting for it",
-                before.frame_hold_waited
+                before.behind > 100.0,
+                "the model's GPU is quicker than the tablet's: frames drawn at once left it only {:.0} ms behind",
+                before.behind
             );
         }
         assert!(now.frames > 0, "no frame drawn: {now:?}");

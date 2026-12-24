@@ -881,7 +881,7 @@ impl CanvasSession {
     /// The stock brush's Quick Look PNG for the release archive.
     #[doc(hidden)]
     pub fn stock_quick_look_png(&self, set: u32, index: u32) -> Option<Vec<u8>> {
-        let brush = self.library_brush_to_preview(set, index)?;
+        let brush = self.library_brush_to_preview(|_| Some((set as usize, index as usize)))?;
         if let Some(png) = brush.thumbnail.as_deref().filter(|png| png.starts_with(b"\x89PNG")) {
             return Some(png.to_vec());
         }
@@ -1854,7 +1854,7 @@ mod tests {
         for &(set, index) in &all {
             let mut timed = |part: usize, at: Instant| parts[part] += at.elapsed();
             let at = Instant::now();
-            let brush = s.library_brush_to_preview(set, index).unwrap();
+            let brush = s.library_brush_to_preview(|_| Some((set as usize, index as usize))).unwrap();
             let _ = crate::drawn_previews::look_key(&brush);
             timed(0, at);
             let at = Instant::now();

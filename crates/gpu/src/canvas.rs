@@ -13057,7 +13057,6 @@ impl Canvas {
         // after the caches: caches just made want the whole picture composited again; and what
         // filter layers carry a change to round it
         let dirty = self.reached(doc, self.dirty.intersect(self.full()));
-        let device = &gpu.device;
         // while caches are remade, or a stroke laid again over several renders, the composite stays
         // as it was, what changed kept for after
         if self.remake.is_none() && !self.relaying {

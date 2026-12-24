@@ -250,12 +250,12 @@ fn a_door_is_told_the_brush_s_choices_in_the_rows_its_card_adds_to_the_brush_stu
     let rows: Vec<String> = card(&plugins).brush_controls.into_iter().map(|r| r.key).collect();
     assert_eq!(rows.len(), 2);
     let hooks = plugins.hooks();
-    let mut asked = Vec::new();
+    let asked = std::cell::RefCell::new(Vec::new());
     let said = hooks.stroke_fill(0, 0, |keys| {
-        asked = keys.to_vec();
+        *asked.borrow_mut() = keys.to_vec();
         crate::stroke_sound::SoundBrush { name: "Ink".into(), set: "Pens".into(), controls: vec![0.0, 2.0], key: 1 }
     });
-    assert_eq!((asked, said), (rows, 2), "asked by its rows' keys, and told each row's choice");
+    assert_eq!((asked.into_inner(), said), (rows, 2), "asked by its rows' keys, and told each row's choice");
     drop(plugins);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -498,7 +498,8 @@ fn a_door_s_copy_is_handed_what_the_plugin_gives_it_now_and_each_time_it_starts(
     let dir = store("give");
     let (plugins, host) = on(&dir, &given(), &json!({}), &[]);
     let hooks = plugins.hooks();
-    let give = |data: Value| call(&host, "doors.give", json!({ "data": data }));
+    let give_any = |data: Value| call(&host, "doors.give", json!({ "data": data }));
+    let give = |data: String| give_any(data.into());
     // given before a door is open: it starts with it
     assert!(give(base64(b"Abc")).is_ok());
     assert!(door(&host, "position").is_ok());
@@ -510,13 +511,13 @@ fn a_door_s_copy_is_handed_what_the_plugin_gives_it_now_and_each_time_it_starts(
     assert!(call(&host, "doors.close", json!({ "door": "position" })).is_ok());
     assert!(door(&host, "position").is_ok());
     assert_eq!(hooks.position(0.0, 0.0), (2.0, 66.0));
-    assert!(give(Value::Null).is_ok());
+    assert!(give_any(Value::Null).is_ok());
     assert_eq!(hooks.position(0.0, 0.0).0, 0.0);
     // too much, and what isn't base64
     let most = crate::plugin_run::MOST_KEPT;
     assert_eq!(give(base64(&vec![65; most + 1])), Err("too_big".to_owned()));
-    assert_eq!(give(json!("not base64!")), Err("bad_arguments".to_owned()));
-    assert_eq!(give(json!(3)), Err("bad_arguments".to_owned()));
+    assert_eq!(give_any(json!("not base64!")), Err("bad_arguments".to_owned()));
+    assert_eq!(give_any(json!(3)), Err("bad_arguments".to_owned()));
     assert!(give(base64(&vec![65; most])).is_ok());
     assert_eq!(hooks.position(0.0, 0.0), (most as f32, 65.0));
     // a copy that breaks on it stops the plugin whole, as any door that breaks

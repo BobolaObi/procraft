@@ -156,7 +156,7 @@ fn zoomed_out_a_stroke_s_frames_read_the_canvas_about_once_a_screen_pixel() {
             let v = if (x + y) % 2 == 0 { 0 } else { 255 };
             return Some([v, v, v, 255]);
         }
-        (yi >= 2040).then(|| if x % 7 == 0 || y % 11 == 0 { [0, 0, 0, 255] } else { [0; 4] })
+        (yi >= 2040).then_some(if x % 7 == 0 || y % 11 == 0 { [0, 0, 0, 255] } else { [0; 4] })
     });
     let mut wrong = Vec::new();
     for copies in [true, false] {

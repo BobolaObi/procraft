@@ -1122,6 +1122,8 @@ pub(crate) fn setting_value(control: &PluginControl) -> Value {
         // (a file: whether one is picked; the copy behind its doors is handed it)
         PluginControl::File { control } => json!(control.chosen.is_some()),
         PluginControl::Texture { control } => json!(control.value),
+        // (a colour is its sliders, told each by itself)
+        PluginControl::Colour { .. } => Value::Null,
     }
 }
 

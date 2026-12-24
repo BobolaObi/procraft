@@ -62,6 +62,7 @@ fn krita_pen(by_size: bool) -> Brush {
         follows_tilt: false,
         mirror: (false, false),
         scatter: None,
+        speed: Default::default(),
         color_random: [0.0; 4],
         color_per_stroke: [0.0; 4],
         ratio_random: 0.0,

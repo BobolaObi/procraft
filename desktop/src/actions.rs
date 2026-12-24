@@ -5800,8 +5800,8 @@ mod tests {
                 assert!((now["Size"] - slider).length() < 0.6, "{percent}: the slider stays, {:?}", now["Size"]);
                 let there = (rest.to_vec2() * shown).to_pos2();
                 let off = now["Interface size"] - there;
-                // (each line above it is laid out on whole pixels)
-                assert!(off.length() < 3.0, "{percent}: the rest goes with it, {off:?} off at {shown}");
+                // (each line of text above it takes whole pixels, so is up to half a one taller or lower)
+                assert!(off.length() < 6.0, "{percent}: the rest goes with it, {off:?} off at {shown}");
                 sizes.push(interface_shown(&page));
             }
             // by the pointer alone, on no step, wherever what it moved went

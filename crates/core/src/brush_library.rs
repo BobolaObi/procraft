@@ -729,7 +729,7 @@ impl State {
     /// (counted without them there): several brushes dragged at once along their set. A tool that
     /// used one keeps it, wherever it goes. The places moved (in order) and the place they went to;
     /// none, moving none, if any isn't a brush there or there is no such set.
-    fn move_brushes(
+    pub(crate) fn move_brushes(
         &mut self,
         s: usize,
         mut moving: Vec<usize>,
@@ -764,7 +764,7 @@ impl State {
     /// (its top at 0), each with its own name and what it started as; the brushes copied stay where
     /// they were, and a tool keeps the brush it had. The places copied (in order) and the place the
     /// copies went to; none, copying none, if any isn't a brush there or there is no such set.
-    fn copy_brushes(
+    pub(crate) fn copy_brushes(
         &mut self,
         s: usize,
         mut copying: Vec<usize>,
@@ -794,7 +794,7 @@ impl State {
     /// there, those dragged staying where they were (see [`brush_drop_copies`]). Whether they were
     /// copied, the places dropped (in order) and the place they went to, if anything moved or was
     /// copied.
-    fn drop_brushes(
+    pub(crate) fn drop_brushes(
         &mut self,
         s: usize,
         indices: Vec<usize>,
@@ -2522,7 +2522,7 @@ impl CanvasSession {
 
     /// [`Self::load_library_file`], and why it couldn't be.
     pub(crate) fn read_library_file(&self, path: &std::path::Path, empty: bool) -> Result<(), Unread> {
-        let (library, told) = self.library_read(path, empty)?;
+        let (library, told) = self.library_file_read(path, empty)?;
         let mut st = self.shared.lock();
         st.put_library(library);
         st.library_kept = Some((path.to_path_buf(), told));
@@ -2534,11 +2534,11 @@ impl CanvasSession {
     /// it names from beside it) and held for next time. None if it can't be read, or holds no set
     /// and `empty` doesn't allow that.
     pub(crate) fn library_at(&self, path: &std::path::Path, empty: bool) -> Option<(Vec<LibrarySet>, u64)> {
-        self.library_read(path, empty).ok()
+        self.library_file_read(path, empty).ok()
     }
 
     /// [`Self::library_at`], and why it couldn't be read.
-    fn library_read(&self, path: &std::path::Path, empty: bool) -> Result<(Vec<LibrarySet>, u64), Unread> {
+    fn library_file_read(&self, path: &std::path::Path, empty: bool) -> Result<(Vec<LibrarySet>, u64), Unread> {
         if let Some(dir) = path.parent() {
             self.shared.lock().grain_store.use_folder(dir);
         }
