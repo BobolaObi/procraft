@@ -1016,7 +1016,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "Ebene sperren"),
     ("Lock mesh", "Gitter sperren"),
     ("Locked", "Gesperrt"),
-    ("Locked layer selection", "Gesperrte Ebenen auswählen"),
+    ("Locked layer selection", "Gesperrte Ebene ausgewählt"),
     ("Looking for lost or corrupted artworks", "Suche nach verlorenen oder beschädigten Bildern"),
     ("Loop", "Schleife"),
     ("Lossless", "Verlustfrei"),

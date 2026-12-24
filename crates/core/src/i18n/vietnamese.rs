@@ -932,7 +932,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "Khóa lớp"),
     ("Lock mesh", "Khóa lưới"),
     ("Locked", "Đã khóa"),
-    ("Locked layer selection", "Chọn lớp đang khóa"),
+    ("Locked layer selection", "Lớp đã chọn đang khóa"),
     ("Looking for lost or corrupted artworks", "Đang tìm tác phẩm bị mất hoặc hỏng"),
     ("Loop", "Lặp"),
     ("Lossless", "Không mất dữ liệu"),

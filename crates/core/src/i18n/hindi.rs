@@ -908,7 +908,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "लेयर लॉक करें"),
     ("Lock mesh", "मेश लॉक करें"),
     ("Locked", "लॉक है"),
-    ("Locked layer selection", "लॉक की गई लेयर चुनें"),
+    ("Locked layer selection", "लॉक की गई लेयर चुनी हुई है"),
     ("Looking for lost or corrupted artworks", "खोई या खराब कलाकृतियाँ खोज रहे हैं"),
     ("Loop", "लूप"),
     ("Lossless", "हानिरहित"),

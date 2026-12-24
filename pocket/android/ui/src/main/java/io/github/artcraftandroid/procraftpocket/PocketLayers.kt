@@ -225,6 +225,58 @@ object LayerListSize {
     val RowsX = 28.dp
 }
 
+/** What Delete does to the layers it is tapped for (see [deleteDoes]). */
+enum class DeleteDoes { DELETE, CLEAR, TELL }
+
+/**
+ * What Delete does to layers of which some are [locked], the canvas's only layer when [alone]: a locked
+ * one stays, told about rather than passed over in silence; the only layer can't go and is cleared.
+ */
+fun deleteDoes(alone: Boolean, locked: Boolean): DeleteDoes = when {
+    locked -> DeleteDoes.TELL
+    alone -> DeleteDoes.CLEAR
+    else -> DeleteDoes.DELETE
+}
+
+/** The [layers] that are locked among the [chosen] ones and what is inside those, a layer's group given by [parent]. */
+fun <T> lockedAmong(layers: List<T>, chosen: (T) -> Boolean, id: (T) -> ULong, parent: (T) -> ULong?, locked: (T) -> Boolean): List<ULong> {
+    val byId = layers.associateBy(id)
+    fun within(l: T): Boolean {
+        var at: T? = l
+        repeat(layers.size) {
+            val now = at ?: return false
+            if (chosen(now)) return true
+            at = parent(now)?.let(byId::get)
+        }
+        return false
+    }
+    return layers.filter { locked(it) && within(it) }.map(id)
+}
+
+/** Whether [session]'s canvas has one layer (or group) alone, its mask aside. */
+private fun onlyLayer(session: CanvasSession): Boolean = session.layers().count { it.kind != LayerType.MASK } == 1
+
+/** Delete on a locked layer: why not, and its Unlock ([unlock]). */
+fun lockedDeleteAlert(unlock: () -> Unit) = AlertShown(
+    tr("Locked layer selection"), tr("A locked layer can’t be deleted. Unlock it first."), tr("Unlock"), danger = false, icon = PcIcons.PageLocked, onAct = unlock,
+)
+
+/** Delete tapped for the [chosen] layers: done by [delete], or told about when one of them is locked. */
+private fun deleteLayers(vm: PocketViewModel, session: CanvasSession, chosen: (LayerInfo) -> Boolean, delete: () -> Unit) {
+    val locked = lockedAmong(session.layers(), chosen, { it.id }, { it.parent }, { it.locked })
+    when (deleteDoes(onlyLayer(session), locked.isNotEmpty())) {
+        DeleteDoes.TELL -> vm.alert = lockedDeleteAlert {
+            locked.forEach { session.setLayerLocked(it, false) }
+            vm.changed()
+        }
+        DeleteDoes.CLEAR -> {
+            session.layers().firstOrNull(chosen)?.let { session.selectLayer(it.id) }
+            session.clearLayer()
+        }
+        DeleteDoes.DELETE -> delete()
+    }
+}
+
 /** The swiped row's buttons' left sides, from the row's left: Lock, Duplicate, Delete. */
 fun swipeButtonsX(): List<Dp> = List(3) { LayerListSize.SwipeFirstX + LayerListSize.SwipePitch * it }
 
@@ -459,7 +511,7 @@ fun LayersSheet(vm: PocketViewModel, session: CanvasSession) {
                             when (i) {
                                 0 -> session.setLayerLocked(l.id, !l.locked)
                                 1 -> session.duplicateLayer(l.id)
-                                else -> session.deleteLayer(l.id)
+                                else -> deleteLayers(vm, session, { it.id == l.id }) { session.deleteLayer(l.id) }
                             }
                             changed()
                         },
@@ -528,7 +580,9 @@ private fun layerActions(vm: PocketViewModel, session: CanvasSession, several: B
             done()
         },
         tr("Delete") to MenuItem(tr("Delete"), PcIcons.MenuTrash, danger = true) {
-            if (several) session.deletePicked() else current?.let { session.deleteLayer(it.id) }
+            deleteLayers(vm, session, { it.current || (several && it.picked) }) {
+                if (several) session.deletePicked() else current?.let { session.deleteLayer(it.id) }
+            }
             done()
         },
     )
@@ -621,7 +675,7 @@ private fun LayerLine(
     ) {
         if (open || shift != 0.dp) {
             for ((i, x) in swipeButtonsX().withIndex()) {
-                val label = listOf(if (l.locked) tr("Unlock") else tr("Lock"), tr("Duplicate"), tr("Delete"))[i]
+                val label = listOf(if (l.locked) tr("Unlock") else tr("Lock"), tr("Duplicate"), if (onlyLayer(session)) tr("Clear") else tr("Delete"))[i]
                 Box(
                     Modifier.offset(x = x).size(s.SwipeButton, tall).clip(SmoothCornerShape(s.SwipeCorner)).background(if (i == 2) k.red else k.grey)
                         .clickable { onSwipe(i) },

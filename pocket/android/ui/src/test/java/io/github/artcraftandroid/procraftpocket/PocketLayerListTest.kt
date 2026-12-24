@@ -55,6 +55,28 @@ class PocketLayerListTest {
     }
 
     @Test
+    fun deleteNeverDoesNothingInSilence() {
+        assertEquals(DeleteDoes.DELETE, deleteDoes(alone = false, locked = false))
+        assertEquals("a locked one is told about", DeleteDoes.TELL, deleteDoes(alone = false, locked = true))
+        assertEquals("the only layer is cleared", DeleteDoes.CLEAR, deleteDoes(alone = true, locked = false))
+        assertEquals("the only layer, locked, is told about", DeleteDoes.TELL, deleteDoes(alone = true, locked = true))
+        var unlocked = false
+        val alert = lockedDeleteAlert { unlocked = true }
+        alert.onAct()
+        assertEquals("the alert's button unlocks", true, unlocked)
+    }
+
+    @Test
+    fun lockedLayersAreFoundInsideTheGroupsChosen() {
+        val layers = listOf(L(1u, null), L(2u, 1u), L(3u, 2u), L(4u, null))
+        fun found(chosen: Set<ULong>, locked: Set<ULong>) = lockedAmong(layers, { it.id in chosen }, { it.id }, { it.parent }, { it.id in locked })
+        assertEquals(listOf(3uL), found(setOf(1uL), setOf(3uL)))
+        assertEquals("one beside what is chosen doesn't count", emptyList<ULong>(), found(setOf(1uL), setOf(4uL)))
+        assertEquals(listOf(4uL), found(setOf(4uL), setOf(3uL, 4uL)))
+        assertEquals("a group around it, not chosen, is no matter of its own", listOf(2uL), found(setOf(2uL), setOf(1uL, 2uL)))
+    }
+
+    @Test
     fun theMenusOpenWhereMeasured() {
         // Layer Actions: Select All | Share, Duplicate | Delete, 254 × 222 at (16, 445)
         val one = layerActionNames(several = false)

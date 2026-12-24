@@ -989,7 +989,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "Verrouiller le calque"),
     ("Lock mesh", "Verrouiller le maillage"),
     ("Locked", "Verrouillé"),
-    ("Locked layer selection", "Sélection de calques verrouillés"),
+    ("Locked layer selection", "Calque verrouillé sélectionné"),
     ("Looking for lost or corrupted artworks", "Recherche de créations perdues ou endommagées"),
     ("Loop", "Boucle"),
     ("Lossless", "Sans perte"),

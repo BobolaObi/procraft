@@ -950,7 +950,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "Заблокировать слой"),
     ("Lock mesh", "Заблокировать сетку"),
     ("Locked", "Заблокировано"),
-    ("Locked layer selection", "Выбор заблокированного слоя"),
+    ("Locked layer selection", "Выбран заблокированный слой"),
     ("Looking for lost or corrupted artworks", "Поиск потерянных и повреждённых работ"),
     ("Loop", "Цикл"),
     ("Lossless", "Без потерь"),

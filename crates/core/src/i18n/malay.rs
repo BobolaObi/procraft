@@ -974,7 +974,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "Kunci lapisan"),
     ("Lock mesh", "Kunci jejaring"),
     ("Locked", "Dikunci"),
-    ("Locked layer selection", "Pemilihan lapisan terkunci"),
+    ("Locked layer selection", "Lapisan terkunci dipilih"),
     ("Looking for lost or corrupted artworks", "Mencari karya yang hilang atau rosak"),
     ("Loop", "Gelung"),
     ("Lossless", "Tanpa kehilangan"),

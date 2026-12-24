@@ -860,7 +860,7 @@ pub(super) const MESSAGES: &super::Messages = &[
     ("Lock layer", "ล็อกเลเยอร์"),
     ("Lock mesh", "ล็อกตาข่าย"),
     ("Locked", "ล็อกอยู่"),
-    ("Locked layer selection", "เลือกเลเยอร์ที่ล็อกได้"),
+    ("Locked layer selection", "เลเยอร์ที่เลือกถูกล็อกอยู่"),
     ("Looking for lost or corrupted artworks", "กำลังค้นหาผลงานที่สูญหายหรือเสียหาย"),
     ("Loop", "วนซ้ำ"),
     ("Lossless", "ไม่สูญเสียคุณภาพ"),
