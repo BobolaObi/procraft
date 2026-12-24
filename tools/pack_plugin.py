@@ -1,19 +1,21 @@
 """Builds the plugins under plugins/ and packs each as a .procraft-plugin file, which the app imports:
 
     python tools/pack_plugin.py [touch-offset | effects] [--out DIR]
-    python tools/pack_plugin.py --bundle
+    python tools/pack_plugin.py --bundle [--all]
 
 With no name it packs them all. What goes in is what the manifest's `holds` says: for `hooks`, the
 folder's crate built to WebAssembly (rustup target add wasm32-unknown-unknown), and for code on the
 `picker` hook its picture.wgsl too; for `filter`, its text: filter.wgsl, or the filters/<key>.wgsl of each
 filter its `filters` list names; for `brushes`, its brushes.brushset. A file is a zip of the craft-extension.json, with those listed by size and SHA-256 as the app
 asks, and them (plugin.wasm, filter.wgsl or both). They land in target/plugins unless --out says
-where. A file packed again from the same folder comes out the same, byte for byte.
+where. A file packed again from the same folder comes out the same, byte for byte, in the same copy
+of the repository (in another one rustc may lay a module's functions out otherwise).
 
---bundle packs them all (but those NOT_BUNDLED names) into crates/core/bundled-plugins, the plugins
-that come inside the app, and writes sources.txt there: a digest of each folder as it was packed,
-which the core's tests check against plugins/. Run it whenever anything under plugins/ changes, and
-commit what it writes.
+--bundle packs those that changed (but those NOT_BUNDLED names) into crates/core/bundled-plugins,
+the plugins that come inside the app, and writes sources.txt there: a digest of each folder as it was
+packed, which the core's tests check against plugins/. Run it whenever anything under plugins/
+changes, and commit what it writes. A file whose folder is as its digest there says stays as it is;
+--all packs every one again (after a change to how they are packed, or to the compiler).
 
 A folder with a manifest.json is a version 2 plugin (docs/plugins/v2.md): it is packed as
 tools/pack_plugin_v2.py packs one, and its digest takes in the SDK it is built with.
@@ -179,32 +181,47 @@ def pack(name, out):
     print(f"{path}: {', '.join(f'{len(data)} bytes of {inside}' for inside, data in files.items())}")
 
 
-def bundle(names):
-    """Every plugin packed into the core's folder, what was there before gone, and their digests."""
+def bundle(names, every=False):
+    """The plugins packed into the core's folder, those whose digest there is still their folder's left
+    as they are unless `every`, what is no plugin of `names` gone, and their digests."""
     os.makedirs(BUNDLED, exist_ok=True)
+    listed = os.path.join(BUNDLED, SOURCES)
+    packed = {}
+    if not every and os.path.isfile(listed):
+        with open(listed, encoding='utf-8') as f:
+            packed = dict(line.split() for line in f if line.strip())
+    digests = {name: source_digest(name) for name in names}
+    files = {name: name + extension(name) for name in names}
+    keep = {files[n] for n in names if packed.get(n) == digests[n] and os.path.isfile(os.path.join(BUNDLED, files[n]))}
     for old in os.listdir(BUNDLED):
-        if old.endswith(EXTENSION) or old.endswith(NEUTRAL) or old == SOURCES:
+        if (old.endswith(EXTENSION) or old.endswith(NEUTRAL) or old == SOURCES) and old not in keep:
             os.remove(os.path.join(BUNDLED, old))
     for name in names:
-        pack(name, BUNDLED)
-    with open(os.path.join(BUNDLED, SOURCES), 'w', encoding='utf-8', newline='') as f:
-        f.writelines(f'{name} {source_digest(name)}\n' for name in names)
+        if files[name] in keep:
+            print(f'{files[name]}: as it was packed')
+        else:
+            pack(name, BUNDLED)
+    with open(listed, 'w', encoding='utf-8', newline='') as f:
+        f.writelines(f'{name} {digests[name]}\n' for name in names)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('name', nargs='?', help='its folder under plugins/; all of them if left out')
     parser.add_argument('--out', help='the folder the files go in')
-    parser.add_argument('--bundle', action='store_true', help='all of them, into the core, to come inside the app')
+    parser.add_argument('--bundle', action='store_true', help='those that changed, into the core, to come inside the app')
+    parser.add_argument('--all', action='store_true', help='with --bundle: every one, changed or not')
     args = parser.parse_args()
     names = sorted(
         n for n in os.listdir(PLUGINS) if os.path.isfile(os.path.join(PLUGINS, n, MANIFEST)) or is_v2(n)
     )
     if args.bundle:
         if args.name or args.out:
-            parser.error('--bundle packs them all, into crates/core/bundled-plugins')
-        bundle([n for n in names if n not in NOT_BUNDLED])
+            parser.error('--bundle packs them into crates/core/bundled-plugins')
+        bundle([n for n in names if n not in NOT_BUNDLED], args.all)
         return
+    if args.all:
+        parser.error('--all goes with --bundle')
     if args.name and args.name not in names:
         parser.error(f'no plugins/{args.name}')
     for name in [args.name] if args.name else names:
