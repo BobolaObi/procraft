@@ -1282,7 +1282,7 @@ pub(crate) fn bring_package_named(
 /// The layered package at `source` made into the artwork folder `dir`, as the gallery's Import makes
 /// it: its layers and settings, its time-lapse's videos as they are (when their frames can be
 /// counted), and its preview as the thumbnail until it is opened.
-fn import_package(source: &Path, dir: &Path, naming: Naming<'_>) -> Result<(), String> {
+pub(crate) fn import_package(source: &Path, dir: &Path, naming: Naming<'_>) -> Result<(), String> {
     let path = source.to_string_lossy().into_owned();
     let s = CanvasSession::open_package(path.clone()).map_err(|e| e.to_string())?;
     match naming {

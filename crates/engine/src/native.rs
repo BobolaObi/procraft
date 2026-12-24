@@ -9,6 +9,8 @@
 //!
 //! The time-lapse is kept as numbered video segments (`video/segments/segment-N.mp4`, played in
 //! order), described by the archive's segment info and its document's video settings.
+//!
+//! A 3D artwork's package holds its model too, and is read by [`model`].
 
 use std::sync::Arc;
 
@@ -21,6 +23,8 @@ use crate::plist::Value;
 use crate::profile::Profile;
 use crate::reference_window::{ReferenceKind, ReferenceWindow};
 use crate::zip::{Ready, ZipReader, ZipWriter};
+
+pub mod model;
 
 /// The file extension of the package.
 pub const EXTENSION: &str = "procreate";
@@ -87,20 +91,88 @@ pub struct Imported {
 /// Where a package keeps the Reference window's picture (some writers put it at the top).
 const REFERENCE_PICTURE: &str = "ReferenceImage/ReferenceImage.png";
 
+/// The deepest groups may be in one another (one holding itself, in a damaged file, has no end).
+const MOST_DEPTH: usize = 64;
+
 /// Why a package couldn't be read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadError {
     NotAPackage,
     Damaged(&'static str),
     TooLarge,
+    /// It holds a 3D artwork: [`model::ModelPackage`] reads it.
+    Model,
 }
 
-/// Reads a package.
+/// What a package says of its artwork besides what is painted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct About {
+    pub name: String,
+    pub author: String,
+    pub strokes: u64,
+    pub tracked_seconds: f64,
+    pub reference: ReferenceWindow,
+    /// As [`Imported::reference_picture`].
+    pub reference_picture: Option<(Vec<u8>, i64)>,
+}
+
+fn about(root: &Object<'_>, zip: &ZipReader<'_>) -> About {
+    let seconds = root.real("SilicaDocumentTrackedTimeKey").filter(|t| t.is_finite() && *t >= 0.0);
+    let picture = zip.read(REFERENCE_PICTURE).or_else(|| zip.read("ReferenceImage.png"));
+    About {
+        name: root.string("name").filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Untitled Artwork".to_owned()),
+        author: root.string("authorName").unwrap_or_default(),
+        strokes: root.int("strokeCount").and_then(|s| u64::try_from(s).ok()).unwrap_or(0),
+        tracked_seconds: seconds.unwrap_or(0.0),
+        reference: read_reference(root),
+        reference_picture: picture.map(|png| (png, root.int("referenceOrientation").unwrap_or(0))),
+    }
+}
+
+/// The kind of file the model of a 3D artwork is (lower case); none for a flat canvas.
+fn model_extension(root: &Object<'_>) -> Option<String> {
+    let kind = root.string("meshExtension").map(|e| e.trim_start_matches('.').to_ascii_lowercase());
+    match kind.filter(|e| !e.is_empty()) {
+        Some(kind) => Some(kind),
+        // texture sets and no word of what they are on: no flat canvas either
+        None => (!root.array("unwrappedLayers3D").is_empty()).then(|| "usdz".to_owned()),
+    }
+}
+
+/// The edge of the package's tiles.
+fn tile_of(root: &Object<'_>) -> u32 {
+    root.int("tileSize").and_then(|t| u32::try_from(t).ok()).filter(|t| (16..=4096).contains(t)).unwrap_or(TILE)
+}
+
+/// The canvas's profile: a built-in one by its name, else the nearest (a CMYK canvas keeps its
+/// pixels in Display P3; an RGB profile of its own keeps them in it).
+fn profile_of(root: &Object<'_>) -> (Profile, Option<CanvasIcc>) {
+    let kept = root.object("colorProfile");
+    let name = kept.as_ref().and_then(|p| p.string("SiColorProfileArchiveICCNameKey"));
+    let icc = kept.as_ref().and_then(|p| p.data("SiColorProfileArchiveICCDataKey")).and_then(IccProfile::parse);
+    let nearest = match name.as_deref() {
+        Some(p) if p.contains("P3") => Profile::DisplayP3,
+        _ => Profile::Srgb,
+    };
+    let (profile, icc) = match (name.as_deref().and_then(Profile::from_name), icc) {
+        (Some(builtin), _) => (builtin, None),
+        (None, Some(icc)) if icc.space == Space::Cmyk => (Profile::DisplayP3, Some(icc)),
+        (None, Some(icc)) if icc.space == Space::Rgb => (nearest, Some(icc)),
+        _ => (nearest, None),
+    };
+    (profile, icc.map(|icc| CanvasIcc(Arc::new(icc))))
+}
+
+/// Reads a flat canvas's package ([`ReadError::Model`] if it is a 3D artwork's: its layers are its
+/// textures', no picture of their own).
 pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
     let zip = ZipReader::new(bytes).ok_or(ReadError::NotAPackage)?;
     let archive = Archive::read(&zip.read("Document.archive").ok_or(ReadError::NotAPackage)?)
         .ok_or(ReadError::Damaged("document"))?;
     let root = archive.root().ok_or(ReadError::Damaged("document"))?;
+    if model_extension(&root).is_some() {
+        return Err(ReadError::Model);
+    }
     let (w, h) = root.string("size").and_then(|s| parse_size(&s)).ok_or(ReadError::Damaged("size"))?;
     if w == 0 || h == 0 {
         return Err(ReadError::Damaged("size"));
@@ -108,23 +180,8 @@ pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
     if w > crate::document::MAX_CANVAS_EDGE || h > crate::document::MAX_CANVAS_EDGE {
         return Err(ReadError::TooLarge);
     }
-    let tile =
-        root.int("tileSize").and_then(|t| u32::try_from(t).ok()).filter(|t| (16..=4096).contains(t)).unwrap_or(TILE);
-    // the canvas's profile: a built-in one by its name, else the nearest (a CMYK canvas keeps its
-    // pixels in Display P3; an RGB profile of its own keeps them in it)
-    let kept = root.object("colorProfile");
-    let profile = kept.as_ref().and_then(|p| p.string("SiColorProfileArchiveICCNameKey"));
-    let icc = kept.as_ref().and_then(|p| p.data("SiColorProfileArchiveICCDataKey")).and_then(IccProfile::parse);
-    let nearest = match profile.as_deref() {
-        Some(p) if p.contains("P3") => Profile::DisplayP3,
-        _ => Profile::Srgb,
-    };
-    let (profile, icc) = match (profile.as_deref().and_then(Profile::from_name), icc) {
-        (Some(builtin), _) => (builtin, None),
-        (None, Some(icc)) if icc.space == Space::Cmyk => (Profile::DisplayP3, Some(icc)),
-        (None, Some(icc)) if icc.space == Space::Rgb => (nearest, Some(icc)),
-        _ => (nearest, None),
-    };
+    let tile = tile_of(&root);
+    let (profile, icc) = profile_of(&root);
     let turns = shown_turns(root.int("orientation").unwrap_or(1));
     let flip_x = root.bool("flippedHorizontally").unwrap_or(false);
     let flip_y = root.bool("flippedVertically").unwrap_or(false);
@@ -143,7 +200,7 @@ pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
     }
     // the archive lists the top first; ours goes bottom first
     for item in items.iter().rev() {
-        add_item(&canvas, item, None, &mut layers, &mut pixels, &mut holds, &mut next, &mut uuids)?;
+        add_item(&canvas, item, None, 0, &mut layers, &mut pixels, &mut holds, &mut next, &mut uuids)?;
     }
     let pointed = |key: &str| {
         let uuid = root.object(key).and_then(|l| l.string("UUID"))?;
@@ -170,7 +227,7 @@ pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
         document.dpi = dpi as f32;
     }
     document.profile = profile;
-    document.icc = icc.map(|icc| CanvasIcc(Arc::new(icc)));
+    document.icc = icc;
     // made with the screen on its side: shown upright here, its brushes' shapes and moving grains
     // lie as the screen held upright had them
     document.made_turns = u8::try_from(turns % 4).unwrap_or(0);
@@ -181,23 +238,8 @@ pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {
         document.animation = Some(a);
     }
     let document = document.repaired();
-    let reference_picture = zip
-        .read(REFERENCE_PICTURE)
-        .or_else(|| zip.read("ReferenceImage.png"))
-        .map(|png| (png, root.int("referenceOrientation").unwrap_or(0)));
-    Ok(Imported {
-        document,
-        pixels,
-        reference: read_reference(&root),
-        reference_picture,
-        name: root.string("name").filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Untitled Artwork".to_owned()),
-        author: root.string("authorName").unwrap_or_default(),
-        strokes: root.int("strokeCount").and_then(|s| u64::try_from(s).ok()).unwrap_or(0),
-        tracked_seconds: root
-            .real("SilicaDocumentTrackedTimeKey")
-            .filter(|t| t.is_finite() && *t >= 0.0)
-            .unwrap_or(0.0),
-    })
+    let About { name, author, strokes, tracked_seconds, reference, reference_picture } = about(&root, &zip);
+    Ok(Imported { document, pixels, name, author, strokes, tracked_seconds, reference, reference_picture })
 }
 
 /// The canvas's animation settings, if Animation or Page Assist is on: older files say whether
@@ -415,14 +457,11 @@ impl Canvas<'_> {
         Profile::Srgb.convert(rgb, self.profile).map(|c| c.clamp(0.0, 1.0))
     }
 
-    /// A layer's pixels, `bpp` bytes each, top row first, turned as the canvas is shown; where no
-    /// tile was stored, every byte is `blank`. Tiles are LZ4 (`.lz4`) or, in packages from the
-    /// older app (and their layers not saved since), LZO (`.chunk`); where both are, the LZ4 one.
-    fn pixels(&self, uuid: &str, bpp: usize, blank: u8) -> Result<Vec<u8>, ReadError> {
+    /// The tiles on the canvas of the layer `uuid`: each one's name, where it goes, and whether it
+    /// is LZO (where a tile is kept both ways, the LZ4 one).
+    fn tiles(&self, uuid: &str) -> Vec<(String, usize, usize, bool)> {
         let (w, h, t) = (self.w as usize, self.h as usize, self.tile as usize);
-        let mut out = vec![blank; w * h * bpp];
         let prefix = format!("{uuid}/");
-        // the tiles on the canvas, where they go, and whether each is LZO
         let mut tiles: Vec<(String, usize, usize, bool)> = self
             .zip
             .names()
@@ -439,6 +478,26 @@ impl Canvas<'_> {
             .collect();
         tiles.sort_by_key(|&(_, tx, ty, lzo)| (tx, ty, lzo));
         tiles.dedup_by_key(|&mut (_, tx, ty, _)| (tx, ty));
+        tiles
+    }
+
+    /// How many bytes a pixel of layer `uuid`'s tiles has, told from one of them; none if it has no
+    /// LZ4 tile that can be read (an LZO one doesn't say how long it comes out).
+    fn pixel_bytes(&self, uuid: &str) -> Option<usize> {
+        let (w, h, t) = (self.w as usize, self.h as usize, self.tile as usize);
+        let (name, tx, ty, _) = self.tiles(uuid).into_iter().find(|(_, _, _, lzo)| !lzo)?;
+        let size = t.min(w - tx * t) * t.min(h - ty * t);
+        let raw = applz4::decode(&self.zip.read(&name)?, size * 4)?;
+        [1, 2, 4].into_iter().find(|bpp| raw.len() == size * bpp)
+    }
+
+    /// A layer's pixels, `bpp` bytes each, top row first, turned as the canvas is shown; where no
+    /// tile was stored, every byte is `blank`. Tiles are LZ4 (`.lz4`) or, in packages from the
+    /// older app (and their layers not saved since), LZO (`.chunk`); where both are, the LZ4 one.
+    fn pixels(&self, uuid: &str, bpp: usize, blank: u8) -> Result<Vec<u8>, ReadError> {
+        let (w, h, t) = (self.w as usize, self.h as usize, self.tile as usize);
+        let mut out = vec![blank; w * h * bpp];
+        let tiles = self.tiles(uuid);
         // unpacked side by side, then put in place
         let unpack = |(name, tx, ty, lzo): &(String, usize, usize, bool)| -> Result<Vec<u8>, ReadError> {
             let (tw, th) = (t.min(w - tx * t), t.min(h - ty * t));
@@ -620,13 +679,14 @@ fn add_item(
     canvas: &Canvas<'_>,
     item: &Object<'_>,
     parent: Option<LayerId>,
+    depth: usize,
     layers: &mut Vec<Layer>,
     pixels: &mut Vec<(LayerId, Vec<u8>)>,
     holds: &mut Vec<(LayerId, u32)>,
     next: &mut u64,
     uuids: &mut Vec<(String, LayerId)>,
 ) -> Result<(), ReadError> {
-    if layers.len() > 4096 {
+    if layers.len() > 4096 || depth > MOST_DEPTH {
         return Err(ReadError::TooLarge);
     }
     let mut id = || {
@@ -641,7 +701,7 @@ fn add_item(
             holds.extend(held.map(|n| (gid, n)));
             // the group sits above what it holds
             for child in item.array("children").iter().rev() {
-                add_item(canvas, child, Some(gid), layers, pixels, holds, next, uuids)?;
+                add_item(canvas, child, Some(gid), depth + 1, layers, pixels, holds, next, uuids)?;
             }
             layers.push(Layer {
                 id: gid,
@@ -1618,6 +1678,21 @@ mod tests {
         moved.add("ReferenceImage.png", b"at the top");
         let back = read(&moved.finish()).unwrap();
         assert_eq!(back.reference_picture.map(|(png, _)| png), Some(b"at the top".to_vec()));
+    }
+
+    #[test]
+    fn a_package_whose_group_holds_itself_is_refused() {
+        let mut b = Builder::new();
+        let root = b.reserve();
+        let group = b.reserve();
+        let held = b.array(vec![group.clone()], true);
+        b.fill(&group, &["SilicaGroup", "NSObject"], vec![("children", held)]);
+        let layers = b.array(vec![group], true);
+        let size = b.string("{64, 48}");
+        b.fill(&root, &["SilicaDocument", "NSObject"], vec![("size", size), ("unwrappedLayers", layers)]);
+        let mut zip = ZipWriter::new();
+        zip.add("Document.archive", &b.finish(root));
+        assert_eq!(read(&zip.finish()).err(), Some(ReadError::TooLarge));
     }
 
     #[test]

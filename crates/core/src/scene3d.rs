@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use procraft_engine::document::{Document, LayerId, LayerKind};
@@ -25,8 +25,10 @@ use procraft_gpu::{
     wgpu,
 };
 
-use crate::project::{THUMBNAIL_SIDE, file_error, pixels_hash, read_png, write_atomically, write_png};
+use crate::project::{Opened, THUMBNAIL_SIDE, file_error, pixels_hash, read_png, write_atomically, write_png};
 use crate::{CanvasSession, MobileError, PenSample, PointerKind, State, ToolKind};
+
+pub(crate) mod package;
 
 /// How far a one-finger drag turns the model: this many radians across the window's shorter
 /// side, wherever the finger is and however fast it goes (measured: 0.0122 rad a point on a 744
@@ -67,8 +69,81 @@ const HUE_STOPS: [[f32; 3]; 8] = [
 const DEFAULT_TEXTURE_SIZE: u32 = 2048;
 const MOST_TEXTURE_SIZE: u32 = 4096;
 
-/// Layers' pixels (premultiplied RGBA8), by layer.
-pub(crate) type Pixels = Vec<(LayerId, Vec<u8>)>;
+/// Layers' pixels by layer: as they are (premultiplied RGBA8), or still packed, a large model's
+/// layers never all in memory at once.
+pub(crate) type Pixels = Vec<(LayerId, Opened)>;
+
+impl CanvasSession {
+    /// [`CanvasSession::model_texture_files`] for the texture sets and channels `wanted` takes.
+    fn texture_files(&self, wanted: impl Fn(usize, u32) -> bool) -> Vec<ModelTextureFile> {
+        let mut st = self.shared.lock();
+        let Some(scene) = st.scene.as_mut() else { return Vec::new() };
+        let picked = std::mem::take(&mut scene.picked);
+        let zip = (scene.source.extension == "usdz")
+            .then(|| procraft_engine::zip::ZipReader::new(&scene.source.bytes))
+            .flatten();
+        let found = |path: &str| match &zip {
+            Some(zip) => packed_file(zip, path),
+            None => companion(&picked, path).map(|f| f.bytes.clone()),
+        };
+        let mut out = Vec::new();
+        for (set, part) in scene.mesh.parts.iter().enumerate() {
+            let Some(m) = scene.mesh.materials.iter().find(|m| m.name == part.material) else { continue };
+            let maps = [
+                (0, m.color_map.as_deref(), None),
+                (1, m.roughness_map.as_deref(), m.roughness_component),
+                (2, m.metallic_map.as_deref(), m.metallic_component),
+                (3, m.normal_map.as_deref(), None),
+                (4, m.occlusion_map.as_deref(), m.occlusion_component),
+            ];
+            for (channel, map, component) in maps {
+                if !wanted(set, channel) {
+                    continue;
+                }
+                let Some(bytes) = map.and_then(found) else { continue };
+                out.push(ModelTextureFile {
+                    texture_set: u32::try_from(set).unwrap_or(0),
+                    channel,
+                    component: component.and_then(|c| i32::try_from(c).ok()).unwrap_or(-1),
+                    bytes,
+                });
+            }
+        }
+        out
+    }
+
+    /// [`CanvasSession::load_model_textures`] for the texture sets and channels `wanted` takes.
+    fn load_textures(&self, wanted: impl Fn(usize, u32) -> bool) -> u32 {
+        let Some(side) = self.model_info().map(|m| m.texture_size) else { return 0 };
+        let mut loaded = 0;
+        for f in self.texture_files(wanted) {
+            let Ok(decoded) = image::load_from_memory(&f.bytes) else { continue };
+            let picture = decoded.to_rgba8();
+            let mut picture = if picture.dimensions() == (side, side) {
+                picture
+            } else {
+                image::imageops::resize(&picture, side, side, image::imageops::FilterType::Triangle)
+            };
+            for px in picture.pixels_mut() {
+                let [r, g, b, a] = px.0;
+                px.0 = match usize::try_from(f.component).ok().and_then(|c| px.0.get(c).copied()) {
+                    // one component, as grey
+                    Some(v) => [v, v, v, 255],
+                    // premultiplied
+                    None => {
+                        let k = u16::from(a);
+                        let mul = |c: u8| ((u16::from(c) * k + 127) / 255) as u8;
+                        [mul(r), mul(g), mul(b), a]
+                    }
+                };
+            }
+            if self.set_model_texture(f.texture_set, f.channel, picture.into_raw()) {
+                loaded += 1;
+            }
+        }
+        loaded
+    }
+}
 
 impl CanvasSession {
     /// Moves the picture being placed as `change` says.
@@ -136,11 +211,19 @@ pub(crate) struct TextureSet {
     /// A layer to fill with one colour (premultiplied RGBA8) when its canvas is made, unless
     /// pixels wait for it: a new set's Base Layer, with what the model's material gives.
     fill: Option<(LayerId, [u8; 4])>,
+    /// The files its layers were read from: one not changed since its canvas was made is still as
+    /// its file is, and a save takes that.
+    files: HashMap<LayerId, PathBuf>,
 }
 
 impl TextureSet {
+    /// A set not drawn yet, with the pixels its layers wait with.
+    fn opened(doc: Document, pending: Pixels) -> TextureSet {
+        TextureSet { doc, canvas: None, pending, fill: None, files: HashMap::new() }
+    }
+
     fn empty(side: u32) -> TextureSet {
-        TextureSet { doc: empty_texture(side), canvas: None, pending: Vec::new(), fill: None }
+        TextureSet::opened(empty_texture(side), Vec::new())
     }
 
     /// A new set with `structure`'s layers, its Base Layer (if it still has it) filled with
@@ -160,7 +243,7 @@ impl TextureSet {
             && self.doc.layer(id).is_some()
             && !out.iter().any(|(l, _)| *l == id)
         {
-            out.insert(0, (id, solid(self.doc.width(), rgba)));
+            out.insert(0, (id, Opened::Pixels(solid(self.doc.width(), rgba))));
         }
         out
     }
@@ -172,7 +255,7 @@ impl TextureSet {
             && self.doc.layer(id).is_some()
             && !out.iter().any(|(l, _)| *l == id)
         {
-            out.insert(0, (id, solid(self.doc.width(), rgba)));
+            out.insert(0, (id, Opened::Pixels(solid(self.doc.width(), rgba))));
         }
         out
     }
@@ -863,6 +946,15 @@ impl Scene {
         }
     }
 
+    /// Reads the waiting texture sets' layer files into memory, as they are (see
+    /// [`CanvasSession::hold_opened_files`]).
+    pub(crate) fn hold_opened_files(&mut self) {
+        for set in self.sets.iter_mut().chain(self.channels.iter_mut().flatten()).flatten() {
+            crate::project::hold_files(&mut set.pending);
+            set.files.clear();
+        }
+    }
+
     /// How the model is seen now.
     fn orbit(&self) -> Option<Orbit> {
         self.view.as_ref().map(|v| v.orbit).or(self.orbit)
@@ -1417,37 +1509,7 @@ impl CanvasSession {
     /// with [`CanvasSession::set_model_texture`]. Its normal and occlusion maps come as channels
     /// 3 and 4. Picked images are given once.
     pub fn model_texture_files(&self) -> Vec<ModelTextureFile> {
-        let mut st = self.shared.lock();
-        let Some(scene) = st.scene.as_mut() else { return Vec::new() };
-        let picked = std::mem::take(&mut scene.picked);
-        let zip = (scene.source.extension == "usdz")
-            .then(|| procraft_engine::zip::ZipReader::new(&scene.source.bytes))
-            .flatten();
-        let found = |path: &str| match &zip {
-            Some(zip) => packed_file(zip, path),
-            None => companion(&picked, path).map(|f| f.bytes.clone()),
-        };
-        let mut out = Vec::new();
-        for (set, part) in scene.mesh.parts.iter().enumerate() {
-            let Some(m) = scene.mesh.materials.iter().find(|m| m.name == part.material) else { continue };
-            let maps = [
-                (0, m.color_map.as_deref(), None),
-                (1, m.roughness_map.as_deref(), m.roughness_component),
-                (2, m.metallic_map.as_deref(), m.metallic_component),
-                (3, m.normal_map.as_deref(), None),
-                (4, m.occlusion_map.as_deref(), m.occlusion_component),
-            ];
-            for (channel, map, component) in maps {
-                let Some(bytes) = map.and_then(found) else { continue };
-                out.push(ModelTextureFile {
-                    texture_set: u32::try_from(set).unwrap_or(0),
-                    channel,
-                    component: component.and_then(|c| i32::try_from(c).ok()).unwrap_or(-1),
-                    bytes,
-                });
-            }
-        }
-        out
+        self.texture_files(|_, _| true)
     }
 
     /// The images the model brings ([`CanvasSession::model_texture_files`]) decoded (PNG or
@@ -1455,34 +1517,7 @@ impl CanvasSession {
     /// metalness and occlusion from the component they name, as grey. An image that can't be read
     /// is left out, the rest still come in. How many came in.
     pub fn load_model_textures(&self) -> u32 {
-        let Some(side) = self.model_info().map(|m| m.texture_size) else { return 0 };
-        let mut loaded = 0;
-        for f in self.model_texture_files() {
-            let Ok(decoded) = image::load_from_memory(&f.bytes) else { continue };
-            let picture = decoded.to_rgba8();
-            let mut picture = if picture.dimensions() == (side, side) {
-                picture
-            } else {
-                image::imageops::resize(&picture, side, side, image::imageops::FilterType::Triangle)
-            };
-            for px in picture.pixels_mut() {
-                let [r, g, b, a] = px.0;
-                px.0 = match usize::try_from(f.component).ok().and_then(|c| px.0.get(c).copied()) {
-                    // one component, as grey
-                    Some(v) => [v, v, v, 255],
-                    // premultiplied
-                    None => {
-                        let k = u16::from(a);
-                        let mul = |c: u8| ((u16::from(c) * k + 127) / 255) as u8;
-                        [mul(r), mul(g), mul(b), a]
-                    }
-                };
-            }
-            if self.set_model_texture(f.texture_set, f.channel, picture.into_raw()) {
-                loaded += 1;
-            }
-        }
-        loaded
+        self.load_textures(|_, _| true)
     }
 
     /// Puts `rgba` (premultiplied, the texture size square) into texture set `texture_set`'s
@@ -1536,8 +1571,9 @@ impl CanvasSession {
             match target.canvas.as_mut() {
                 Some(canvas) => canvas.put_layer(base, rgba),
                 None => {
+                    target.files.remove(&base);
                     target.pending.retain(|(id, _)| *id != base);
-                    target.pending.push((base, rgba));
+                    target.pending.push((base, Opened::Pixels(rgba)));
                 }
             }
         }
@@ -2336,11 +2372,20 @@ fn waiting_picture(gpu: &Gpu, set: &mut TextureSet, stroke: &SharedStroke) -> Re
 fn set_canvas(gpu: &Gpu, set: &mut TextureSet, stroke: &SharedStroke) -> Result<(), String> {
     if set.canvas.is_none() {
         let mut c = Box::new(Canvas::for_drawn_strokes(gpu, &set.doc, stroke).map_err(|e| e.to_string())?);
-        for (id, pixels) in set.take_pending() {
-            if let Err(e) = c.upload_layer(gpu, id, &pixels) {
+        let (w, h) = (set.doc.width(), set.doc.height());
+        // unpacked one at a time
+        for (id, layer) in set.take_pending() {
+            let sent = layer
+                .pixels(w, h)
+                .map_err(|e| e.to_string())
+                .and_then(|pixels| c.upload_layer(gpu, id, &pixels).map_err(|e| e.to_string()));
+            if let Err(e) = sent {
                 log::error!("opening a texture set's layer: {e}");
             }
         }
+        // what changes from here on isn't as the files have it (one that couldn't be read is left as
+        // its file is until it is painted on)
+        c.take_changed();
         set.canvas = Some(c);
     }
     Ok(())
@@ -2452,7 +2497,8 @@ pub(crate) struct ModelSnapshot {
 /// channel (0 its colour) and layer.
 pub(crate) type SavedSets = HashMap<(usize, usize, LayerId), u64>;
 
-/// A waiting texture set's layers' pixels: read from its canvas, or as opened if not drawn yet.
+/// A waiting texture set's layers' pixels: read from its canvas, those changed since they were
+/// opened (the others are their files), or as opened if not drawn yet.
 fn set_pixels(set: &mut TextureSet, gpu: Option<&procraft_gpu::Gpu>) -> Result<Pixels, MobileError> {
     match (set.canvas.as_mut(), gpu) {
         (Some(canvas), Some(gpu)) => {
@@ -2460,8 +2506,14 @@ fn set_pixels(set: &mut TextureSet, gpu: Option<&procraft_gpu::Gpu>) -> Result<P
             let mut pixels = Vec::new();
             // the layers with pixels (a group has none of its own)
             for id in set.doc.pixel_layer_ids() {
+                if !canvas.changed().contains(&id)
+                    && let Some(path) = set.files.get(&id).filter(|p| p.exists())
+                {
+                    pixels.push((id, Opened::File(path.clone())));
+                    continue;
+                }
                 let rgba = canvas.read_layer(gpu, id).map_err(|e| file_error(crate::message!("reading a layer"), e))?;
-                pixels.push((id, rgba));
+                pixels.push((id, Opened::Pixels(rgba)));
             }
             Ok(pixels)
         }
@@ -2584,9 +2636,18 @@ pub(crate) fn write_model(saved: &mut SavedSets, dir: &Path, model: &ModelSnapsh
             folder = folder.join(format!("c{channel}"));
         }
         fs::create_dir_all(&folder).map_err(|e| file_error(crate::message!("making the folder"), e))?;
-        for (id, rgba) in pixels {
-            let hash = pixels_hash(rgba);
+        for (id, layer) in pixels {
             let path = folder.join(format!("{}.png", id.0));
+            let rgba = match layer {
+                Opened::Pixels(rgba) => rgba,
+                // not drawn since it was opened: its file as it is, written if it isn't there
+                packed => {
+                    write_packed(packed, &path, side)?;
+                    saved.remove(&(part, channel, *id));
+                    continue;
+                }
+            };
+            let hash = pixels_hash(rgba);
             if saved.get(&(part, channel, *id)) == Some(&hash) && path.exists() {
                 continue;
             }
@@ -2614,25 +2675,51 @@ pub(crate) fn write_model(saved: &mut SavedSets, dir: &Path, model: &ModelSnapsh
     Ok(())
 }
 
+/// Writes a layer still packed as the texture set's layer file `to`, `side` square: its file as it
+/// is, or made whole where it isn't that size (a layer's file may leave out what is clear, and
+/// earlier versions read a texture set's whole only).
+fn write_packed(layer: &Opened, to: &Path, side: u32) -> Result<(), MobileError> {
+    let bytes = match layer {
+        Opened::File(from) if from == to => return Ok(()),
+        Opened::File(from) => fs::read(from).map_err(|e| file_error(crate::message!("reading a layer"), e))?,
+        Opened::Png(bytes) => bytes.clone(),
+        Opened::Pixels(rgba) => return write_atomically(to, |p| write_png(p, side, side, rgba, &[])),
+    };
+    if crate::project::png_size(&bytes) == Some((side, side)) {
+        if fs::read(to).ok().as_ref() == Some(&bytes) {
+            return Ok(());
+        }
+        return write_atomically(to, |p| {
+            crate::storage::write(p, &bytes).map_err(|e| file_error(crate::message!("writing a layer"), e))
+        });
+    }
+    match crate::project::layer_png(&bytes, side, side) {
+        Ok(rgba) => write_atomically(to, |p| write_png(p, side, side, &rgba, &[])),
+        // a damaged file stays what it is, not a clear layer in its place
+        Err(e) => {
+            log::error!("{}: {e}", to.display());
+            write_atomically(to, |p| {
+                crate::storage::write(p, &bytes).map_err(|e| file_error(crate::message!("writing a layer"), e))
+            })
+        }
+    }
+}
+
 /// The names of a part's normal and occlusion maps' files in the artwork's `maps` folder
 /// (`<part>-<name>.png`).
 const MAP_FILES: [&str; 2] = ["normal", "occlusion"];
 
-/// The layers of `doc` saved in `folder` (each `<id>.png`, `side` square); a layer with no file is
-/// empty.
-fn read_set_layers(folder: &Path, doc: &Document, side: u32) -> Pixels {
-    let mut pending = Vec::new();
-    for layer in doc.layers() {
-        let path = folder.join(format!("{}.png", layer.id.0));
-        if !path.exists() {
-            continue;
-        }
-        match read_png(&path, side, side) {
-            Ok(rgba) => pending.push((layer.id, rgba)),
-            Err(e) => log::error!("{} layer {:?}: {e}", folder.display(), layer.id),
-        }
-    }
-    pending
+/// The texture set of document `doc` saved in `folder` (each layer `<id>.png`; one with no file is
+/// empty), its files read as they are, to be unpacked one at a time as they go to the GPU.
+fn read_set(folder: &Path, doc: Document) -> TextureSet {
+    let file = |id: LayerId| folder.join(format!("{}.png", id.0));
+    let files: HashMap<LayerId, PathBuf> =
+        doc.layers().iter().map(|l| (l.id, file(l.id))).filter(|(_, path)| path.exists()).collect();
+    let layers = doc.layers().iter().filter_map(|l| Some((l.id, Opened::File(files.get(&l.id)?.clone()))));
+    let mut pending: Pixels = layers.collect();
+    // held now: the folder may move before the model is drawn
+    crate::project::hold_files(&mut pending);
+    TextureSet { files, ..TextureSet::opened(doc, pending) }
 }
 
 /// The model saved in the artwork folder `dir`, as `saved` describes it.
@@ -2653,8 +2740,7 @@ pub(crate) fn open_saved_model(dir: &Path, saved: &SavedModel) -> Result<Scene, 
             if (doc.width(), doc.height()) != (side, side) {
                 return None;
             }
-            let pending = read_set_layers(&dir.join("sets").join(part.to_string()), &doc, side);
-            Some(TextureSet { doc, canvas: None, pending, fill: None })
+            Some(read_set(&dir.join("sets").join(part.to_string()), doc))
         })
         .collect();
     let channels = saved
@@ -2670,9 +2756,8 @@ pub(crate) fn open_saved_model(dir: &Path, saved: &SavedModel) -> Result<Scene, 
                     continue;
                 };
                 let folder = dir.join("sets").join(part.to_string()).join(format!("c{}", k + 1));
-                let pending = read_set_layers(&folder, &doc, side);
                 if let Some(slot) = out.get_mut(k) {
-                    *slot = Some(TextureSet { doc, canvas: None, pending, fill: None });
+                    *slot = Some(read_set(&folder, doc));
                 }
             }
             out
@@ -2792,10 +2877,11 @@ impl State {
         let Some(scene) = self.scene.as_mut() else { return };
         let (part, from) = (scene.current, scene.channel);
         let mut old = TextureSet {
-            doc: std::mem::replace(&mut self.doc, Document::new(1, 1)),
             canvas: self.canvas.take(),
-            pending: crate::project::opened_pixels(std::mem::take(&mut self.pending_pixels), side, side).0,
-            fill: None,
+            ..TextureSet::opened(
+                std::mem::replace(&mut self.doc, Document::new(1, 1)),
+                std::mem::take(&mut self.pending_pixels),
+            )
         };
         if let Some(gpu) = self.gpu.as_ref() {
             to_waiting(gpu, &mut old);
@@ -2810,7 +2896,7 @@ impl State {
             .and_then(Option::take)
             .unwrap_or_else(|| TextureSet::filled(side, &structure, opaque([value; 3])));
         follow_layers(&mut new, &structure);
-        self.pending_pixels = crate::project::opened(new.take_pending());
+        self.pending_pixels = new.take_pending();
         self.doc = new.doc;
         self.canvas = new.canvas;
         if let (Some(gpu), Some(canvas)) = (self.gpu.as_ref(), self.canvas.as_mut()) {
@@ -3146,13 +3232,14 @@ impl State {
         // opened on its colour, no tile chosen
         scene.tile_chosen = false;
         let Some(mut set) = scene.sets.get_mut(index).and_then(Option::take) else { return };
-        let (w, h) = (self.doc.width(), self.doc.height());
-        let pending = std::mem::replace(&mut self.pending_pixels, crate::project::opened(set.take_pending()));
+        let mut pending = std::mem::replace(&mut self.pending_pixels, set.take_pending());
+        // the next save writes each set's layers where the other's files are: none is left to be
+        // read from there after
+        crate::project::hold_files(&mut pending);
+        crate::project::hold_files(&mut self.pending_pixels);
         let mut old = TextureSet {
-            doc: std::mem::replace(&mut self.doc, set.doc),
             canvas: std::mem::replace(&mut self.canvas, set.canvas),
-            pending: crate::project::opened_pixels(pending, w, h).0,
-            fill: None,
+            ..TextureSet::opened(std::mem::replace(&mut self.doc, set.doc), pending)
         };
         if let Some(gpu) = self.gpu.as_ref() {
             to_waiting(gpu, &mut old);

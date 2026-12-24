@@ -2274,6 +2274,19 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Lights a model by the environment it was last lit by (an asset in environments/), read off the main thread: without one its metal shows dark. */
+    private fun lightModel(s: CanvasSession) {
+        if (s.modelInfo() == null) return
+        val assets = getApplication<Application>().assets
+        viewModelScope.launch {
+            for (name in listOfNotNull(s.modelEnvironment(), "mountain")) {
+                val hdr = withContext(Dispatchers.IO) { runCatching { assets.open("environments/$name.hdr").use { it.readBytes() } }.getOrNull() }
+                if (session !== s) return@launch
+                if (hdr != null && s.setModelEnvironment(name, hdr)) return@launch
+            }
+        }
+    }
+
     private fun start(then: () -> Unit = {}, failed: () -> Unit = {}, make: () -> Pair<CanvasSession, String>) {
         if (busy || session != null) return
         busy = true
@@ -2312,6 +2325,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             if (safeMode == null) plugins.apply(made.first) else askSafeMode(safeMode)
             giveKeptColours(made.first)
             session = made.first
+            lightModel(made.first)
             // brush files brought in while no canvas was open, in either interface
             addPendingBrushes()
             guide = made.first.guide()
