@@ -975,8 +975,8 @@ final class CanvasModel {
         }
     }
 
-    func deleteLibrary(_ i: Int) {
-        let shown = brushLibraries
+    /// Deletes the library that was at `i` among `shown` when its Delete was tapped.
+    func deleteLibrary(_ i: Int, of shown: [BrushLibraryInfo]) {
         let current = shown.indices.contains(i) && shown[i].current
         // (one asked for just before may have come into use by then)
         libraryWork(changed: current || librariesChanging > 0, failure: tr("The library couldn't be deleted.")) { session in

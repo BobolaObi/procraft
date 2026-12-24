@@ -547,13 +547,14 @@ impl Library {
 
     /// Brushes read meanwhile added to the library, each batch's set shown: whether any came in,
     /// and whether to say so. Not while the library holds brushes or sets by their places (a
-    /// menu, a question, a set being renamed, a brush pressed, the studio asked for or open:
-    /// `studio_open`), which brushes added at the top would move; they wait for that to end.
+    /// menu, a question, a set being renamed, a brush or a set pressed, the studio asked for or
+    /// open: `studio_open`), which brushes added at the top would move; they wait for that to end.
     pub fn added(&mut self, session: &CanvasSession, studio_open: bool) -> Vec<Added> {
         let holding = self.modal()
             || self.renaming_set.is_some()
             || self.renaming_brush.is_some()
             || self.press.is_some()
+            || self.set_press.is_some()
             || self.studio.is_some();
         if studio_open || holding {
             return Vec::new();
@@ -3577,5 +3578,26 @@ mod tests {
         }
         assert!((f.top() - start).abs() < 3.0, "the list moved {}", f.top() - start);
         assert!(f.library.slid.values().any(|s| *s < 0.0) || f.library.swiped.is_some(), "the brush didn't slide");
+    }
+
+    /// Brushes read meanwhile wait while a set is held: a set of theirs put in at the top moved every
+    /// place, and the set let go of was another than the one dragged.
+    #[test]
+    fn brushes_read_while_a_set_is_dragged_wait_until_it_is_let_go() {
+        let mut f = Finger::new();
+        let (done, importing) = std::sync::mpsc::channel();
+        f.library.importing.push((importing, false));
+        done.send((Some(Vec::new()), Vec::new())).unwrap();
+        let mut rows = f.library.set_rects.iter().map(|(_, r)| r.center());
+        let set = rows.find(|c| (150.0..550.0).contains(&c.y)).expect("a set in sight");
+        f.down(set);
+        std::thread::sleep(HOLD + Duration::from_millis(50));
+        f.frame(Vec::new());
+        assert!(f.library.set_press.is_some_and(|p| p.lifted), "not lifted");
+        assert!(f.library.added(&f.session, false).is_empty(), "added under the drag");
+        assert!(f.library.importing(), "they wait");
+        f.up(set);
+        assert_eq!(f.library.added(&f.session, false).len(), 1);
+        assert!(!f.library.importing());
     }
 }

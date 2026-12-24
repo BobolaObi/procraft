@@ -184,6 +184,19 @@ internal fun samePlaceStill(was: List<BrushSetInfo>, now: List<BrushSetInfo>, se
  */
 internal suspend fun <T> afterWrites(writes: Mutex, read: () -> T): T = writes.withLock { read() }
 
+/**
+ * A video's [count] frames taken in turn by [take] (whether there was room for it; null: no frame there) while the artwork
+ * they go into is [open]: left meanwhile, the rest stay out of it (it was saved without them, and another may be open).
+ * Whether there was no room for them all.
+ */
+internal fun takeFrames(count: Int, open: () -> Boolean, take: (Int) -> Boolean?): Boolean {
+    for (i in 0 until count) {
+        if (!open()) return false
+        if (take(i) == false) return true
+    }
+    return false
+}
+
 /** Whether library [index] is [now] the one it was as a change to it was asked for ([was]), which waited for the libraries' files (see [samePlaceStill]). */
 internal fun sameLibraryStill(was: List<String>, now: List<String>, index: Int): Boolean =
     index in was.indices && was.size == now.size && was[index] == now[index]
@@ -4517,6 +4530,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         closeSelecting()
         endAdjustment(true)
         val s = session ?: return
+        endEditors()
         noteTime()
         keepChoices(s)
         val dir = artworkDir ?: return leave(s, null, saved = false, then)
@@ -4524,6 +4538,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         closingSaves.incrementAndGet()
         viewModelScope.launch {
             val outcome = try {
+                // the last letters typed are drawn into their layer first
+                textJob?.join()
                 withContext(Dispatchers.IO) { s.saveToLeave(dir.path) }
             } finally {
                 closingSaves.decrementAndGet()
@@ -4548,6 +4564,20 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /**
+     * What is open over the whole canvas ends with the artwork it is about (a file opened from another app leaves the
+     * artwork whatever is open): the brush studio, the guide editor and the text being typed kept, a crop let go. Left as
+     * they were they stood over the next artwork, where the studio's Cancel deleted that one's brush in use.
+     */
+    private fun endEditors() {
+        if (studioOpen) studioClosed(true)
+        endCrop(false)
+        if (guideEditing) closeGuideEditor(true)
+        // (the core ends the text itself as it saves)
+        textInfo = null
+        textStyleOpen = false
     }
 
     /** Stays on the artwork that couldn't be saved (the default). */
@@ -5853,6 +5883,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         if (type == "image/gif" || withContext(Dispatchers.IO) { fileName(uri) }?.endsWith(".gif", ignoreCase = true) == true) {
             val bytes = withContext(Dispatchers.IO) { runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() }
             val done = bytes?.let { withContext(Dispatchers.Default) { runCatching { s.insertGifFrames(it, private) }.getOrNull() } }
+            if (session !== s) return false
             if (done != null) {
                 if (done.added == 0u) {
                     message = if (done.full) noRoom() else tr("This picture can't be opened.")
@@ -5865,6 +5896,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val image = withContext(Dispatchers.IO) { decodePicture(uri, io.github.artcraftandroid.procraft.ui.CanvasSpace.p3) }
+        // the artwork left while the picture was read: it isn't put on the one open now, nor that one transformed
+        if (session !== s) return false
         if (image == null) {
             message = tr("This picture can't be opened.")
             return false
@@ -5937,16 +5970,13 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 retriever.setDataSource(getApplication<Application>(), uri)
                 val ms = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 val count = (ms * fps / 1000L).toInt().coerceIn(1, MAX_VIDEO_FRAMES)
-                for (i in 0 until count) {
+                full = takeFrames(count, { session === s }) { i ->
                     val us = i * 1_000_000L / fps
-                    val frame = retriever.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
-                    val image = frameImage(frame)
-                    frame.recycle()
-                    if (s.insertFrame(image, private) == null) {
-                        full = true
-                        break
+                    retriever.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST)?.let { frame ->
+                        val image = frameImage(frame)
+                        frame.recycle()
+                        (s.insertFrame(image, private) != null).also { if (it) added++ }
                     }
-                    added++
                 }
             } catch (e: Exception) {
                 AppLog.e("ProCraft", "a video's frames", e)
@@ -5954,6 +5984,8 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
                 retriever.release()
             }
         }
+        // the artwork left meanwhile: nothing of this is another one's
+        if (session !== s) return false
         if (added == 0) {
             message = if (full) noRoom() else tr("This video can't be opened.")
             return false

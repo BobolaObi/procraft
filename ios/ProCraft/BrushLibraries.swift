@@ -448,6 +448,8 @@ private struct LibrariesMenus: View {
                 cardMenu(i, frame: frame)
             }
         }
+        // a card's menu goes by its place, which a copy made meanwhile moves
+        .onChange(of: model.brushLibraries.map(\.name)) { _, _ in closeAll() }
     }
 
     private func closeAll() {
@@ -534,8 +536,10 @@ private struct LibrariesMenus: View {
                 MenuLine(gap: 11)
                 MenuRow(icon: PcIcons.menuTrash, label: tr("Delete"), ink: Pc.menuDanger) {
                     closeAll()
+                    // as the cards are now: they may move while the question is up
+                    let shown = model.brushLibraries
                     model.question = Question(title: tr("Delete this library?"), message: tr("Its sets and brushes go with it.")) {
-                        model.deleteLibrary(i)
+                        model.deleteLibrary(i, of: shown)
                     }
                 }
             }

@@ -695,19 +695,22 @@ impl Interface {
         // looked at again soon while an insert is read, or brushes made
         let brushes_coming = self.brushes_added(session);
         // the autosave told of when it fails (once until a save works again; the storage full once
-        // until there is room, whichever meets it first), the palettes too
-        if let Some(said) = session.take_save_failure().and_then(procraft_core::save_failure_to_tell) {
+        // until there is room, whichever meets it first), the palettes too. Not under a page no
+        // notice shows over (the brush studio, a replay...): told unseen there, it was never told
+        // again, and hours went unsaved; it waits for the page to close
+        let seen = self.canvas_shown() || self.editor_open();
+        if seen && let Some(said) = session.take_save_failure().and_then(procraft_core::save_failure_to_tell) {
             self.overlays.notice(said, true);
         }
         // a crop or a smudge the GPU had no memory for
-        if let Some(why) = session.take_failure() {
+        if seen && let Some(why) = session.take_failure() {
             self.overlays.notice(why, true);
         }
         // text a transform distorted or warped, rasterized as it ended
         if let Some(said) = self.transform.take_told() {
             self.overlays.notice(said, true);
         }
-        if self.colours.palettes.take_failure().is_some() {
+        if seen && self.colours.palettes.take_failure().is_some() {
             self.overlays.notice(tr("The palettes couldn't be kept."), true);
         }
         // a mask current paints with masks' own colour
@@ -6538,6 +6541,42 @@ mod tests {
         w.key_with(Key::Escape, Modifiers::NONE);
         w.frame();
         assert_eq!(w.ui.open, None, "Escape is the panel's again");
+    }
+
+    /// A save that fails under the brush studio, where no notice shows, is told once it closes: told
+    /// there it was over unseen, and isn't told again while saves go on failing. Palettes too.
+    #[test]
+    fn a_failed_save_under_the_brush_studio_is_told_once_it_closes() {
+        let Some(mut w) = Window::open(vec2(1200.0, 800.0), false) else { return };
+        // a file where their folder would be: nothing can be saved there
+        let blocked = std::env::temp_dir().join(format!("procraft-ui-blocked-{}", std::process::id()));
+        std::fs::write(&blocked, b"not a folder").unwrap();
+        let palettes = blocked.join("palettes.json").to_string_lossy().into_owned();
+        w.ui.colours.palettes = procraft_core::Palettes::open(palettes);
+        let ctx = w.ctx.clone();
+        w.ui.studio.begin(&ctx, &w.session, None);
+        w.frame();
+        w.ui.colours.palettes.add();
+        w.frame();
+        assert!(w.ui.colours.palettes.take_failure().is_some(), "taken with nowhere to show it");
+        // the artwork's, a few seconds after it changes: the studio stays open well past that and as
+        // long as a notice shows
+        Arc::clone(&w.session).start_autosave(blocked.to_string_lossy().into_owned());
+        w.session.add_layer();
+        for _ in 0..70 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            w.frame();
+        }
+        w.session.studio_end(false);
+        w.ui.studio.open = false;
+        let told = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            w.frame();
+            w.text_at(tr("This artwork couldn't be saved.")).is_some()
+        });
+        w.session.stop_autosave();
+        let _ = std::fs::remove_file(&blocked);
+        assert!(told, "never told");
     }
 
     /// The Brush Studio, the settings and the other pages over the canvas leave the artwork alone
