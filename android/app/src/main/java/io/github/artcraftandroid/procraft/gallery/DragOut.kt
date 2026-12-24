@@ -105,7 +105,9 @@ fun exportArtwork(
     val started = android.os.SystemClock.uptimeMillis()
     var step = "opening it"
     val why: String? = try {
-        CanvasSession.openToRead(dir.path).use { s ->
+        // (a model's artwork whole, as sharing it open does: a package would leave the model out)
+        if (format == CanvasViewModel.OWN_LABEL && io.github.artcraftandroid.procraft.core.shareModelArtwork(dir.path, out.path)) null
+        else CanvasSession.openToRead(dir.path).use { s ->
             // (made ready first: a Cancel from here stops it)
             s.resetExportProgress()
             opened(s)

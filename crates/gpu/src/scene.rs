@@ -98,7 +98,7 @@ const FLOOR_CELL: f32 = 1.0;
 const CUBE_SIDE: f32 = 0.8;
 
 /// A light shining on the model: its place (in the framing's units from the model's middle, along
-/// the world's axes), its colour (linear RGB) and its intensity (0 to 1; its radiance is the
+/// the studio's axes: see [`MeshView::light_turn`]), its colour (linear RGB) and its intensity (0 to 1; its radiance is the
 /// intensity^4 x 50 of its colour).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {
@@ -138,6 +138,8 @@ struct ViewUniform {
     projection: [f32; 4],
     convert: [[f32; 4]; 3],
     counts: [f32; 4],
+    /// The environment's axes from the camera's (rows).
+    turn: [[f32; 4]; 3],
 }
 
 #[repr(C)]
@@ -350,6 +352,9 @@ pub struct MeshView {
     studio_draw: Option<StudioDraw>,
     /// The lights it is lit by (at most [`MOST_LIGHTS`]).
     pub lights: Vec<Light>,
+    /// The light (the lights and the environment) stays with the camera as the model is turned:
+    /// it shines as it did seen from the studio's camera turned so (a unit quaternion).
+    pub light_turn: [f32; 4],
     /// A channel with nothing painted in it.
     blank: wgpu::TextureView,
     /// Each submesh's part and its run of indices, and whether it is hidden.
@@ -835,6 +840,7 @@ impl MeshView {
             floor: mesh.bounds().map_or(-1.0, |(lo, _)| lo[1]),
             studio_draw: None,
             lights: Light::DEFAULTS.to_vec(),
+            light_turn: UNTURNED,
             blank,
             submeshes: mesh.submeshes.iter().map(|m| (m.part, (m.first * 3) as u32, (m.count * 3) as u32)).collect(),
             hidden: vec![false; mesh.submeshes.len()],
@@ -1392,14 +1398,18 @@ impl MeshView {
         let Some((_, depth_view)) = self.depths.get(at) else { return };
         let aspect = width as f32 / height as f32;
         let view = look_at(orbit.eye(), orbit.target, orbit.up());
-        // the lights stand about the model in the world, seen from the camera
+        // the lights stand about the model, seen as from the studio's camera (itself, in the studio)
+        let turn = studio.map_or(self.light_turn, |o| o.rotation);
+        let back = [-turn[0], -turn[1], -turn[2], turn[3]];
+        let middle = transform(view, self.middle);
         let mut lights = [[0.0; 4]; MOST_LIGHTS];
         let mut radiances = [[0.0; 4]; MOST_LIGHTS];
         let shown = self.lights.len().min(MOST_LIGHTS);
-        for (k, (light, w)) in self.lights.iter().zip(&light_worlds).enumerate() {
+        for (k, light) in self.lights.iter().enumerate() {
             let radiance = light.intensity.clamp(0.0, 1.0).powi(4) * 50.0;
             if let (Some(l), Some(r)) = (lights.get_mut(k), radiances.get_mut(k)) {
-                *l = transform(view, *w);
+                let [x, y, z] = rotate_by(back, light.place.map(|p| p * self.unit));
+                *l = [middle[0] + x, middle[1] + y, middle[2] + z, 1.0];
                 *r = [light.color[0] * radiance, light.color[1] * radiance, light.color[2] * radiance, 0.0];
             }
         }
@@ -1414,6 +1424,10 @@ impl MeshView {
             projection: [f / aspect, f, 0.0, 0.0],
             convert: self.convert.map_or([[0.0; 4]; 3], |m| m.map(|r| [r[0], r[1], r[2], 1.0])),
             counts: [shown as f32, 0.0, 0.0, 0.0],
+            turn: {
+                let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| rotate_by(turn, axis));
+                [[x[0], y[0], z[0], 0.0], [x[1], y[1], z[1], 0.0], [x[2], y[2], z[2], 0.0]]
+            },
         };
         gpu.queue.write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&uniform));
         // the surround's grid where no environment shows

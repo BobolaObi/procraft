@@ -371,6 +371,7 @@ final class ModelScene {
             setExposure(kept.exposure)
             setEnvironmentShown(kept.shown)
             session.setModelLights(lights: kept.lights)
+            session.putBackLightTurn()
         }
         session.setLightingStudio(open: false)
         lights = session.modelLights()

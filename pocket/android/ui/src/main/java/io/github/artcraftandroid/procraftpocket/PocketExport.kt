@@ -487,6 +487,9 @@ class PocketExports(private val scope: CoroutineScope, private val app: Applicat
     /** Told of each time-lapse video made, its file and the artwork's name, off the main thread (the plugins' folders hear of it). */
     var timeLapseMade: (path: String, name: String) -> Unit = { _, _ -> }
 
+    /** The open artwork's folder; null with none open. */
+    var dirOf: () -> String? = { null }
+
     /** The export under way shows the open ring (a time-lapse video), not the disc. */
     var ring by mutableStateOf(false)
         private set
@@ -633,7 +636,12 @@ class PocketExports(private val scope: CoroutineScope, private val app: Applicat
     private fun writeStill(s: CanvasSession, kind: StillExport, quality: Int, folder: File): List<File> {
         val file = File(folder, stillFileName(s.name(), kind))
         when (kind) {
-            StillExport.Package -> s.exportPackage(file.path, System.nanoTime().toULong(), null)
+            StillExport.Package -> {
+                // (a model's artwork whole: a package would leave the model out)
+                val dir = dirOf()
+                if (dir != null && io.github.artcraftandroid.procraft.core.holdsModel(dir)) s.exportModelArtwork(dir, file.path)
+                else s.exportPackage(file.path, System.nanoTime().toULong(), null)
+            }
             StillExport.Psd -> s.exportPsd(file.path)
             StillExport.Pdf -> s.exportPdf(file.path, false, quality.toUByte())
             StillExport.Jpeg -> s.exportJpeg(file.path)

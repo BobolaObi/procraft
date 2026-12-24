@@ -15,17 +15,17 @@ use sample::{Item, Package, SQUARES, painted, picture, squares};
 const SIDE: u32 = 96;
 
 /// A folder of the test's own, empty, taken away with it.
-struct Folder(PathBuf);
+pub(in crate::scene3d) struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(in crate::scene3d) fn new(name: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("procraft-3d-package-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Folder(dir)
     }
 
-    fn at(&self, name: &str) -> String {
+    pub(in crate::scene3d) fn at(&self, name: &str) -> String {
         self.0.join(name).to_string_lossy().into_owned()
     }
 }
@@ -150,6 +150,8 @@ fn a_3d_artworks_package_opens_lit_and_seen_as_it_was_left() {
     assert!(alike(&orbit.target, &[0.0, 0.0, -0.5]), "{:?}", orbit.target);
     assert!((orbit.distance - 6.0).abs() < 1e-4);
     assert!(alike(&orbit.right(), &[0.0, 0.0, -1.0]) && alike(&orbit.up(), &[0.0, 1.0, 0.0]));
+    // and lit as seen from behind it
+    assert_eq!(s.shared.lock().scene.as_ref().unwrap().light_turn, Some([0.0, 1.0, 0.0, 0.0]));
 }
 
 #[test]
@@ -304,7 +306,7 @@ fn a_hue_is_found_along_the_hue_bar() {
 }
 
 /// Gives `s` a GPU and a window `side` square; false if there is none here.
-fn shown(s: &CanvasSession, side: u32) -> bool {
+pub(in crate::scene3d) fn shown(s: &CanvasSession, side: u32) -> bool {
     let gpu = match Gpu::headless() {
         Ok(g) => g,
         Err(e) => {
@@ -319,7 +321,7 @@ fn shown(s: &CanvasSession, side: u32) -> bool {
     true
 }
 
-fn look_from(s: &CanvasSession, orbit: Orbit) {
+pub(in crate::scene3d) fn look_from(s: &CanvasSession, orbit: Orbit) {
     let mut st = s.shared.lock();
     let scene = st.scene.as_mut().unwrap();
     scene.orbit = Some(orbit);
@@ -329,7 +331,7 @@ fn look_from(s: &CanvasSession, orbit: Orbit) {
 }
 
 /// A frame of `s`'s model, `side` square (RGBA8).
-fn frame(s: &CanvasSession, side: u32) -> Vec<u8> {
+pub(in crate::scene3d) fn frame(s: &CanvasSession, side: u32) -> Vec<u8> {
     let mut guard = s.shared.lock();
     let st = &mut *guard;
     let format = wgpu::TextureFormat::Rgba8Unorm;

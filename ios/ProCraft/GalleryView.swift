@@ -100,6 +100,15 @@ struct GalleryShare {
     let artworks: [GalleryArtwork]
     let from: CGRect?
     var group = GalleryModel.groupName
+    /// Whether one of them is a model's.
+    let ofModel: Bool
+
+    init(artworks: [GalleryArtwork], from: CGRect?, group: String = GalleryModel.groupName) {
+        self.artworks = artworks
+        self.from = from
+        self.group = group
+        ofModel = artworks.contains { holdsModel(dir: $0.dir) }
+    }
 }
 
 /// The gallery: its title and buttons, then the artworks kept on the iPad (the core's store, in the

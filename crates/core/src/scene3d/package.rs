@@ -17,7 +17,7 @@ use procraft_gpu::{MOST_LIGHTS, Orbit};
 use super::{
     DEFAULT_TEXTURE_SIZE, FARTHEST, HUE_STOPS, MOST_EXPOSURE, MOST_TEXTURE_SIZE, MeshLook, ModelFile, ModelLight,
     ModelSource, NEAREST, Pixels, Scene, TextureSet, base_layer, companions, hue_color, mesh_error_text, opaque,
-    read_model,
+    read_model, unit_turn,
 };
 use crate::project::{Opened, file_error, png_of};
 use crate::{CanvasSession, MobileError};
@@ -272,12 +272,8 @@ fn look_of(mesh: &Mesh, places: &[Option<usize>], sets: &[PackedSet]) -> MeshLoo
 fn orbit_of(mesh: &Mesh, camera: PackedCamera) -> Option<Orbit> {
     let framed = Orbit::framing(mesh);
     let unit = Orbit::unit(mesh);
-    let length = camera.rotation.iter().map(|v| v * v).sum::<f32>().sqrt();
-    if !(length > 1e-3 && length.is_finite()) {
-        return None;
-    }
     let turned = Orbit {
-        rotation: camera.rotation.map(|v| v / length),
+        rotation: unit_turn(camera.rotation)?,
         distance: camera.distance.clamp(NEAREST, FARTHEST) * unit,
         ..framed
     };
@@ -305,6 +301,7 @@ fn light(scene: &mut Scene, packed: &PackedScene) {
         scene.exposure = exposure.clamp(0.0, MOST_EXPOSURE);
     }
     scene.environment_shown = packed.environment_shown.unwrap_or(true);
+    scene.light_turn = packed.light_turn.and_then(unit_turn);
     scene.paint_through = packed.paint_through.unwrap_or(false);
 }
 
@@ -344,4 +341,4 @@ fn hue_of([r, g, b]: [f32; 3]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

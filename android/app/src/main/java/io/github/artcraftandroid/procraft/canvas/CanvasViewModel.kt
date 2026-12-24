@@ -3304,6 +3304,7 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
             changeExposure(kept.exposure)
             changeEnvironmentShown(kept.shown)
             s?.setModelLights(kept.lights)
+            s?.putBackLightTurn()
         }
         s?.setLightingStudio(false)
         modelLights = s?.modelLights() ?: emptyList()

@@ -136,9 +136,10 @@ private val PICTURE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp
 /** The longest side a picture is read at (a larger one is read smaller). */
 const val PICTURE_MOST_SIDE = 8192
 
-/** Artwork [dir] written as [format] at [out]: false if it couldn't be. */
+/** Artwork [dir] written as [format] at [out]: false if it couldn't be. A 3D one in our own format is whole, its model too. */
 fun writeArtwork(dir: String, format: String, out: File): Boolean = runCatching {
-    CanvasSession.openToRead(dir).use { s ->
+    if (format == "ProCraft" && io.github.artcraftandroid.procraft.core.shareModelArtwork(dir, out.path)) true
+    else CanvasSession.openToRead(dir).use { s ->
         s.resetExportProgress()
         if (!s.prepareOffscreen()) return@use false
         when (format) {

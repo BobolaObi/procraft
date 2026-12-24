@@ -112,6 +112,9 @@ pub struct PackedScene {
     pub environment_shown: Option<bool>,
     pub paint_through: Option<bool>,
     pub camera: Option<PackedCamera>,
+    /// How the camera it was lit through is turned (as [`PackedCamera::rotation`]): the light
+    /// stays with the camera, as it was seen from there.
+    pub light_turn: Option<[f32; 4]>,
 }
 
 /// A light: its place about the model's middle, where the model's largest side is 4; its colour's
@@ -471,13 +474,17 @@ fn read_scene(scene: &Object<'_>) -> PackedScene {
         .and_then(|v| v.real())
         .map(|v| v as f32)
         .filter(|v| v.is_finite());
-    let camera = scene.object("cameraManager").and_then(|m| m.object("canvasCamera")).and_then(|c| {
-        let [i, j, k] = three(&c, ["cameraRotationX", "cameraRotationY", "cameraRotationZ"])?;
+    let rotation = |c: &Object<'_>| -> Option<[f32; 4]> {
+        let [i, j, k] = three(c, ["cameraRotationX", "cameraRotationY", "cameraRotationZ"])?;
+        Some([i, j, k, number(c, "cameraRotationW")?])
+    };
+    let cameras = scene.object("cameraManager");
+    let camera = cameras.as_ref().and_then(|m| m.object("canvasCamera")).and_then(|c| {
         let offset = three(&c, ["cameraPostPivotOffsetX", "cameraPostPivotOffsetY", "cameraPostPivotOffsetZ"]);
         Some(PackedCamera {
             centre: three(&c, ["cameraCenterX", "cameraCenterY", "cameraCenterZ"])?,
             offset: offset.unwrap_or_default(),
-            rotation: [i, j, k, number(&c, "cameraRotationW")?],
+            rotation: rotation(&c)?,
             distance: number(&c, "cameraZoom").filter(|z| *z > 0.0)?,
         })
     });
@@ -488,6 +495,7 @@ fn read_scene(scene: &Object<'_>) -> PackedScene {
         environment_shown: environment.as_ref().and_then(|e| e.bool("environmentVisibleKey")),
         paint_through: scene.bool("paintThroughMesh"),
         camera,
+        light_turn: cameras.and_then(|m| m.object("lightingStudioCamera")).and_then(|c| rotation(&c)),
     }
 }
 

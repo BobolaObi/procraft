@@ -310,6 +310,8 @@ pub struct Gallery {
     /// Share's formats, open for these artworks, beside a swiped artwork's Share (or under
     /// Select's, where it last was).
     sharing: Option<(Vec<GalleryArtwork>, Option<Rect>, String)>,
+    /// The folders of the artworks Share last looked at, and whether one of them is a model's.
+    share_models: (Vec<String>, bool),
     share_button: Rect,
     /// The title row as last laid out for the window (what More's list holds), and where More is.
     header_fit: Option<GalleryHeaderFit>,
@@ -481,6 +483,7 @@ impl Gallery {
             restore_alert: crate::alert::Alert::default(),
             dragged: egui::Vec2::ZERO,
             sharing: None,
+            share_models: (Vec::new(), false),
             share_button: Rect::NOTHING,
             header_fit: None,
             more_button: Rect::NOTHING,
@@ -1946,6 +1949,13 @@ impl Gallery {
     fn formats(&mut self, ctx: &egui::Context, look: &mut Look, screen: Rect) -> Option<Asked> {
         let (list, from, group) = self.sharing.clone()?;
         let (width, n) = (FORMATS_WIDTH, SHARE_ROWS.len() as f32);
+        // (the other package holds no model: greyed, as Share is with one open)
+        let ids = list.iter().map(|a| a.dir.as_str()).collect::<Vec<_>>();
+        if self.share_models.0 != ids {
+            let any = list.iter().any(|a| procraft_core::holds_model(a.dir.clone()));
+            self.share_models = (ids.into_iter().map(str::to_owned).collect(), any);
+        }
+        let models = self.share_models.1;
         let height = 55.0 + 40.0 * n + (n - 1.0) + 10.0;
         let (rect, arrow) = match from {
             Some(pill) => {
@@ -2005,6 +2015,7 @@ impl Gallery {
             for (i, format) in SHARE_ROWS.into_iter().enumerate() {
                 let row =
                     Rect::from_min_size(pos2(group.left(), group.top() + 41.0 * i as f32), vec2(group.width(), 40.0));
+                let off = models && matches!(format, ShareRow::Still(crate::files::Format::Package));
                 if i > 0 {
                     let line = Rect::from_min_size(pos2(row.left(), row.top() - 1.0), vec2(row.width(), 1.0));
                     ui.painter().rect_filled(line, 0, argb(ACTIONS_SEPARATOR));
@@ -2016,9 +2027,9 @@ impl Gallery {
                     format.name(),
                     17.0,
                     Weight::Regular,
-                    ink,
+                    if off { argb(ACTIONS_DISABLED) } else { ink },
                 );
-                if ui.interact(row, ui.scope_id().with(("format", i)), Sense::click()).clicked() {
+                if ui.interact(row, ui.scope_id().with(("format", i)), Sense::click()).clicked() && !off {
                     chosen = Some(format);
                 }
             }

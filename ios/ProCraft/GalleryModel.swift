@@ -1041,6 +1041,10 @@ final class GalleryModel {
         let began = Date()
         let session: CanvasSession
         do {
+            // (a model's artwork whole, as sharing it open does: a package would leave the model out)
+            if format == "ProCraft", try shareModelArtwork(dir: a.dir, path: url.path) {
+                return true
+            }
             session = try CanvasSession.open(dir: a.dir)
         } catch {
             AppLog.warn("ProCraft", "an artwork couldn't be opened to be written as \(format): \(error)")

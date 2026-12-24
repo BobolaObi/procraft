@@ -94,6 +94,7 @@ fn a_3d_artworks_package_says_how_it_is_lit_and_seen() {
             rotation: [0.0, half, 0.0, half],
             distance: 6.0,
         }),
+        light_turn: Some([0.0, 1.0, 0.0, 0.0]),
     };
     assert_eq!(scene, want);
 }

@@ -179,7 +179,7 @@ impl Writer {
 
     /// Two lights, `kind`'s environment two and a half times as bright and not shown, painting
     /// through the mesh, and the camera a quarter turn round the model's right side, 6 off, its
-    /// middle half a length to the camera's right.
+    /// middle half a length to the camera's right; lit as seen from behind the model.
     fn scene(&mut self, kind: i64) -> Value {
         let reals = |all: &[(&'static str, f64)]| all.iter().map(|&(k, v)| (k, Value::Real(v))).collect::<Vec<_>>();
         let mut light = |at: [f64; 3], hue: f64, saturation: f64, intensity: f64| {
@@ -228,7 +228,16 @@ impl Writer {
             ("cameraPostPivotOffsetZ", 0.0),
         ]);
         let camera = self.archive.object(&["ValkyrieCamera", "NSObject"], camera);
-        let cameras = self.archive.object(&["ValkyrieCameraManager", "NSObject"], vec![("canvasCamera", camera)]);
+        let studio = reals(&[
+            ("cameraRotationX", 0.0),
+            ("cameraRotationY", 1.0),
+            ("cameraRotationZ", 0.0),
+            ("cameraRotationW", 0.0),
+            ("cameraZoom", 20.0),
+        ]);
+        let studio = self.archive.object(&["ValkyrieCamera", "NSObject"], studio);
+        let cameras = vec![("canvasCamera", camera), ("lightingStudioCamera", studio)];
+        let cameras = self.archive.object(&["ValkyrieCameraManager", "NSObject"], cameras);
         let scene = vec![
             ("lights", lights),
             ("environment_ALPHA", environment),

@@ -157,6 +157,7 @@ impl LightingStudio {
             session.set_model_exposure(kept.exposure);
             session.set_model_environment_shown(kept.shown);
             session.set_model_lights(kept.lights);
+            session.put_back_light_turn();
         }
         session.set_lighting_studio(false);
         self.kept = None;

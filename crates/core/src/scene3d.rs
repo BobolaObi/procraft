@@ -28,6 +28,8 @@ use procraft_gpu::{
 use crate::project::{Opened, THUMBNAIL_SIDE, file_error, pixels_hash, read_png, write_atomically, write_png};
 use crate::{CanvasSession, MobileError, PenSample, PointerKind, State, ToolKind};
 
+#[cfg(test)]
+mod light_tests;
 pub(crate) mod package;
 
 /// How far a one-finger drag turns the model: this many radians across the window's shorter
@@ -461,6 +463,40 @@ fn zip_folder(zip: &mut procraft_engine::zip::ZipWriter, root: &Path, dir: &Path
     Ok(())
 }
 
+/// The folder `dir` zipped into one file at `path`.
+fn write_zipped(dir: &Path, path: &str) -> Result<(), MobileError> {
+    let mut zip = procraft_engine::zip::ZipWriter::new();
+    zip_folder(&mut zip, dir, dir).map_err(|e| file_error(crate::message!("saving"), e))?;
+    let bytes = zip.finish();
+    write_atomically(Path::new(path), |p| {
+        crate::storage::write(p, &bytes).map_err(|e| file_error(crate::message!("saving"), e))
+    })
+}
+
+/// Whether the artwork saved in `dir` is a model's: of the layered packages, only ours holds it.
+#[uniffi::export]
+pub fn holds_model(dir: String) -> bool {
+    let names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    is_model_artwork(names.iter().map(String::as_str))
+}
+
+/// The artwork saved in `dir`, if it is a model's, as one file at `path` that comes back whole (as
+/// [`CanvasSession::export_model_artwork`] writes an open one): false, with nothing written, if it
+/// is another.
+#[uniffi::export]
+pub fn share_model_artwork(dir: String, path: String) -> Result<bool, MobileError> {
+    let model = holds_model(dir.clone());
+    if model {
+        write_zipped(Path::new(&dir), &path)?;
+    }
+    Ok(model)
+}
+
 /// Unpacks a model's artwork (see [`CanvasSession::export_model_artwork`]) from file `path` into
 /// the empty folder `dir`: false, with nothing kept, if it isn't one. Nothing goes outside `dir`.
 #[uniffi::export]
@@ -558,6 +594,10 @@ pub(crate) struct Scene {
     lit: bool,
     /// The lights it is lit by, as the interface sets them.
     lights: Vec<ModelLight>,
+    /// How the light is turned against the camera it stays with: the studio's camera as it was
+    /// last turned (none: never). And what it was when the studio opened.
+    light_turn: Option<[f32; 4]>,
+    light_turn_kept: Option<[f32; 4]>,
     /// The Lighting Studio is showing, seen through its own camera (kept while the model is open).
     studio_open: bool,
     studio: Option<Orbit>,
@@ -883,6 +923,8 @@ impl Scene {
             environment_shown: true,
             lit: false,
             lights: Light::DEFAULTS.iter().map(ModelLight::from_gpu).collect(),
+            light_turn: None,
+            light_turn_kept: None,
             studio_open: false,
             studio: None,
             flat_for_tool: false,
@@ -1752,22 +1794,37 @@ impl CanvasSession {
     pub fn set_lighting_studio(&self, open: bool) {
         let mut st = self.shared.lock();
         let Some(scene) = st.scene.as_mut() else { return };
+        if open && !scene.studio_open {
+            scene.light_turn_kept = scene.light_turn;
+        }
         scene.studio_open = open;
         self.shared.frame(&mut st);
     }
 
+    /// The light turned as it was when the studio opened (for its Cancel).
+    pub fn put_back_light_turn(&self) {
+        let mut st = self.shared.lock();
+        let Some(scene) = st.scene.as_mut() else { return };
+        if scene.light_turn != scene.light_turn_kept {
+            scene.light_turn = scene.light_turn_kept;
+            scene.studio = None;
+        }
+        self.shared.frame(&mut st);
+    }
+
     /// A drag of (`dx`, `dy`) window pixels across the studio: its camera goes round the model
-    /// (across) and up or down (along), the model upright.
+    /// (across) and up or down (along), the model upright. The light on the model turns with it.
     pub fn studio_turn(&self, dx: f32, dy: f32) {
         let mut st = self.shared.lock();
         let side = st.window_size.0.min(st.window_size.1).max(1) as f32;
         let Some(scene) = st.scene.as_mut() else { return };
-        let Some(view) = scene.view.as_ref() else { return };
-        let orbit = scene.studio.get_or_insert_with(|| view.studio_orbit());
+        let Some(first) = scene.studio_orbit() else { return };
+        let orbit = scene.studio.get_or_insert(first);
         let (yaw, pitch) = yaw_pitch(orbit);
         let yaw = yaw - dx / side * STUDIO_TURN_PER_SIDE;
         let pitch = (pitch + dy / side * STUDIO_TURN_PER_SIDE).clamp(STUDIO_LOWEST, STUDIO_HIGHEST);
         orbit.rotation = Orbit::rotation_of(yaw, pitch);
+        scene.light_turn = Some(orbit.rotation);
         self.shared.frame(&mut st);
     }
 
@@ -1776,8 +1833,8 @@ impl CanvasSession {
         let mut st = self.shared.lock();
         let Some(scene) = st.scene.as_mut() else { return };
         let unit = Orbit::unit(&scene.mesh);
-        let Some(view) = scene.view.as_ref() else { return };
-        let orbit = scene.studio.get_or_insert_with(|| view.studio_orbit());
+        let Some(first) = scene.studio_orbit() else { return };
+        let orbit = scene.studio.get_or_insert(first);
         if scale.is_finite() && scale > 0.0 {
             orbit.distance = (orbit.distance / scale).clamp(NEAREST * unit * 20.0, FARTHEST * unit * 2.0);
         }
@@ -1790,7 +1847,7 @@ impl CanvasSession {
         let (w, h) = st.window_size;
         let scene = st.scene.as_ref()?;
         let view = scene.view.as_ref()?;
-        let orbit = scene.studio.unwrap_or_else(|| view.studio_orbit());
+        let orbit = scene.studio_orbit()?;
         let gpu_view = scene.lights_view(view);
         (0..gpu_view.lights.len())
             .filter_map(|i| {
@@ -1808,7 +1865,7 @@ impl CanvasSession {
         let (w, h) = st.window_size;
         let scene = st.scene.as_ref()?;
         let view = scene.view.as_ref()?;
-        let orbit = scene.studio.unwrap_or_else(|| view.studio_orbit());
+        let orbit = scene.studio_orbit()?;
         scene.lights_view(view).light_on_screen(&orbit, index as usize, w, h).map(|p| p.to_vec())
     }
 
@@ -1818,11 +1875,13 @@ impl CanvasSession {
         let (w, h) = st.window_size;
         let Some(scene) = st.scene.as_mut() else { return };
         let Some(view) = scene.view.as_ref() else { return };
-        let orbit = scene.studio.unwrap_or_else(|| view.studio_orbit());
+        let Some(orbit) = scene.studio_orbit() else { return };
         let mut moved = scene.lights_view(view);
         moved.move_light(&orbit, index as usize, dx, dy, w, h);
         if let (Some(light), Some(m)) = (scene.lights.get_mut(index as usize), moved.lights.get(index as usize)) {
             [light.x, light.y, light.z] = m.place;
+            // (lit from now on as it is seen here)
+            scene.light_turn = Some(orbit.rotation);
         }
         self.shared.frame(&mut st);
     }
@@ -1910,13 +1969,7 @@ impl CanvasSession {
     /// seen.
     pub fn export_model_artwork(&self, dir: String, path: String) -> Result<(), MobileError> {
         self.save(dir.clone())?;
-        let root = Path::new(&dir);
-        let mut zip = procraft_engine::zip::ZipWriter::new();
-        zip_folder(&mut zip, root, root).map_err(|e| file_error(crate::message!("saving"), e))?;
-        let bytes = zip.finish();
-        write_atomically(Path::new(&path), |p| {
-            crate::storage::write(p, &bytes).map_err(|e| file_error(crate::message!("saving"), e))
-        })
+        write_zipped(Path::new(&dir), &path)
     }
 
     /// Writes the model as a glTF binary at `path`, for a viewer that shows it in the room: as
@@ -2444,6 +2497,9 @@ pub(crate) struct SavedModel {
     environment_shown: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lights: Option<Vec<ModelLight>>,
+    /// How the light is turned against the camera it stays with (i, j, k, real).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    light_turn: Option<[f32; 4]>,
     /// The submeshes hidden, by place.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden: Vec<usize>,
@@ -2578,6 +2634,7 @@ impl State {
                 exposure: (scene.exposure != 1.0).then_some(scene.exposure),
                 environment_shown: (!scene.environment_shown).then_some(false),
                 lights: Some(scene.lights.clone()),
+                light_turn: scene.light_turn,
                 hidden: places(&scene.look.hidden),
                 locked: places(&scene.look.locked),
                 sets_hidden: places(&scene.look.sets_hidden),
@@ -2771,6 +2828,7 @@ pub(crate) fn open_saved_model(dir: &Path, saved: &SavedModel) -> Result<Scene, 
     if let Some(lights) = &saved.lights {
         scene.lights = lights.iter().take(MOST_LIGHTS).map(|l| l.sane()).collect();
     }
+    scene.light_turn = saved.light_turn.and_then(unit_turn);
     let (meshes, sets) = (scene.mesh.submeshes.len(), scene.mesh.parts.len());
     let flags = |places: &[usize], count: usize| (0..count).map(|i| places.contains(&i)).collect();
     let in_set = |i: &usize| scene.set_of(*i) == Some(saved.current.min(sets.saturating_sub(1)));
@@ -3787,9 +3845,16 @@ impl State {
             scene.surface_shown = true;
         }
         view.lights = scene.lights.iter().map(|l| l.to_gpu()).collect();
+        view.light_turn = scene.light_turn.unwrap_or([0.0, 0.0, 0.0, 1.0]);
         let s = crate::SURROUND;
         let clear = [f64::from(s[0]), f64::from(s[1]), f64::from(s[2]), 1.0];
-        let studio = scene.studio_open.then(|| *scene.studio.get_or_insert_with(|| view.studio_orbit()));
+        let turn = scene.light_turn;
+        let studio = scene.studio_open.then(|| {
+            *scene.studio.get_or_insert_with(|| {
+                let first = view.studio_orbit();
+                Orbit { rotation: turn.unwrap_or(first.rotation), ..first }
+            })
+        });
         let Some(target) = target else {
             gpu.queue.submit([encoder.finish()]);
             return;
@@ -3936,7 +4001,22 @@ fn yaw_pitch(orbit: &Orbit) -> (f32, f32) {
     (back[0].atan2(back[2]), back[1].clamp(-1.0, 1.0).asin())
 }
 
+/// `turn` as a unit quaternion, if it is a turn at all.
+fn unit_turn(turn: [f32; 4]) -> Option<[f32; 4]> {
+    let length = turn.iter().map(|v| v * v).sum::<f32>().sqrt();
+    (length > 1e-3 && length.is_finite()).then(|| turn.map(|v| v / length))
+}
+
 impl Scene {
+    /// The studio's camera: where it was left, else as it first opens, turned as the light is
+    /// (once the model has been drawn).
+    fn studio_orbit(&self) -> Option<Orbit> {
+        self.studio.or_else(|| {
+            let first = self.view.as_ref()?.studio_orbit();
+            Some(Orbit { rotation: self.light_turn.unwrap_or(first.rotation), ..first })
+        })
+    }
+
     /// A copy of the view's lights as the scene's lights set them (to project and move them).
     fn lights_view<'a>(&self, view: &'a MeshView) -> LightsView<'a> {
         LightsView { view, lights: self.lights.iter().map(|l| l.to_gpu()).collect() }
@@ -4577,6 +4657,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&unpacked);
         let _ = std::fs::remove_file(&shared);
+    }
+
+    #[test]
+    fn a_saved_models_artwork_is_shared_whole_and_no_other_is() {
+        let folder = std::env::temp_dir().join(format!("procraft-model-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let at = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        let s = CanvasSession::open_model(TWO_MESHES.into(), "two.obj".into(), Vec::new(), "Two".into(), 64).unwrap();
+        s.save(at("model")).unwrap();
+        CanvasSession::new(64, 64).save(at("flat")).unwrap();
+        assert!(crate::holds_model(at("model")));
+        assert!(!crate::holds_model(at("flat")) && !crate::holds_model(at("nothing")));
+
+        assert!(crate::share_model_artwork(at("model"), at("model.procraft")).unwrap());
+        assert_eq!(crate::zip_file_kind(at("model.procraft")), crate::ZipKind::ModelArtwork);
+        assert!(crate::unpack_model_artwork(at("model.procraft"), at("back")));
+        let back = CanvasSession::open(at("back")).unwrap();
+        assert_eq!(back.texture_set_stats().len(), s.texture_set_stats().len());
+        // another artwork is left to the package it is written as
+        assert!(!crate::share_model_artwork(at("flat"), at("flat.procraft")).unwrap());
+        assert!(!folder.join("flat.procraft").exists());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

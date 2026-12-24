@@ -270,7 +270,8 @@ private struct SwipeRow: View {
 }
 
 /// Share's formats: beside a swiped artwork's Share, or under Select's (at `centre`, More's when
-/// Share is in its list). A tap on one shares in it.
+/// Share is in its list). A tap on one shares in it. The other package holds no model: greyed for
+/// a model's artwork, as Share is with one open.
 struct ImageFormats: View {
     let share: GalleryShare
     let screen: CGSize
@@ -300,6 +301,7 @@ struct ImageFormats: View {
     var body: some View {
         let at = place
         let formats = GalleryModel.shareFormats
+        let off = share.ofModel ? "Procreate" : nil // i18n: literal (a file format's name)
         let shape = RoundedRectangle(cornerRadius: 18, style: .circular)
         Popover(width: formatsWidth, arrowX: at.arrowAt, fill: Pc.galleryPopover, side: at.side) {
             VStack(alignment: .leading, spacing: 0) {
@@ -315,11 +317,11 @@ struct ImageFormats: View {
                         }
                         Text(verbatim: formats[i])
                             .font(.system(size: 17))
-                            .foregroundStyle(Pc.panelTitle)
+                            .foregroundStyle(formats[i] == off ? Pc.actionsDisabled : Pc.panelTitle)
                             .padding(.leading, 16)
                             .frame(maxWidth: .infinity, minHeight: formatsRow, maxHeight: formatsRow, alignment: .leading)
                             .contentShape(Rectangle())
-                            .onTapGesture { onPick(formats[i]) }
+                            .onTapGesture { if formats[i] != off { onPick(formats[i]) } }
                     }
                 }
                 .background(shape.fill(Pc.actionsGroup))

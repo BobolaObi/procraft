@@ -1396,6 +1396,12 @@ fn write_artwork_open(
     open: &OpenToExport,
 ) -> Result<(), String> {
     let path = path.to_owned();
+    // a model's artwork whole, as sharing it open does: a package would leave the model out
+    if format == Format::Procraft
+        && procraft_core::share_model_artwork(a.dir.clone(), path.clone()).map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
     let s = CanvasSession::open(a.dir.clone()).map_err(|e| e.to_string())?;
     open.opened(Some(&s));
     let written = (|| {

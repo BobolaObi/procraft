@@ -531,7 +531,7 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
     val timeLapse = PocketTimeLapse(viewModelScope)
 
     /** Actions › Share: the exports of the open artwork and what is open of them. */
-    val exports = PocketExports(viewModelScope, app) { bold, rest -> say(bold, rest) }
+    val exports = PocketExports(viewModelScope, app) { bold, rest -> say(bold, rest) }.also { it.dirOf = { (screen as? PocketScreen.Canvas)?.dir } }
     var replaying by mutableStateOf(false)
 
     /** Text being edited (Add text, a text layer's Edit Text), its edit menu and Edit style's sheet. */
@@ -2082,7 +2082,8 @@ class PocketViewModel(app: Application) : AndroidViewModel(app) {
             }
             val dir = newFolder()
             val title = name?.substringBeforeLast('.')?.trim()?.ifBlank { null } ?: tr("Untitled Artwork")
-            val ok = when (importKind(name, context.contentResolver.getType(uri), head)) {
+            val model = zip != null && io.github.artcraftandroid.procraft.core.unpackModelArtwork(zip.path, dir)
+            val ok = model || when (importKind(name, context.contentResolver.getType(uri), head)) {
                 ImportKind.Psd -> copyIn(context, uri)?.let { f -> try { importPsdFile(f, dir, title) } finally { f.delete() } } ?: false
                 ImportKind.Picture -> readPicture(context, uri)?.let { image ->
                     runCatching {
