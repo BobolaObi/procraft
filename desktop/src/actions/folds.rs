@@ -13,7 +13,7 @@ const FOOT_BUTTON: f32 = 44.0;
 /// gear's at its right.
 const FOOT_ICON: f32 = 24.0;
 const TRASH_INK: f32 = 3.0;
-const GEAR_INK: f32 = 2.5;
+const GEAR_INK: f32 = 2.875;
 
 /// Whether `plugin` has anything of its own to unfold: settings, or something it does when tapped.
 pub(super) fn has_settings(plugin: &PluginInfo) -> bool {
@@ -26,8 +26,8 @@ pub(super) fn acts(plugin: &PluginInfo) -> bool {
     plugin.on && plugin.problem.is_none()
 }
 
-/// Which plugins' settings are unfolded: none as the list opens; a plugin turned on or off leaves
-/// its own as they are.
+/// Which plugins' settings are unfolded: none as the list opens; one's own open as it is turned on
+/// and close as it is turned off, and its gear opens and closes them whenever it is clicked.
 #[derive(Default)]
 pub(super) struct Folds {
     open: std::collections::HashSet<String>,
@@ -48,6 +48,17 @@ impl Folds {
         self.still = crate::colour_drop::reduce_motion();
         if has_settings(plugin) && !self.open.remove(&plugin.id) {
             self.open.insert(plugin.id.clone());
+        }
+    }
+
+    /// Plugin `id` was turned `on` or off: its settings open with it, and close with it (those it has
+    /// only once it runs, as they come).
+    pub(super) fn switched(&mut self, id: &str, on: bool) {
+        self.still = crate::colour_drop::reduce_motion();
+        if on {
+            self.open.insert(id.to_owned());
+        } else {
+            self.open.remove(id);
         }
     }
 

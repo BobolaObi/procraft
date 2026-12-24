@@ -35,12 +35,12 @@ class PocketActionsPluginsTest {
         assertTrue(icons, icons.trim().endsWith("PcIcons.TabHelp, PcIcons.TabPlugins"))
     }
 
-    /** One list under one heading, over every plugin in the order they are kept in; none set apart, none to restore. */
+    /** One list under its search, every plugin in the order they are kept in; no heading, none set apart, none to restore. */
     @Test
-    fun theListHasOneHeadingOverEveryPlugin() {
+    fun theListIsUnderItsSearchWithoutAHeading() {
         val list = source("PocketPluginsUi.kt").substringAfter("fun PluginsList(vm: PocketViewModel) {").substringBefore("\n}\n")
-        assertEquals(listOf("Installed plugins"), Regex("""SectionHeader\(tr\("([^"]*)"\)\)""").findAll(list).map { it.groupValues[1] }.toList())
-        assertTrue(list.indexOf("tr(\"Browse plugins\")") < list.indexOf("SectionHeader(tr("))
+        assertFalse(list, list.contains("SectionHeader("))
+        assertTrue(list.indexOf("tr(\"Browse plugins\")") < list.indexOf("tr(\"Search installed plugins\")"))
         assertTrue(list, list.contains("for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info, folds)"))
         assertFalse(list, list.contains("Restore"))
     }
@@ -99,9 +99,9 @@ class PocketActionsPluginsTest {
         permissions = emptyList(), features = emptyList(), top = emptyList(), api = 0u,
     )
 
-    /** Folded as the list opens, unfolded by its gear alone, on or off or with something the matter with it; its switch leaves them as they are. */
+    /** Folded as the list opens; its gear unfolds them, on or off or with something the matter with it, and its switch opens them as it goes on and closes them as it goes off. */
     @Test
-    fun aPluginsSettingsAreFoldedUntilItsGearIsTapped() {
+    fun aPluginsSettingsOpenByItsGearAndGoWithItsSwitch() {
         val folds = PluginFolds()
         val on = plugin(on = true)
         assertFalse(folds.shows(on))
@@ -112,6 +112,19 @@ class PocketActionsPluginsTest {
         folds.flip(plugin(on = false))
         assertFalse(folds.shows(on))
         folds.flip(plugin(on = false))
+        assertTrue(folds.shows(on))
+        // switched off they close, on they open, whichever way they were; the gear goes on from there
+        folds.switched(on, false)
+        assertFalse(folds.shows(on))
+        for (n in 0..1) {
+            folds.switched(on, true)
+            assertTrue(folds.shows(on))
+        }
+        folds.flip(on)
+        assertFalse(folds.shows(on))
+        // settings it has only once it runs show as they come
+        folds.switched(plugin(on = false, settings = false), true)
+        assertFalse(folds.shows(plugin(on = true, settings = false)))
         assertTrue(folds.shows(on))
         // nothing to unfold: with no settings
         assertFalse(folds.shows(plugin(on = true, settings = false)))

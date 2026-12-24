@@ -59,12 +59,12 @@ class PluginBrowseTest {
     private fun browse(r: PluginRegistryInterface, told: MutableList<String> = mutableListOf(), offers: MutableList<PluginOffer> = mutableListOf(), installs: IntArray = IntArray(1), keptOff: MutableList<String> = mutableListOf(), keeps: Boolean = true, io: CoroutineDispatcher = Dispatchers.Unconfined) =
         PluginBrowse(r, CoroutineScope(Dispatchers.Unconfined), tell = { told += it }, offered = { offers += it }, installed = { installs[0]++ }, keepOff = { key -> keptOff += key; keeps }, io = io)
 
-    /** The Plugins page's list: one heading, over every plugin in the order they are kept in; none set apart, none to restore. */
+    /** The Plugins page's list: under its search, every plugin in the order they are kept in; no heading, none set apart, none to restore. */
     @Test
-    fun thePluginsPageHasOneListUnderOneHeading() {
+    fun thePluginsPageHasOneListUnderItsSearch() {
         val source = java.io.File("src/main/java/io/github/artcraftandroid/procraft/ui/ActionsPanel.kt").readText()
-        assertEquals(listOf("Installed plugins"), Regex("""PluginsSection\(tr\("([^"]*)"\)\)""").findAll(source).map { it.groupValues[1] }.toList())
-        assertTrue(source.indexOf("BrowsePluginsRow(vm") < source.indexOf("PluginsSection(tr("))
+        assertFalse(source.contains("tr(\"Installed plugins\")"))
+        assertTrue(source.indexOf("BrowsePluginsRow(vm") < source.indexOf("hint = tr(\"Search installed plugins\")"))
         assertTrue(source.contains("shown.forEach { cardFor(it) }"))
     }
 

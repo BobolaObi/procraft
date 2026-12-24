@@ -85,11 +85,12 @@ private struct RestrictedModeCard: View {
 }
 
 /// A plugin: its name and tag, what it does, what is the matter with it, its foot (its trash, its
-/// switch and its gear), and, unfolded by the gear, its controls whatever they are.
+/// switch and its gear), and, unfolded by the gear or as it is switched on, its controls whatever they are.
 private struct PluginCard: View {
     let model: CanvasModel
     let plugin: PluginInfo
-    /// Its settings show, whether it is on or off: not as the list opens.
+    /// Its settings show: not as the list opens; they open as it is switched on and close as it is
+    /// switched off, and its gear opens and closes them either way.
     @State private var unfolded = false
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -251,6 +252,7 @@ private struct PluginCard: View {
 
     private func flip() {
         guard !plugin.heldBack else { return }
+        unfolded = !plugin.on
         PluginsModel.shared.setOn(plugin, !plugin.on)
     }
 

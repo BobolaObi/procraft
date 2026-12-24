@@ -27,7 +27,7 @@ fun pluginHasSettings(p: PluginInfo): Boolean = p.controls.isNotEmpty() || p.top
 /** Whether what plugin [p] does when tapped can be: while it is on, and nothing is the matter with it. Its settings can be unfolded and set all the same. */
 fun pluginActs(p: PluginInfo): Boolean = p.on && p.problem == null
 
-/** Which plugins' settings are unfolded on their cards: none as the list opens. One switched on or off leaves its own as they are. */
+/** Which plugins' settings are unfolded on their cards: none as the list opens; one's own open as it is switched on and close as it is switched off, and its gear opens and closes them whenever it is tapped. */
 @Stable
 class PluginFolds {
     private var unfolded by mutableStateOf(emptySet<String>())
@@ -38,6 +38,11 @@ class PluginFolds {
     /** Its settings unfolded, or folded again; nothing for one with none. */
     fun flip(p: PluginInfo) {
         if (pluginHasSettings(p)) unfolded = if (p.id in unfolded) unfolded - p.id else unfolded + p.id
+    }
+
+    /** It was switched [on] or off: its settings open with it, and close with it (those it has only once it runs, as they come). */
+    fun switched(p: PluginInfo, on: Boolean) {
+        unfolded = if (on) unfolded + p.id else unfolded - p.id
     }
 }
 

@@ -579,12 +579,8 @@ fn plugins_list_height(ctx: &egui::Context, prefs: &Prefs, store: &StoreUi, fold
     } else {
         0.0
     };
-    let head = restricted
-        + GROUP_GAP
-        + store_pages::browse_height(store.update_all_shows(restricted_on))
-        + GROUP_GAP
-        + store_pages::SECTION_HEIGHT
-        + search;
+    let head =
+        restricted + GROUP_GAP + store_pages::browse_height(store.update_all_shows(restricted_on)) + GROUP_GAP + search;
     head + rows + 13.0
 }
 
@@ -1960,7 +1956,7 @@ impl Actions {
     }
 
     /// The head of the Plugins tab: Restricted mode (on, it turns off only once its warning is
-    /// answered), the plugin store's card, and the installed plugins' heading and search. Whether a
+    /// answered), the plugin store's card, and the installed plugins' search. Whether a
     /// value changed, and which of the store's rows was clicked.
     fn plugins_head(
         &mut self,
@@ -1989,10 +1985,10 @@ impl Actions {
         self.store.count_updates(&ui.ctx().clone(), &Arc::clone(&prefs.plugins));
         let clicked = store_pages::browse_card(ui, look, &self.store, prefs.plugins.restricted());
         ui.add_space(GROUP_GAP);
-        store_pages::section(ui, tr("Installed plugins"));
         // the search over the plugins installed: each word in a name or a description
         if store_pages::plugin_search_shows(installed, &self.store.installed_query) {
-            store_pages::search_box(ui, &mut self.store.installed_query, tr("Search plugins"), "installed-search");
+            let hint = tr("Search installed plugins");
+            store_pages::search_box(ui, &mut self.store.installed_query, hint, "installed-search");
             ui.add_space(12.0);
         }
         (changed, clicked)
@@ -2401,7 +2397,11 @@ fn plugin_card(
     match card_foot(ui, look, foot, g, plugin, folds.shows(plugin)) {
         Some(Foot::Remove) => *remove = Some(plugin.clone()),
         Some(Foot::Switch) => {
-            changed |= plugins.set_on(plugin.id.clone(), !plugin.on);
+            if plugins.set_on(plugin.id.clone(), !plugin.on) {
+                changed = true;
+                folds.switched(&plugin.id, !plugin.on);
+                ui.ctx().request_repaint();
+            }
         }
         Some(Foot::Gear) => {
             folds.flip(plugin);
@@ -4008,13 +4008,12 @@ mod tests {
             let list = self.list();
             let mut top = body().top() + 12.0 + 44.0 + 8.0;
             let mut cards = vec![(0.0, 0.0); list.len()];
-            // Restricted mode, the store's card and the heading, then the plugins
+            // Restricted mode and the store's card, then the plugins
             let restricted = restricted_height(&painter, self.prefs.plugins.restricted(), width);
             top += restricted
                 + GROUP_GAP
                 + store_pages::browse_height(self.actions.store.update_all_shows(self.prefs.plugins.restricted()))
-                + GROUP_GAP
-                + store_pages::SECTION_HEIGHT;
+                + GROUP_GAP;
             if store_pages::plugin_search_shows(list.len(), &self.actions.store.installed_query) {
                 top += store_pages::PLUGIN_SEARCH_HEIGHT;
             }
@@ -4091,10 +4090,10 @@ mod tests {
         (page, dir)
     }
 
-    /// Folded until its gear is tapped, on or off; flipping its switch leaves them as they are, and the
-    /// panel closing folds them.
+    /// Folded as the list opens: turning it on opens them and turning it off closes them, its gear opens
+    /// and closes them on or off, and the panel closing folds them.
     #[test]
-    fn a_plugin_s_settings_are_folded_until_its_gear_is_tapped() {
+    fn a_plugin_s_settings_open_by_its_gear_and_go_with_its_switch() {
         let (mut page, dir) = with_store("folded");
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         page.frame(Vec::new());
@@ -4103,36 +4102,35 @@ mod tests {
         let shows = |page: &mut Page| drawn(&page.run(Vec::new()).1, slider).is_some();
         let [_, switch, gear] = page.on_foot(0);
         assert!(!shows(&mut page));
-        assert!(page.tap(switch));
-        assert!(page.list()[0].on && !shows(&mut page), "still folded as it is turned on");
-        assert_eq!(page.on_foot(0), [page.on_foot(0)[0], switch, gear], "nothing moved");
-        // its gear unfolds them, and folds them again: no setting changed by it
-        assert!(!page.tap(gear));
-        for _ in 0..40 {
-            page.frame(Vec::new());
-        }
-        assert!(shows(&mut page));
-        let open = page.cards()[0].1;
-        assert_eq!(open, folded + 1.0 + SLIDE_HEIGHT);
-        assert!(!page.tap(gear));
-        for _ in 0..40 {
-            page.frame(Vec::new());
-        }
-        assert!(!shows(&mut page) && page.cards()[0].1 == folded);
-        // off, its gear unfolds them too; on and off again, they stay
-        assert!(page.tap(switch));
-        assert!(!page.list()[0].on);
-        page.tap(gear);
-        for on in [false, true, false] {
-            if page.list()[0].on != on {
-                assert!(page.tap(switch));
-            }
+        let settle = |page: &mut Page| {
             for _ in 0..40 {
                 page.frame(Vec::new());
             }
-            assert!(page.list()[0].on == on && shows(&mut page), "{on}");
-            assert_eq!(page.cards()[0].1, open, "{on}");
-        }
+        };
+        assert!(page.tap(switch));
+        settle(&mut page);
+        assert!(page.list()[0].on && shows(&mut page), "open as it is turned on");
+        assert_eq!(page.on_foot(0), [page.on_foot(0)[0], switch, gear], "the foot didn't move");
+        // its gear folds them, and unfolds them again: no setting changed by it
+        assert!(!page.tap(gear));
+        settle(&mut page);
+        assert!(!shows(&mut page) && page.list()[0].on);
+        assert!(!page.tap(gear));
+        settle(&mut page);
+        assert!(shows(&mut page));
+        let open = page.cards()[0].1;
+        assert_eq!(open, folded + 1.0 + SLIDE_HEIGHT);
+        // turned off, they close
+        assert!(page.tap(switch));
+        settle(&mut page);
+        assert!(!page.list()[0].on && !shows(&mut page) && page.cards()[0].1 == folded);
+        // off, its gear unfolds them too, and they stay as it is turned on
+        page.tap(gear);
+        settle(&mut page);
+        assert!(!page.list()[0].on && shows(&mut page));
+        assert!(page.tap(switch));
+        settle(&mut page);
+        assert!(page.list()[0].on && shows(&mut page) && page.cards()[0].1 == open);
         page.actions.closed();
         assert!(!shows(&mut page), "folded as the panel opens again");
         let _ = std::fs::remove_dir_all(&dir);
@@ -4435,14 +4433,13 @@ mod tests {
     fn the_plugins_tab_opens_the_list() {
         let mut page = Page::new();
         let shapes = panel_shapes(&mut page);
-        assert!(drawn(&shapes, "Installed plugins").is_none());
+        assert!(drawn(&shapes, "Browse plugins").is_none());
         let tab = drawn_all(&shapes, "Plugins")[0];
         assert_eq!(tap_panel(&mut page, tab), Some(Act::Prefs), "the tab is kept");
         assert_eq!(page.prefs.actions_tab, PLUGINS_TAB);
         let shapes = panel_settled(&mut page);
-        let installed = drawn(&shapes, "Installed plugins").expect("the list's heading");
         let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
-        assert!(tab.y < browse.y && browse.y < installed.y);
+        assert!(tab.y < browse.y);
         assert_eq!(page.actions.page, super::Page::Tabs, "no page over it: the tab's own");
     }
 
@@ -5164,10 +5161,9 @@ mod tests {
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         let shapes = run_shown(&mut page, Vec::new()).1;
         let restricted = drawn(&shapes, "Restricted mode").expect("its card");
-        let installed = drawn(&shapes, "Installed plugins").expect("the heading");
         let browse = drawn(&shapes, "Browse plugins").expect("the store's row");
         let card = drawn(&shapes, "A plugin").expect("its card");
-        assert!(restricted.y < browse.y && browse.y < installed.y && installed.y < card.y);
+        assert!(restricted.y < browse.y && browse.y < card.y);
         assert!(drawn(&shapes, "Check for updates").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5179,11 +5175,11 @@ mod tests {
         // one plugin: no search yet
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "Version 1.0.0 \u{b7} By Someone").is_some());
-        assert!(drawn(&shapes, "Search plugins").is_none());
+        assert!(drawn(&shapes, "Search installed plugins").is_none());
         assert_eq!(page.prefs.plugins.install(filter_file()), None);
         page.prefs.plugins.set_restricted(false);
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert!(drawn(&shapes, "Search plugins").is_some());
+        assert!(drawn(&shapes, "Search installed plugins").is_some());
         assert!(drawn(&shapes, "Update").is_none() && drawn(&shapes, "Update all").is_none());
         // an update known: its row, and Update all under Check for updates
         page.actions.store.update_ids = vec!["org.example.plugin".to_owned()];
@@ -5209,7 +5205,7 @@ mod tests {
         page.actions.store.installed_query = "layer zebra".to_owned();
         let shapes = run_shown(&mut page, Vec::new()).1;
         assert!(drawn(&shapes, "A filter").is_none() && drawn(&shapes, "A plugin").is_none());
-        assert!(drawn(&shapes, "Installed plugins").is_some(), "the store's card stays");
+        assert!(drawn(&shapes, "Browse plugins").is_some(), "the store's card stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5285,17 +5281,17 @@ mod tests {
         page.prefs.plugins = Plugins::with_bundled(dir.join("plugins").to_string_lossy().into_owned());
         page.actions.store.folder = Some(dir.join("plugin-store"));
         page.actions.store.sources = Some(crate::store_net::fixture::nowhere());
-        // one from elsewhere with them: one list, in the order they are kept in, under one heading
+        // one from elsewhere with them: one list, in the order they are kept in, under its search
         assert_eq!(page.prefs.plugins.install(code_file()), None);
         let last = page.list().len() - 1;
         assert_eq!(page.list()[last].name, "A plugin");
         let shapes = run_shown(&mut page, Vec::new()).1;
-        assert_eq!(drawn_all(&shapes, "Installed plugins").len(), 1);
-        for gone in ["Core plugins", "Community plugins", "Removed core plugins", "Restore"] {
+        assert_eq!(drawn_all(&shapes, "Search installed plugins").len(), 1);
+        for gone in ["Installed plugins", "Core plugins", "Community plugins", "Removed core plugins", "Restore"] {
             assert!(drawn(&shapes, gone).is_none(), "{gone}");
         }
         let first = page.list()[0].clone();
-        assert!(drawn(&shapes, &first.name).unwrap().y > drawn(&shapes, "Installed plugins").unwrap().y);
+        assert!(drawn(&shapes, &first.name).unwrap().y > drawn(&shapes, "Search installed plugins").unwrap().y);
         // removed: nowhere on the page, there in Browse though the list can't be read
         assert!(page.prefs.plugins.remove(first.id.clone()).is_some());
         let shapes = run_shown(&mut page, Vec::new()).1;

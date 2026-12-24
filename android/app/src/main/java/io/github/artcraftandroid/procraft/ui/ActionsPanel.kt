@@ -836,8 +836,7 @@ private fun PluginList(vm: CanvasViewModel, modifier: Modifier, onRemove: (Plugi
             RestrictedModeCard(vm)
             // the plugin store: its list, each plugin's page, Install from URL, and updates
             BrowsePluginsRow(vm.pluginBrowse, vm.pluginsRestricted)
-            PluginsSection(tr("Installed plugins"))
-            if (vm.pluginList.size > 1 || searching) StoreSearch(search, storeWindowLook(), Modifier.fillMaxWidth()) { search = it }
+            if (vm.pluginList.size > 1 || searching) StoreSearch(search, storeWindowLook(), Modifier.fillMaxWidth(), hint = tr("Search installed plugins")) { search = it }
             if (shown.isEmpty() && !searching) Text(tr("No plugins installed yet. Browse the plugin store, or import a .craft-plugin file."), color = Pc.ActionsRow, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
             shown.forEach { cardFor(it) }
         }

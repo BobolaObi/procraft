@@ -352,8 +352,7 @@ fun PluginsList(vm: PocketViewModel) {
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = LocalPocketColors.current.secondaryText, fontSize = 13.sp,
             )
         }
-        SectionHeader(tr("Installed plugins"))
-        if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search plugins"), { search = it }) }
+        if (pluginSearchShows(vm.plugins.list.size, search)) RowGroup { FieldRow(search, tr("Search installed plugins"), { search = it }) }
         for (info in vm.plugins.list.filter(matching)) PluginCard(vm, info, folds)
     }
 }
@@ -387,8 +386,8 @@ private fun PluginCard(vm: PocketViewModel, info: PluginInfo, folds: PluginFolds
 
 /**
  * A plugin card's foot: a trash button that removes it ([onRemove], which asks), its switch ([onSwitch]) and a gear that
- * unfolds its settings under them ([folds]). They are folded until asked for, on or off; flipping the switch leaves them
- * as they are.
+ * unfolds its settings under them ([folds]). The switch opens them as it turns the plugin on and closes them as it turns it
+ * off; the gear works either way.
  */
 @Composable
 internal fun PluginCardFoot(info: PluginInfo, folds: PluginFolds, onSwitch: (Boolean) -> Unit, onRemove: () -> Unit) {
@@ -398,7 +397,10 @@ internal fun PluginCardFoot(info: PluginInfo, folds: PluginFolds, onSwitch: (Boo
         Spacer(Modifier.weight(1f))
         // (kept off by Restricted mode, which its card says, it can't be flipped)
         Box(Modifier.padding(horizontal = 6.dp)) {
-            PocketSwitch(info.on, enabled = !info.heldBack, label = info.name, onChange = onSwitch)
+            PocketSwitch(info.on, enabled = !info.heldBack, label = info.name) { on ->
+                folds.switched(info, on)
+                onSwitch(on)
+            }
         }
         // (its place kept where a plugin has none, so the cards' switches stand in line)
         if (pluginHasSettings(info)) FootButton(PcIcons.Gear, tr("Settings"), chosen = folds.shows(info)) { folds.flip(info) }

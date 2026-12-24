@@ -376,12 +376,12 @@ private fun ColumnScope.StoreControls(browse: PluginBrowse, colours: StoreWindow
     val card = Modifier.clip(RoundedCornerShape(colours.cardCorner)).background(colours.group)
     if (oneRow) {
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            StoreSearch(browse.query, colours, Modifier.weight(1f), browse::search)
+            StoreSearch(browse.query, colours, Modifier.weight(1f), onQuery = browse::search)
             sort(card.width(264.dp))
             show(card.width(212.dp))
         }
     } else {
-        StoreSearch(browse.query, colours, Modifier.padding(top = 8.dp, bottom = 12.dp).fillMaxWidth(), browse::search)
+        StoreSearch(browse.query, colours, Modifier.padding(top = 8.dp, bottom = 12.dp).fillMaxWidth(), onQuery = browse::search)
         Column(card.fillMaxWidth()) {
             sort(Modifier.fillMaxWidth())
             Box(Modifier.fillMaxWidth().height(1.dp).background(colours.line))
@@ -410,9 +410,9 @@ private fun StoreChoice(label: String, names: List<String>, at: Int, colours: St
     }
 }
 
-/** A search field: a magnifier, the words typed, what it says while empty, and a mark that clears it once there are words. */
+/** A search field: a magnifier, the words typed, what it says while empty ([hint]), and a mark that clears it once there are words. */
 @Composable
-internal fun StoreSearch(query: String, colours: StoreWindowLook, modifier: Modifier = Modifier, onQuery: (String) -> Unit) {
+internal fun StoreSearch(query: String, colours: StoreWindowLook, modifier: Modifier = Modifier, hint: String = tr("Search plugins"), onQuery: (String) -> Unit) {
     val focus = LocalFocusManager.current
     Row(modifier.height(40.dp).clip(RoundedCornerShape(10.dp)).background(colours.field), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.size(41.dp, 40.dp)) {
@@ -423,7 +423,7 @@ internal fun StoreSearch(query: String, colours: StoreWindowLook, modifier: Modi
             drawLine(colours.hint, c + Offset(d, d), c + Offset(d + 5.dp.toPx(), d + 5.dp.toPx()), 2.4.dp.toPx(), cap = StrokeCap.Round)
         }
         Box(Modifier.weight(1f).padding(end = 10.dp), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text(tr("Search plugins"), color = colours.hint, fontSize = 17.sp, maxLines = 1)
+            if (query.isEmpty()) Text(hint, color = colours.hint, fontSize = 17.sp, maxLines = 1)
             BasicTextField(
                 query,
                 onValueChange = onQuery,

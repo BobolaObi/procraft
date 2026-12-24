@@ -35,14 +35,6 @@ private val SearchFill = Color(0x1F767680)
 private val SearchHint get() = if (Pc.light) Color(0x4D3C3C43) else Color(0x4DEBEBF5)
 private val CodeFill get() = if (Pc.light) Color(0x14000000) else Color(0x14FFFFFF)
 
-/** A section's heading on the Plugins page (Installed plugins): bold, small, over its cards. */
-@Composable
-internal fun PluginsSection(title: String) {
-    Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.BottomStart) {
-        Text(title, color = Pc.PanelTitle, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 13.dp, bottom = 4.dp))
-    }
-}
-
 /** The Plugins page's rows into the plugin store: Browse (with the updates known) and Check for updates. */
 @Composable
 internal fun BrowsePluginsRow(browse: PluginBrowse, restricted: Boolean) {

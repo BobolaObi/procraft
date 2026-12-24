@@ -34,7 +34,7 @@ import io.github.artcraftandroid.procraft.tr
 /**
  * A plugin's card: its [head] (its name and words), what else it has to say ([more]: a known update), then its foot, a
  * trash button that removes it ([onRemove], which asks), its switch ([onSwitch]) and a gear that unfolds its [settings]
- * under them ([folds]). They are folded until asked for, on or off; flipping the switch leaves them as they are.
+ * under them ([folds]). The switch opens them as it turns the plugin on and closes them as it turns it off; the gear works either way.
  */
 @Composable
 internal fun PluginCardFrame(
@@ -59,7 +59,10 @@ internal fun PluginCardFrame(
             val able = !plugin.heldBack
             Box(
                 Modifier.size(75.dp, 44.dp).semantics { contentDescription = plugin.name }
-                    .toggleable(plugin.on, enabled = able, role = Role.Switch, onValueChange = onSwitch),
+                    .toggleable(plugin.on, enabled = able, role = Role.Switch) { on ->
+                        folds.switched(plugin, on)
+                        onSwitch(on)
+                    },
                 contentAlignment = Alignment.Center,
             ) { Switch(plugin.on, able) }
             // (its place kept where a plugin has none, so the cards' switches stand in line)

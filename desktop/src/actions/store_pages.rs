@@ -30,9 +30,7 @@ use crate::panel::{PANEL_TITLE, POPOVER_CORNER};
 use crate::scroll::ScrollArea;
 use procraft_core::tr;
 
-/// A section's heading on the Plugins page, and the Community section's card into the store (its
-/// Browse row and Check for updates).
-pub(super) const SECTION_HEIGHT: f32 = 32.0;
+/// The Plugins page's card into the store: its Browse row and Check for updates.
 pub(super) const BROWSE_HEIGHT: f32 = 52.0 + 1.0 + ROW_HEIGHT;
 /// How tall the search over the installed plugins is, with the space under it.
 pub(super) const PLUGIN_SEARCH_HEIGHT: f32 = 40.0 + 12.0;
@@ -637,20 +635,6 @@ const WINDOW_DIM: f32 = 153.0;
 /// A pane's head, its sides, and between two cards.
 const HEAD: f32 = 64.0;
 const SIDE: f32 = 12.0;
-
-/// A section's heading (Installed plugins): bold, small, over its cards.
-pub(super) fn section(ui: &mut Ui, title: &str) {
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), SECTION_HEIGHT), Sense::hover());
-    text(
-        ui.painter(),
-        pos2(area.left() + 13.0, area.bottom() - 6.0),
-        Align2::LEFT_BOTTOM,
-        title,
-        14.0,
-        Weight::Bold,
-        argb(PANEL_TITLE),
-    );
-}
 
 /// A card of rows of blue words, each with whether it can be clicked, a line between; which was.
 fn button_rows(ui: &mut Ui, rows: &[(&str, bool)], id: &str) -> Option<usize> {

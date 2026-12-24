@@ -106,22 +106,23 @@ class PluginCardFootTest {
     }
 
     @Test
-    fun itsSwitchLeavesItsSettingsAsTheyAre() {
+    fun itsSettingsOpenAsItIsSwitchedOnAndCloseAsItIsSwitchedOff() {
         info = plugin(on = false)
         show()
-        // folded, it stays folded; off, its gear unfolds them all the same
-        for (n in 0..1) {
-            switch().performClick()
-            compose.onNodeWithText("its settings").assertDoesNotExist()
-        }
+        switch().performClick()
+        compose.onNodeWithText("its settings").assertExists()
+        switch().performClick()
+        compose.onNodeWithText("its settings").assertDoesNotExist()
+        // off, its gear opens them all the same, and they stay as it is switched on
         switch().assertIsOff()
         gear().assertIsEnabled().performClick()
         compose.onNodeWithText("its settings").assertExists()
-        for (n in 0..1) {
-            switch().performClick()
-            compose.onNodeWithText("its settings").assertExists()
-        }
+        switch().performClick()
+        compose.onNodeWithText("its settings").assertExists()
+        // on, its gear closes them; off, they stay closed
         gear().performClick()
+        compose.onNodeWithText("its settings").assertDoesNotExist()
+        switch().performClick()
         compose.onNodeWithText("its settings").assertDoesNotExist()
         assertEquals(listOf("on true", "on false", "on true", "on false"), told)
     }
