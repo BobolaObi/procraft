@@ -1732,7 +1732,11 @@ the run before's line
         // the shipped one kept in its place reads
         assert!(CanvasSession::new(64, 64).keep_brushes(dir.to_string_lossy().into_owned()));
         let read = open();
-        // one another program has open (it lets nobody read it) is left where it is
+        // one another program has open (it lets nobody read it) is left where it is (its file longer
+        // than when it was last read: as it was then, the app holds it still and needn't read it)
+        let mut longer = std::fs::read(&library).unwrap();
+        longer.push(b'\n');
+        std::fs::write(&library, longer).unwrap();
         #[cfg(windows)]
         let left = {
             use std::os::windows::fs::OpenOptionsExt;

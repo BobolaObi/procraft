@@ -261,10 +261,9 @@ mod system {
             // out as 32-bit BGRX, the reader converting
             let layout = Self::give(&reader, &MFVideoFormat_RGB32)?;
             let mut read = Reader { reader, layout, yuv: None, rate: super::rate_or_usual(rate), _started: started };
-            // but not one whose colours aren't what that takes them for
-            if read.matrix(None) != super::Matrix::by_height(layout.h) {
-                read.skims();
-            }
+            // but as the decoder gives them where it can: which colours a video has is known only once
+            // its first frame is decoded, and that conversion goes by its height alone
+            read.skims();
             Ok(read)
         }
 
@@ -301,8 +300,11 @@ mod system {
 
         /// Before the first frame: only the frames wanted are made RGB, here, as passing the others
         /// is some six times as quick then. In the colours the video says it has; the reader's own
-        /// conversion goes by its height alone.
+        /// conversion goes by its height alone. (Every video is read so from its opening on.)
         pub fn skims(&mut self) {
+            if self.yuv.is_some() {
+                return;
+            }
             match Self::give(&self.reader, &MFVideoFormat_NV12) {
                 Ok(layout) => {
                     self.layout = layout;
@@ -1306,7 +1308,8 @@ mod ffmpeg {
 #[cfg(test)]
 mod tests {
     /// A video is read in the colours it says it has: its standard and its range, not those its
-    /// height is taken for, whether its frames are skimmed or not.
+    /// height is taken for, whether its frames are skimmed or not. (BT.2020 is left out: the system's
+    /// H.264 decoder doesn't tell of it. Its rule has a test of its own below.)
     #[cfg(windows)]
     #[test]
     fn a_video_s_colours_are_read_as_it_says_they_are() {
@@ -1318,13 +1321,11 @@ mod tests {
             ("640x360", "smpte170m", "tv"),
             ("640x360", "bt709", "pc"),
             ("640x360", "smpte170m", "pc"),
-            ("640x360", "bt2020nc", "tv"),
             ("1280x720", "smpte170m", "tv"),
             ("1280x720", "bt709", "tv"),
         ] {
             let out = dir.join(format!("{size}-{standard}-{range}.mp4"));
-            let matrix = if standard == "bt2020nc" { "bt2020" } else { standard };
-            let filter = format!("format=gbrp,scale=out_color_matrix={matrix}:out_range={range},format=yuv420p");
+            let filter = format!("format=gbrp,scale=out_color_matrix={standard}:out_range={range},format=yuv420p");
             let made = std::process::Command::new("ffmpeg")
                 .args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=c=0xC83C1E:size={size}:rate=30")])
                 .args(["-vf", &filter, "-frames:v", "4", "-colorspace", standard, "-color_range", range])
@@ -1352,6 +1353,30 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(wrong.is_empty(), "not 200, 60, 30: {wrong:#?}");
+    }
+
+    /// A colour made YUV by each standard, in the whole range and the usual one, comes back as it was.
+    #[test]
+    fn each_standard_s_yuv_comes_back_as_the_colour_it_was_made_of() {
+        use super::{Matrix, Standard};
+        let (r, g, b) = (200.0_f64, 60.0, 30.0);
+        for (standard, kr, kb) in
+            [(Standard::Bt601, 0.299, 0.114), (Standard::Bt709, 0.2126, 0.0722), (Standard::Bt2020, 0.2627, 0.0593)]
+        {
+            for full in [false, true] {
+                let light = kr * r + (1.0 - kr - kb) * g + kb * b;
+                let (u, v) = ((b - light) / (2.0 * (1.0 - kb)), (r - light) / (2.0 * (1.0 - kr)));
+                let (ys, cs, black) = if full { (1.0, 1.0, 0.0) } else { (219.0 / 255.0, 224.0 / 255.0, 16.0) };
+                let byte = |v: f64| v.round() as u8;
+                let (y, u, v) = (byte(black + light * ys), byte(128.0 + u * cs), byte(128.0 + v * cs));
+                let mut out = [0u8; 16];
+                Matrix { standard, full }.rgba(&[y, y, y, y, u, v], 2, 2, (0, 0), &mut out, 2);
+                for pixel in out.as_chunks::<4>().0 {
+                    let off = pixel.iter().zip([200i32, 60, 30, 255]).map(|(g, w)| (i32::from(*g) - w).abs()).max();
+                    assert!(off.unwrap() <= 2, "{standard:?}, whole range {full}: {pixel:?}");
+                }
+            }
+        }
     }
 
     /// A video one of whose frames can't be drawn leaves nothing where it was going (the encoder had
@@ -1491,6 +1516,10 @@ mod tests {
                 off.iter().all(|(a, b)| a.iter().zip(*b).all(|(a, b)| a.abs_diff(*b) <= 3)),
                 "{w} x {h}, HEVC {hevc}: {off:?}"
             );
+            // and those it was made of, but for what the encoder loses
+            let near =
+                |(got, made): (&(&[u8], &[u8]), &[u8; 3])| got.1.iter().zip(made).all(|(a, b)| a.abs_diff(*b) <= 16);
+            assert!(off.iter().zip(&colours).all(near), "{w} x {h}, HEVC {hevc}, made of {colours:?}: {off:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
